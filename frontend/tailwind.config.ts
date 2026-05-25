@@ -10,6 +10,12 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        canvas: '#FAF9F6',
+        'aura-solar': '#FFFBEB',
+        'aura-glow': '#FEF3C7',
+        'intent-amber': '#F97316',
+        'solar-flare': '#FBBF24',
+        'text-warm': '#1E1B4B',
         prism: {
           pink: '#ff6b9d',
           purple: '#a855f7',
@@ -18,20 +24,20 @@ const config: Config = {
           orange: '#f97316',
         },
         bg: {
-          base: '#ffffff',
-          alt: '#f8f9fc',
-          soft: '#f0f4ff',
-          card: '#ffffff',
-          surface: '#f8f9fc',
+          base: '#FAFAFC',
+          alt: '#F5F3FF',
+          soft: '#EEF2FF',
+          card: '#FFFFFF',
+          surface: '#F5F3FF',
         },
         text: {
-          primary: '#0f172a',
-          secondary: '#475569',
-          muted: '#94a3b8',
+          primary: '#09090B',
+          secondary: '#5A5A66',
+          muted: '#9A9AA8',
         },
         border: {
-          dim: 'rgba(15, 23, 42, 0.06)',
-          DEFAULT: 'rgba(15, 23, 42, 0.1)',
+          dim: 'rgba(9, 9, 11, 0.03)',
+          DEFAULT: 'rgba(9, 9, 11, 0.06)',
         },
         teal: {
           300: '#67e8f9',
@@ -39,25 +45,26 @@ const config: Config = {
         },
       },
       fontFamily: {
-        display: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
+        display: ['"Geist Sans"', '"Inter Tight"', 'Inter', 'sans-serif'],
         sans: ['Inter', 'system-ui', 'sans-serif'],
         sansTC: ['"Noto Sans TC"', 'Inter', 'sans-serif'],
-        mono: ['JetBrains Mono', 'monospace'],
+        mono: ['JetBrains Mono', 'SF Mono', 'monospace'],
       },
       boxShadow: {
-        soft: '0 4px 24px rgba(15, 23, 42, 0.06)',
-        card: '0 8px 32px rgba(15, 23, 42, 0.08)',
-        glow: '0 12px 48px rgba(168, 85, 247, 0.18)',
-        'glow-pink': '0 12px 40px rgba(255, 107, 157, 0.2)',
+        soft: '0 30px 60px -15px rgba(9, 9, 11, 0.03)',
+        card: '0 8px 32px rgba(9, 9, 11, 0.08)',
+        glow: '0 12px 48px rgba(37, 99, 235, 0.15)',
+        'glow-lime': '0 12px 40px rgba(57, 255, 20, 0.2)',
+        'glow-amber': '0 12px 40px rgba(217, 119, 6, 0.2)',
       },
       borderRadius: {
-        card: '16px',
+        card: '12px',
       },
       backgroundImage: {
-        'gradient-prism':
-          'linear-gradient(135deg, #ff6b9d 0%, #a855f7 38%, #3b82f6 72%, #f97316 100%)',
-        'gradient-prism-soft':
-          'linear-gradient(135deg, rgba(255,107,157,0.12) 0%, rgba(168,85,247,0.1) 40%, rgba(59,130,246,0.1) 100%)',
+        'gradient-lattice':
+          'radial-gradient(circle, rgba(9, 9, 11, 0.05) 1px, transparent 1px)',
+        'gradient-aura':
+          'radial-gradient(600px 400px, rgba(238, 242, 255, 0.8) 0%, rgba(245, 243, 255, 0.4) 50%, transparent 100%)',
       },
     },
   },
