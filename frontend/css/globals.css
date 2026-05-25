@@ -1,26 +1,23 @@
-@import url('https://fonts.googleapis.com/css2?family=Geist+Sans:wght@400;500;600;700;800&family=Inter:ital,opsz,wght@0,14..32,300..700;1,14..32,600;1,14..32,800&family=Inter+Tight:ital,wght@0,300..900;1,400;1,600;1,700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist+Sans:wght@400;500;600;700;800&family=Inter:ital,opsz,wght@0,14..32,300..700;1,14..32,600&family=Inter+Tight:ital,wght@0,300..900;1,400;1,600&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ── Infini-Lattice Design System ─────────────────────── */
+/* ── Warm Aesthetic High-Gloss Design System ─────────────── */
 :root {
-  --canvas-base: #FAFAFC;
-  --aura-light: #EEF2FF;
-  --aura-dark: #F5F3FF;
-  --core-blue: #2563EB;
-  --agent-lime: #39FF14;
-  --intent-amber: #D97706;
-  --text-titanium: #09090B;
-  --text-secondary: #5A5A66;
-  --text-muted: #9A9AA8;
+  --canvas-base: #FAF9F6;
+  --aura-solar-light: #FFFBEB;
+  --aura-solar-dark: #FEF3C7;
+  --intent-amber: #F97316;
+  --solar-flare: #FBBF24;
+  --text-warm: #1E1B4B;
+  --text-secondary: #6B7280;
+  --text-muted: #9CA3AF;
 
-  --shadow-porcelain: 0 30px 60px -15px rgba(9, 9, 11, 0.03);
-  --shadow-card: 0 8px 32px rgba(9, 9, 11, 0.08);
-  --shadow-glow: 0 12px 48px rgba(37, 99, 235, 0.15);
-
-  --radius-card: 12px;
+  --shadow-porcelain: 0 40px 80px -20px rgba(30, 27, 75, 0.04);
+  --shadow-porcelain-md: 0 20px 40px -10px rgba(30, 27, 75, 0.06);
+  --shadow-gloss: inset 0 1px 3px rgba(255, 255, 255, 0.8);
 }
 
 * {
@@ -33,104 +30,408 @@ html,
 body {
   max-width: 100vw;
   overflow-x: hidden;
-  background-color: var(--canvas-base);
-  background-image:
-    radial-gradient(600px 400px at 20% 30%, rgba(238, 242, 255, 0.6) 0%, transparent 60%),
-    radial-gradient(600px 400px at 80% 70%, rgba(245, 243, 255, 0.4) 0%, transparent 60%);
+  background: linear-gradient(135deg, #FAF9F6 0%, #FFFBEB 50%, #FEF3C7 100%);
   background-attachment: fixed;
-  color: var(--text-titanium);
+  color: var(--text-warm);
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 16px;
-  line-height: 1.7;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 ::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-track { background: var(--canvas-base); }
+::-webkit-scrollbar-track { background: var(--aura-solar-light); }
 ::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, var(--core-blue), var(--intent-amber));
+  background: linear-gradient(180deg, #F97316, #FBBF24);
   border-radius: 4px;
 }
 
 ::selection {
-  background: rgba(37, 99, 235, 0.15);
-  color: var(--text-titanium);
+  background: rgba(249, 115, 22, 0.2);
+  color: var(--text-warm);
 }
 
-.font-display { font-family: 'Geist Sans', 'Inter Tight', sans-serif; font-weight: 600; letter-spacing: -0.04em; }
-.font-mono { font-family: 'JetBrains Mono', monospace; }
-
-/* ── Typography scale ─────────────────────────────────── */
-.text-h1 { font-size: clamp(2.5rem, 6vw, 4rem); font-weight: 600; letter-spacing: -0.04em; line-height: 1.05; font-family: 'Geist Sans', sans-serif; }
-.text-h2 { font-size: 2rem; font-weight: 600; letter-spacing: -0.02em; font-family: 'Geist Sans', sans-serif; color: var(--text-titanium); }
-.text-h3 { font-size: 1.125rem; font-weight: 600; }
-.text-body { font-size: 1rem; color: var(--text-secondary); line-height: 1.7; }
-.text-micro { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
-
-.text-gradient-core {
-  background: linear-gradient(135deg, var(--core-blue) 0%, var(--intent-amber) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+/* ── Typography ───────────────────────────────────────────── */
+.font-display {
+  font-family: 'Geist Sans', 'Inter Tight', sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.04em;
 }
 
-/* ── Porcelain Cards (Border-free, Floating) ──────────── */
+.font-mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.text-h1 {
+  font-size: clamp(2.5rem, 7vw, 4rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  font-family: 'Geist Sans', sans-serif;
+}
+
+.text-h2 {
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-family: 'Geist Sans', sans-serif;
+}
+
+.text-h3 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.text-body {
+  font-size: 1.125rem;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+
+.text-micro {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ── High-Gloss Porcelain Cards ──────────────────────────── */
 .porcelain-card {
   background: #FFFFFF;
   border: none;
-  border-radius: var(--radius-card);
+  border-radius: 16px;
   box-shadow: var(--shadow-porcelain);
-  padding: 1.5rem;
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
-              box-shadow 0.3s ease;
+  padding: 2rem;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
+              box-shadow 0.4s ease,
+              filter 0.4s ease;
+
+  /* 高光亮面效果 */
+  border-top: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: var(--shadow-porcelain),
+              inset 0 1px 3px rgba(255, 255, 255, 0.8);
+}
+
+.porcelain-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  opacity: 0.8;
 }
 
 .porcelain-card:hover {
-  transform: translateY(-8px);
-  box-shadow: var(--shadow-card);
+  transform: translateY(-6px);
+  box-shadow: var(--shadow-porcelain-md),
+              inset 0 2px 4px rgba(255, 255, 255, 0.9);
+  filter: drop-shadow(0 0 20px rgba(249, 115, 22, 0.1));
 }
 
-/* ── Infini-Lattice Dot Pattern ──────────────────────── */
-.lattice-pattern {
+/* ── Grid Matrix Background ───────────────────────────────── */
+.grid-matrix {
   position: relative;
   background-image:
-    radial-gradient(circle, #E4E4E7 0.5px, transparent 0.5px);
-  background-size: 16px 16px;
-  background-position: 0 0;
+    linear-gradient(0deg, rgba(254, 243, 199, 0.3) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(254, 243, 199, 0.3) 1px, transparent 1px);
+  background-size: 60px 60px;
 }
 
-.lattice-pattern::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 255, 255, 0.6);
-  pointer-events: none;
-}
-
-/* ── Macaroon Sticker Cards (Peel-off Effect) ────────── */
-.macaroon-sticker {
-  background: #FFFFFF;
-  border: none;
-  border-radius: 8px;
-  box-shadow: var(--shadow-porcelain);
-  padding: 1.25rem;
+/* ── Buttons: Warm Gloss Edition ──────────────────────────── */
+.btn-warm-primary {
+  background: linear-gradient(135deg, #F97316 0%, #FBBF24 100%);
+  color: #FFFFFF;
+  font-weight: 700;
+  font-family: 'Geist Sans', sans-serif;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 14px;
+  padding: 14px 32px;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
   position: relative;
   overflow: hidden;
 
+  /* 亮面高光 */
+  border-top: 3px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 12px 30px rgba(249, 115, 22, 0.25),
+              inset 0 1px 3px rgba(255, 255, 255, 0.5);
+}
+
+.btn-warm-primary:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 20px 40px rgba(249, 115, 22, 0.35),
+              inset 0 2px 4px rgba(255, 255, 255, 0.6);
+  border-color: rgba(255, 255, 255, 0.9);
+}
+
+.btn-warm-primary:active {
+  transform: translateY(-1px);
+}
+
+.btn-outline-warm {
+  background: #FFFFFF;
+  color: var(--intent-amber);
+  border: 2px solid rgba(249, 115, 22, 0.5);
+  border-radius: 14px;
+  padding: 12px 28px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  border-top: 3px solid rgba(249, 115, 22, 0.8);
+  box-shadow: var(--shadow-porcelain),
+              inset 0 1px 2px rgba(255, 255, 255, 0.6);
+}
+
+.btn-outline-warm:hover {
+  background: var(--aura-solar-light);
+  border-color: rgba(249, 115, 22, 0.7);
+  border-top-color: rgba(249, 115, 22, 1);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-porcelain-md),
+              inset 0 1px 2px rgba(255, 255, 255, 0.8);
+}
+}
+
+/* ── Solar Sweep Animation ───────────────────────────────── */
+@keyframes solarSweep {
+  0% {
+    transform: translateX(-100%) translateY(-100%);
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateX(150%) translateY(150%);
+    opacity: 0;
+  }
+}
+
+.solar-sweep {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 30vw;
+  height: 100vh;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 251, 235, 0.8) 0%,
+    rgba(254, 243, 199, 0.3) 50%,
+    transparent 100%
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+  z-index: 1000;
+  animation: solarSweep 1.2s ease-out forwards;
+}
+
+/* ── AI Agent Spirit ────────────────────────────────────── */
+@keyframes agentBreathe {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: translateY(-12px) scale(1.02);
+    opacity: 0.95;
+  }
+}
+
+.agent-spirit {
+  animation: agentBreathe 4s ease-in-out infinite;
+}
+
+@keyframes agentWink {
+  0%, 90% {
+    height: 100%;
+  }
+  45%, 55% {
+    height: 20%;
+  }
+  100% {
+    height: 100%;
+  }
+}
+
+.agent-wink {
+  animation: agentWink 3s ease-in-out infinite;
+}
+
+/* ── Intent Slingshot Animation ────────────────────────── */
+@keyframes slingPull {
+  0% { transform: scaleX(1); }
+  100% { transform: scaleX(0.85); }
+}
+
+@keyframes slingshotFly {
+  0% {
+    transform: translateX(0) translateY(0);
+    opacity: 1;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(300px) translateY(-40px);
+    opacity: 0;
+  }
+}
+
+.slingshot-active {
+  animation: slingPull 0.4s ease-in-out;
+}
+
+.projectile-flying {
+  animation: slingshotFly 10s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+/* ── Confetti Effect ────────────────────────────────────── */
+@keyframes confettiFall {
+  to {
+    transform: translateY(100px) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+.confetti {
+  position: fixed;
+  animation: confettiFall 1.5s ease-out forwards;
+  font-size: 1.5rem;
+  pointer-events: none;
+}
+
+/* ── Gasless Cloak Vanish ────────────────────────────────── */
+@keyframes cloakVanish {
+  0% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.3) rotate(180deg);
+  }
+}
+
+.cloak-vanish {
+  animation: cloakVanish 0.8s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ── Fade & Float ─────────────────────────────────────────── */
+@keyframes fadeFloatUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-float {
+  animation: fadeFloatUp 0.8s ease-out both;
+}
+
+.delay-100 { animation-delay: 0.1s; }
+.delay-200 { animation-delay: 0.2s; }
+.delay-300 { animation-delay: 0.3s; }
+.delay-400 { animation-delay: 0.4s; }
+
+/* ── Data Metrics ──────────────────────────────────────── */
+.data-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.metric-value {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: var(--intent-amber);
+  letter-spacing: -0.02em;
+}
+
+.metric-label {
+  font-size: 0.875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* ── Navbar Glass ──────────────────────────────────────── */
+.navbar-glass {
+  background: rgba(250, 249, 246, 0.75);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-bottom: 1px solid rgba(254, 243, 199, 0.3);
+  box-shadow: 0 8px 24px rgba(30, 27, 75, 0.06);
+}
+
+/* ── Badges ────────────────────────────────────────────── */
+.badge-warm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 1.2rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--intent-amber);
+  background: rgba(249, 115, 22, 0.08);
+  border: 1px solid rgba(249, 115, 22, 0.2);
+  border-radius: 20px;
+}
+
+/* ── Lego Caveat Blocks ────────────────────────────────── */
+.lego-block {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  margin: 0.3rem;
+  background: linear-gradient(135deg, #FBBF24 0%, #F97316 100%);
+  color: #FFFFFF;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  border-top: 2px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 0 4px 12px rgba(249, 115, 22, 0.2),
+              inset 0 1px 2px rgba(255, 255, 255, 0.3);
+  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lego-block:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(249, 115, 22, 0.3),
+              inset 0 2px 3px rgba(255, 255, 255, 0.5);
+}
+
+/* ── Macaroon Sticker ───────────────────────────────────– */
+.macaroon-sticker {
+  background: #FFFFFF;
+  border: none;
+  border-radius: 12px;
+  padding: 1.5rem;
+  position: relative;
+  box-shadow: var(--shadow-porcelain),
+              inset 0 1px 2px rgba(255, 255, 255, 0.8);
+  border-top: 2px solid rgba(255, 255, 255, 0.6);
+  transition: all 0.3s ease;
+
   /* 郵票齒孔邊緣 */
   background-clip: padding-box;
-  clip-path: polygon(
-    0 10px, 0 0, 10px 0, 10px 10px, 20px 10px, 20px 0, 30px 0, 30px 10px,
-    40px 10px, 40px 0, 50px 0, 50px 10px, 60px 10px, 60px 0, 70px 0, 70px 10px,
-    80px 10px, 80px 0, 90px 0, 90px 10px, 100% 10px, 100% 0, 100% 10px,
-    100% 20px, 100% 30px, 100% 40px, 100% 50px, 100% 60px, 100% 70px,
-    100% 80px, 100% 90px, 100% 100%, 90px 100%, 90px 90px, 80px 90px,
-    80px 100%, 70px 100%, 70px 90px, 60px 90px, 60px 100%, 50px 100%,
-    50px 90px, 40px 90px, 40px 100%, 30px 100%, 30px 90px, 20px 90px,
-    20px 100%, 10px 100%, 10px 90px, 0 90px, 0 100%, 0 90px, 0 80px,
-    0 70px, 0 60px, 0 50px, 0 40px, 0 30px, 0 20px, 0 10px
-  );
+  border: none;
 }
 
 .macaroon-sticker::after {
@@ -138,341 +439,41 @@ body {
   position: absolute;
   bottom: -8px;
   right: -8px;
-  width: 60px;
-  height: 60px;
-  background: rgba(255, 255, 255, 0.7);
-  transform: rotate(-15deg);
-  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  width: 50px;
+  height: 50px;
+  background: rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  transform: rotate(-20deg);
+  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .macaroon-sticker:hover::after {
-  transform: rotate(-15deg) scaleY(0.95);
+  transform: rotate(-20deg) translateY(-4px);
 }
 
-/* ── Buttons ──────────────────────────────────────────── */
-.btn-primary {
-  background: linear-gradient(135deg, var(--core-blue) 0%, var(--intent-amber) 100%);
-  color: #fff;
-  font-weight: 600;
-  font-family: 'Inter', sans-serif;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 20px;
-  cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-  position: relative;
-  overflow: hidden;
-  box-shadow: 0 4px 20px rgba(37, 99, 235, 0.25);
+/* ── Section Spacing ────────────────────────────────────– */
+.section-lg {
+  padding: 6rem 1.5rem;
 }
 
-.btn-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 32px rgba(37, 99, 235, 0.35);
-}
-
-.btn-outline {
-  background: #fff;
-  color: var(--core-blue);
-  border: none;
-  border-radius: 8px;
-  padding: 10px 20px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow: var(--shadow-porcelain);
-}
-
-.btn-outline:hover {
-  background: var(--aura-light);
-  box-shadow: var(--shadow-card);
-}
-
-.btn-ghost {
-  background: rgba(255, 255, 255, 0.5);
-  color: var(--text-secondary);
-  border: none;
-  font-weight: 500;
-  border-radius: 8px;
-  padding: 10px 20px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-ghost:hover {
-  background: #fff;
-  color: var(--text-titanium);
-  box-shadow: var(--shadow-porcelain);
-}
-
-/* ── Agent Lime Button (Success) ──────────────────────── */
-.btn-agent {
-  background: var(--agent-lime);
-  color: #000;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 20px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 20px rgba(57, 255, 20, 0.25);
-  transition: all 0.2s ease;
-}
-
-.btn-agent:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 32px rgba(57, 255, 20, 0.35);
-}
-
-/* ── Navbar Glass Effect (Backdrop blur) ────────────── */
-.glass-nav {
-  background: rgba(255, 255, 255, 0.75);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
-  border: none;
-  box-shadow: var(--shadow-porcelain);
-}
-
-/* ── Badges ──────────────────────────────────────────── */
-.badge-core {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 1rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--core-blue);
-  background: rgba(37, 99, 235, 0.1);
-  border: none;
-  border-radius: 999px;
-}
-
-.badge-lime {
-  color: var(--agent-lime);
-  background: rgba(57, 255, 20, 0.1);
-}
-
-.badge-amber {
-  color: var(--intent-amber);
-  background: rgba(217, 119, 6, 0.1);
-}
-
-/* ── Animations ───────────────────────────────────────── */
-
-/* 光流洗刷 (Photon Sweep) */
-@keyframes photonSweep {
-  0% {
-    transform: translateX(-100%) translateY(-100%);
-    opacity: 0;
-  }
-  50% {
-    opacity: 0.5;
-  }
-  100% {
-    transform: translateX(200%) translateY(200%);
-    opacity: 0;
+@media (min-width: 768px) {
+  .section-lg {
+    padding: 8rem 2rem;
   }
 }
 
-.photon-sweep {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 35vw;
-  height: 100vh;
-  background: linear-gradient(135deg, rgba(238, 242, 255, 0.8), rgba(245, 243, 255, 0.3));
-  mix-blend-mode: overlay;
-  animation: photonSweep 1.2s ease-out;
-  pointer-events: none;
-  z-index: 1000;
+/* ── Utilities ──────────────────────────────────────────– */
+.text-warm-primary { color: var(--text-warm); }
+.text-warm-secondary { color: var(--text-secondary); }
+.text-warm-muted { color: var(--text-muted); }
+
+.bg-canvas { background-color: var(--canvas-base); }
+.bg-aura-solar-light { background-color: var(--aura-solar-light); }
+.bg-aura-solar { background: linear-gradient(135deg, var(--aura-solar-light) 0%, var(--aura-solar-dark) 100%); }
+
+.gradient-warm-text {
+  background: linear-gradient(135deg, #F97316 0%, #FBBF24 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
 }
-
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.animate-fade-up { animation: fadeUp 0.7s ease-out both; }
-.animate-delay-100 { animation-delay: 0.1s; }
-.animate-delay-200 { animation-delay: 0.2s; }
-.animate-delay-300 { animation-delay: 0.3s; }
-
-/* Agent Breathing (呼吸浮動) */
-@keyframes agentBreathe {
-  0%, 100% {
-    transform: translateY(0px);
-    opacity: 1;
-  }
-  50% {
-    transform: translateY(-8px);
-    opacity: 0.9;
-  }
-}
-
-.agent-spirit {
-  animation: agentBreathe 3s ease-in-out infinite;
-}
-
-/* Intent Slingshot (彈弓拉伸) */
-@keyframes slingPull {
-  0% { transform: translateX(0) scaleX(1); }
-  100% { transform: translateX(-12px) scaleX(0.9); }
-}
-
-@keyframes slingRelease {
-  0% {
-    transform: translateX(0) translateY(0) scale(1);
-  }
-  50% {
-    transform: translateX(100px) translateY(-20px) scale(0.95);
-  }
-  100% {
-    transform: translateX(200px) translateY(0) scale(0.8);
-  }
-}
-
-.intent-sling {
-  animation: slingPull 0.3s ease-in-out;
-}
-
-.intent-projectile {
-  animation: slingRelease 10s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-/* Gas Fee Vanish (消失斗篷) */
-@keyframes gasVanish {
-  0% {
-    opacity: 1;
-    filter: blur(0);
-  }
-  100% {
-    opacity: 0;
-    filter: blur(8px) opacity(0);
-  }
-}
-
-.gas-vanish {
-  animation: gasVanish 0.8s ease-out forwards;
-}
-
-/* Slot Machine Roll (拉霸數字滾動) */
-@keyframes slotRoll {
-  0% { transform: translateY(-100px); opacity: 0; }
-  10% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { transform: translateY(0); opacity: 1; }
-}
-
-.slot-unlock {
-  animation: slotRoll 1.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-/* 表情眨眼 (Blink & Rotate) */
-@keyframes agentBlink {
-  0% { transform: scaleY(1); }
-  45% { transform: scaleY(1); }
-  50% { transform: scaleY(0.1); }
-  55% { transform: scaleY(1); }
-  100% { transform: scaleY(1); }
-}
-
-@keyframes agentWink {
-  0% { transform: rotate(0deg) scaleY(1); }
-  45% { transform: rotate(0deg) scaleY(1); }
-  50% { transform: rotate(0deg) scaleY(0.1); }
-  55% { transform: rotate(0deg) scaleY(1); }
-  100% { transform: rotate(90deg) scaleY(1); }
-}
-
-.agent-blink {
-  animation: agentBlink 2s ease-in-out infinite;
-}
-
-.agent-wink {
-  animation: agentWink 2.5s ease-in-out infinite;
-}
-
-/* Wave Ripple (波紋) */
-@keyframes waveRipple {
-  0% {
-    transform: scale(0);
-    opacity: 0.8;
-  }
-  100% {
-    transform: scale(3);
-    opacity: 0;
-  }
-}
-
-.wave-ripple {
-  position: absolute;
-  width: 2px;
-  height: 2px;
-  background: var(--core-blue);
-  border-radius: 50%;
-  animation: waveRipple 1s ease-out;
-}
-
-/* ── Typography ──────────────────────────────────────── */
-.text-mono-data {
-  font-family: 'JetBrains Mono', monospace;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.text-titanium { color: var(--text-titanium); }
-.text-secondary { color: var(--text-secondary); }
-
-/* ── Data Dashboard Cards ────────────────────────────── */
-.data-card {
-  background: #FFFFFF;
-  border: none;
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-porcelain);
-  padding: 1.5rem;
-}
-
-.data-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.data-value {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 1.5rem;
-  font-weight: 600;
-  color: var(--core-blue);
-}
-
-.data-label {
-  font-size: 0.875rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
-/* ── Breadcrumb & Nav ────────────────────────────────── */
-.sidebar-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 14px;
-  color: var(--text-secondary);
-  transition: all 0.15s ease;
-  border: none;
-}
-
-.sidebar-link:hover {
-  background: var(--aura-light);
-  color: var(--text-titanium);
-}
-
-.sidebar-link.active {
-  background: rgba(37, 99, 235, 0.1);
-  color: var(--core-blue);
-  font-weight: 600;
-}
-
