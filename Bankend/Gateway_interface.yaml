@@ -1,0 +1,1857 @@
+openapi: 3.0.3
+info:
+  title: X402 AI Cross-chain Micropayment API Gateway
+  description: |
+    負責處理 L402 憑證簽發、鏈下 Redis 虛擬帳本高頻結算、
+    服務發現、出金管理與外部 x402 標準兼容的 API 閘道器。
+
+    ## 認證方式
+    - **使用者端**：EIP-712 簽名驗證（無 session / token）
+    - **供應商端**：供應商錢包簽名驗證
+    - **管理端**：API Key (Admin)
+    - **直連模式**：L402 Macaroon 憑證 (`Authorization: L402 <macaroon>`)
+
+    ## 通用 Headers (M-08 修復: 統一使用 URL path 版本化)
+    | Header | 說明 |
+    |--------|------|
+    | `X-Request-Id` | UUID v4，分散式追蹤 |
+    | `X-Payment-Version` | x402 協議版本 (如 "x402-v1") |
+
+    ## 資料一致性策略 (C-03 修復)
+    本 Gateway 採用 **Outbox Pattern** 確保 Redis ↔ PostgreSQL 雙寫一致性：
+    1. Gateway 先寫 PostgreSQL (含 OutboxEvent 事件記錄)
+    2. Outbox Worker 非同步消費事件，同步變更至 Redis
+    3. 所有操作設計為冪等，失敗可安全重試
+    4. 定期執行 BalanceSnapshot 對帳 Job 驗證一致性
+
+    ## 數據權威層級
+    鏈上合約 > PostgreSQL > Redis (純快取)
+  version: 1.0.0
+  contact:
+    name: X402 Team
+
+servers:
+  - url: https://api.your-dapp.com/v1
+    description: 測試環境 (Sepolia)
+
+tags:
+  - name: Authentication
+    description: L402 Macaroon 憑證簽發與管理
+  - name: Settlement
+    description: 用量回報與結算
+  - name: User
+    description: 使用者餘額、交易歷史、出金
+  - name: Provider
+    description: 供應商出金與管理
+  - name: Discovery
+    description: 服務發現與 OpenAPI 快取
+  - name: Dispute
+    description: 爭議解決與仲裁
+  - name: Solver
+    description: 官方 Solver 管理（管理員專用）
+  - name: x402
+    description: 外部 x402 標準代付
+  - name: System
+    description: 健康檢查與系統指標
+  - name: WebSocket
+    description: 即時事件推播
+
+# ==============================================================================
+# PATHS
+# ==============================================================================
+paths:
+
+  # ============================================================================
+  # Authentication — 憑證簽發
+  # ============================================================================
+  /auth/macaroon:
+    post:
+      operationId: issueMacaroon
+      summary: 請求簽發 L402 Macaroon 憑證
+      description: |
+        前端向 Gateway 請求授權。Gateway 驗證 EIP-712 簽名後，
+        在 Redis 中原子性圈存資金（DECRBY available_balance + INCRBY locked_balance），
+        並核發含 Caveats 的 L402 Macaroon 憑證供前端直連供應商。
+
+        **L402 Macaroon Caveats 規範：**
+        - `expires_at`: 有效期 (Unix timestamp)
+        - `max_amount`: 消費上限 (USDC, 6 decimals)
+        - `provider`: 目標供應商地址
+        - `chain_id`: 來源鏈 ID
+        - `service_id`: (選填) 目標服務 operationId
+
+        **E2EE 加密方案：** 使用 X25519 進行 Diffie-Hellman 密鑰交換，
+        前端以供應商的 X25519 公鑰加密 Prompt 等敏感資料。
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MacaroonRequest'
+      responses:
+        '200':
+          description: 憑證簽發成功，資金已圈存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MacaroonResponse'
+        '400':
+          description: 請求格式錯誤或簽名無效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid_signature:
+                  value:
+                    code: 40013
+                    message: "Invalid EIP-712 Signature"
+                invalid_address:
+                  value:
+                    code: 40010
+                    message: "Address does not conform to EIP-55 checksum"
+                invalid_amount:
+                  value:
+                    code: 40011
+                    message: "Amount must be a positive integer string (USDC, 6 decimals)"
+                unsupported_chain:
+                  value:
+                    code: 40016
+                    message: "Unsupported chainId"
+        '402':
+          description: Redis 可用餘額不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40012
+                message: "Insufficient Balance in Redis"
+        '403':
+          description: 供應商未註冊或已停用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40020
+                message: "Provider not registered or inactive"
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  # ============================================================================
+  # Settlement — 用量回報
+  # ============================================================================
+  /provider/report:
+    post:
+      operationId: reportUsage
+      summary: 供應商回報實際消耗並觸發結算（單筆）
+      description: |
+        供應商在完成 AI 服務後，向 Gateway 回報實際用量。
+        Gateway 驗證供應商簽名後，執行多退少補：
+        1. 若 actualAmount < maxCapAmount → 差額退回 user available_balance
+        2. actualAmount 累加至 provider pending_balance
+        3. 刪除 macaroon:{id}:locked key
+        4. 設置 idempotent:settle:{id} 防重放鎖
+        5. 寫入 PostgreSQL MacaroonTicket (status=SETTLED)
+      tags:
+        - Settlement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportUsageRequest'
+      responses:
+        '200':
+          description: 結算成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportUsageResponse'
+        '400':
+          description: 供應商簽名無效或實際金額大於圈存上限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalid_sig:
+                  value: { code: 40014, message: "Invalid provider signature" }
+                over_cap:
+                  value: { code: 40015, message: "Actual amount exceeds max cap" }
+        '404':
+          description: Macaroon 憑證不存在或已過期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40401
+                message: "Macaroon not found or expired"
+        '409':
+          description: 該憑證已結算 (防重放攻擊)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40901
+                message: "Macaroon already settled (replay rejected)"
+
+  /provider/report/batch:
+    post:
+      operationId: reportUsageBatch
+      summary: 供應商批次回報實際消耗
+      description: |
+        供應商累積多筆已完成的服務後，一次性向 Gateway 批次回報。
+        適用於高頻小額場景，減少 HTTP 往返次數。
+        Gateway 對每筆個別結算，但在一個原子事務中完成。
+      tags:
+        - Settlement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reports
+                - batchSignature
+              properties:
+                reports:
+                  type: array
+                  maxItems: 50
+                  items:
+                    $ref: '#/components/schemas/ReportUsageRequest'
+                batchSignature:
+                  type: string
+                  pattern: '^0x[a-fA-F0-9]{130}$'
+                  description: |
+                    L-02 修復: 供應商對整批 reports 的簽名。
+                    編碼方式: sign(keccak256(abi.encodePacked(
+                      macaroonId_1, actualAmount_1,
+                      macaroonId_2, actualAmount_2, ...
+                    )))
+                    排序: 依 reports 陣列索引順序，不重新排序。
+      responses:
+        '200':
+          description: 批次結算結果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalSettled:
+                    type: integer
+                    description: 成功結算筆數
+                  totalFailed:
+                    type: integer
+                    description: 失敗筆數
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        macaroonId: { type: string }
+                        success: { type: boolean }
+                        settledAmount: { type: string }
+                        error: { type: string, nullable: true }
+
+  # ============================================================================
+  # User — 餘額查詢
+  # ============================================================================
+  /user/{address}/balance:
+    get:
+      operationId: getUserBalance
+      summary: 查詢使用者鏈下餘額
+      description: |
+        從 Redis 讀取使用者的可用餘額與圈存中金額。
+        前端在發起憑證請求前，應先呼叫此端點確認餘額是否充足。
+        回應包含 available / locked / total 三種餘額與活躍憑證數。
+      tags:
+        - User
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      responses:
+        '200':
+          description: 餘額查詢成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserBalance'
+        '404':
+          description: 使用者不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40403
+                message: "User not found"
+
+  # ============================================================================
+  # User — 出金申請
+  # ============================================================================
+  /user/{address}/withdraw:
+    post:
+      operationId: requestUserWithdraw
+      summary: 使用者申請出金（取得 Gateway 簽發的 WithdrawProof）
+      description: |
+        Gateway 執行以下安全檢查後簽發 EIP-712 WithdrawProof：
+        1. 驗證使用者 EIP-712 簽名
+        2. 確認 available_balance >= amount (M-05 修復: 不再要求零 LOCKED Macaroon)
+        3. 取得並遞增 nonce (H-03: 必須先查詢鏈上 isNonceUsed)
+        4. 設置分散式鎖 (lock:user:{address}:withdraw)
+        5. 檢查每日出金上限 (M-03: getDailyWithdrawLimit)
+        6. 簽發 WithdrawProof 並從 Redis 扣除 available_balance
+        
+        使用者拿到 gatewaySignature 後，上鏈呼叫 Settlement.userWithdraw()。
+      tags:
+        - User
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserWithdrawRequest'
+      responses:
+        '200':
+          description: WithdrawProof 簽發成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WithdrawResponse'
+        '403':
+          description: 使用者仍有進行中的圈存，無法出金
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40030
+                message: "Active macaroons exist. Cannot withdraw."
+        '402':
+          description: 可用餘額不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40012
+                message: "Insufficient available balance"
+
+  # ============================================================================
+  # User — 交易歷史
+  # ============================================================================
+  /user/{address}/transactions:
+    get:
+      operationId: getUserTransactions
+      summary: 查詢使用者鏈上交易歷史
+      description: 從 PostgreSQL 分頁查詢使用者的入金、出金、跨鏈墊付等交易紀錄。
+      tags:
+        - User
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [DEPOSIT, SOLVER_FUNDED, USER_WITHDRAW, PROVIDER_WITHDRAW, EXTERNAL_PAYMENT]
+          description: 按交易類型篩選 (M-13 修復: 新增 PROVIDER_WITHDRAW)
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, CONFIRMING, SUCCESS, REVERTED, FAILED]
+          description: 按交易狀態篩選
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 交易歷史
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TransactionRecord'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+  # ============================================================================
+  # User — 憑證歷史
+  # ============================================================================
+  /user/{address}/macaroons:
+    get:
+      operationId: getUserMacaroons
+      summary: 查詢使用者的 Macaroon 憑證歷史
+      tags:
+        - User
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [LOCKED, SETTLED, EXPIRED, DISPUTED]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 憑證歷史
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MacaroonRecord'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+  # ============================================================================
+  # Provider — 出金申請
+  # ============================================================================
+  /provider/{address}/withdraw:
+    post:
+      operationId: requestProviderWithdraw
+      summary: 供應商申請出金（取得 Gateway 簽發的 WithdrawProof）
+      description: |
+        Gateway 讀取供應商在 Redis 中的 pending_balance，
+        簽發 EIP-712 WithdrawProof 供供應商上鏈提款，
+        並將 Redis pending_balance 歸零（或扣除指定金額）。
+      tags:
+        - Provider
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProviderWithdrawRequest'
+      responses:
+        '200':
+          description: WithdrawProof 簽發成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WithdrawResponse'
+        '400':
+          description: 簽名無效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '402':
+          description: 無待結算餘額或未達最低出金金額 (M-06)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /provider/{address}/balance:
+    get:
+      operationId: getProviderBalance
+      summary: 查詢供應商待結算餘額與歷史收入
+      tags:
+        - Provider
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      responses:
+        '200':
+          description: 供應商待結算餘額與歷史收入 (L-03 修復: 補充 description)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pendingBalance:
+                    type: string
+                    description: Redis 中的待結算餘額 (USDC, 6 decimals)
+                  totalEarned:
+                    type: string
+                    description: 歷史累計總收入 (USDC, 6 decimals)
+                  activeMacaroons:
+                    type: integer
+                    description: 進行中的憑證數
+
+  # ============================================================================
+  # Discovery — 服務發現
+  # ============================================================================
+  /providers:
+    get:
+      operationId: listProviders
+      summary: 取得可用的 AI 供應商列表（服務發現）
+      description: |
+        從 Redis 快取讀取活躍供應商清單及其元數據。
+        AI Agent 可用此端點自主發現並選擇服務（Headless Mode）。
+        支援按標籤 (tag)、鏈 ID (chainId) 篩選。
+      tags:
+        - Discovery
+      parameters:
+        - name: tag
+          in: query
+          schema: { type: string }
+          description: 按服務標籤篩選 (例如 "llm", "image-gen", "tts")
+        - name: chainId
+          in: query
+          schema: { type: integer }
+          description: 按支援的鏈 ID 篩選
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProviderSummary'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+  /providers/{address}:
+    get:
+      operationId: getProvider
+      summary: 取得單一供應商的詳細資訊
+      tags:
+        - Discovery
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderDetail'
+        '404':
+          description: 供應商不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 40402
+                message: "Provider not found"
+
+  /providers/{address}/openapi:
+    get:
+      operationId: getProviderOpenAPI
+      summary: 取得供應商的 OpenAPI 規格文件（已快取）
+      description: |
+        Gateway 從 Redis 快取返回供應商的 OpenAPI JSON 規格。
+        AI Agent Headless Mode 使用此端點自動構建 API 呼叫參數。
+        快取更新頻率依供應商 ProviderUpdated event 觸發。
+      tags:
+        - Discovery
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      responses:
+        '200':
+          description: OpenAPI 規格文件
+          content:
+            application/json:
+              schema:
+                type: object
+                description: 標準 OpenAPI 3.x 規格文件（原樣返回）
+        '404':
+          description: 無快取的 OpenAPI 規格
+
+  # ============================================================================
+  # x402 — 外部代付路由
+  # ============================================================================
+  /x402/external-pay:
+    post:
+      operationId: externalPay
+      summary: 代付外部 x402 標準服務
+      description: |
+        使用者透過平台餘額支付外部符合 x402 標準的服務。
+        Gateway 扣除使用者 Redis 餘額後，呼叫 Settlement.executeExternalPayment()
+        代為發起 ERC-20 轉帳至外部供應商。
+
+        **x402 兼容設計原則：**
+        - 協議版本化：所有請求攜帶 X-Payment-Version header
+        - 付款方案抽象：支援 exact / macaroon / l402 多種 scheme
+        - 網路標識：使用 CAIP-2 格式 (eip155:{chainId})
+      tags:
+        - x402
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalPayRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalPayResponse'
+        '402':
+          description: |
+            餘額不足。回應遵循 x402 標準，包含 paymentRequirements 以便 Client 自動處理付款。
+            參考: https://docs.x402.org/core-concepts/http-402
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRequiredResponse'
+
+  # x402 標準 Facilitator 端點 — 驗證外部 x402 payment proof
+  /x402/verify:
+    post:
+      operationId: verifyX402Payment
+      summary: 驗證 x402 標準 payment proof (Facilitator 角色)
+      description: |
+        作為 x402 Facilitator，驗證 Client 提交的 `X-PAYMENT` header 內容是否合法。
+        支援 `exact` 和 `upto` 兩種 payment scheme。
+        
+        **x402 標準流程:**
+        1. Client 發送請求至 Provider
+        2. Provider 回應 `402 Payment Required` + `paymentRequirements`
+        3. Client 用 wallet 簽署 payment authorization
+        4. Client 重新發送請求，在 `X-PAYMENT` header 中附帶 payment proof
+        5. Provider 呼叫本端點驗證 payment proof 的合法性
+        6. 驗證通過後，Gateway 執行鏈上結算 (ISettlement.executeExternalPayment)
+      tags:
+        - x402
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/X402VerifyRequest'
+      responses:
+        '200':
+          description: Payment proof 驗證通過，結算已執行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/X402VerifyResponse'
+        '400':
+          description: Payment proof 無效或過期
+        '402':
+          description: 付款金額不足或使用者餘額不足
+
+  # ============================================================================
+  # System — 健康檢查與指標
+  # ============================================================================
+  /health:
+    get:
+      operationId: healthCheck
+      summary: 系統健康檢查
+      tags:
+        - System
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /admin/metrics:
+    get:
+      operationId: getMetrics
+      summary: 營運指標（管理員專用）
+      tags:
+        - System
+      security:
+        - AdminApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMetrics'
+        '401':
+          description: API Key 無效
+
+  # ============================================================================
+  # Webhook — 內部回呼（Indexer / Cron → Gateway）
+  # ============================================================================
+  /internal/webhook/chain-event:
+    post:
+      operationId: onChainEvent
+      summary: (內部) Indexer 通知 Gateway 鏈上事件已確認
+      description: |
+        Indexer 監聽到鏈上事件 (Deposit / SolverFunded) 達到所需確認數後，
+        呼叫此端點通知 Gateway 同步 Redis 餘額。
+        此端點僅限內部服務間通訊，需攜帶內部 API Key。
+      tags:
+        - System
+      security:
+        - InternalApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventType, chainId, txHash, data]
+              properties:
+                eventType:
+                  type: string
+                  enum: [Deposit, DepositERC20, SolverFunded, ProviderWithdrawn, UserWithdrawn, ProviderRegistered, ProviderUpdated]
+                chainId:
+                  type: integer
+                txHash:
+                  type: string
+                blockNumber:
+                  type: integer
+                logIndex:
+                  type: integer
+                data:
+                  type: object
+                  description: 事件解碼後的結構化資料
+      responses:
+        '200':
+          description: 事件已處理
+        '409':
+          description: 重複事件（冪等處理）
+
+  /internal/webhook/macaroon-expired:
+    post:
+      operationId: onMacaroonExpired
+      summary: (內部) Cron Job / Redis TTL 通知 Macaroon 過期
+      description: |
+        當 Redis key macaroon:{id}:locked 過期（TTL 到期）時，
+        Cron Job 或 Redis Keyspace Notification 觸發此端點，
+        Gateway 將圈存金額退回 user available_balance。
+
+        H-06 修復: 此端點僅為 fallback 機制。過期退款必須使用 Lua Script
+        確保與結算操作互斥 (參見 Redis Key F 的 Lua Script 說明)。
+        H-04 修復: 冪等鎖 TTL 已延長至 7 天。
+      tags:
+        - System
+      security:
+        - InternalApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [macaroonId]
+              properties:
+                macaroonId:
+                  type: string
+      responses:
+        '200':
+          description: 過期處理完成
+
+  # ============================================================================
+  # Dispute — 爭議解決
+  # ============================================================================
+  /disputes:
+    post:
+      operationId: openDispute
+      summary: 使用者開啟爭議
+      description: |
+        當供應商服務異常（離線、逾時、品質不符、收費異常）時，
+        使用者可針對特定 Macaroon 憑證開啟爭議。
+        開啟後進入 48 小時證據收集期，期間雙方可提交證據。
+        供應商若逾時未回應，任何人可觸發自動裁決（使用者勝訴）。
+
+        **爭議生命週期：**
+        OPENED → EVIDENCE_PERIOD → ARBITRATION → RESOLVED / REJECTED
+        OPENED → AUTO_RESOLVED (供應商逾時)
+      tags:
+        - Dispute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenDisputeRequest'
+      responses:
+        '201':
+          description: 爭議已開啟
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeResponse'
+        '400':
+          description: Macaroon 狀態不允許開啟爭議
+        '409':
+          description: 該 Macaroon 已有進行中的爭議
+
+    get:
+      operationId: listDisputes
+      summary: 查詢爭議列表（管理員或當事人）
+      tags:
+        - Dispute
+      parameters:
+        - name: userAddress
+          in: query
+          schema: { type: string }
+        - name: providerAddress
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [OPENED, EVIDENCE_PERIOD, ARBITRATION, RESOLVED, REJECTED, AUTO_RESOLVED]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DisputeResponse'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+  /disputes/{disputeId}:
+    get:
+      operationId: getDispute
+      summary: 查詢單一爭議詳情
+      tags:
+        - Dispute
+      parameters:
+        - name: disputeId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeResponse'
+        '404':
+          description: 爭議不存在
+
+  /disputes/{disputeId}/evidence:
+    post:
+      operationId: submitEvidence
+      summary: 提交爭議證據（使用者或供應商）
+      description: |
+        在證據收集期 (EVIDENCE_PERIOD) 內，使用者或供應商可提交證據。
+        證據實體存於鏈下（如 IPFS），此處僅提交雜湊值與描述。
+      tags:
+        - Dispute
+      parameters:
+        - name: disputeId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submitterAddress, evidenceHash, description, signature]
+              properties:
+                submitterAddress:
+                  type: string
+                  pattern: '^0x[a-fA-F0-9]{40}$'
+                evidenceHash:
+                  type: string
+                  description: 證據的 keccak256 雜湊
+                description:
+                  type: string
+                  maxLength: 1000
+                  description: 證據描述
+                evidenceURI:
+                  type: string
+                  format: uri
+                  description: 證據存放位置 (如 ipfs://...)
+                signature:
+                  type: string
+                  description: 提交者的 EIP-712 簽名
+      responses:
+        '200':
+          description: 證據已提交
+        '400':
+          description: 非當事人或已超過證據期
+        '404':
+          description: 爭議不存在
+
+  /disputes/{disputeId}/resolve:
+    post:
+      operationId: resolveDispute
+      summary: 仲裁者裁決爭議（管理員專用）
+      tags:
+        - Dispute
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: disputeId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution, refundAmount]
+              properties:
+                resolution:
+                  type: string
+                  enum: [FULL_REFUND, PARTIAL_REFUND, NO_REFUND, REFUND_AND_SLASH]
+                refundAmount:
+                  type: string
+                  pattern: '^[0-9]+$'
+                  description: 退款金額 (USDC, 6 decimals)
+                slashAmount:
+                  type: string
+                  pattern: '^[0-9]+$'
+                  description: 扣除供應商質押金額 (選填，僅 REFUND_AND_SLASH 時必填)
+                reason:
+                  type: string
+                  description: 裁決理由
+      responses:
+        '200':
+          description: 裁決已執行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeResponse'
+
+  /disputes/{disputeId}/auto-resolve:
+    post:
+      operationId: autoResolveDispute
+      summary: 觸發逾時自動裁決（任何人可呼叫）
+      description: |
+        證據期結束後，若供應商未提交任何證據，
+        任何人可呼叫此端點觸發自動裁決（全額退款至使用者）。
+        Gateway 驗證條件後呼叫 IDispute.autoResolve()。
+      tags:
+        - Dispute
+      parameters:
+        - name: disputeId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 自動裁決已執行
+        '400':
+          description: 尚未達到自動裁決條件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ============================================================================
+  # Solver — 官方 Solver 管理（管理員專用）
+  # ============================================================================
+  /admin/solvers:
+    get:
+      operationId: listSolvers
+      summary: 查詢所有授權 Solver
+      tags:
+        - Solver
+      security:
+        - AdminApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SolverInfo'
+
+  /admin/solvers/{address}:
+    get:
+      operationId: getSolver
+      summary: 查詢單一 Solver 資訊
+      tags:
+        - Solver
+      security:
+        - AdminApiKey: []
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SolverInfo'
+
+  /admin/solvers/{address}/intents:
+    get:
+      operationId: getSolverIntents
+      summary: 查詢 Solver 的跨鏈墊付歷史
+      tags:
+        - Solver
+      security:
+        - AdminApiKey: []
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, FULFILLED, REIMBURSED, FAILED]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IntentRecord'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+# ==============================================================================
+# COMPONENTS
+# ==============================================================================
+components:
+
+  # ============================================================================
+  # Security Schemes
+  # ============================================================================
+  securitySchemes:
+    AdminApiKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Api-Key
+    InternalApiKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Api-Key
+
+  # ============================================================================
+  # Parameters
+  # ============================================================================
+  parameters:
+    AddressPath:
+      name: address
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^0x[a-fA-F0-9]{40}$'
+      description: EVM 地址 (EIP-55 Checksum)
+
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  # ============================================================================
+  # Responses
+  # ============================================================================
+  responses:
+    RateLimited:
+      description: 請求頻率超限
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 42901
+            message: "Rate limit exceeded. Try again later."
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: 建議等待秒數
+
+  # ============================================================================
+  # Schemas
+  # ============================================================================
+  schemas:
+
+    # ------------------------------------------------------------------
+    # Authentication DTOs
+    # ------------------------------------------------------------------
+    MacaroonRequest:
+      type: object
+      required:
+        - userAddress
+        - providerAddress
+        - maxCapAmount
+        - chainId
+        - signature
+      properties:
+        userAddress:
+          type: string
+          pattern: '^0x[a-fA-F0-9]{40}$'
+          description: 使用者的 EVM 地址 (需符合 EIP-55 Checksum)
+        providerAddress:
+          type: string
+          pattern: '^0x[a-fA-F0-9]{40}$'
+          description: 目標 AI 供應商的地址
+        maxCapAmount:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 授權圈存的最高金額，USDC 最小單位 (6 decimals, 字串格式)
+          example: "500000"
+        chainId:
+          type: integer
+          description: 使用者入金所在的鏈 ID (如 11155111 Sepolia)
+          example: 11155111
+        serviceId:
+          type: string
+          description: 對應 OpenAPI 規格中的 operationId（選填，指定呼叫的具體服務）
+          example: "chat-completion"
+        ttlSeconds:
+          type: integer
+          description: 憑證有效秒數 (預設 600 秒 = 10 分鐘)
+          default: 600
+          minimum: 60
+          maximum: 3600
+        callbackUrl:
+          type: string
+          format: uri
+          description: |
+            結算完成後的回呼通知 URL（選填）。
+            M-02 修復: SSRF 防護約束:
+            - 僅允許 https scheme
+            - 禁止內網 IP (10.x, 172.16-31.x, 192.168.x, 127.x, ::1)
+            - 回呼由非同步 worker 執行，不在主服務進程中執行
+        signature:
+          type: string
+          pattern: '^0x[a-fA-F0-9]{130}$'
+          description: 使用者對此請求的 EIP-712 簽名，確保請求由錢包持有者發起
+
+    MacaroonResponse:
+      type: object
+      required:
+        - macaroon
+        - macaroonId
+        - expiresAt
+        - lockedAmount
+        - providerEndpoint
+        - providerPubKey
+      properties:
+        macaroon:
+          type: string
+          description: L402 Macaroon 授權憑證字串 (Base64 編碼，包含 Caveats)
+        macaroonId:
+          type: string
+          description: Macaroon 唯一識別碼 (UUID)，用於後續追蹤與結算回報
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        expiresAt:
+          type: integer
+          description: 憑證到期時間 (Unix Timestamp)，逾時 Gateway 將自動解鎖剩餘資金
+          example: 1716120000
+        lockedAmount:
+          type: string
+          description: Redis 中實際圈存的金額 (USDC, 6 decimals，通常等於 maxCapAmount)
+          example: "500000"
+        providerEndpoint:
+          type: string
+          description: 供應商的 API 端點 URL（方便前端直連）
+          example: "https://api.ai-provider.com/v1"
+        providerPubKey:
+          type: string
+          description: 供應商的 X25519 E2EE 公鑰 (32 bytes, Base64 編碼)，前端使用此公鑰進行 ECDH 密鑰交換後加密 Prompt
+
+    # ------------------------------------------------------------------
+    # Settlement DTOs
+    # ------------------------------------------------------------------
+    ReportUsageRequest:
+      type: object
+      required:
+        - macaroonId
+        - actualAmount
+        - providerSignature
+      properties:
+        macaroonId:
+          type: string
+          description: 該次服務的 Macaroon 唯一識別碼
+        actualAmount:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 實際消耗金額 (不得大於 maxCapAmount)
+          example: "450000000000000000"
+        providerSignature:
+          type: string
+          pattern: '^0x[a-fA-F0-9]{130}$'
+          description: 供應商對 keccak256(macaroonId + actualAmount) 的密碼學簽名
+        usageBreakdown:
+          type: array
+          description: 用量拆解明細（選填，提供審計透明度）
+          items:
+            type: object
+            properties:
+              operationId:
+                type: string
+                description: 對應的 OpenAPI operationId
+              quantity:
+                type: integer
+                description: 使用數量（如 token count）
+              unitPrice:
+                type: string
+                description: 單價 (USDC, 6 decimals)
+              subtotal:
+                type: string
+                description: 小計 (USDC, 6 decimals)
+        metadata:
+          type: object
+          description: 額外的服務執行元數據（選填，如 model、token count 等）
+          example:
+            model: "gpt-4"
+            inputTokens: 500
+            outputTokens: 1000
+            latencyMs: 1200
+
+    ReportUsageResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        settledAmount:
+          type: string
+          description: 實際扣款金額 (USDC, 6 decimals)
+          example: "450000"
+        refundedAmount:
+          type: string
+          description: 退回使用者的金額 (USDC, 6 decimals) = maxCapAmount - actualAmount
+          example: "50000"
+        status:
+          type: string
+          enum: [SETTLED]
+        receiptId:
+          type: string
+          description: 結算收據 ID（可供後續查詢或爭議用途）
+
+    # ------------------------------------------------------------------
+    # User DTOs
+    # ------------------------------------------------------------------
+    UserBalance:
+      type: object
+      properties:
+        availableBalance:
+          type: string
+          description: 可用餘額 (USDC, 6 decimals)
+          example: "1500000"
+        lockedBalance:
+          type: string
+          description: 圈存中金額 (USDC, 6 decimals，所有進行中 Macaroon 的 maxCapAmount 總和)
+          example: "500000"
+        totalBalance:
+          type: string
+          description: 總餘額 = available + locked (USDC, 6 decimals)
+          example: "2000000"
+        activeMacaroons:
+          type: integer
+          description: 當前進行中的憑證數量
+          example: 1
+
+    UserWithdrawRequest:
+      type: object
+      required:
+        - amount
+        - chainId
+        - signature
+      properties:
+        amount:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 出金金額 (USDC, 6 decimals)
+        chainId:
+          type: integer
+          description: 目標提款鏈 ID
+        signature:
+          type: string
+          description: 使用者對出金請求的 EIP-712 簽名
+
+    WithdrawResponse:
+      type: object
+      properties:
+        withdrawProof:
+          type: object
+          description: EIP-712 WithdrawProof 結構
+          properties:
+            account:
+              type: string
+              description: 出金地址
+            amount:
+              type: string
+              description: 出金金額 (USDC, 6 decimals)
+            deadline:
+              type: integer
+              description: 簽名有效截止時間 (Unix timestamp)
+            nonce:
+              type: integer
+              description: 防重放 nonce
+        gatewaySignature:
+          type: string
+          description: Gateway 對 WithdrawProof 的 EIP-712 簽名 (帶到鏈上合約驗證)
+        contractAddress:
+          type: string
+          description: 目標 Settlement 合約地址
+        chainId:
+          type: integer
+          description: 目標鏈 ID
+
+    TransactionRecord:
+      type: object
+      properties:
+        id: { type: string }
+        txHash: { type: string, nullable: true }
+        chainId: { type: integer }
+        type:
+          type: string
+          enum: [DEPOSIT, SOLVER_FUNDED, PROVIDER_WITHDRAW, USER_WITHDRAW, EXTERNAL_PAYMENT]
+        status:
+          type: string
+          enum: [PENDING, CONFIRMING, SUCCESS, REVERTED, FAILED]
+        grossAmount: { type: string }
+        netAmount: { type: string }
+        feeAmount: { type: string }
+        tokenAddress: { type: string, nullable: true, description: "ERC-20 地址，null = 原生幣" }
+        blockNumber: { type: integer, nullable: true }
+        confirmations: { type: integer }
+        createdAt: { type: string, format: date-time }
+
+    MacaroonRecord:
+      type: object
+      properties:
+        macaroonId: { type: string }
+        providerAddress: { type: string }
+        maxCapAmount: { type: string }
+        actualAmount: { type: string, nullable: true }
+        refundedAmount: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [LOCKED, SETTLED, EXPIRED, DISPUTED]
+        chainId: { type: integer }
+        serviceId: { type: string, nullable: true }
+        expiresAt: { type: integer }
+        settledAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    # ------------------------------------------------------------------
+    # Provider DTOs
+    # ------------------------------------------------------------------
+    ProviderWithdrawRequest:
+      type: object
+      required:
+        - chainId
+        - providerSignature
+      properties:
+        amount:
+          type: string
+          description: |
+            出金金額 (USDC, 6 decimals)，留空則提取全部 pending_balance。
+            M-06 修復: 建議實作 minWithdrawAmount (1 USDC = "1000000")，
+            避免極小金額的鏈上 Gas 成本超過出金金額。
+        chainId:
+          type: integer
+          description: 目標提款鏈 ID
+        providerSignature:
+          type: string
+          description: 供應商對出金請求的錢包簽名
+
+    ProviderSummary:
+      type: object
+      properties:
+        address: { type: string }
+        endpointUrl: { type: string }
+        pubKey: { type: string, description: 'E2EE X25519 公鑰 (Base64 編碼, 32 bytes)' }
+        openapiURI: { type: string, nullable: true }
+        stakeAmount: { type: string, description: '質押金額 (USDC, 6 decimals)' }
+        isActive: { type: boolean }
+        tags:
+          type: array
+          items: { type: string }
+          description: 服務標籤 (如 ["llm", "image-gen"])
+        supportedChains:
+          type: array
+          items: { type: integer }
+          description: 支援的鏈 ID 列表
+
+    ProviderDetail:
+      type: object
+      properties:
+        address: { type: string }
+        endpointUrl: { type: string }
+        pubKey: { type: string, description: 'E2EE X25519 公鑰 (Base64 編碼, 32 bytes)' }
+        openapiURI: { type: string, nullable: true }
+        openapiSpec:
+          type: object
+          nullable: true
+          description: 快取的 OpenAPI JSON 規格（可能為 null 若尚未同步）
+        stakeAmount: { type: string, description: '質押金額 (USDC, 6 decimals)' }
+        isActive: { type: boolean }
+        registeredAt: { type: integer, description: "鏈上註冊時間 (Unix timestamp)" }
+        tags:
+          type: array
+          items: { type: string }
+        supportedChains:
+          type: array
+          items: { type: integer }
+        totalEarned: { type: string, description: "歷史累計收入 (USDC, 6 decimals)" }
+
+    # ------------------------------------------------------------------
+    # x402 DTOs
+    # ------------------------------------------------------------------
+    ExternalPayRequest:
+      type: object
+      required:
+        - userAddress
+        - targetUrl
+        - paymentAmount
+        - chainId
+        - signature
+      properties:
+        userAddress:
+          type: string
+          pattern: '^0x[a-fA-F0-9]{40}$'
+        targetUrl:
+          type: string
+          format: uri
+          description: 外部 x402 服務的 URL
+        paymentAmount:
+          type: string
+          pattern: '^[0-9]+$'
+          description: 付款金額 (wei 或 token 最小單位)
+        token:
+          type: string
+          description: 付款代幣地址（預設 USDC，null = 原生幣）
+        chainId:
+          type: integer
+          description: 目標鏈 ID
+        x402Header:
+          type: object
+          description: |
+            標準 x402 付款 header（透傳至外部服務）：
+            - version: "x402-v2" (x402 協議版本)
+            - scheme: "exact" | "upto" (對應 ISettlement.PaymentScheme)
+            - network: CAIP-2 格式 (如 "eip155:8453")
+            - token: 代幣地址
+            - maxAmountRequired: 最高金額 (USDC, 6 decimals)
+            - resource: 資源標識符
+            - extra: 擴展欄位
+        signature:
+          type: string
+          description: 使用者對付款請求的 EIP-712 簽名
+
+    ExternalPayResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        txHash:
+          type: string
+          description: 鏈上代付交易的 tx hash
+        externalResponse:
+          type: object
+          description: 外部 x402 服務的回應（原樣透傳）
+
+    # 標準 x402 402 Payment Required 回應
+    PaymentRequiredResponse:
+      type: object
+      description: |
+        遵循 x402 標準的 402 回應格式。
+        包含 paymentRequirements 供 Client (AI Agent) 自動構建付款。
+        參考: https://docs.x402.org/core-concepts/http-402
+      properties:
+        x402Version:
+          type: integer
+          description: x402 協議版本 (2 = v2)
+          example: 2
+        accepts:
+          type: array
+          description: 支援的付款方式列表
+          items:
+            type: object
+            properties:
+              scheme:
+                type: string
+                enum: [exact, upto]
+                description: 付款方案 (exact=精確金額, upto=預授權上限)
+              network:
+                type: string
+                description: CAIP-2 鏈標識 (如 "eip155:8453" = Base Mainnet)
+                example: "eip155:8453"
+              maxAmountRequired:
+                type: string
+                description: 最高所需金額 (token 最小單位, USDC 6 decimals)
+              resource:
+                type: string
+                description: 資源標識符 (通常為請求的 API 路徑)
+              description:
+                type: string
+                description: 人類可讀的服務描述
+              mimeType:
+                type: string
+                description: 回應的 MIME type
+              payTo:
+                type: string
+                description: 收款地址 (EVM 地址)
+              extra:
+                type: object
+                description: 擴展欄位
+
+    # x402 Facilitator 驗證請求
+    X402VerifyRequest:
+      type: object
+      required:
+        - paymentPayload
+        - paymentRequirements
+      properties:
+        paymentPayload:
+          type: string
+          description: |
+            Client 提交的 X-PAYMENT header 內容 (Base64 encoded JSON)。
+            解碼後包含: { scheme, network, payload: { signature, authorization } }
+        paymentRequirements:
+          type: object
+          description: 原始的 paymentRequirements (Provider 回傳的 402 回應)
+          properties:
+            scheme: { type: string }
+            network: { type: string }
+            maxAmountRequired: { type: string }
+            resource: { type: string }
+            payTo: { type: string }
+
+    # x402 Facilitator 驗證回應
+    X402VerifyResponse:
+      type: object
+      properties:
+        valid:
+          type: boolean
+          description: payment proof 是否合法
+        txHash:
+          type: string
+          nullable: true
+          description: 鏈上結算交易 hash (驗證通過後)
+        settlementAmount:
+          type: string
+          description: 實際結算金額 (USDC, 6 decimals)
+        error:
+          type: string
+          nullable: true
+          description: 驗證失敗原因
+
+    # ------------------------------------------------------------------
+    # System DTOs
+    # ------------------------------------------------------------------
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+        version:
+          type: string
+          example: "1.0.0"
+        uptime:
+          type: integer
+          description: 運行秒數
+        timestamp:
+          type: string
+          format: date-time
+        services:
+          type: object
+          properties:
+            redis: { type: string, enum: [up, down] }
+            postgresql: { type: string, enum: [up, down] }
+            blockchain: { type: string, enum: [up, down] }
+
+    AdminMetrics:
+      type: object
+      properties:
+        totalUsers: { type: integer }
+        totalProviders: { type: integer }
+        activeProviders: { type: integer }
+        totalVolume24h: { type: string, description: "24 小時交易量 (wei)" }
+        activeMacaroons: { type: integer }
+        treasuryBalance: { type: string }
+        solverLiquidity: { type: string }
+        avgSettlementTimeMs: { type: integer, description: "平均結算延遲 (毫秒)" }
+
+    # ------------------------------------------------------------------
+    # Common
+    # ------------------------------------------------------------------
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+          description: |
+            自定義業務錯誤碼：
+            - 40001: 請求格式錯誤
+            - 40010: 地址格式不符 EIP-55
+            - 40011: 金額格式錯誤
+            - 40012: Redis 可用餘額不足
+            - 40013: 使用者 EIP-712 簽名驗證失敗
+            - 40014: 供應商簽名驗證失敗
+            - 40015: 實際金額超過圈存上限
+            - 40016: 不支援的 chainId
+            - 40020: 供應商未註冊或已停用
+            - 40030: 使用者有進行中的圈存
+            - 40401: Macaroon 不存在
+            - 40402: 供應商不存在
+            - 40403: 使用者不存在
+            - 40901: 憑證已結算（防重放）
+            - 40902: Nonce 已使用
+            - 42901: 請求頻率超限
+            - 50001: Redis 連線失敗
+            - 50002: 簽名服務不可用
+            - 40903: 爭議已存在（同一 Macaroon）
+            - 40031: 供應商有進行中的爭議，無法解除質押
+            - 40040: 證據期已結束
+            - 40041: 非爭議當事人
+            - 40042: 尚未達到自動裁決條件
+        message:
+          type: string
+          description: 錯誤詳細說明
+        requestId:
+          type: string
+          description: 關聯的 X-Request-Id（方便追蹤排錯）
+
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }
+
+    # ------------------------------------------------------------------
+    # Dispute DTOs
+    # ------------------------------------------------------------------
+    OpenDisputeRequest:
+      type: object
+      required:
+        - userAddress
+        - macaroonId
+        - reason
+        - evidenceHash
+        - signature
+      properties:
+        userAddress:
+          type: string
+          pattern: '^0x[a-fA-F0-9]{40}$'
+        macaroonId:
+          type: string
+          description: 爭議關聯的 Macaroon ID
+        reason:
+          type: string
+          enum: [SERVICE_OFFLINE, SERVICE_TIMEOUT, QUALITY_MISMATCH, OVERCHARGE, DATA_BREACH, OTHER]
+        evidenceHash:
+          type: string
+          description: 初始證據的 keccak256 雜湊
+        description:
+          type: string
+          maxLength: 2000
+          description: 爭議詳細描述
+        evidenceURI:
+          type: string
+          format: uri
+          description: 證據存放位置 (如 ipfs://...)
+        signature:
+          type: string
+          description: 使用者的 EIP-712 簽名
+
+    DisputeResponse:
+      type: object
+      properties:
+        disputeId: { type: string }
+        macaroonId: { type: string }
+        userAddress: { type: string }
+        providerAddress: { type: string }
+        reason:
+          type: string
+          enum: [SERVICE_OFFLINE, SERVICE_TIMEOUT, QUALITY_MISMATCH, OVERCHARGE, DATA_BREACH, OTHER]
+        status:
+          type: string
+          enum: [OPENED, EVIDENCE_PERIOD, ARBITRATION, RESOLVED, REJECTED, AUTO_RESOLVED]
+        disputedAmount:
+          type: string
+          description: 爭議金額 (USDC, 6 decimals)
+        refundAmount:
+          type: string
+          nullable: true
+          description: 裁決退款金額
+        slashAmount:
+          type: string
+          nullable: true
+          description: 供應商質押扣除金額
+        resolution:
+          type: string
+          nullable: true
+          enum: [FULL_REFUND, PARTIAL_REFUND, NO_REFUND, REFUND_AND_SLASH]
+        evidenceDeadline:
+          type: integer
+          description: 證據提交截止時間 (Unix timestamp)
+        userEvidenceCount: { type: integer }
+        providerEvidenceCount: { type: integer }
+        openedAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        resolveReason: { type: string, nullable: true }
+
+    # ------------------------------------------------------------------
+    # Solver DTOs
+    # ------------------------------------------------------------------
+    SolverInfo:
+      type: object
+      properties:
+        address: { type: string }
+        alias: { type: string, nullable: true }
+        isAuthorized: { type: boolean }
+        totalLiquidity:
+          type: string
+          description: 總注入 USDC 流動性
+        availableLiquidity:
+          type: string
+          description: 可用 USDC 流動性
+        pendingReimbursement:
+          type: string
+          description: 待 CCTP 報銷的墊付金額
+        totalFulfilled:
+          type: string
+          description: 歷史累計墊付金額 (USDC, 6 decimals)
+        totalSpreadEarned:
+          type: string
+          description: 歷史累計 Solver 利差收入 (USDC, 6 decimals，區分於平台手續費)
+        addedAt: { type: string, format: date-time }
+
+    IntentRecord:
+      type: object
+      properties:
+        intentId: { type: string }
+        solverAddress: { type: string }
+        userAddress: { type: string }
+        sourceDomain:
+          type: integer
+          description: CCTP 來源鏈 domain ID (0=ETH, 1=AVAX, 2=OP, 3=ARB, 6=Base, 7=Polygon)
+        destinationDomain:
+          type: integer
+          description: CCTP 目標鏈 domain ID
+        grossAmount: { type: string, description: '來源鏈 USDC 銷毀總額 (6 decimals)' }
+        netAmount: { type: string, description: '扣除全部費用後入帳額' }
+        platformFee: { type: string, description: '平台手續費 (國庫)' }
+        solverSpread: { type: string, description: 'Solver 墊付利差' }
+        cctpNonce: { type: integer, description: CCTP MessageTransmitter nonce }
+        status:
+          type: string
+          enum: [PENDING, FULFILLED, REIMBURSED, FAILED]
+        fulfilledAt: { type: string, format: date-time, nullable: true }
+        reimbursedAt: { type: string, format: date-time, nullable: true }
+
+# ==============================================================================
+# WebSocket 事件規範 (文檔用，非 OpenAPI 原生支援)
+# ==============================================================================
+# 連線端點: wss://api.your-dapp.com/v1/ws
+#
+# M-01 修復: WebSocket 連線認證機制
+# 連線時必須攜帶認證資訊，會支援兩種方式:
+#   方式 A: Query Parameter — ws://host/v1/ws?token=<signed_auth_token>
+#   方式 B: 首次訊息認證 — 連線後的第一條訊息必須為:
+#     { "action": "auth", "address": "0xABC...", "signature": "0x...", "timestamp": 1716120000 }
+#   認證成功回應: { "action": "authenticated", "address": "0xABC...", "timestamp": 1716120000 }
+#   認證失敗: Server 立即斷開連線 (close code: 4001)
+#
+# 訂閱權限控制:
+#   - 訂閱 user:{address} 頻道需驗證請求者身份符合 address
+#   - 訂閱 system 頻道無限制
+#   - 未認證的訂閱請求將被拒絕 (error code: 40001)
+#
+# 訂閱格式:
+#   { "action": "subscribe", "channels": ["user:0xABC...", "system"] }
+#
+# 事件格式:
+#   { "event": "<event_name>", "timestamp": 1716120000, "data": { ... } }
+#
+# 支援的事件:
+#
+# 1. balance_updated — 使用者餘額變動
+#    觸發: 入金確認 / 憑證結算 / 出金完成 / Solver 墊付 / 過期退款
+#    data: {
+#      userAddress, availableBalance, lockedBalance,
+#      trigger: "deposit" | "settlement" | "withdraw" | "solver_funded" | "expired_refund"
+#    }
+#
+# 2. macaroon_settled — 憑證結算完成
+#    data: { macaroonId, settledAmount, refundedAmount }
+#
+# 3. macaroon_expired — 憑證逾時自動解凍
+#    data: { macaroonId, refundedAmount }
+#
+# 4. tx_confirmed — 鏈上交易狀態變更
+#    data: { txHash, type, status, confirmations }
+#
+# 5. provider_status_changed — 供應商上下線
+#    data: { providerAddress, isActive }
+#
+# 6. dispute_opened — 爭議已開啟
+#    data: { disputeId, macaroonId, userAddress, providerAddress, reason, evidenceDeadline }
+#
+# 7. dispute_evidence_submitted — 新證據已提交
+#    data: { disputeId, submitter, evidenceHash }
+#
+# 8. dispute_resolved — 爭議已裁決
+#    data: { disputeId, resolution, refundAmount, slashAmount }
+#
+# 9. dispute_auto_resolved — 爭議自動裁決（供應商逾時）
+#    data: { disputeId, refundAmount }
+#
+# 10. solver_intent_fulfilled — Solver 完成跨鏈墊付
+#     data: { intentId, solverAddress, userAddress, grossAmount, netAmount }
+#
+# ==============================================================================
+# WebSocket 連線管理規範
+# ==============================================================================
+#
+# Heartbeat (心跳):
+#   - Server 每 30 秒發送 ping frame
+#   - Client 必須在 10 秒內回應 pong frame
+#   - 連續 3 次未收到 pong 則 Server 斷開連線
+#   - Client 也可主動發送: { "action": "ping" }
+#   - Server 回應: { "action": "pong", "timestamp": 1716120000 }
+#
+# 訂閱 ACK:
+#   - 訂閱成功回應: { "action": "subscribed", "channels": ["user:0xABC..."], "timestamp": 1716120000 }
+#   - 取消訂閱: { "action": "unsubscribe", "channels": ["user:0xABC..."] }
+#   - 取消成功回應: { "action": "unsubscribed", "channels": ["user:0xABC..."] }
+#
+# 錯誤事件:
+#   { "event": "error", "timestamp": 1716120000, "data": { "code": 40001, "message": "Invalid channel format" } }
+#
+# 斷線重連策略 (建議 Client 實作):
+#   - 首次重連: 1 秒後
+#   - 後續重連: 指數退避 (2s, 4s, 8s, 16s)，上限 60 秒
+#   - 重連成功後自動重新訂閱之前的 channels
+#   - 建議使用 Last-Event-ID 或 timestamp 進行事件補漏

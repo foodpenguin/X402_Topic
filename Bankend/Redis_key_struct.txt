@@ -1,0 +1,368 @@
+# X402 Redis Key 結構定義
+# 所有金額均以 String 儲存 (USDC, 6 decimals，如 "1000000" = 1 USDC)，使用原子操作 (INCRBY/DECRBY) 確保一致性
+# intentId 格式規範：統一使用 0x 前綴的 64 字元 lowercase hex string (對應 Solidity bytes32)
+
+# ==============================================================================
+# A. 使用者可用餘額 (User Available Balance)
+# ==============================================================================
+# Key:    user:{address}:available_balance
+# Type:   String (整數型態, USDC 6 decimals，如 "1500000" = 1.5 USDC)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - Indexer 監聽到鏈上 Deposit / DepositERC20 / SolverFunded 事件確認後，
+#     使用 INCRBY 原子性地增加此數值
+#   - 簽發 Macaroon 憑證時，使用 DECRBY 進行圈存扣款
+#   - 憑證過期退款時，使用 INCRBY 退回圈存金額
+#   - 使用者出金時，使用 DECRBY 扣除
+#
+# 原子操作範例 (簽發憑證):
+#   WATCH user:{address}:available_balance
+#   val = GET user:{address}:available_balance
+#   if val >= maxCapAmount:
+#     MULTI
+#       DECRBY user:{address}:available_balance maxCapAmount
+#       INCRBY user:{address}:locked_balance maxCapAmount
+#       HSET macaroon:{id}:locked ...
+#     EXEC
+
+# ==============================================================================
+# B. 進行中的圈存資金 (Locked Funds per Macaroon)
+# ==============================================================================
+# Key:    macaroon:{macaroonId}:locked
+# Type:   Hash
+# TTL:    設置為 Macaroon 的過期時間（例如 600 秒 = 10 分鐘）
+#
+# Fields:
+#   userAddress:     "0x..."                    使用者地址
+#   providerAddress: "0x..."                    供應商地址
+#   amount:          "500000"                   圈存金額 (Max Cap, USDC 6 decimals)
+#   chainId:         "11155111"                  入金來源鏈 ID
+#   serviceId:       "chat-completion"           選填，對應 OpenAPI operationId
+#   caveats:         '[{"type":"first-party","key":"provider","value":"0x..."}]'  L402 Caveat 陣列 (JSON)
+#   createdAt:       "1716120000"                建立時間 (Unix timestamp)
+#
+# TTL 過期處理:
+#   Redis Keyspace Notification (__keyevent@0__:expired) 觸發時，
+#   或 Cron Job 定期掃描時：
+#   1. INCRBY user:{address}:available_balance {amount}  (退款)
+#   2. DECRBY user:{address}:locked_balance {amount}
+#   3. 寫入 PostgreSQL MacaroonTicket (status=EXPIRED)
+#   4. WebSocket 推播 macaroon_expired 事件
+
+# ==============================================================================
+# C. 供應商待結算餘額 (Provider Pending Settlement)
+# ==============================================================================
+# Key:    provider:{address}:pending_balance
+# Type:   String (USDC, 6 decimals)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 供應商回報 actualAmount 後，系統將圈存多餘的錢退回 User，
+#     並將實際收益 INCRBY 加到這個 Key
+#   - 供應商請求出金時，Gateway 讀取此值，簽發 WithdrawProof，
+#     然後 DECRBY 或歸零此 Key
+#   - 定期與 PostgreSQL Provider.pendingBalance 對帳
+
+# ==============================================================================
+# D. 供應商元數據快取 (Provider Metadata Cache)
+# ==============================================================================
+# Key:    provider:{address}:metadata
+# Type:   Hash
+# TTL:    3600 秒 (1 小時)，每次鏈上 ProviderUpdated event 觸發時刷新
+#
+# Fields:
+#   endpointUrl:      "https://api.provider.com/v1"
+#   pubKey:           "base64..."              E2EE X25519 公鑰 (Base64, 對應 IRegistry.pubKey)
+#   openapiURI:       "ipfs://Qm..."
+#   stakeAmount:      "1000000"                質押金額 (USDC, 6 decimals)
+#   isActive:         "true"
+#   tags:             '["llm","gpt-4","image-gen"]'     服務標籤 (JSON Array)
+#   supportedChains:  '[1,10,42161,11155111]'            支援鏈 (JSON Array)
+#   lastSyncAt:       "1716120000"                       最後從鏈上同步時間
+#   openapiSpecHash:  "sha256:abc123..."                 OpenAPI 規格快取校驗碼
+#
+# H-05 修復: 已移除 deprecated 的 e2eePubKey 欄位，統一使用 pubKey。
+# 數據權威層級: 鏈上 IRegistry > PostgreSQL Provider > Redis (純快取)
+#
+# 前端請求 GET /providers/{address} 時直接從 Redis 返回，達成零延遲服務發現。
+# 當 hash 變化時才重新拉取 openapiURI 指向的規格文件。
+
+# ==============================================================================
+# E. 使用者圈存總額 (User Locked Balance Aggregate)
+# ==============================================================================
+# Key:    user:{address}:locked_balance
+# Type:   String (USDC, 6 decimals)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 所有進行中 Macaroon 的 maxCapAmount 總和
+#   - 簽發憑證時 INCRBY maxCapAmount
+#   - 結算完成時 DECRBY maxCapAmount (不是 actualAmount!)
+#   - 憑證過期時 DECRBY maxCapAmount
+#   - 避免每次查詢都要 SCAN 所有 macaroon:*:locked 來計算總圈存
+#   - 前端 GET /user/{address}/balance 的 lockedBalance 直接讀取此 Key
+
+# ==============================================================================
+# F. 冪等鎖 — 防止雙重結算 (Settlement Idempotency)
+# ==============================================================================
+# Key:    idempotent:settle:{macaroonId}
+# Type:   String ("1")
+# TTL:    604800 秒 (7 天) — H-04 修復: 從 24 小時延長至 7 天，避免 TTL 過期後重放攻擊
+#
+# 用途:
+#   供應商回報結算時 (POST /provider/report)：
+#   1. SETNX idempotent:settle:{macaroonId} "1" EX 604800
+#   2. 若返回 0 (key 已存在)，表示已結算過，回應 409 Conflict
+#   3. 若返回 1 (設置成功)，繼續處理結算邏輯
+#   4. 7 天後自動清除，節省記憶體
+#   ⚠️ Gateway 結算邏輯必須同時檢查 Redis 冪等鎖 + PostgreSQL MacaroonTicket.status
+#
+# H-06 修復: 結算與過期退款互斥 Lua Script
+# 以下 Lua Script 確保「結算」和「過期退款」不會同時發生：
+#
+#   -- KEYS[1] = macaroon:{id}:locked
+#   -- KEYS[2] = idempotent:settle:{id}
+#   -- KEYS[3] = user:{addr}:available_balance
+#   -- KEYS[4] = user:{addr}:locked_balance
+#   -- KEYS[5] = provider:{addr}:pending_balance
+#   -- ARGV[1] = maxCapAmount
+#   -- ARGV[2] = actualAmount
+#   -- ARGV[3] = refundAmount (= maxCapAmount - actualAmount)
+#   --
+#   -- Step 1: 嘗試設置冪等鎖 (SETNX)
+#   local locked = redis.call('SETNX', KEYS[2], '1')
+#   if locked == 0 then return {0, 'ALREADY_SETTLED'} end
+#   redis.call('EXPIRE', KEYS[2], 604800)
+#   --
+#   -- Step 2: 確認 macaroon 鎖仍存在 (未被過期退款處理)
+#   local exists = redis.call('EXISTS', KEYS[1])
+#   if exists == 0 then
+#     redis.call('DEL', KEYS[2])  -- 回滾冪等鎖
+#     return {0, 'MACAROON_EXPIRED'}
+#   end
+#   --
+#   -- Step 3: 原子性結算
+#   redis.call('DEL', KEYS[1])                              -- 刪除圈存
+#   redis.call('DECRBY', KEYS[4], ARGV[1])                  -- locked_balance -= maxCap
+#   redis.call('INCRBY', KEYS[3], ARGV[3])                  -- available_balance += refund
+#   redis.call('INCRBY', KEYS[5], ARGV[2])                  -- pending_balance += actual
+#   return {1, 'OK'}
+
+# ==============================================================================
+# G. Solver 總流動性 (Solver Aggregate Liquidity)
+# ==============================================================================
+# Key:    solver:{address}:liquidity
+# Type:   String (USDC, 6 decimals)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 追蹤 Solver 的總可用墊付額度
+#   - 墊付時 DECRBY grossAmount
+#   - CCTP 報銷確認後 INCRBY 報銷金額
+#   - Gateway 或 Solver Bot 在決定是否接受新意圖前檢查此值
+
+# ==============================================================================
+# H. Solver 分鏈流動性 (Solver Per-Chain Liquidity)
+# ==============================================================================
+# Key:    solver:{address}:chain:{chainId}:liquidity
+# Type:   String (USDC, 6 decimals)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 分鏈追蹤 Solver 可用流動性（精細化版本）
+#   - Solver Bot 監聽到來源鏈意圖時，檢查目標鏈的流動性是否足夠
+#   - 每次墊付扣除對應鏈的流動性，報銷後恢復
+
+# ==============================================================================
+# I. Nonce 管理 (Withdraw Nonce Counter)
+# ==============================================================================
+# Key:    nonce:withdraw:{address}
+# Type:   String (單調遞增整數，從 "0" 開始)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 追蹤 user / provider 的出金 nonce
+#   - 每次 Gateway 簽發 WithdrawProof 時 INCR 此 Key
+#   - 返回遞增後的值作為 WithdrawProof.nonce
+#   - 需與 PostgreSQL User.nonce 和鏈上合約的 isNonceUsed() 保持一致
+#   - Solver Bot 可用此 key 來追蹤 Solver 的 nonce
+
+# ==============================================================================
+# J. 速率限制 (API Rate Limiting)
+# ==============================================================================
+# Key:    ratelimit:{endpoint}:{address}
+# Type:   String (計數器)
+# TTL:    滑動窗口（如 60 秒）
+#
+# 用途:
+#   - 防止 API 濫用，保護 Gateway 服務穩定性
+#   - 每次 API 請求：
+#     count = INCR ratelimit:{endpoint}:{address}
+#     if count == 1: EXPIRE ratelimit:{endpoint}:{address} 60
+#     if count > threshold: 回應 429 Too Many Requests
+#
+# 建議閾值:
+#   - /auth/macaroon:       10 次/分鐘
+#   - /provider/report:     100 次/分鐘 (供應商高頻回報)
+#   - /user/*/balance:      30 次/分鐘
+#   - /providers:           30 次/分鐘
+#   - /x402/external-pay:   5 次/分鐘
+
+# ==============================================================================
+# K. 分散式鎖 — 關鍵操作互斥 (Distributed Lock)
+# ==============================================================================
+# Key:    lock:user:{address}:withdraw
+# Type:   String (lock token = UUID)
+# TTL:    30 秒 (自動釋放，防止死鎖)
+#
+# 用途:
+#   - 確保同一使用者的出金請求不會併發處理（避免雙重出金）
+#   - 使用 Redis SET NX PX 實現：
+#     SET lock:user:{address}:withdraw {uuid} NX PX 30000
+#   - 成功取得鎖後處理出金邏輯
+#   - 處理完畢後用 Lua Script 安全釋放鎖（比對 uuid）
+#
+# 類似的鎖 Pattern:
+#   lock:provider:{address}:withdraw    供應商出金互斥鎖
+#   lock:macaroon:{id}:settle           結算互斥鎖 (配合 F 冪等鎖雙重保護)
+
+# ==============================================================================
+# L. 活躍供應商索引 (Active Providers Index)
+# ==============================================================================
+# Key:    providers:active
+# Type:   Sorted Set (score = stakeAmount 數值, member = address)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 快速取得活躍供應商列表，按質押金額排序
+#   - 服務發現 GET /providers 的底層資料來源
+#   - 支援 ZRANGEBYSCORE / ZRANGEBYSCORE 分頁：
+#     ZREVRANGE providers:active 0 19      → 取前 20 個 (按質押金額降序)
+#     ZCARD providers:active               → 取總數
+#   - 供應商註冊時 ZADD，停用時 ZREM
+#   - 每次 ProviderUpdated event 時更新 score
+
+# ==============================================================================
+# M. 鏈別供應商索引 (Providers by Chain Index)
+# ==============================================================================
+# Key:    providers:chain:{chainId}
+# Type:   Set (member = address)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 按鏈 ID 索引供應商，加速 GET /providers?chainId=... 篩選
+#   - 供應商註冊時 SADD 到對應鏈的 Set
+#   - 停用時 SREM
+#   - 與 L. providers:active 配合使用：
+#     SINTER providers:chain:11155111 → 取得 Sepolia 鏈的供應商地址集合
+#     再從 providers:active 中取得排序資訊
+
+# ==============================================================================
+# N. 供應商 OpenAPI 規格快取 (Provider OpenAPI Spec Cache)
+# ==============================================================================
+# Key:    provider:{address}:openapi_spec
+# Type:   String (JSON 字串，完整的 OpenAPI 3.x 規格文件)
+# TTL:    3600 秒 (1 小時)，由 ProviderUpdated event 或定時拉取刷新
+#
+# 用途:
+#   - 快取從 openapiURI (如 IPFS) 拉取下來的完整 OpenAPI 規格文件
+#   - GET /providers/{address}/openapi 直接返回此 Key 的內容
+#   - AI Agent Headless Mode 使用此快取自動構建 API 呼叫參數
+#   - 當 provider:{address}:metadata 中的 openapiSpecHash 變化時重新拉取
+
+# ==============================================================================
+# O. Indexer 事件冪等追蹤 (Indexer Event Dedup)
+# ==============================================================================
+# Key:    indexer:event:{chainId}:{txHash}:{logIndex}
+# Type:   String ("1")
+# TTL:    86400 秒 (24 小時)
+#
+# 用途:
+#   - Indexer 處理鏈上事件前，先 SETNX 此 key
+#   - 防止重複處理同一個事件 (特別是 Reorg 後重新掃描時)
+#   - 配合 PostgreSQL IndexerCursor 的 lastBlockNumber/lastLogIndex 雙重保護
+
+# ==============================================================================
+# P. 爭議凍結標記 (Dispute Freeze Flag)
+# ==============================================================================
+# Key:    dispute:freeze:provider:{address}
+# Type:   String (disputeId)
+# TTL:    無 (爭議裁決後手動刪除)
+#
+# 用途:
+#   - 當使用者對供應商開啟爭議時，設置此 key
+#   - Gateway 檢查此 key 決定是否凍結供應商的 pending_balance
+#   - 供應商申請出金時，若此 key 存在則拒絕 (錯誤碼 40031)
+#   - 爭議裁決 (RESOLVED/REJECTED) 後刪除此 key
+
+# ==============================================================================
+# Q. 爭議狀態快取 (Dispute Status Cache)
+# ==============================================================================
+# Key:    dispute:{disputeId}:status
+# Type:   Hash
+# TTL:    無 (爭議生命週期結束後可設 TTL 清除)
+#
+# Fields:
+#   status:           "EVIDENCE_PERIOD"        爭議狀態
+#   userAddress:      "0x..."                  使用者
+#   providerAddress:  "0x..."                  供應商
+#   macaroonId:       "uuid"                   關聯憑證
+#   disputedAmount:   "500000"                 爭議金額 (USDC)
+#   evidenceDeadline: "1716120000"             證據截止時間
+#   userEvidenceCount: "1"                     使用者證據數
+#   providerEvidenceCount: "0"                 供應商證據數
+#
+# 用途:
+#   - Gateway 快速查詢爭議狀態，避免每次都讀 PostgreSQL
+#   - WebSocket 推播爭議事件時更新此快取
+#   - autoResolve 端點檢查此 key 判斷是否可觸發自動裁決
+
+# ==============================================================================
+# R. Solver 意圖追蹤 (Solver Intent Tracking)
+# ==============================================================================
+# Key:    solver:intent:{intentId}
+# Type:   Hash
+# TTL:    86400 秒 (24 小時，REIMBURSED 後設 TTL)
+#
+# Fields:
+#   solverAddress:    "0x..."
+#   userAddress:      "0x..."
+#   sourceDomain:     "0"                     CCTP 來源鏈 domain
+#   destinationDomain: "6"                    CCTP 目標鏈 domain
+#   grossAmount:      "1000000"               USDC 6 decimals
+#   netAmount:        "990000"                扣除全部費用後入帳額
+#   platformFee:      "5000"                  平台手續費 (國庫)
+#   solverSpread:     "5000"                  Solver 墊付利差
+#   cctpNonce:        "12345"
+#   status:           "FULFILLED"             PENDING/FULFILLED/REIMBURSED/FAILED
+#   fulfilledAt:      "1716120000"
+#
+# 用途:
+#   - Solver Bot 追蹤意圖狀態
+#   - fulfillIntent 前先 HSETNX 檢查是否已處理 (防重放)
+#   - CCTP 報銷確認後更新 status 為 REIMBURSED
+
+# ==============================================================================
+# S. CCTP Attestation 快取 (CCTP Attestation Cache)
+# ==============================================================================
+# Key:    cctp:attestation:{messageHash}
+# Type:   String (attestation bytes, hex encoded)
+# TTL:    3600 秒 (1 小時)
+#
+# 用途:
+#   - 快取從 Circle Iris API (https://iris-api.circle.com) 取得的 attestation
+#   - Solver Bot 或 Indexer 在呼叫 receiveMessage() 前查詢此快取
+#   - 避免重複向 Circle API 發送請求
+
+# ==============================================================================
+# T. ERC-4337 Gas 代付追蹤 (Paymaster Gas Deduction)
+# ==============================================================================
+# Key:    gas:deducted:{address}:total
+# Type:   String (USDC 累計扣除金額)
+# TTL:    無 (持久化)
+#
+# 用途:
+#   - 追蹤使用者因 ERC-4337 Gas 代付被扣除的 USDC 總額
+#   - Paymaster 合約呼叫 deductGasFromBalance() 時 INCRBY
+#   - 管理員可據此統計 Gas 代付成本
