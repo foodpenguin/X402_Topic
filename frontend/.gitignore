@@ -24,7 +24,7 @@ yarn-debug.log*
 yarn-error.log*
 
 # local env files
+.env
 .env*.local
 
-# typescript
-next-env.d.ts
+# typescript (next-env.d.ts 可提交，方便 CI/Vercel)
