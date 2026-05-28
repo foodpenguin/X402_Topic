@@ -1,6 +1,6 @@
 # X402 跨鏈微支付協議 — 介面設計總覽文件
 
-> **版本**: v1.1 (審計修復版)  
+> **版本**: v1.1 
 > **最後更新**: 2026-05-28  
 > **適用範圍**: 區塊鏈 ↔ 後端 ↔ 前端 全介面
 
@@ -75,27 +75,27 @@ graph TD
 
     %% Relations (Top to Bottom flow to reduce crossing)
     FE <==>|"REST + WS (認證)"| G
-    FE == "Direct Mode<br/>(X25519 E2EE)" ==> SDK
-    FE -.->"deposit() / userWithdraw()" SET
-    FE -.->"openDispute()" DIS
+    FE ==>|"Direct Mode (X25519 E2EE)"| SDK
+    FE -.->|"deposit() / userWithdraw()"| SET
+    FE -.->|"openDispute()"| DIS
 
     SDK -->|"Report / Withdraw"| G
     
     G <-->|"Write First (Outbox)"| PG
     G <-->|"Read (快取)"| REDIS
-    PG -.->"OutboxEvent" WORKER
+    PG -.->|"OutboxEvent"| WORKER
     WORKER -->|"冪等同步"| REDIS
 
     IDX -->|"Webhook"| G
     IDX -->|"Sync"| REDIS
     IDX -->|"Write"| PG
-    IDX -.->"Monitor Events" REG
-    IDX -.->"Monitor Events" SET
-    IDX -.->"Monitor Events" DIS
+    IDX -.->|"Monitor Events"| REG
+    IDX -.->|"Monitor Events"| SET
+    IDX -.->|"Monitor Events"| DIS
 
     SOL -->|"fulfillIntent()"| SOL_C
     SOL -->|"Query Attestation"| IRIS
-    CCTP -.->"MessageSent" SOL
+    CCTP -.->|"MessageSent"| SOL
     SOL_C -->|"solverDeposit()"| SET
     
     DIS -->|"executeDisputeRefund()"| SET
@@ -226,7 +226,7 @@ Events (6):
 Struct:
 └── ProviderInfo { endpointUrl, pubKey(X25519), stakeToken, stakeAmount, isActive, openapiURI, registeredAt, cooldownEnd }
 
-⚠️ 審計修復:
+修復:
   - slash() 限 IDispute 合約呼叫 (移除 owner/multisig 直接權限)
   - slash() 新增 disputeId 參數，強制與爭議案件綁定
   - 新增 maxSlashPercentage 配置，amount 不可超過 stakeAmount * maxSlashPercentage / 10000
@@ -287,7 +287,7 @@ Events (11):
 ├── Paused(account)
 └── Unpaused(account)
 
-⚠️ 審計修復:
+修復:
   - executeExternalPayment: 新增使用者 EIP-712 簽名驗證 (deadline + nonce + userSignature)
   - solverDeposit: 新增 cctpMessageHash 參數防偽造入帳
   - 出金: 實作必須以鏈上 isNonceUsed() 為唯一防重放信任來源
@@ -330,7 +330,7 @@ Structs:
 ├── SolverInfo { isAuthorized, totalLiquidity, availableLiquidity, pendingReimbursement, totalFulfilled, totalSpreadEarned, addedAt }
 └── FulfillIntent { intentId, sourceDomain, destinationDomain, user, grossAmount, platformFee, solverSpread, cctpNonce, sourceBlockNumber, sourceBlockTimestamp }
 
-⚠️ 審計修復:
+修復:
   - getAuthorizedSolvers: 改為分頁查詢 (offset + limit)，防止 Gas 爆炸
   - SolverInfo: totalFeeEarned → totalSpreadEarned (命名統一)
   - FulfillIntent: feeAmount → platformFee + solverSpread (精細化費用結構)
@@ -362,7 +362,7 @@ Enums:
 ├── DisputeReason { SERVICE_OFFLINE, SERVICE_TIMEOUT, QUALITY_MISMATCH, OVERCHARGE, DATA_BREACH, OTHER }
 └── Resolution { FULL_REFUND, PARTIAL_REFUND, NO_REFUND, REFUND_AND_SLASH }
 
-⚠️ 審計修復:
+修復:
   - resolveDispute: 實作必須 require(refundAmount <= dispute.disputedAmount)
   - 新增 setEvidencePeriod: 支援動態調整證據期 (建議 24hr ~ 7 天)
   - 已開啟爭議不受新設定影響，僅對新爭議生效
@@ -673,7 +673,7 @@ POST /provider/report
 
 **連線**: `wss://api.your-dapp.com/v1/ws`
 
-### 認證 (審計修復 M-01)
+### 認證 
 
 連線後需先認證，支援兩種方式：
 
