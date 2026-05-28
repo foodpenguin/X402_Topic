@@ -18,3 +18,7 @@ docs/
 .env
 .env.*
 !.env.example
+
+# Library dependencies installed via forge without submodule
+lib/openzeppelin-contracts-upgradeable/
+
