@@ -63,7 +63,9 @@ graph TD
 
     subgraph Chain["Blockchain (Solidity)"]
         REG["IRegistry<br/>(USDC 質押)"]:::blockchain
-        SET["ISettlement<br/>(資金託管)"]:::blockchain
+        VAULT["IVault<br/>(資金託管)"]:::blockchain
+        PAY["IPaymentGateway<br/>(x402 代付)"]:::blockchain
+        XSET["ICrossChainSettlement<br/>(跨鏈結算)"]:::blockchain
         SOL_C["ISolver<br/>(官方 Solver 白名單)"]:::blockchain
         DIS["IDispute<br/>(爭議解決)"]:::blockchain
     end
@@ -76,7 +78,7 @@ graph TD
     %% Relations (Top to Bottom flow to reduce crossing)
     FE <==>|"REST + WS (認證)"| G
     FE ==>|"Direct Mode (X25519 E2EE)"| SDK
-    FE -.->|"deposit() / userWithdraw()"| SET
+    FE -.->|"deposit() / userWithdraw()"| VAULT
     FE -.->|"openDispute()"| DIS
 
     SDK -->|"Report / Withdraw"| G
@@ -90,15 +92,17 @@ graph TD
     IDX -->|"Sync"| REDIS
     IDX -->|"Write"| PG
     IDX -.->|"Monitor Events"| REG
-    IDX -.->|"Monitor Events"| SET
+    IDX -.->|"Monitor Events"| VAULT
     IDX -.->|"Monitor Events"| DIS
 
     SOL -->|"fulfillIntent()"| SOL_C
     SOL -->|"Query Attestation"| IRIS
     CCTP -.->|"MessageSent"| SOL
-    SOL_C -->|"solverDeposit()"| SET
+    SOL_C -->|"solverDeposit()"| XSET
+    XSET -->|"creditUser()"| VAULT
+    PAY -->|"debitUser()"| VAULT
     
-    DIS -->|"executeDisputeRefund()"| SET
+    DIS -->|"executeDisputeRefund()"| VAULT
     DIS -->|"slash()"| REG
 ```
 
@@ -107,7 +111,7 @@ graph TD
 | 決策項 | 選擇 | 影響 |
 |--------|------|------|
 | 質押代幣 | **USDC (ERC-20)** | IRegistry 使用 approve + transferFrom 模式 |
-| 結算代幣 | **USDC 優先**，預留多幣種擴展 | ISettlement 含 `addSupportedToken()` |
+| 結算代幣 | **USDC 優先**，預留多幣種擴展 | IVault 含 `addSupportedToken()` |
 | E2EE 方案 | **X25519** | Diffie-Hellman 密鑰交換，32 bytes 公鑰 (Base64) |
 | 跨鏈橋接 | **Circle CCTP** | depositForBurn → Iris Attestation → receiveMessage |
 | Solver 模式 | **官方限定**（白名單） | ISolver 合約管理授權 Solver |
@@ -157,7 +161,9 @@ graph TD
 
     subgraph Chain["Blockchain"]
         REG["IRegistry"]:::blockchain
-        SET["ISettlement"]:::blockchain
+        VAULT["IVault"]:::blockchain
+        PAY["IPaymentGateway"]:::blockchain
+        XSET["ICrossChainSettlement"]:::blockchain
         SOL_C["ISolver"]:::blockchain
         DIS["IDispute"]:::blockchain
     end
@@ -165,24 +171,26 @@ graph TD
     %% Flows
     FE <==>|"22 REST + WS"| G
     FE == "Direct Mode (E2EE)" ==> SDK
-    FE -.->|"deposit() / withdraw()"| SET
+    FE -.->|"deposit() / withdraw()"| VAULT
     FE -.->|"openDispute()"| DIS
 
     SDK -->|"Report/Withdraw"| G
 
     G <-->|"R/W 20 keys"| REDIS
     G <-->|"R/W 12 models"| PG
-    G -.->|"簽發 WithdrawProof"| SET
+    G -.->|"簽發 WithdrawProof"| VAULT
 
     IDX -->|"Webhook"| G
     IDX -->|"Sync Balance"| REDIS
     IDX -->|"Write"| PG
     IDX -.->|"Monitor Events"| REG
-    IDX -.->|"Monitor Events"| SET
+    IDX -.->|"Monitor Events"| VAULT
     IDX -.->|"Monitor Events"| DIS
 
     SOL -->|"fulfillIntent()"| SOL_C
-    SOL_C -->|"solverDeposit()"| SET
+    SOL_C -->|"solverDeposit()"| XSET
+    XSET -->|"creditUser()"| VAULT
+    PAY -->|"debitUser()"| VAULT
 ```
 
 ---
@@ -194,7 +202,9 @@ graph TD
 | 合約 | 檔案 | 功能 |
 |------|------|------|
 | IRegistry | [IRegistry.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IRegistry.sol) | 供應商 USDC 質押、註冊、服務發現 |
-| ISettlement | [ISettlement.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ISettlement.sol) | USDC 入金、出金、Solver 墊付、國庫、x402 代付、4337 Gas |
+| IVault | [IVault.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IVault.sol) | 資金託管核心：USDC 入金、出金、國庫、Nonce、暫停控制 |
+| IPaymentGateway | [IPaymentGateway.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IPaymentGateway.sol) | 外部 x402 代付、ERC-4337 Gas 代付 |
+| ICrossChainSettlement | [ICrossChainSettlement.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ICrossChainSettlement.sol) | Solver CCTP 跨鏈墊付入帳 |
 | ISolver | [ISolver.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ISolver.sol) | 官方 Solver 白名單、CCTP 墊付、流動性管理 |
 | IDispute | [IDispute.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IDispute.sol) | 爭議開啟、證據提交、仲裁裁決、自動裁決 |
 
@@ -232,76 +242,127 @@ Struct:
   - 新增 maxSlashPercentage 配置，amount 不可超過 stakeAmount * maxSlashPercentage / 10000
 ```
 
-### 2.2 ISettlement — 資金託管與結算
+### 2.2 IVault — 資金託管核心
 
 ```
-EIP-712 Domain: { name: "X402Settlement", version: "1", chainId, verifyingContract }
+EIP-712 Domain: { name: "X402Vault", version: "1", chainId, verifyingContract }
+
+職責: 系統的資金信任錨點，唯一持有使用者/國庫 USDC 餘額的合約。
+       其他合約 (IPaymentGateway, ICrossChainSettlement) 透過受限的
+       creditUser / debitUser 方法操作餘額，不直接持有資金。
 
 Structs:
 ├── WithdrawProof { account, amount, token, deadline, nonce }
-├── BatchSettlementProof { provider, totalAmount, token, macaroonIdsHash, deadline, nonce }
-├── ExternalPaymentProof { user, to, amount, token, deadline, nonce }   [使用者 EIP-712 簽名]
-├── GasPaymentInfo { user, paymaster, maxGasCostInToken, paymasterData } [ERC-4337 預留]
-└── PaymentScheme { EXACT, UPTO }
+└── BatchSettlementProof { provider, totalAmount, token, macaroonIdsHash, deadline, nonce }
 
-Functions (18):
+Functions (19):
 ├── deposit(amount)                                                 [USDC 入金]
 ├── depositToken(token, amount)                                     [未來多幣種擴展]
-├── solverDeposit(intentId, solver, user, grossAmount, feeAmount, cctpMessageHash) [ISolver + CCTP 驗證]
 ├── providerWithdraw(amount, deadline, nonce, signature)            [需鏈上 nonce 驗證]
 ├── batchProviderWithdraw(totalAmount, macaroonIdsHash, deadline, nonce, signature)
 ├── userWithdraw(amount, deadline, nonce, signature)                [available_balance >= amount 即可]
 ├── withdrawTreasury(amount, to)                                    [僅限 owner/multisig]
-├── executeExternalPayment(user, to, amount, scheme, deadline, nonce, userSignature, x402PaymentData)
 ├── executeDisputeRefund(disputeId, user, provider, refundAmount)   [僅限 IDispute 呼叫]
-├── deductGasFromBalance(user, gasCostInToken)                      [ERC-4337 預留]
-├── setPaymaster(paymaster)                                         [ERC-4337 預留]
+├── creditUser(user, amount)                                        [僅限 ICrossChainSettlement 呼叫]
+├── creditTreasury(amount)                                          [僅限 ICrossChainSettlement 呼叫]
+├── debitUser(user, amount)                                         [僅限 IPaymentGateway 呼叫]
 ├── addSupportedToken(token)                                        [未來擴展]
 ├── setDailyWithdrawLimit(limit)                                    [Admin, 0=無限制]
+├── setAuthorizedContract(role, contractAddress)                     [Admin, 設定授權合約]
+├── pause() / unpause()                                             [Admin, 緊急暫停]
 ├── getUserBalance(user) → uint256
 ├── getTreasuryBalance() → uint256
 ├── isNonceUsed(account, nonce) → bool
-├── isCctpMessageProcessed(cctpMessageHash) → bool                 [防偽造入帳]
-├── getDailyWithdrawLimit() → uint256
 ├── getAvailableLiquidity() → uint256
-├── getSolverPendingReimbursement(solver) → uint256
+├── getDailyWithdrawLimit() → uint256
 ├── DOMAIN_SEPARATOR() → bytes32
 ├── isSupportedToken(token) → bool
 ├── getUSDCAddress() → address
-├── getPaymaster() → address
 ├── isPaused() → bool
-└── getGateway() → address
+└── getAuthorizedContract(role) → address
 
-Events (11):
+Events (9):
 ├── Deposit(user, token, amount)
-├── SolverFunded(intentId, solver, user, grossAmount, netAmount, feeTaken)
-├── CctpMessageProcessed(cctpMessageHash, intentId)                [防重複入帳]
 ├── ProviderWithdrawn(provider, amount, nonce)
 ├── UserWithdrawn(user, amount, nonce)
 ├── TreasuryWithdrawn(to, amount, timestamp)
-├── ExternalPaymentExecuted(user, to, token, amount)
 ├── DisputeRefundExecuted(disputeId, user, refundAmount)
 ├── DailyWithdrawLimitUpdated(oldLimit, newLimit)
 ├── TokenAdded(token)
-├── GasPaidFromBalance(user, gasCostInToken, paymaster)
+├── BalanceAdjusted(user, amount, isCredit, caller)
+├── AuthorizedContractUpdated(role, contractAddress)
 ├── Paused(account)
 └── Unpaused(account)
 
-修復:
-  - executeExternalPayment: 新增使用者 EIP-712 簽名驗證 (deadline + nonce + userSignature)
-  - solverDeposit: 新增 cctpMessageHash 參數防偽造入帳
-  - 出金: 實作必須以鏈上 isNonceUsed() 為唯一防重放信任來源
-  - 出金: available_balance >= amount 即可，不再要求零 LOCKED Macaroon
-  - 新增 dailyWithdrawLimit 每日出金上限配置
+存取控制:
+  - 任何人: deposit, depositToken
+  - EIP-712 簽名持有者: providerWithdraw, batchProviderWithdraw, userWithdraw
+  - IDispute 合約: executeDisputeRefund
+  - ICrossChainSettlement: creditUser, creditTreasury
+  - IPaymentGateway: debitUser
+  - Owner/Multisig: withdrawTreasury, addSupportedToken, setDailyWithdrawLimit, setAuthorizedContract, pause, unpause
 ```
 
-### 2.3 ISolver — 官方 Solver 管理
+### 2.3 IPaymentGateway — 外部支付與 Gas 代付
+
+```
+EIP-712 Domain: { name: "X402PaymentGateway", version: "1", chainId, verifyingContract }
+
+職責: 處理兩類支付場景，不直接持有資金，透過 IVault.debitUser() 扣款。
+  1. 外部 x402 標準代付：使用者授權平台代為支付外部 x402 相容服務
+  2. ERC-4337 Gas 代付：Paymaster 先墊付 ETH Gas，再從使用者 USDC 餘額扣除
+
+Structs:
+├── ExternalPaymentProof { user, to, amount, token, deadline, nonce }   [使用者 EIP-712 簽名]
+├── GasPaymentInfo { user, paymaster, maxGasCostInToken, paymasterData } [ERC-4337 預留]
+└── PaymentScheme { EXACT, UPTO }
+
+Functions (6):
+├── executeExternalPayment(user, to, amount, scheme, deadline, nonce, userSignature, x402PaymentData)
+├── deductGasFromBalance(user, gasCostInToken)                      [ERC-4337 預留]
+├── setPaymaster(paymaster)                                         [Admin]
+├── setGateway(gateway)                                             [Admin]
+├── getPaymaster() → address
+├── getGateway() → address
+└── getVault() → address
+
+Events (2):
+├── ExternalPaymentExecuted(user, to, token, amount)
+└── GasPaidFromBalance(user, gasCostInToken, paymaster)
+
+存取控制:
+  - Gateway 地址: executeExternalPayment
+  - Paymaster 合約: deductGasFromBalance
+  - Owner/Multisig: setPaymaster, setGateway
+```
+
+### 2.4 ICrossChainSettlement — 跨鏈結算
+
+```
+職責: 專責處理 Solver 透過 Circle CCTP 進行的跨鏈墊付入帳。
+       不直接持有使用者資金，透過 IVault.creditUser() / creditTreasury() 記帳。
+
+Functions (4):
+├── solverDeposit(intentId, solver, user, grossAmount, feeAmount, cctpMessageHash) [ISolver 呼叫]
+├── isCctpMessageProcessed(cctpMessageHash) → bool                 [防偽造入帳]
+├── getSolverPendingReimbursement(solver) → uint256
+└── getVault() → address
+
+Events (2):
+├── SolverFunded(intentId, solver, user, grossAmount, netAmount, feeTaken)
+└── CctpMessageProcessed(cctpMessageHash, intentId)
+
+存取控制:
+  - ISolver 合約: solverDeposit
+```
+
+### 2.5 ISolver — 官方 Solver 管理
 
 ```
 Circle CCTP 整合流程:
   1. Solver Bot 監聽來源鏈 TokenMessenger.depositForBurn() → MessageSent 事件
   2. 等待來源鏈確認數 (ETH=12, L2=1) 防 Reorg
-  3. 呼叫 ISolver.fulfillIntent() 在目標鏈墊付 → ISettlement.solverDeposit()
+  3. 呼叫 ISolver.fulfillIntent() 在目標鏈墊付 → ICrossChainSettlement.solverDeposit()
   4. 從 Circle Iris API 取得 attestation
   5. 在目標鏈呼叫 MessageTransmitter.receiveMessage() mint USDC
   6. 呼叫 ISolver.confirmReimbursement() 歸還 Solver 本金
@@ -336,7 +397,7 @@ Structs:
   - FulfillIntent: feeAmount → platformFee + solverSpread (精細化費用結構)
 ```
 
-### 2.4 IDispute — 爭議解決
+### 2.6 IDispute — 爭議解決
 
 ```
 爭議生命週期:
@@ -739,7 +800,7 @@ sequenceDiagram
     Note over Solver: 監聽 MessageSent, 等待確認數 (ETH=12, L2=1)
 
     Solver->>DstChain: ISolver.fulfillIntent(intent)
-    DstChain->>DstChain: ISettlement.solverDeposit() → 使用者 USDC 入帳
+    DstChain->>DstChain: ICrossChainSettlement.solverDeposit() → IVault.creditUser() 入帳
     DstChain-->>Gateway: Indexer 同步 → Redis INCRBY user balance
 
     Note right of User: 使用者即時可用 (< 10秒)
@@ -787,7 +848,7 @@ sequenceDiagram
     alt 供應商有回應
         Note over Gateway: 進入 ARBITRATION
         Gateway->>Chain: resolveDispute(resolution, refundAmount, slashAmount)
-        Chain->>Chain: ISettlement.executeDisputeRefund()
+        Chain->>Chain: IVault.executeDisputeRefund()
         opt REFUND_AND_SLASH
             Chain->>Chain: IRegistry.slash(provider, slashAmount, evidenceHash, disputeId)
         end
@@ -834,8 +895,8 @@ sequenceDiagram
 ```
 預留介面 (依節點供應商方案啟用):
 
-ISettlement:
-├── deductGasFromBalance(user, gasCostInToken)   [Paymaster 專用]
+IPaymentGateway:
+├── deductGasFromBalance(user, gasCostInToken)   [Paymaster 專用, 透過 IVault.debitUser 扣款]
 ├── setPaymaster(paymaster)                       [Admin 設定]
 ├── getPaymaster() → address                      [查詢]
 └── GasPaymentInfo struct                         [UserOp 附加資料]
