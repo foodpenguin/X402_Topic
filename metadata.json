@@ -1,0 +1,6 @@
+{
+  "name": "x402 AI Micropayments",
+  "description": "Blockchain-based AI micropayment system integrating x402 protocol and cross-chain real-time settlement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

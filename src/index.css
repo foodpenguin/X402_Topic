@@ -1,0 +1,55 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Custom layout background grid & scrollbars */
+body {
+  @apply bg-[#F6F1E9] text-[#4F200D] antialiased selection:bg-[#FFD93D]/30 selection:text-[#4F200D];
+}
+
+/* Clean game pixel UI style scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #F6F1E9;
+}
+::-webkit-scrollbar-thumb {
+  background: #FFD93D;
+  border: 1px solid #4F200D;
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #FF9A00;
+}
+
+/* Playful offset shadow styling resembling elegant, premium retro game UI cards */
+.retro-card {
+  @apply bg-white border-2 border-[#4F200D] shadow-[4px_4px_0px_0px_#4F200D] transition-all duration-200;
+}
+.retro-card:hover {
+  @apply shadow-[6px_6px_0px_0px_#4F200D];
+}
+.retro-btn {
+  @apply inline-flex items-center justify-center font-display border-2 border-[#4F200D] bg-white text-[#4F200D] shadow-[2px_2px_0px_0px_#4F200D] transition-all hover:bg-[#F6F1E9] active:translate-x-[1px] active:translate-y-[1px] active:shadow-[1px_1px_0px_0px_#4F200D] disabled:opacity-50 disabled:pointer-events-none;
+}
+.retro-btn-primary {
+  @apply bg-[#FFD93D] hover:bg-[#FF9A00] text-[#4F200D] font-bold;
+}
+.retro-btn-accent {
+  @apply bg-[#F6F1E9] hover:bg-[#FFD93D] text-[#4F200D] font-medium;
+}
+
+/* Subtle dot grid pattern */
+.grid-bg {
+  background-image: radial-gradient(#4F200D 1px, transparent 1px);
+  background-size: 20px 20px;
+  opacity: 0.85;
+}
+
