@@ -1,12 +1,33 @@
 # X402 Redis Key 結構定義
-# 所有金額均以 String 儲存 (USDC, 6 decimals，如 "1000000" = 1 USDC)，使用原子操作 (INCRBY/DECRBY) 確保一致性
+# 版本: v1.2 (2026-06-04)
+# 所有金額均以整數微單位儲存 (USDC × 10^6，如 "1000000" = 1 USDC)，使用原子操作 (INCRBY/DECRBY) 確保一致性
 # intentId 格式規範：統一使用 0x 前綴的 64 字元 lowercase hex string (對應 Solidity bytes32)
+
+# ==============================================================================
+# 命名空間前綴規範 (v1.2 新增)
+# ==============================================================================
+# 所有 Key 統一加上前綴: x402:v1:{key}
+# 例如: x402:v1:user:{address}:available_balance
+#
+# 前綴組成:
+#   x402   — 專案標識，避免多專案共用 Redis 時 key 污染
+#   v1     — Schema 版本，大版本升級 (如 v1 → v2) 時可採用：
+#            1. 「雙讀/單寫」相容遷移：新寫入用 v2 前綴，讀取時先查 v2、miss 時回退 v1
+#            2. 全量遷移腳本：停機視窗內 SCAN + RENAME
+#
+# 環境隔離:
+#   - 生產環境使用獨立 Redis 實例 (推薦)
+#   - 開發/測試若共用同一實例，前綴改為 x402:v1:dev: 或 x402:v1:staging:
+#
+# ⚠️ 以下文件中的 Key 範例均省略 x402:v1: 前綴以保持可讀性，
+#    實際程式碼中所有 Key 組裝必須加上前綴。
+#    建議在 Gateway/Worker/Indexer 中建立統一的 keyBuilder 工具函式。
 
 # ==============================================================================
 # A. 使用者可用餘額 (User Available Balance)
 # ==============================================================================
 # Key:    user:{address}:available_balance
-# Type:   String (整數型態, USDC 6 decimals，如 "1500000" = 1.5 USDC)
+# Type:   String (整數型態, USDC 微單位，如 "1500000" = 1.5 USDC)
 # TTL:    無 (持久化)
 #
 # 用途:
@@ -36,15 +57,31 @@
 # Fields:
 #   userAddress:     "0x..."                    使用者地址
 #   providerAddress: "0x..."                    供應商地址
-#   amount:          "500000"                   圈存金額 (Max Cap, USDC 6 decimals)
+#   amount:          "500000"                   圈存金額 (Max Cap, USDC 微單位)
 #   chainId:         "11155111"                  入金來源鏈 ID
 #   serviceId:       "chat-completion"           選填，對應 OpenAPI operationId
 #   caveats:         '[{"type":"first-party","key":"provider","value":"0x..."}]'  L402 Caveat 陣列 (JSON)
 #   createdAt:       "1716120000"                建立時間 (Unix timestamp)
 #
-# TTL 過期處理:
-#   Redis Keyspace Notification (__keyevent@0__:expired) 觸發時，
-#   或 Cron Job 定期掃描時：
+# ⚠️ Redis 基礎設施要求 (v1.2 強化):
+#   redis.conf 或 CONFIG SET: notify-keyspace-events Ex
+#   確保 __keyevent@0__:expired 通知可正常觸發。
+#
+# Fallback 策略 (Notification 不可靠時):
+#   Redis Keyspace Notification 可能因以下原因遺失:
+#     - Redis 重啟期間過期的 key 不會發出通知
+#     - 網路分區導致 Subscriber 未收到通知
+#     - 高負載下 Pub/Sub 背壓丟棄
+#   因此，必須搭配 Cron Job 作為 fallback:
+#     Cron Job 每 60 秒掃描一次 PostgreSQL:
+#       SELECT * FROM "MacaroonTicket"
+#       WHERE status = 'LOCKED' AND "expiresAt" < now()
+#     對每筆過期記錄執行退款邏輯 (與 Notification Handler 相同)。
+#     ⚠️ Cron Job 與 Notification Handler 都必須是冪等的:
+#       先檢查 MacaroonTicket.status 是否仍為 LOCKED，再執行退款。
+#
+# TTL 過期處理 (正常路徑):
+#   Redis Keyspace Notification (__keyevent@0__:expired) 觸發時：
 #   1. INCRBY user:{address}:available_balance {amount}  (退款)
 #   2. DECRBY user:{address}:locked_balance {amount}
 #   3. 寫入 PostgreSQL MacaroonTicket (status=EXPIRED)
@@ -54,7 +91,7 @@
 # C. 供應商待結算餘額 (Provider Pending Settlement)
 # ==============================================================================
 # Key:    provider:{address}:pending_balance
-# Type:   String (USDC, 6 decimals)
+# Type:   String (USDC 微單位)
 # TTL:    無 (持久化)
 #
 # 用途:
@@ -75,7 +112,7 @@
 #   endpointUrl:      "https://api.provider.com/v1"
 #   pubKey:           "base64..."              E2EE X25519 公鑰 (Base64, 對應 IRegistry.pubKey)
 #   openapiURI:       "ipfs://Qm..."
-#   stakeAmount:      "1000000"                質押金額 (USDC, 6 decimals)
+#   stakeAmount:      "1000000"                質押金額 (USDC 微單位)
 #   isActive:         "true"
 #   tags:             '["llm","gpt-4","image-gen"]'     服務標籤 (JSON Array)
 #   supportedChains:  '[1,10,42161,11155111]'            支援鏈 (JSON Array)
@@ -92,7 +129,7 @@
 # E. 使用者圈存總額 (User Locked Balance Aggregate)
 # ==============================================================================
 # Key:    user:{address}:locked_balance
-# Type:   String (USDC, 6 decimals)
+# Type:   String (USDC 微單位)
 # TTL:    無 (持久化)
 #
 # 用途:
@@ -153,7 +190,7 @@
 # G. Solver 總流動性 (Solver Aggregate Liquidity)
 # ==============================================================================
 # Key:    solver:{address}:liquidity
-# Type:   String (USDC, 6 decimals)
+# Type:   String (USDC 微單位)
 # TTL:    無 (持久化)
 #
 # 用途:
@@ -166,7 +203,7 @@
 # H. Solver 分鏈流動性 (Solver Per-Chain Liquidity)
 # ==============================================================================
 # Key:    solver:{address}:chain:{chainId}:liquidity
-# Type:   String (USDC, 6 decimals)
+# Type:   String (USDC 微單位)
 # TTL:    無 (持久化)
 #
 # 用途:
@@ -182,32 +219,66 @@
 # TTL:    無 (持久化)
 #
 # 用途:
-#   - 追蹤 user / provider 的出金 nonce
+#   - 追蹤 user / provider / solver 的出金 nonce
 #   - 每次 Gateway 簽發 WithdrawProof 時 INCR 此 Key
 #   - 返回遞增後的值作為 WithdrawProof.nonce
-#   - 需與 PostgreSQL User.nonce 和鏈上合約的 isNonceUsed() 保持一致
-#   - Solver Bot 可用此 key 來追蹤 Solver 的 nonce
+#   - 需與 PostgreSQL 的 nonce 欄位保持一致:
+#       User.nonce, Provider.withdrawNonce, Solver.withdrawNonce
+#   - 同時需與鏈上合約的 isNonceUsed() 保持一致
+#
+# v1.2 修復: Provider/Solver 也使用此 key，
+#   DB 端已新增 Provider.withdrawNonce 和 Solver.withdrawNonce 作為快照欄位，
+#   Gateway 出金簽發流程中必須同步更新 DB nonce (在同一 PostgreSQL 交易中)。
+#   Redis 故障重建時:
+#     nonce:withdraw:{addr} ← MAX(User.nonce, Provider.withdrawNonce, Solver.withdrawNonce)
+#     (根據地址類型取對應的 DB 欄位)
 
 # ==============================================================================
 # J. 速率限制 (API Rate Limiting)
 # ==============================================================================
-# Key:    ratelimit:{endpoint}:{address}
+# Key:    ratelimit:{routeId}:{address}
 # Type:   String (計數器)
 # TTL:    滑動窗口（如 60 秒）
+#
+# v1.2 修復: {endpoint} 改為 {routeId}，使用固定路由 ID，
+# 避免 path/query 動態參數造成 Key 爆炸。
+#
+# routeId 對應表:
+#   auth_macaroon          → POST /auth/macaroon
+#   provider_report        → POST /provider/report
+#   provider_report_batch  → POST /provider/report/batch
+#   user_balance           → GET  /user/{addr}/balance
+#   user_withdraw          → POST /user/{addr}/withdraw
+#   user_transactions      → GET  /user/{addr}/transactions
+#   user_macaroons         → GET  /user/{addr}/macaroons
+#   provider_withdraw      → POST /provider/{addr}/withdraw
+#   provider_balance       → GET  /provider/{addr}/balance
+#   providers_list         → GET  /providers
+#   provider_detail        → GET  /providers/{addr}
+#   provider_openapi       → GET  /providers/{addr}/openapi
+#   dispute_create         → POST /disputes
+#   dispute_list           → GET  /disputes
+#   dispute_detail         → GET  /disputes/{id}
+#   dispute_evidence       → POST /disputes/{id}/evidence
+#   dispute_resolve        → POST /disputes/{id}/resolve
+#   dispute_auto_resolve   → POST /disputes/{id}/auto-resolve
+#   x402_external_pay      → POST /x402/external-pay
+#   health                 → GET  /health
+#   admin_metrics          → GET  /admin/metrics
 #
 # 用途:
 #   - 防止 API 濫用，保護 Gateway 服務穩定性
 #   - 每次 API 請求：
-#     count = INCR ratelimit:{endpoint}:{address}
-#     if count == 1: EXPIRE ratelimit:{endpoint}:{address} 60
+#     count = INCR ratelimit:{routeId}:{address}
+#     if count == 1: EXPIRE ratelimit:{routeId}:{address} 60
 #     if count > threshold: 回應 429 Too Many Requests
 #
 # 建議閾值:
-#   - /auth/macaroon:       10 次/分鐘
-#   - /provider/report:     100 次/分鐘 (供應商高頻回報)
-#   - /user/*/balance:      30 次/分鐘
-#   - /providers:           30 次/分鐘
-#   - /x402/external-pay:   5 次/分鐘
+#   - auth_macaroon:        10 次/分鐘
+#   - provider_report:      100 次/分鐘 (供應商高頻回報)
+#   - user_balance:         30 次/分鐘
+#   - providers_list:       30 次/分鐘
+#   - x402_external_pay:    5 次/分鐘
 
 # ==============================================================================
 # K. 分散式鎖 — 關鍵操作互斥 (Distributed Lock)
@@ -282,6 +353,9 @@
 #   - Indexer 處理鏈上事件前，先 SETNX 此 key
 #   - 防止重複處理同一個事件 (特別是 Reorg 後重新掃描時)
 #   - 配合 PostgreSQL IndexerCursor 的 lastBlockNumber/lastLogIndex 雙重保護
+#
+# 資料保留: TTL 24 小時後自動清除。
+#   若需更長保留期，可配合 PostgreSQL AuditLog 查詢歷史。
 
 # ==============================================================================
 # P. 爭議凍結標記 (Dispute Freeze Flag)
@@ -308,7 +382,7 @@
 #   userAddress:      "0x..."                  使用者
 #   providerAddress:  "0x..."                  供應商
 #   macaroonId:       "uuid"                   關聯憑證
-#   disputedAmount:   "500000"                 爭議金額 (USDC)
+#   disputedAmount:   "500000"                 爭議金額 (USDC 微單位)
 #   evidenceDeadline: "1716120000"             證據截止時間
 #   userEvidenceCount: "1"                     使用者證據數
 #   providerEvidenceCount: "0"                 供應商證據數
@@ -330,7 +404,7 @@
 #   userAddress:      "0x..."
 #   sourceDomain:     "0"                     CCTP 來源鏈 domain
 #   destinationDomain: "6"                    CCTP 目標鏈 domain
-#   grossAmount:      "1000000"               USDC 6 decimals
+#   grossAmount:      "1000000"               USDC 微單位
 #   netAmount:        "990000"                扣除全部費用後入帳額
 #   platformFee:      "5000"                  平台手續費 (國庫)
 #   solverSpread:     "5000"                  Solver 墊付利差
@@ -359,10 +433,76 @@
 # T. ERC-4337 Gas 代付追蹤 (Paymaster Gas Deduction)
 # ==============================================================================
 # Key:    gas:deducted:{address}:total
-# Type:   String (USDC 累計扣除金額)
+# Type:   String (USDC 累計扣除微單位金額)
 # TTL:    無 (持久化)
 #
 # 用途:
 #   - 追蹤使用者因 ERC-4337 Gas 代付被扣除的 USDC 總額
 #   - Paymaster 合約呼叫 deductGasFromBalance() 時 INCRBY
 #   - 管理員可據此統計 Gas 代付成本
+
+# ==============================================================================
+# U. Redis 災難重建策略 (Recovery SOP) — v1.2 新增
+# ==============================================================================
+# 權威層級: 鏈上 > PostgreSQL > Redis
+# Redis 作為純快取層，所有資料均可從 PostgreSQL 重建。
+#
+# 重建步驟 (依序執行):
+#
+#   Step 0: 停止寫入
+#     - 停止所有 Gateway / Outbox Worker / Indexer 對 Redis 的寫入
+#     - 保持 PostgreSQL 正常運作
+#
+#   Step 1: 清除損壞資料
+#     - FLUSHDB (清除當前 DB 所有 key)
+#
+#   Step 2: 重建使用者餘額
+#     - 查詢 PostgreSQL User 表，對每個使用者:
+#       SET x402:v1:user:{address}:available_balance {User.availableBalance}
+#       SET x402:v1:user:{address}:locked_balance {User.lockedBalance}
+#
+#   Step 3: 重建供應商餘額
+#     - 查詢 PostgreSQL Provider 表:
+#       SET x402:v1:provider:{address}:pending_balance {Provider.pendingBalance}
+#
+#   Step 4: 重建 Solver 流動性
+#     - 查詢 PostgreSQL Solver 表:
+#       SET x402:v1:solver:{address}:liquidity {Solver.availableLiquidity}
+#
+#   Step 5: 重建出金 Nonce
+#     - 查詢 PostgreSQL:
+#       SET x402:v1:nonce:withdraw:{user.address} {User.nonce}
+#       SET x402:v1:nonce:withdraw:{provider.address} {Provider.withdrawNonce}
+#       SET x402:v1:nonce:withdraw:{solver.address} {Solver.withdrawNonce}
+#
+#   Step 6: 重建進行中 Macaroon 圈存
+#     - 查詢 MacaroonTicket WHERE status = 'LOCKED' AND expiresAt > now():
+#       HSET x402:v1:macaroon:{id}:locked userAddress {userAddress} providerAddress {providerAddress} amount {maxCapAmount} ...
+#       EXPIREAT x402:v1:macaroon:{id}:locked {expiresAt_unix}
+#
+#   Step 7: 重建供應商索引
+#     - 查詢 Provider WHERE isActive = true:
+#       ZADD x402:v1:providers:active {stakeAmount} {address}
+#     - 查詢 Provider.supportedChains:
+#       SADD x402:v1:providers:chain:{chainId} {address}
+#
+#   Step 8: 重建爭議凍結標記
+#     - 查詢 Dispute WHERE status IN ('OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION'):
+#       SET x402:v1:dispute:freeze:provider:{providerAddress} {disputeId}
+#     - 查詢 Dispute (所有進行中的):
+#       HSET x402:v1:dispute:{disputeId}:status status {status} userAddress ... providerAddress ...
+#
+#   Step 9: 重啟服務
+#     - 依序啟動: Indexer → Outbox Worker → Gateway
+#     - Indexer 從 PostgreSQL IndexerCursor 繼續掃描
+#     - Outbox Worker 處理未消費的 OutboxEvent
+#
+#   Step 10: 驗證
+#     - 觸發 BalanceSnapshot 對帳，確認 Redis ↔ PostgreSQL 一致
+#     - 檢查 key 數量是否合理
+#
+# ⚠️ 注意:
+#   - 重建期間不處理新請求，可能導致短暫服務中斷 (分鐘級別)
+#   - 供應商 metadata 快取 (D) 和 OpenAPI spec 快取 (N) 會自然重建 (TTL 過期後重拉)
+#   - Solver intent (R) 和 CCTP attestation (S) 會自然重建 (Solver Bot 重新查詢)
+#   - Indexer 去重 key (O) 不需重建 (IndexerCursor 已記錄水位，重複處理是冪等的)

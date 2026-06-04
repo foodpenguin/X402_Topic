@@ -1,5 +1,6 @@
 // schema.prisma
 // X402 AI Cross-chain Micropayment System — 完整資料庫 Schema
+// 版本: v1.2 (2026-06-04)
 
 generator client {
   provider = "prisma-client-js"
@@ -16,7 +17,7 @@ datasource db {
 // 修改任一層時必須同步其他兩層。
 // 對應檔案:
 //   - Solidity: foundry/src/interface/IDispute.sol, ISettlement.sol
-//   - Gateway API: Bankend/Gateway_interface.yaml (components/schemas)
+//   - Gateway API: Backend/Gateway_interface.yaml (components/schemas)
 //   - DB: 本檔案
 // ============================================================================
 
@@ -117,20 +118,22 @@ enum AuditAction {
 
 model User {
   address         String   @id @db.VarChar(42) // EIP-55 Checksum 地址
-  // 餘額採用 String 儲存 (USDC, 6 decimals) 避免精度遺失
-  depositedTotal  String   @default("0")       // 歷史累計入金總額 (USDC, 6 decimals)
-  withdrawnTotal  String   @default("0")       // 歷史累計出金總額 (USDC, 6 decimals)
-  nonce           Int      @default(0)         // 用於簽發 WithdrawProof 防重放 (與 Redis nonce:withdraw:{address} 同步)
 
-  // L-07 修復: 新增即時餘額快照欄位，供 Redis 故障時重建參照
-  availableBalance String  @default("0")       // 可用餘額快照 (USDC, 6 decimals，定期與 Redis 對帳)
-  lockedBalance    String  @default("0")       // 圈存中餘額快照 (USDC, 6 decimals，定期與 Redis 對帳)
+  // 金額採用 BigInt 儲存 (USDC 微單位, 6 decimals, 1 USDC = 1000000)
+  // 搭配 DB 層 CHECK >= 0 約束 (見 migrations/001_check_constraints.sql)
+  depositedTotal  BigInt   @default(0) @db.BigInt  // 歷史累計入金總額
+  withdrawnTotal  BigInt   @default(0) @db.BigInt  // 歷史累計出金總額
+  nonce           Int      @default(0)             // 用於簽發 WithdrawProof 防重放 (與 Redis nonce:withdraw:{address} 同步)
 
-  primaryChainId  Int?                         // 使用者主要入金鏈 ID
-  lastActiveAt    DateTime?                    // 最後活躍時間 (最後一次 API 互動)
+  // L-07 修復: 即時餘額快照欄位，供 Redis 故障時重建參照
+  availableBalance BigInt  @default(0) @db.BigInt  // 可用餘額快照 (定期與 Redis 對帳)
+  lockedBalance    BigInt  @default(0) @db.BigInt  // 圈存中餘額快照 (定期與 Redis 對帳)
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  primaryChainId  Int?                             // 使用者主要入金鏈 ID
+  lastActiveAt    DateTime? @db.Timestamptz(3)     // 最後活躍時間 (最後一次 API 互動)
+
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   transactions    OnChainTransaction[] @relation("UserTxs")
   macaroons       MacaroonTicket[]     @relation("UserMacaroons")
@@ -138,46 +141,50 @@ model User {
 
 model Provider {
   address         String   @id @db.VarChar(42)
-  endpointUrl     String                       // AI 服務 API Base URL
-  pubKey          String                       // E2EE X25519 公鑰 (Base64 編碼, 32 bytes) — 對應 IRegistry.ProviderInfo.pubKey
-  openapiURI      String?                      // 支援動態服務發現的 OpenAPI 連結 (如 ipfs://...)
-  stakeToken      String?  @db.VarChar(42)     // 質押代幣地址 (目前為 USDC，預留多代幣擴展)
-  stakeAmount     String   @default("0")       // 質押金額 (USDC, 6 decimals)
-  isActive        Boolean  @default(true)      // 是否接受新訂單
+  endpointUrl     String                           // AI 服務 API Base URL
+  pubKey          String                           // E2EE X25519 公鑰 (Base64 編碼, 32 bytes) — 對應 IRegistry.ProviderInfo.pubKey
+  openapiURI      String?                          // 支援動態服務發現的 OpenAPI 連結 (如 ipfs://...)
+  stakeToken      String?  @db.VarChar(42)         // 質押代幣地址 (目前為 USDC，預留多代幣擴展)
+  stakeAmount     BigInt   @default(0) @db.BigInt  // 質押金額
+  isActive        Boolean  @default(true)          // 是否接受新訂單
 
-  chainId         Int                          // 註冊所在鏈 ID
-  totalEarned     String   @default("0")       // 歷史累計收入 (USDC, 6 decimals，定期從 Redis 同步)
-  pendingBalance  String   @default("0")       // 待結算餘額快照 (USDC, 6 decimals，定期與 Redis provider:{address}:pending_balance 對帳)
-  registeredAt    DateTime @default(now())     // 鏈上合約的註冊時間 (區分於 DB createdAt)
-  cooldownEnd     DateTime?                    // 解除質押冷卻期結束時間 (null = 未申請)
-  tags            String[] @default([])        // 服務標籤 (如 ["llm", "gpt-4", "image-gen"])
-  supportedChains Int[]    @default([])        // 支援的鏈 ID 列表
+  chainId         Int                              // 註冊所在鏈 ID
+  totalEarned     BigInt   @default(0) @db.BigInt  // 歷史累計收入 (定期從 Redis 同步)
+  pendingBalance  BigInt   @default(0) @db.BigInt  // 待結算餘額快照 (定期與 Redis provider:{address}:pending_balance 對帳)
+  withdrawNonce   Int      @default(0)             // 出金 nonce 快照，與 Redis nonce:withdraw:{address} 同步
+  registeredAt    DateTime @default(now()) @db.Timestamptz(3) // 鏈上合約的註冊時間 (區分於 DB createdAt)
+  cooldownEnd     DateTime? @db.Timestamptz(3)     // 解除質押冷卻期結束時間 (null = 未申請)
+  tags            String[] @default([])            // 服務標籤 (如 ["llm", "gpt-4", "image-gen"])
+  supportedChains Int[]    @default([])            // 支援的鏈 ID 列表
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   transactions    OnChainTransaction[] @relation("ProviderTxs")
   macaroons       MacaroonTicket[]     @relation("ProviderMacaroons")
 
-  @@index([isActive])                          // 加速活躍供應商查詢
+  @@index([isActive])                              // 加速活躍供應商查詢
   @@index([chainId])
+  // tags / supportedChains 的 GIN 索引需 raw SQL (見 migrations/001_check_constraints.sql)
 }
 
 model Solver {
-  address         String   @id @db.VarChar(42) // Solver 錢包地址
-  alias           String?                      // 別名 (如 "Official Solver #1")
-  isAuthorized    Boolean  @default(true)      // 是否在白名單中
+  address         String   @id @db.VarChar(42)     // Solver 錢包地址
+  alias           String?                          // 別名 (如 "Official Solver #1")
+  isAuthorized    Boolean  @default(true)          // 是否在白名單中
 
   // USDC 流動性統計
-  totalLiquidity       String @default("0")    // 總注入流動性 (USDC, 6 decimals)
-  availableLiquidity   String @default("0")    // 可用流動性
-  pendingReimbursement String @default("0")    // 待 CCTP 報銷的墊付金額
-  totalFulfilled       String @default("0")    // 歷史累計墊付金額
-  totalSpreadEarned  String @default("0")    // 歷史累計 Solver 利差收入 (USDC, 6 decimals，區分於平台手續費)
+  totalLiquidity       BigInt @default(0) @db.BigInt  // 總注入流動性
+  availableLiquidity   BigInt @default(0) @db.BigInt  // 可用流動性
+  pendingReimbursement BigInt @default(0) @db.BigInt  // 待 CCTP 報銷的墊付金額
+  totalFulfilled       BigInt @default(0) @db.BigInt  // 歷史累計墊付金額
+  totalSpreadEarned    BigInt @default(0) @db.BigInt  // 歷史累計 Solver 利差收入 (區分於平台手續費)
 
-  addedAt         DateTime @default(now())     // 加入白名單時間
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  withdrawNonce   Int      @default(0)             // 出金 nonce 快照，與 Redis nonce:withdraw:{address} 同步
+
+  addedAt         DateTime @default(now()) @db.Timestamptz(3) // 加入白名單時間
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   transactions    OnChainTransaction[] @relation("SolverTxs")
   intents         SolverIntent[]       @relation("SolverIntents")
@@ -189,49 +196,56 @@ model Solver {
 
 // 統一追蹤所有鏈上事件 (對應 ISettlement 的 Events)
 model OnChainTransaction {
-  id              String   @id @default(uuid())
+  id              String   @id @default(uuid()) @db.Uuid
   // M-15 修復: txHash 允許 null (跨鏈意圖初建時可能為 null)。
   // 實作注意: Cron Job 應定期清理超過 24 小時仍 txHash=null 的 orphaned records。
-  txHash          String?  @unique             // 交易 Hash
-  chainId         Int                          // 發生在哪條鏈 (如 11155111 Sepolia)
+  // v1.2 修復: 移除 txHash @unique，改用 (chainId, txHash, logIndex) 複合唯一鍵，
+  // 讓同一交易產生的多個 Event Log 可正確寫入。
+  txHash          String?                          // 交易 Hash (不再 @unique)
+  chainId         Int                              // 發生在哪條鏈 (如 11155111 Sepolia)
   type            TxType
   status          TxStatus @default(PENDING)
 
-  userAddress     String?                      // 關聯的使用者
-  providerAddress String?                      // 關聯的供應商 (若為出金)
-  solverAddress   String?                      // 執行墊付的 Solver
+  userAddress     String?  @db.VarChar(42)         // 關聯的使用者
+  providerAddress String?  @db.VarChar(42)         // 關聯的供應商 (若為出金)
+  solverAddress   String?  @db.VarChar(42)         // 執行墊付的 Solver
 
-  intentId        String?  @unique             // 來源鏈的跨鏈意圖 ID (Solver 墊付專用)
-  grossAmount     String   @default("0")       // 總額 (USDC, 6 decimals)
-  netAmount       String   @default("0")       // 扣除手續費後的實際入帳額 (USDC, 6 decimals)
-  feeAmount       String   @default("0")       // 國庫/Solver 抽取的手續費 (USDC, 6 decimals)
+  intentId        String?  @unique                 // 來源鏈的跨鏈意圖 ID (Solver 墊付專用)
+  grossAmount     BigInt   @default(0) @db.BigInt  // 總額
+  netAmount       BigInt   @default(0) @db.BigInt  // 扣除手續費後的實際入帳額
+  feeAmount       BigInt   @default(0) @db.BigInt  // 國庫/Solver 抽取的手續費
 
-  blockNumber     BigInt?                      // 用於 Indexer 偵測區塊重組 (Reorg)
-  logIndex        Int?                         // Event Log Index (配合 blockNumber 唯一定位事件)
-  confirmations   Int      @default(0)         // 目前確認區塊數
-  requiredConfirms Int     @default(12)        // 所需確認數 (可依鏈調整: ETH=12, L2=1)
-  reorgedFromId   String?                      // 若此筆為 Reorg 修正，指向被取代的原始交易 ID
-  tokenAddress    String?  @db.VarChar(42)     // ERC-20 代幣地址 (null = 原生幣)
+  blockNumber     BigInt?                          // 用於 Indexer 偵測區塊重組 (Reorg)
+  logIndex        Int?                             // Event Log Index (配合 blockNumber 唯一定位事件)
+  confirmations   Int      @default(0)             // 目前確認區塊數
+  requiredConfirms Int     @default(12)            // 所需確認數 (可依鏈調整: ETH=12, L2=1)
+  reorgedFromId   String?                          // 若此筆為 Reorg 修正，指向被取代的原始交易 ID
+  tokenAddress    String?  @db.VarChar(42)         // ERC-20 代幣地址 (null = 原生幣)
 
   // L-08 修復: 新增對 SolverIntent 的外鍵關聯
-  solverIntentId  String?  @unique             // 關聯的 SolverIntent ID (僅 SOLVER_FUNDED 類型)
+  solverIntentId  String?  @unique @db.Uuid        // 關聯的 SolverIntent ID (僅 SOLVER_FUNDED 類型)
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   user            User?     @relation("UserTxs", fields: [userAddress], references: [address])
   provider        Provider? @relation("ProviderTxs", fields: [providerAddress], references: [address])
   solver          Solver?   @relation("SolverTxs", fields: [solverAddress], references: [address])
   solverIntent    SolverIntent? @relation("IntentTx", fields: [solverIntentId], references: [id])
 
+  // v1.2 修復: 同一交易多事件唯一定位 (txHash 可 null，PostgreSQL NULL ≠ NULL 不影響唯一性)
+  @@unique([chainId, txHash, logIndex])
   // 建立索引以加速狀態查詢與 Indexer 掃描
   @@index([userAddress, status])
   @@index([providerAddress, status])
   @@index([solverAddress, status])
   @@index([txHash])
   @@index([intentId])
-  @@index([chainId, blockNumber])              // 加速 Reorg 掃描
-  @@index([status, type])                      // 加速狀態批次查詢 (如: 查所有 CONFIRMING 的 DEPOSIT)
+  @@index([chainId, blockNumber])                  // 加速 Reorg 掃描
+  @@index([status, type])                          // 加速狀態批次查詢 (如: 查所有 CONFIRMING 的 DEPOSIT)
+  // v1.2 新增: 交易歷史列表分頁查詢索引
+  @@index([userAddress, createdAt])
+  @@index([providerAddress, createdAt])
 }
 
 // 記錄鏈下高頻交易的 L402 憑證
@@ -240,34 +254,34 @@ model OnChainTransaction {
 //   - Solidity (IDispute.openDispute): bytes32 = keccak256(abi.encodePacked(uuid_string))
 //   - Gateway 層負責雙向轉換，所有 API 統一使用 UUID string
 model MacaroonTicket {
-  macaroonId      String   @id                 // 憑證的唯一 UUID (對應 Redis macaroon:{id}:locked)
-  identifier      String                       // Macaroon identifier — root macaroon 識別碼 (用於 HMAC 鏈式簽名驗證)
-  userAddress     String
-  providerAddress String
+  macaroonId      String   @id                     // 憑證的唯一 UUID (對應 Redis macaroon:{id}:locked)
+  identifier      String                           // Macaroon identifier — root macaroon 識別碼 (用於 HMAC 鏈式簽名驗證)
+  userAddress     String   @db.VarChar(42)
+  providerAddress String   @db.VarChar(42)
 
-  maxCapAmount    String                       // 授權圈存上限 (USDC, 6 decimals)
-  actualAmount    String?                      // 供應商回報的實際消耗量 (USDC, 6 decimals)
-  refundedAmount  String?                      // 退回使用者的金額 = maxCapAmount - actualAmount
+  maxCapAmount    BigInt   @db.BigInt               // 授權圈存上限
+  actualAmount    BigInt?  @db.BigInt               // 供應商回報的實際消耗量
+  refundedAmount  BigInt?  @db.BigInt               // 退回使用者的金額 = maxCapAmount - actualAmount
 
   status          MacaroonStatus @default(LOCKED)
-  expiresAt       DateTime                     // 憑證有效期限 (TTL)
+  expiresAt       DateTime @db.Timestamptz(3)      // 憑證有效期限 (TTL)
 
   // L402 Macaroon Caveats — 標準化的條件式授權
   // 結構: [{"type": "first-party", "key": "provider", "value": "0x..."}, ...]
   // 支援的 caveat keys: provider, chainId, expiresAt, maxAmount, serviceId, maxTokens
   // 對應 Google Macaroons Paper 的 "contextual caveats" 概念
-  caveats         Json     @default("[]")      // Caveat 陣列 (JSON Array of {type, key, value})
-  rootKeyId       String?                      // 關聯至 Gateway key rotation 的 root key ID
+  caveats         Json     @default("[]")          // Caveat 陣列 (JSON Array of {type, key, value})
+  rootKeyId       String?                          // 關聯至 Gateway key rotation 的 root key ID
 
-  chainId         Int                          // 入金來源鏈 ID (跨鏈場景必備)
-  serviceId       String?                      // 對應的 OpenAPI operationId (選填)
-  description     String?                      // 人類可讀描述 (如 "GPT-4 chat completion session")
-  settledAt       DateTime?                    // 實際結算完成時間 (SETTLED/EXPIRED 時寫入)
-  callbackUrl     String?                      // 結算完成後的回呼通知 URL (選填)
-  gatewaySignature String?                     // Gateway 對此憑證的 Macaroon HMAC 簽名 (base64, 用於鏈式驗證)
+  chainId         Int                              // 入金來源鏈 ID (跨鏈場景必備)
+  serviceId       String?                          // 對應的 OpenAPI operationId (選填)
+  description     String?                          // 人類可讀描述 (如 "GPT-4 chat completion session")
+  settledAt       DateTime? @db.Timestamptz(3)     // 實際結算完成時間 (SETTLED/EXPIRED 時寫入)
+  callbackUrl     String?                          // 結算完成後的回呼通知 URL (選填)
+  gatewaySignature String?                         // Gateway 對此憑證的 Macaroon HMAC 簽名 (base64, 用於鏈式驗證)
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   user            User     @relation("UserMacaroons", fields: [userAddress], references: [address])
   provider        Provider @relation("ProviderMacaroons", fields: [providerAddress], references: [address])
@@ -275,9 +289,12 @@ model MacaroonTicket {
 
   @@index([userAddress, status])
   @@index([providerAddress, status])
-  @@index([expiresAt])                         // 用於 Cron Job 定期掃描並解凍過期憑證
+  @@index([expiresAt])                             // 用於 Cron Job 定期掃描並解凍過期憑證
   @@index([chainId])
-  @@index([status, expiresAt])                 // 加速 Cron Job 查詢: WHERE status = 'LOCKED' AND expiresAt < now()
+  @@index([status, expiresAt])                     // 加速 Cron Job 查詢: WHERE status = 'LOCKED' AND expiresAt < now()
+  // v1.2 新增: 憑證歷史列表分頁查詢索引
+  @@index([userAddress, createdAt])
+  @@index([providerAddress, createdAt])
 }
 
 // ============================================================================
@@ -286,14 +303,14 @@ model MacaroonTicket {
 
 // 國庫收支明細 — 追蹤平台所有手續費收入與提款
 model TreasuryLedger {
-  id              String          @id @default(uuid())
-  type            TreasuryTxType                // 收支類型
-  amount          String                        // 金額 (USDC, 6 decimals)
-  fromTxId        String?                       // 關聯的 OnChainTransaction ID (可追溯來源)
-  disputeId       String?                       // 關聯的爭議 ID (SLASH_INCOME 時填入，可直接追溯至 Dispute)
-  note            String?                       // 備註
-  chainId         Int                           // 發生在哪條鏈
-  createdAt       DateTime        @default(now())
+  id              String          @id @default(uuid()) @db.Uuid
+  type            TreasuryTxType                    // 收支類型
+  amount          BigInt          @db.BigInt         // 金額
+  fromTxId        String?         @db.Uuid           // 關聯的 OnChainTransaction ID (可追溯來源)
+  disputeId       String?         @db.Uuid           // 關聯的爭議 ID (SLASH_INCOME 時填入，可直接追溯至 Dispute)
+  note            String?                            // 備註
+  chainId         Int                                // 發生在哪條鏈
+  createdAt       DateTime        @default(now()) @db.Timestamptz(3)
 
   @@index([type])
   @@index([chainId])
@@ -306,35 +323,41 @@ model TreasuryLedger {
 
 // Indexer 掃描水位 — 追蹤 Indexer 已處理到哪個區塊，避免重複處理或遺漏
 model IndexerCursor {
-  id              String   @id                 // 格式: "{chainId}:{contractAddress}:{eventName}"
+  id              String   @id                     // 格式: "{chainId}:{contractAddress}:{eventName}"
   chainId         Int
-  contractAddress String   @db.VarChar(42)     // 監聽的合約地址
-  eventName       String                       // 監聽的事件名 (如 "Deposit", "SolverFunded", "ProviderRegistered")
-  lastBlockNumber BigInt   @default(0)         // 最後處理的區塊號
-  lastLogIndex    Int      @default(0)         // 最後處理的 Log Index
-  updatedAt       DateTime @updatedAt
+  contractAddress String   @db.VarChar(42)         // 監聽的合約地址
+  eventName       String                           // 監聽的事件名 (如 "Deposit", "SolverFunded", "ProviderRegistered")
+  lastBlockNumber BigInt   @default(0)             // 最後處理的區塊號
+  lastLogIndex    Int      @default(0)             // 最後處理的 Log Index
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   @@unique([chainId, contractAddress, eventName])
   @@index([chainId])
 }
 
 // 審計日誌 — 記錄所有關鍵操作，供安全審計與爭議調查
+// ⚠️ 資料保留策略:
+//   - 建議 90 天後歸檔至冷儲存 (如 S3/GCS)
+//   - 可按 createdAt 設定 pg_cron 定期搬移
+//   - 爭議相關日誌保留至爭議解決後 + 30 天
 model AuditLog {
-  id              String      @id @default(uuid())
-  action          AuditAction                  // 操作類型
-  actorAddress    String?     @db.VarChar(42)  // 操作者的錢包地址
-  actorRole       String?                      // 角色: "user" | "provider" | "solver" | "system" | "admin"
-  targetId        String?                      // 關聯的實體 ID (如 macaroonId, txId, disputeId)
-  targetType      String?                      // 實體類型 (如 "MacaroonTicket", "Dispute", "SolverIntent")
-  details         Json?                        // 結構化日誌詳情 (自由格式 JSON)
-  ipAddress       String?                      // 請求來源 IP (若透過 API 觸發)
-  requestId       String?                      // 關聯的 X-Request-Id (分散式追蹤)
-  createdAt       DateTime    @default(now())
+  id              String      @id @default(uuid()) @db.Uuid
+  action          AuditAction                      // 操作類型
+  actorAddress    String?     @db.VarChar(42)      // 操作者的錢包地址
+  actorRole       String?                          // 角色: "user" | "provider" | "solver" | "system" | "admin"
+  targetId        String?                          // 關聯的實體 ID (如 macaroonId, txId, disputeId)
+  targetType      String?                          // 實體類型 (如 "MacaroonTicket", "Dispute", "SolverIntent")
+  details         Json?                            // 結構化日誌詳情 (自由格式 JSON)
+  ipAddress       String?                          // 請求來源 IP (若透過 API 觸發)
+  requestId       String?                          // 關聯的 X-Request-Id (分散式追蹤)
+  createdAt       DateTime    @default(now()) @db.Timestamptz(3)
 
   @@index([actorAddress, action])
   @@index([targetId])
   @@index([action, createdAt])
   @@index([createdAt])
+  // v1.2 新增: 特定角色的操作歷史查詢
+  @@index([actorAddress, createdAt])
 }
 
 // ============================================================================
@@ -343,7 +366,7 @@ model AuditLog {
 
 // 爭議主表 — 記錄使用者與供應商之間的爭議案件
 model Dispute {
-  id                  String            @id @default(uuid())
+  id                  String            @id @default(uuid()) @db.Uuid
   macaroonId          String            @unique  // 關聯的 Macaroon ID (同一 Macaroon 只能有一筆爭議)
   userAddress         String            @db.VarChar(42)
   providerAddress     String            @db.VarChar(42)
@@ -352,20 +375,24 @@ model Dispute {
   status              DisputeStatus     @default(OPENED)
   resolution          DisputeResolution?         // 裁決結果 (裁決後填入)
 
-  disputedAmount      String                     // 爭議涉及金額 (USDC, 6 decimals)
-  refundAmount        String?                    // 實際退款金額 (裁決後填入)
-  slashAmount         String?                    // 供應商質押扣除金額 (裁決後填入)
+  // 金額欄位 + DB 層 CHECK 約束:
+  //   - disputedAmount >= 0
+  //   - refundAmount IS NULL OR (refundAmount >= 0 AND refundAmount <= disputedAmount)
+  //   - slashAmount IS NULL OR slashAmount >= 0
+  disputedAmount      BigInt            @db.BigInt // 爭議涉及金額
+  refundAmount        BigInt?           @db.BigInt // 實際退款金額 (裁決後填入)
+  slashAmount         BigInt?           @db.BigInt // 供應商質押扣除金額 (裁決後填入)
 
-  evidenceDeadline    DateTime                   // 證據提交截止時間
-  resolvedAt          DateTime?                  // 裁決時間
+  evidenceDeadline    DateTime          @db.Timestamptz(3) // 證據提交截止時間
+  resolvedAt          DateTime?         @db.Timestamptz(3) // 裁決時間
   resolveReason       String?                    // 裁決理由
   arbitratorAddress   String?           @db.VarChar(42)  // 裁決者地址
 
   // 鏈上爭議合約關聯
   onChainDisputeId    String?                    // IDispute 合約中的 disputeId (bytes32)
 
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
 
   evidences           DisputeEvidence[] @relation("DisputeEvidences")
   macaroon            MacaroonTicket    @relation("MacaroonDispute", fields: [macaroonId], references: [macaroonId])
@@ -373,19 +400,21 @@ model Dispute {
   @@index([userAddress, status])
   @@index([providerAddress, status])
   @@index([status])
-  @@index([evidenceDeadline])              // 加速 Cron Job 掃描逾時爭議
+  @@index([evidenceDeadline])                    // 加速 Cron Job 掃描逾時爭議
+  // v1.2 新增: 爭議列表排序
+  @@index([createdAt])
 }
 
 // 爭議證據表 — 記錄雙方提交的證據
 model DisputeEvidence {
-  id              String   @id @default(uuid())
-  disputeId       String
-  submitterAddress String  @db.VarChar(42)      // 提交者地址 (使用者或供應商)
-  submitterRole   String                        // "user" | "provider"
-  evidenceHash    String                        // 證據的 keccak256 雜湊
-  description     String?                       // 證據描述
-  evidenceURI     String?                       // 證據存放位置 (如 ipfs://...)
-  createdAt       DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  disputeId       String   @db.Uuid
+  submitterAddress String  @db.VarChar(42)         // 提交者地址 (使用者或供應商)
+  submitterRole   String                           // "user" | "provider"
+  evidenceHash    String                           // 證據的 keccak256 雜湊
+  description     String?                          // 證據描述
+  evidenceURI     String?                          // 證據存放位置 (如 ipfs://...)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
 
   dispute         Dispute  @relation("DisputeEvidences", fields: [disputeId], references: [id])
 
@@ -399,37 +428,37 @@ model DisputeEvidence {
 
 // Solver 跨鏈墊付意圖記錄 — 追蹤每筆跨鏈墊付的完整生命週期
 model SolverIntent {
-  id                  String       @id @default(uuid())
-  intentId            String       @unique        // 意圖 ID = keccak256(sourceDomain, cctpNonce, sender)
+  id                  String       @id @default(uuid()) @db.Uuid
+  intentId            String       @unique          // 意圖 ID = keccak256(sourceDomain, cctpNonce, sender)
   solverAddress       String       @db.VarChar(42)
   userAddress         String       @db.VarChar(42)
 
   // CCTP 資訊
-  sourceDomain        Int                         // CCTP 來源鏈 domain ID (0=ETH, 1=AVAX, 2=OP, 3=ARB, 6=Base, 7=Polygon)
-  destinationDomain   Int                         // CCTP 目標鏈 domain ID
-  sourceChainId       Int                         // EVM 來源鏈 ID (1=ETH, 43114=AVAX, 10=OP, 42161=ARB, 8453=Base, 137=Polygon)
-  destinationChainId  Int                         // EVM 目標鏈 ID (與 CCTP domain 互為映射，方便查詢)
-  cctpNonce           BigInt                      // CCTP MessageTransmitter 分配的 nonce
-  cctpMessageHash     String?                     // CCTP message 的 keccak256 (用於 Attestation 查詢)
+  sourceDomain        Int                           // CCTP 來源鏈 domain ID (0=ETH, 1=AVAX, 2=OP, 3=ARB, 6=Base, 7=Polygon)
+  destinationDomain   Int                           // CCTP 目標鏈 domain ID
+  sourceChainId       Int                           // EVM 來源鏈 ID (1=ETH, 43114=AVAX, 10=OP, 42161=ARB, 8453=Base, 137=Polygon)
+  destinationChainId  Int                           // EVM 目標鏈 ID (與 CCTP domain 互為映射，方便查詢)
+  cctpNonce           BigInt                        // CCTP MessageTransmitter 分配的 nonce
+  cctpMessageHash     String?                       // CCTP message 的 keccak256 (用於 Attestation 查詢)
 
   // 金額 — M-11 修復: 新增 solverSpread，重命名 feeAmount → platformFee
-  grossAmount         String                      // 來源鏈 USDC 銷毀總額 (USDC, 6 decimals)
-  netAmount           String                      // 扣除手續費後實際入帳額 (USDC, 6 decimals)
-  platformFee         String                      // 平台手續費 (USDC, 6 decimals) — 流入國庫
-  solverSpread        String   @default("0")      // Solver 墊付利差 (USDC, 6 decimals) — 歸 Solver 所有
+  grossAmount         BigInt       @db.BigInt        // 來源鏈 USDC 銷毀總額
+  netAmount           BigInt       @db.BigInt        // 扣除手續費後實際入帳額
+  platformFee         BigInt       @db.BigInt        // 平台手續費 — 流入國庫
+  solverSpread        BigInt       @default(0) @db.BigInt // Solver 墊付利差 — 歸 Solver 所有
 
   // 狀態
   status              IntentStatus  @default(PENDING)
-  sourceBlockNumber   BigInt?                     // 來源鏈區塊號
-  sourceBlockTimestamp DateTime?                   // 來源鏈區塊時間戳
-  fulfilledAt         DateTime?                   // 墊付執行時間
-  fulfilledTxHash     String?                     // 墊付交易 Hash
-  reimbursedAt        DateTime?                   // CCTP 報銷完成時間
-  reimbursedTxHash    String?                     // 報銷交易 Hash
-  failureReason       String?                     // 失敗原因 (若 status=FAILED)
+  sourceBlockNumber   BigInt?                       // 來源鏈區塊號
+  sourceBlockTimestamp DateTime?    @db.Timestamptz(3) // 來源鏈區塊時間戳
+  fulfilledAt         DateTime?    @db.Timestamptz(3)  // 墊付執行時間
+  fulfilledTxHash     String?                       // 墊付交易 Hash
+  reimbursedAt        DateTime?    @db.Timestamptz(3)  // CCTP 報銷完成時間
+  reimbursedTxHash    String?                       // 報銷交易 Hash
+  failureReason       String?                       // 失敗原因 (若 status=FAILED)
 
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
+  createdAt           DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime     @updatedAt @db.Timestamptz(3)
 
   solver              Solver       @relation("SolverIntents", fields: [solverAddress], references: [address])
   transaction         OnChainTransaction? @relation("IntentTx")  // L-08 修復: 反向關聯
@@ -438,8 +467,8 @@ model SolverIntent {
   @@index([userAddress])
   @@index([status])
   @@index([intentId])
-  @@index([sourceDomain, cctpNonce])        // 加速 CCTP 報銷查詢
-  @@index([sourceChainId])                  // 加速 EVM chainId 查詢
+  @@index([sourceDomain, cctpNonce])              // 加速 CCTP 報銷查詢
+  @@index([sourceChainId])                        // 加速 EVM chainId 查詢
 }
 
 // ============================================================================
@@ -449,45 +478,55 @@ model SolverIntent {
 // C-03 修復: Outbox Pattern — 確保 Redis ↔ PostgreSQL 雙寫一致性
 // Gateway 先寫 PostgreSQL (含 OutboxEvent)，再由 Worker 異步同步 Redis。
 // 失敗時可安全重試（所有操作設計為冪等）。
+//
+// ⚠️ Worker 拉取模式 (Prisma raw query):
+//   SELECT * FROM "OutboxEvent"
+//   WHERE "processed" = false
+//   ORDER BY "createdAt" ASC
+//   LIMIT 50
+//   FOR UPDATE SKIP LOCKED
+// 確保多 worker 不重複處理，同時避免鎖競爭。
+// 處理完畢後 UPDATE SET processed = true, processedAt = now()。
+// retryCount 超過 5 次的事件應人工介入。
 model OutboxEvent {
-  id              String   @id @default(uuid())
-  aggregateType   String                        // 實體類型: "MacaroonTicket" | "User" | "Provider" | "Dispute"
-  aggregateId     String                        // 實體 ID (如 macaroonId, userAddress)
-  eventType       String                        // 事件類型: "MACAROON_ISSUED" | "SETTLED" | "EXPIRED" | "WITHDRAW" ...
-  payload         Json                          // 事件 payload (Redis 操作指令)
-  processed       Boolean  @default(false)      // Worker 是否已處理
-  processedAt     DateTime?                     // 處理時間
-  retryCount      Int      @default(0)          // 重試次數
-  error           String?                       // 最後一次失敗原因
-  createdAt       DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  aggregateType   String                          // 實體類型: "MacaroonTicket" | "User" | "Provider" | "Dispute"
+  aggregateId     String                          // 實體 ID (如 macaroonId, userAddress)
+  eventType       String                          // 事件類型: "MACAROON_ISSUED" | "SETTLED" | "EXPIRED" | "WITHDRAW" ...
+  payload         Json                            // 事件 payload (Redis 操作指令)
+  processed       Boolean  @default(false)        // Worker 是否已處理
+  processedAt     DateTime? @db.Timestamptz(3)    // 處理時間
+  retryCount      Int      @default(0)            // 重試次數
+  error           String?                         // 最後一次失敗原因
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
 
-  @@index([processed, createdAt])               // Worker 掃描未處理事件
+  @@index([processed, createdAt])                 // Worker 掃描未處理事件
   @@index([aggregateType, aggregateId])
 }
 
 // M-14 修復: 餘額快照 — 定期記錄 Redis ↔ PostgreSQL 的餘額對帳結果
 model BalanceSnapshot {
-  id                String   @id @default(uuid())
-  entityType        String                      // "user" | "provider" | "solver"
+  id                String   @id @default(uuid()) @db.Uuid
+  entityType        String                        // "user" | "provider" | "solver"
   entityAddress     String   @db.VarChar(42)
 
   // Redis 側餘額
-  redisAvailable    String                      // Redis available_balance
-  redisLocked       String?                     // Redis locked_balance (僅 user)
-  redisPending      String?                     // Redis pending_balance (僅 provider)
+  redisAvailable    BigInt   @db.BigInt             // Redis available_balance
+  redisLocked       BigInt?  @db.BigInt             // Redis locked_balance (僅 user)
+  redisPending      BigInt?  @db.BigInt             // Redis pending_balance (僅 provider)
 
   // PostgreSQL 側餘額
-  pgAvailable       String                      // PostgreSQL 計算值
-  pgLocked          String?
-  pgPending         String?
+  pgAvailable       BigInt   @db.BigInt             // PostgreSQL 計算值
+  pgLocked          BigInt?  @db.BigInt
+  pgPending         BigInt?  @db.BigInt
 
   // 對帳結果
-  isConsistent      Boolean                     // 是否一致
-  discrepancy       String?                     // 差異金額 (若不一致)
-  autoRepaired      Boolean  @default(false)    // 是否已自動修復
+  isConsistent      Boolean                        // 是否一致
+  discrepancy       BigInt?  @db.BigInt             // 差異金額 (若不一致)
+  autoRepaired      Boolean  @default(false)       // 是否已自動修復
 
-  createdAt         DateTime @default(now())
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([entityType, entityAddress])
-  @@index([isConsistent, createdAt])            // 快速查詢不一致紀錄
+  @@index([isConsistent, createdAt])               // 快速查詢不一致紀錄
 }
