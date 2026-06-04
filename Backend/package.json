@@ -1,0 +1,41 @@
+{
+  "name": "x402-backend",
+  "version": "1.2.0",
+  "description": "X402 AI Cross-chain Micropayment System — Backend",
+  "main": "index.js",
+  "scripts": {
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:create": "prisma migrate dev --create-only",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:push": "prisma db push",
+    "db:studio": "prisma studio",
+    "db:seed": "node prisma/seed.js",
+    "db:reset": "prisma migrate reset",
+    "redis:recovery": "node src/redis/recovery.js",
+    "redis:recovery:dry-run": "node src/redis/recovery.js --dry-run",
+    "redis:test": "node src/redis/test.js",
+    "postinstall": "prisma generate"
+  },
+  "keywords": [
+    "x402",
+    "micropayment",
+    "cross-chain",
+    "prisma"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.8.0",
+    "@prisma/client": "^7.8.0",
+    "dotenv": "^17.4.2",
+    "ioredis": "^5.11.1",
+    "pg": "^8.21.0"
+  },
+  "devDependencies": {
+    "prisma": "^7.8.0"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  }
+}

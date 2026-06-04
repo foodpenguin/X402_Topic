@@ -1,7 +1,7 @@
 # X402 跨鏈微支付協議 — 介面設計總覽文件
 
-> **版本**: v1.1 
-> **最後更新**: 2026-05-28  
+> **版本**: v1.2  
+> **最後更新**: 2026-06-04  
 > **適用範圍**: 區塊鏈 ↔ 後端 ↔ 前端 全介面
 
 ---
@@ -201,12 +201,12 @@ graph TD
 
 | 合約 | 檔案 | 功能 |
 |------|------|------|
-| IRegistry | [IRegistry.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IRegistry.sol) | 供應商 USDC 質押、註冊、服務發現 |
-| IVault | [IVault.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IVault.sol) | 資金託管核心：USDC 入金、出金、國庫、Nonce、暫停控制 |
-| IPaymentGateway | [IPaymentGateway.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IPaymentGateway.sol) | 外部 x402 代付、ERC-4337 Gas 代付 |
-| ICrossChainSettlement | [ICrossChainSettlement.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ICrossChainSettlement.sol) | Solver CCTP 跨鏈墊付入帳 |
-| ISolver | [ISolver.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ISolver.sol) | 官方 Solver 白名單、CCTP 墊付、流動性管理 |
-| IDispute | [IDispute.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IDispute.sol) | 爭議開啟、證據提交、仲裁裁決、自動裁決 |
+| IRegistry | [IRegistry.sol](file://X402_Topic/foundry/src/interface/IRegistry.sol) | 供應商 USDC 質押、註冊、服務發現 |
+| IVault | [IVault.sol](file://X402_Topic/foundry/src/interface/IVault.sol) | 資金託管核心：USDC 入金、出金、國庫、Nonce、暫停控制 |
+| IPaymentGateway | [IPaymentGateway.sol](file://X402_Topic/foundry/src/interface/IPaymentGateway.sol) | 外部 x402 代付、ERC-4337 Gas 代付 |
+| ICrossChainSettlement | [ICrossChainSettlement.sol](file://X402_Topic/foundry/src/interface/ICrossChainSettlement.sol) | Solver CCTP 跨鏈墊付入帳 |
+| ISolver | [ISolver.sol](file://X402_Topic/foundry/src/interface/ISolver.sol) | 官方 Solver 白名單、CCTP 墊付、流動性管理 |
+| IDispute | [IDispute.sol](file://X402_Topic/foundry/src/interface/IDispute.sol) | 爭議開啟、證據提交、仲裁裁決、自動裁決 |
 
 ### 2.1 IRegistry — 供應商註冊與質押
 
@@ -433,7 +433,7 @@ Enums:
 
 ## 3. Gateway API 介面
 
-**完整規格**: [Gateway_interface.yaml](file:///d:/penguin_data/code/X402_Topic/Bankend/Gateway_interface.yaml)
+**完整規格**: [Gateway_interface.yaml](file://X402_Topic/Backend/docs/Gateway_interface.yaml)
 
 ### 端點總覽 (22 個)
 
@@ -512,7 +512,7 @@ Enums:
 
 ## 4. 資料庫 Schema
 
-**完整規格**: [PostgreSQ_Prisma_Schema.txt](file:///d:/penguin_data/code/X402_Topic/Bankend/PostgreSQ_Prisma_Schema.txt)
+**完整規格**: [schema.prisma](file:///X402_Topic/Backend/prisma/schema.prisma)
 
 ### 實體關聯圖 (ER Diagram)
 
@@ -534,76 +534,81 @@ erDiagram
     Dispute ||--o{ DisputeEvidence : "contains"
 
     User {
-        string address PK
-        string depositedTotal "USDC 6d"
-        string withdrawnTotal "USDC 6d"
-        string availableBalance "快照"
-        string lockedBalance "快照"
+        varchar42 address PK
+        bigint depositedTotal "USDC 微單位"
+        bigint withdrawnTotal "USDC 微單位"
+        bigint availableBalance "快照"
+        bigint lockedBalance "快照"
         int nonce "防重放"
         int primaryChainId
     }
     
     Provider {
-        string address PK
+        varchar42 address PK
         string endpointUrl
         string pubKey "X25519"
-        string stakeAmount "USDC 6d"
+        bigint stakeAmount "USDC 微單位"
+        bigint pendingBalance "快照"
+        int withdrawNonce "出金 nonce"
         boolean isActive
     }
     
     Solver {
-        string address PK
+        varchar42 address PK
         boolean isAuthorized
-        string totalLiquidity
-        string pendingReimbursement
+        bigint totalLiquidity "USDC 微單位"
+        bigint availableLiquidity "USDC 微單位"
+        bigint pendingReimbursement "USDC 微單位"
+        int withdrawNonce "出金 nonce"
     }
 
     OnChainTransaction {
-        string id PK
-        string txHash UK "nullable"
+        uuid id PK
+        string txHash "nullable"
         int chainId
+        int logIndex "nullable"
         string type "Enum: TxType"
         string status "Enum: TxStatus"
-        string grossAmount
-        string solverIntentId FK "nullable"
+        bigint grossAmount "USDC 微單位"
+        uuid solverIntentId FK "nullable"
     }
     
     MacaroonTicket {
         string macaroonId PK
-        string maxCapAmount "USDC"
-        string actualAmount "USDC"
+        bigint maxCapAmount "USDC 微單位"
+        bigint actualAmount "USDC 微單位"
         string status "Enum: MacaroonStatus"
-        datetime expiresAt
+        timestamptz expiresAt
     }
 
     Dispute {
-        string id PK
+        uuid id PK
         string macaroonId UK
         string reason "Enum: DisputeReason"
         string status "Enum: DisputeStatus"
-        string disputedAmount
-        datetime evidenceDeadline
+        bigint disputedAmount "USDC 微單位"
+        timestamptz evidenceDeadline
     }
     
     DisputeEvidence {
-        string id PK
-        string submitterAddress
+        uuid id PK
+        varchar42 submitterAddress
         string submitterRole
         string evidenceHash
     }
 
     SolverIntent {
-        string id PK
+        uuid id PK
         string intentId UK
         int sourceDomain
         int destinationDomain
-        string platformFee "USDC 6d"
-        string solverSpread "USDC 6d"
+        bigint platformFee "USDC 微單位"
+        bigint solverSpread "USDC 微單位"
         string status "Enum: IntentStatus"
     }
     
     OutboxEvent {
-        string id PK
+        uuid id PK
         string aggregateType
         string eventType
         json payload
@@ -611,29 +616,29 @@ erDiagram
     }
 
     BalanceSnapshot {
-        string id PK
+        uuid id PK
         string entityType
-        string entityAddress
+        varchar42 entityAddress
         boolean isConsistent
     }
     
     TreasuryLedger {
-        string id PK
+        uuid id PK
         string type "Enum: TreasuryTxType"
-        string amount
+        bigint amount "USDC 微單位"
     }
     
     AuditLog {
-        string id PK
+        uuid id PK
         string action "Enum: AuditAction"
-        string actorAddress
+        varchar42 actorAddress
         string targetId
     }
     
     IndexerCursor {
         string id PK
         int chainId
-        string contractAddress
+        varchar42 contractAddress
         string eventName
     }
 ```
@@ -646,9 +651,23 @@ erDiagram
 
 一致性: `OutboxEvent` (Outbox Pattern) · `BalanceSnapshot` (Redis ↔ DB 對帳)
 
+### v1.2 Schema 變更摘要
+
+| 變更項 | 說明 |
+|--------|------|
+| 金額型別 | 所有 USDC 金額從 `String` 改為 `BigInt`（整數微單位, 1 USDC = 1000000），搭配 DB 層 `CHECK >= 0` 約束 |
+| UUID 型別 | 所有 `@default(uuid())` 的 id 欄位加上 `@db.Uuid`，縮小索引並加速查詢 |
+| 時間型別 | 所有 `DateTime` 改為 `@db.Timestamptz(3)` 避免跨時區錯誤 |
+| 交易唯一性 | `OnChainTransaction.txHash` 移除 `@unique`，改為 `@@unique([chainId, txHash, logIndex])` 複合唯一鍵 |
+| 地址型別 | 所有地址欄位統一標註 `@db.VarChar(42)` |
+| Nonce 快照 | `Provider` 與 `Solver` 新增 `withdrawNonce` 欄位，與 Redis `nonce:withdraw:{addr}` 同步 |
+| 索引補強 | 新增 `userAddress + createdAt`、`providerAddress + createdAt` 等分頁查詢索引；`tags`/`supportedChains` 加 GIN 索引 |
+| CHECK 約束 | 透過 [001_check_constraints.sql](file://X402_Topic/Backend/prisma/migrations/001_check_constraints.sql) 加入金額非負與業務不變式約束 |
+| Outbox Worker | 明確標註 `FOR UPDATE SKIP LOCKED` 查詢模式 |
+
 ### Enum 總覽 (10 個)
 
-⚠️ 所有 Enum 同步於 Solidity 合約 / Gateway API / DB，修改任一層需同步
+所有 Enum 同步於 Solidity 合約 / Gateway API / DB，修改任一層需同步
 
 `TxStatus` · `TxType` · `MacaroonStatus` · `TreasuryTxType` · `DisputeStatus` · `DisputeReason` · `DisputeResolution` · `IntentStatus` · `AuditAction`
 
@@ -656,24 +675,28 @@ erDiagram
 
 ## 5. Redis Key 結構
 
-**完整規格**: [Redis_key_struct.txt](file:///d:/penguin_data/code/X402_Topic/Bankend/Redis_key_struct.txt)
+**完整規格**: [Redis_key_struct.txt](file://X402_Topic/Backend/docs/Redis_key_struct.txt)
 
-### Key Pattern 總覽 (20 個, A~T)
+### 命名空間前綴 (v1.2 新增)
 
-所有金額統一為 **USDC 6 decimals**（如 `"1000000"` = 1 USDC）。數據權威層級: 鏈上 > PostgreSQL > Redis (純快取)。
+所有 Key 統一加上 `x402:v1:` 前綴（下表省略前綴以保持可讀性）。已實作統一的 [keyBuilder](file://X402_Topic/Backend/src/redis/keyBuilder.js) 工具函式，根據環境自動切換前綴 (`x402:v1:` / `x402:v1:dev:` / `x402:v1:test:`)。
+
+### Key Pattern 總覽 (21 個, A~U)
+
+所有金額統一為 **USDC 整數微單位**（如 `"1000000"` = 1 USDC）。數據權威層級: 鏈上 > PostgreSQL > Redis (純快取)。
 
 | Key | Type | TTL | 用途 |
 |-----|------|-----|------|
-| A. `user:{addr}:available_balance` | String | ∞ | USDC 可用餘額 (6 decimals) |
-| B. `macaroon:{id}:locked` | Hash | TTL=憑證過期 | 圈存資金 (含 chainId/providerAddress) |
-| C. `provider:{addr}:pending_balance` | String | ∞ | 供應商待結算 USDC (6 decimals) |
-| D. `provider:{addr}:metadata` | Hash | 3600s | 供應商元數據快取 (已移除 deprecated e2eePubKey) |
-| E. `user:{addr}:locked_balance` | String | ∞ | 圈存總額聚合 (6 decimals) |
+| A. `user:{addr}:available_balance` | String | ∞ | USDC 可用餘額 (微單位) |
+| B. `macaroon:{id}:locked` | Hash | TTL=憑證過期 | 圈存資金 (含 chainId/providerAddress)。 需設定 `notify-keyspace-events Ex` + Cron fallback |
+| C. `provider:{addr}:pending_balance` | String | ∞ | 供應商待結算 USDC (微單位) |
+| D. `provider:{addr}:metadata` | Hash | 3600s | 供應商元數據快取 |
+| E. `user:{addr}:locked_balance` | String | ∞ | 圈存總額聚合 (微單位) |
 | F. `idempotent:settle:{id}` | String | **7 天** | 防雙重結算 (含 Lua Script 互斥保護) |
-| G. `solver:{addr}:liquidity` | String | ∞ | Solver 總 USDC 流動性 (6 decimals) |
-| H. `solver:{addr}:chain:{id}:liquidity` | String | ∞ | Solver 分鏈流動性 (6 decimals) |
-| I. `nonce:withdraw:{addr}` | String | ∞ | 出金 Nonce 計數器 |
-| J. `ratelimit:{ep}:{addr}` | String | 60s | API 速率限制 |
+| G. `solver:{addr}:liquidity` | String | ∞ | Solver 總 USDC 流動性 (微單位) |
+| H. `solver:{addr}:chain:{id}:liquidity` | String | ∞ | Solver 分鏈流動性 (微單位) |
+| I. `nonce:withdraw:{addr}` | String | ∞ | 出金 Nonce 計數器（同步 DB: User.nonce / Provider.withdrawNonce / Solver.withdrawNonce） |
+| J. `ratelimit:{routeId}:{addr}` | String | 60s | API 速率限制（routeId 為固定路由 ID，避免 Key 爆炸） |
 | K. `lock:user:{addr}:withdraw` | String | 30s | 分散式互斥鎖 |
 | L. `providers:active` | Sorted Set | ∞ | 活躍供應商索引 |
 | M. `providers:chain:{id}` | Set | ∞ | 鏈別供應商索引 |
@@ -684,6 +707,45 @@ erDiagram
 | R. `solver:intent:{intentId}` | Hash | 24h | Solver 意圖追蹤 |
 | S. `cctp:attestation:{msgHash}` | String | 3600s | CCTP Attestation 快取 |
 | T. `gas:deducted:{addr}:total` | String | ∞ | ERC-4337 Gas 扣除追蹤 |
+| U. *Redis 災難重建 SOP* | — | — | 依 PostgreSQL 快照重建所有 Key 的標準流程（見完整規格） |
+
+### Redis 操作層實作 (v1.2 已完成)
+
+以上 20 個 Key Pattern (A~T) 及災難重建 (U) 均已實作完成，程式碼位於 [src/redis/](file://X402_Topic/Backend/src/redis)：
+
+```
+Backend/src/redis/
+├── client.js              # Singleton 連線管理 (ioredis, 指數退避重連)
+├── keyBuilder.js          # 統一 Key 前綴組裝 (20 個具名建構函式)
+├── luaScripts.js          # 6 個原子 Lua Script (結算/圈存/鎖/限速)
+├── index.js               # Barrel export + initialize()
+├── services/
+│   ├── balanceService.js      # A + E: 使用者餘額 (available + locked)
+│   ├── macaroonService.js     # B + F: Macaroon 圈存 + 結算冪等
+│   ├── providerService.js     # C + D + L + M + N: 供應商全功能
+│   ├── solverService.js       # G + H + R + S: Solver 流動性 + 意圖追蹤
+│   ├── nonceService.js        # I: 出金 Nonce
+│   ├── rateLimiter.js         # J: API 速率限制 (Express 中介層)
+│   ├── lockService.js         # K: 分散式鎖 (SET NX PX + Lua)
+│   ├── disputeService.js      # P + Q: 爭議凍結 + 狀態快取
+│   ├── indexerService.js      # O: 事件冪等追蹤
+│   └── gasService.js          # T: Gas 代付追蹤
+├── recovery.js            # U: 10 步災難重建 (支援 --dry-run)
+└── test.js                # 整合測試 (50+ assertions)
+```
+
+使用方式：
+```javascript
+const redis = require('./src/redis');
+await redis.initialize();
+
+// 取得餘額
+const { available, locked } = await redis.balance.getBalance('0x...');
+// 結算 Macaroon
+const result = await redis.macaroon.settle(macaroonId, { ... });
+// 速率限制中介層
+app.post('/auth/macaroon', redis.rateLimiter.createMiddleware('auth_macaroon'), handler);
+```
 
 ---
 
