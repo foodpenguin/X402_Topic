@@ -201,12 +201,12 @@ graph TD
 
 | 合約 | 檔案 | 功能 |
 |------|------|------|
-| IRegistry | [IRegistry.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IRegistry.sol) | 供應商 USDC 質押、註冊、服務發現 |
-| IVault | [IVault.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IVault.sol) | 資金託管核心：USDC 入金、出金、國庫、Nonce、暫停控制 |
-| IPaymentGateway | [IPaymentGateway.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IPaymentGateway.sol) | 外部 x402 代付、ERC-4337 Gas 代付 |
-| ICrossChainSettlement | [ICrossChainSettlement.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ICrossChainSettlement.sol) | Solver CCTP 跨鏈墊付入帳 |
-| ISolver | [ISolver.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/ISolver.sol) | 官方 Solver 白名單、CCTP 墊付、流動性管理 |
-| IDispute | [IDispute.sol](file:///d:/penguin_data/code/X402_Topic/foundry/src/interface/IDispute.sol) | 爭議開啟、證據提交、仲裁裁決、自動裁決 |
+| IRegistry | [IRegistry.sol](file://X402_Topic/foundry/src/interface/IRegistry.sol) | 供應商 USDC 質押、註冊、服務發現 |
+| IVault | [IVault.sol](file://X402_Topic/foundry/src/interface/IVault.sol) | 資金託管核心：USDC 入金、出金、國庫、Nonce、暫停控制 |
+| IPaymentGateway | [IPaymentGateway.sol](file://X402_Topic/foundry/src/interface/IPaymentGateway.sol) | 外部 x402 代付、ERC-4337 Gas 代付 |
+| ICrossChainSettlement | [ICrossChainSettlement.sol](file://X402_Topic/foundry/src/interface/ICrossChainSettlement.sol) | Solver CCTP 跨鏈墊付入帳 |
+| ISolver | [ISolver.sol](file://X402_Topic/foundry/src/interface/ISolver.sol) | 官方 Solver 白名單、CCTP 墊付、流動性管理 |
+| IDispute | [IDispute.sol](file://X402_Topic/foundry/src/interface/IDispute.sol) | 爭議開啟、證據提交、仲裁裁決、自動裁決 |
 
 ### 2.1 IRegistry — 供應商註冊與質押
 
@@ -433,7 +433,7 @@ Enums:
 
 ## 3. Gateway API 介面
 
-**完整規格**: [Gateway_interface.yaml](file:///d:/penguin_data/code/X402_Topic/Backend/docs/Gateway_interface.yaml)
+**完整規格**: [Gateway_interface.yaml](file://X402_Topic/Backend/docs/Gateway_interface.yaml)
 
 ### 端點總覽 (22 個)
 
@@ -512,7 +512,7 @@ Enums:
 
 ## 4. 資料庫 Schema
 
-**完整規格**: [schema.prisma](file:///d:/penguin_data/code/X402_Topic/Backend/prisma/schema.prisma)
+**完整規格**: [schema.prisma](file:///X402_Topic/Backend/prisma/schema.prisma)
 
 ### 實體關聯圖 (ER Diagram)
 
@@ -662,12 +662,12 @@ erDiagram
 | 地址型別 | 所有地址欄位統一標註 `@db.VarChar(42)` |
 | Nonce 快照 | `Provider` 與 `Solver` 新增 `withdrawNonce` 欄位，與 Redis `nonce:withdraw:{addr}` 同步 |
 | 索引補強 | 新增 `userAddress + createdAt`、`providerAddress + createdAt` 等分頁查詢索引；`tags`/`supportedChains` 加 GIN 索引 |
-| CHECK 約束 | 透過 [001_check_constraints.sql](file:///d:/penguin_data/code/X402_Topic/Backend/prisma/migrations/001_check_constraints.sql) 加入金額非負與業務不變式約束 |
+| CHECK 約束 | 透過 [001_check_constraints.sql](file://X402_Topic/Backend/prisma/migrations/001_check_constraints.sql) 加入金額非負與業務不變式約束 |
 | Outbox Worker | 明確標註 `FOR UPDATE SKIP LOCKED` 查詢模式 |
 
 ### Enum 總覽 (10 個)
 
-⚠️ 所有 Enum 同步於 Solidity 合約 / Gateway API / DB，修改任一層需同步
+所有 Enum 同步於 Solidity 合約 / Gateway API / DB，修改任一層需同步
 
 `TxStatus` · `TxType` · `MacaroonStatus` · `TreasuryTxType` · `DisputeStatus` · `DisputeReason` · `DisputeResolution` · `IntentStatus` · `AuditAction`
 
@@ -675,11 +675,11 @@ erDiagram
 
 ## 5. Redis Key 結構
 
-**完整規格**: [Redis_key_struct.txt](file:///d:/penguin_data/code/X402_Topic/Backend/docs/Redis_key_struct.txt)
+**完整規格**: [Redis_key_struct.txt](file://X402_Topic/Backend/docs/Redis_key_struct.txt)
 
 ### 命名空間前綴 (v1.2 新增)
 
-所有 Key 統一加上 `x402:v1:` 前綴（下表省略前綴以保持可讀性）。已實作統一的 [keyBuilder](file:///d:/penguin_data/code/X402_Topic/Backend/src/redis/keyBuilder.js) 工具函式，根據環境自動切換前綴 (`x402:v1:` / `x402:v1:dev:` / `x402:v1:test:`)。
+所有 Key 統一加上 `x402:v1:` 前綴（下表省略前綴以保持可讀性）。已實作統一的 [keyBuilder](file://X402_Topic/Backend/src/redis/keyBuilder.js) 工具函式，根據環境自動切換前綴 (`x402:v1:` / `x402:v1:dev:` / `x402:v1:test:`)。
 
 ### Key Pattern 總覽 (21 個, A~U)
 
@@ -688,7 +688,7 @@ erDiagram
 | Key | Type | TTL | 用途 |
 |-----|------|-----|------|
 | A. `user:{addr}:available_balance` | String | ∞ | USDC 可用餘額 (微單位) |
-| B. `macaroon:{id}:locked` | Hash | TTL=憑證過期 | 圈存資金 (含 chainId/providerAddress)。⚠️ 需設定 `notify-keyspace-events Ex` + Cron fallback |
+| B. `macaroon:{id}:locked` | Hash | TTL=憑證過期 | 圈存資金 (含 chainId/providerAddress)。 需設定 `notify-keyspace-events Ex` + Cron fallback |
 | C. `provider:{addr}:pending_balance` | String | ∞ | 供應商待結算 USDC (微單位) |
 | D. `provider:{addr}:metadata` | Hash | 3600s | 供應商元數據快取 |
 | E. `user:{addr}:locked_balance` | String | ∞ | 圈存總額聚合 (微單位) |
@@ -711,7 +711,7 @@ erDiagram
 
 ### Redis 操作層實作 (v1.2 已完成)
 
-以上 20 個 Key Pattern (A~T) 及災難重建 (U) 均已實作完成，程式碼位於 [src/redis/](file:///d:/penguin_data/code/X402_Topic/Backend/src/redis)：
+以上 20 個 Key Pattern (A~T) 及災難重建 (U) 均已實作完成，程式碼位於 [src/redis/](file://X402_Topic/Backend/src/redis)：
 
 ```
 Backend/src/redis/
