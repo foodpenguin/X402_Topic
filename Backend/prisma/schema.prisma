@@ -5,7 +5,7 @@
 // 使用方式:
 //   1. 確保 .env 中 DATABASE_URL 指向正確的 PostgreSQL 資料庫
 //   2. npx prisma migrate dev --name init  (建立資料庫 + 初始 migration)
-//   3. 手動執行 ../migrations/001_check_constraints.sql (CHECK 約束 + GIN 索引)
+//   3. 手動執行 migrations/001_check_constraints.sql (CHECK 約束 + GIN 索引)
 //   4. npx prisma generate (產生 Prisma Client)
 
 generator client {
@@ -18,11 +18,11 @@ datasource db {
 
 // ============================================================================
 // Enums
-// ⚠️ 以下所有 Enum 同步於 Solidity 合約 / Gateway API YAML / DB，
+//  以下所有 Enum 同步於 Solidity 合約 / Gateway API YAML / DB，
 // 修改任一層時必須同步其他兩層。
 // 對應檔案:
 //   - Solidity: foundry/src/interface/IDispute.sol
-//   - Gateway API: Backend/Gateway_interface.yaml (components/schemas)
+//   - Gateway API: Backend/docs/Gateway_interface.yaml (components/schemas)
 //   - DB: 本檔案
 // ============================================================================
 

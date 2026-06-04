@@ -22,7 +22,7 @@ const ADDRESSES = {
 const usdc = (amount) => BigInt(Math.round(amount * 1e6));
 
 async function main() {
-  console.log("🌱 開始播種...\n");
+  console.log(" 開始播種...\n");
 
   // 1. 建立測試使用者
   const user1 = await prisma.user.upsert({
@@ -37,7 +37,7 @@ async function main() {
       primaryChainId: 11155111,         // Sepolia
     },
   });
-  console.log(`✅ User: ${user1.address}`);
+  console.log(` User: ${user1.address}`);
 
   const user2 = await prisma.user.upsert({
     where: { address: ADDRESSES.user2 },
@@ -49,7 +49,7 @@ async function main() {
       primaryChainId: 11155111,
     },
   });
-  console.log(`✅ User: ${user2.address}`);
+  console.log(` User: ${user2.address}`);
 
   // 2. 建立測試供應商
   const provider1 = await prisma.provider.upsert({
@@ -69,7 +69,7 @@ async function main() {
       isActive: true,
     },
   });
-  console.log(`✅ Provider: ${provider1.address}`);
+  console.log(` Provider: ${provider1.address}`);
 
   const provider2 = await prisma.provider.upsert({
     where: { address: ADDRESSES.provider2 },
@@ -86,7 +86,7 @@ async function main() {
       isActive: true,
     },
   });
-  console.log(`✅ Provider: ${provider2.address}`);
+  console.log(` Provider: ${provider2.address}`);
 
   // 3. 建立測試 Solver
   const solver1 = await prisma.solver.upsert({
@@ -101,7 +101,7 @@ async function main() {
       pendingReimbursement: usdc(2000),
     },
   });
-  console.log(`✅ Solver: ${solver1.address}`);
+  console.log(` Solver: ${solver1.address}`);
 
   // 4. 建立測試 Macaroon 憑證
   const macaroon1 = await prisma.macaroonTicket.upsert({
@@ -124,7 +124,7 @@ async function main() {
       ]),
     },
   });
-  console.log(`✅ Macaroon: ${macaroon1.macaroonId}`);
+  console.log(` Macaroon: ${macaroon1.macaroonId}`);
 
   // 5. 建立 Indexer Cursor
   const cursor1 = await prisma.indexerCursor.upsert({
@@ -139,9 +139,9 @@ async function main() {
       lastLogIndex: 0,
     },
   });
-  console.log(`✅ IndexerCursor: ${cursor1.id}`);
+  console.log(` IndexerCursor: ${cursor1.id}`);
 
-  console.log("\n🎉 種子資料播種完成！");
+  console.log("\n 種子資料播種完成！");
   console.log(`   - 2 Users`);
   console.log(`   - 2 Providers`);
   console.log(`   - 1 Solver`);
