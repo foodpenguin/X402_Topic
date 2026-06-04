@@ -12,6 +12,9 @@
     "db:studio": "prisma studio",
     "db:seed": "node prisma/seed.js",
     "db:reset": "prisma migrate reset",
+    "redis:recovery": "node src/redis/recovery.js",
+    "redis:recovery:dry-run": "node src/redis/recovery.js --dry-run",
+    "redis:test": "node src/redis/test.js",
     "postinstall": "prisma generate"
   },
   "keywords": [
@@ -26,6 +29,7 @@
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "dotenv": "^17.4.2",
+    "ioredis": "^5.11.1",
     "pg": "^8.21.0"
   },
   "devDependencies": {
