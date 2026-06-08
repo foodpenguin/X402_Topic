@@ -355,7 +355,7 @@ export default function App() {
                 
                 <h2 className="font-display font-black text-2xl md:text-4xl text-[#4F200D] leading-tight">
                   突破 AI API 的支付阻礙：<br />
-                  <span className="text-[#FF9A00]">零氣費、離線簽署、毫秒極速</span> 智能結算協定
+                  <span className="text-[#FF9A00]">Zero-Gas、離線簽署、毫秒極速</span> 智能結算協定
                 </h2>
 
                 <p className="text-sm font-semibold text-[#4F200D]/90 leading-relaxed max-w-3xl">
