@@ -41,6 +41,8 @@ interface ISolver {
 
     event SolverAdded(address indexed solver, address indexed addedBy);
     event SolverRemoved(address indexed solver, address indexed removedBy);
+    /// @notice 報銷見證者已更新（F9：可監控此高權限角色的輪換）
+    event ReimbursementReporterUpdated(address indexed oldReporter, address indexed newReporter);
 
     event LiquidityDeposited(address indexed solver, address indexed token, uint256 amount);
     event LiquidityWithdrawn(address indexed solver, address indexed token, uint256 amount);
@@ -71,6 +73,7 @@ interface ISolver {
     function removeSolver(address solver) external;
     function setFeeRate(uint256 feeBps) external;
     function setMinConfirmations(uint32 sourceDomain, uint256 minConfirmations) external;
+    function setReimbursementReporter(address reporter) external;
 
     // ==========================================
     // Solver Functions
@@ -91,5 +94,8 @@ interface ISolver {
     function getFeeRate() external view returns (uint256 feeBps);
     function getMinConfirmations(uint32 sourceDomain) external view returns (uint256);
     function isIntentFulfilled(bytes32 intentId) external view returns (bool);
+    function isIntentReimbursed(bytes32 intentId) external view returns (bool);
+    function getIntentReimbursementDue(bytes32 intentId) external view returns (uint256);
+    function getReimbursementReporter() external view returns (address);
     function getTotalAvailableLiquidity() external view returns (uint256);
 }

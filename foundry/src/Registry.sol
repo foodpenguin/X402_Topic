@@ -9,12 +9,15 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
 import {IRegistry} from "./interface/IRegistry.sol";
+import {IDispute} from "./interface/IDispute.sol";
 
 /**
  * @title Registry
  * @dev 供應商註冊與 USDC 質押管理
- * @notice 供應商質押 USDC 註冊服務，提供端點及 X25519 公鑰。
+ * @notice 供應商質押 USDC 註冊服務（免審核，質押即上架）。
+ *         X25519 公鑰為選填 metadata（純支付定位下 E2EE 出協議範圍）。
  *         支援 7 天冷卻期解質押、IDispute 觸發的 Slash 機制、分頁查詢。
+ *         解質押與進行中爭議互鎖，防止作惡後跑路逃脫 Slash（F3 修復）。
  */
 contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -34,6 +37,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     error Registry__UnauthorizedCaller();        // 非 IDispute 合約
     error Registry__SlashExceedsLimit(uint256 requested, uint256 maxAllowed);
     error Registry__InvalidBps();                // bps > 10000
+    error Registry__HasActiveDisputes(uint256 count);  // 有進行中爭議，禁止完成解質押
 
     // ── Constants ──────────────────────────────
     uint256 public constant COOLDOWN_PERIOD = 7 days;
@@ -74,13 +78,14 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     // ── Write Functions ────────────────────────
 
     /// @notice 供應商質押 USDC 並註冊服務
+    /// @dev pubKey 選填（空 = 不提供 E2EE metadata），提供時必須為 32 bytes X25519 公鑰
     function registerProvider(
         string calldata endpointUrl,
         bytes calldata pubKey,
         string calldata openapiURI,
         uint256 stakeAmount
     ) external nonReentrant {
-        if (pubKey.length != X25519_PUBKEY_LENGTH) revert Registry__InvalidPubKeyLength();
+        if (pubKey.length != 0 && pubKey.length != X25519_PUBKEY_LENGTH) revert Registry__InvalidPubKeyLength();
         if (stakeAmount < _minStake) revert Registry__StakeTooLow(stakeAmount, _minStake);
         if (_providers[msg.sender].registeredAt != 0) revert Registry__AlreadyRegistered();
 
@@ -145,10 +150,17 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     }
 
     /// @notice 冷卻期結束後完成解質押，取回 USDC
+    /// @dev F3 修復: 有進行中爭議時禁止完成解質押，防止作惡後跑路逃脫 Slash。
+    ///      不變式: COOLDOWN_PERIOD 必須 > 最長證據期 + 仲裁緩衝
     function completeUnstake() external nonReentrant {
         ProviderInfo storage info = _providers[msg.sender];
         if (info.cooldownEnd == 0) revert Registry__CooldownNotStarted();
         if (block.timestamp < info.cooldownEnd) revert Registry__CooldownNotFinished(info.cooldownEnd);
+
+        if (_disputeContract != address(0)) {
+            uint256 activeDisputes = IDispute(_disputeContract).getProviderActiveDisputeCount(msg.sender);
+            if (activeDisputes != 0) revert Registry__HasActiveDisputes(activeDisputes);
+        }
 
         uint256 amount = info.stakeAmount;
         // 清除供應商紀錄

@@ -394,7 +394,40 @@ async function testDisputeService() {
   await dispute.freezeProvider(PROVIDER1, "dispute-001");
   const frozen = await dispute.isProviderFrozen(PROVIDER1);
   assert(frozen.frozen, "供應商應被凍結");
-  assert(frozen.disputeId === "dispute-001", "disputeId 應正確");
+  assert(frozen.disputeIds.includes("dispute-001"), "disputeId 應正確");
+
+  // F8 迴歸：多筆併發爭議時，解除其中一筆不得誤放行
+  await dispute.freezeProvider(PROVIDER1, "dispute-002");
+  const twoDisputes = await dispute.isProviderFrozen(PROVIDER1);
+  assert(twoDisputes.disputeIds.length === 2, "應有 2 筆進行中爭議");
+
+  const afterFirst = await dispute.unfreezeProvider(PROVIDER1, "dispute-002");
+  assert(afterFirst.stillFrozen, "另一筆爭議仍進行中，必須維持凍結");
+  assert(afterFirst.remaining === 1, "應剩 1 筆爭議");
+
+  // 12.3 迴歸：權威層核對可清除殘留 flag（Indexer 崩潰情境）
+  await dispute.freezeProvider(PROVIDER1, "dispute-stale");
+  const verified = await dispute.isProviderFrozen(PROVIDER1, {
+    // 模擬 PostgreSQL 查詢：只有 dispute-001 仍進行中
+    verifyActive: async (id) => id === "dispute-001",
+  });
+  assert(verified.frozen, "仍有進行中爭議，應維持凍結");
+  assert(
+    verified.staleCleared.includes("dispute-stale"),
+    "已結案的殘留 flag 應被自動清除"
+  );
+  assert(
+    !(await dispute.getActiveDisputeIds(PROVIDER1)).includes("dispute-stale"),
+    "殘留 flag 應已從 Redis 移除"
+  );
+
+  // fail-closed：verifier 拋錯時維持凍結，不得誤放行資金
+  const failClosed = await dispute.isProviderFrozen(PROVIDER1, {
+    verifyActive: async () => {
+      throw new Error("DB unreachable");
+    },
+  });
+  assert(failClosed.frozen, "verifier 失敗時必須 fail-closed 維持凍結");
 
   // 狀態快取
   await dispute.setDisputeStatus("dispute-001", {
@@ -418,10 +451,19 @@ async function testDisputeService() {
   const updated = await dispute.getDisputeStatus("dispute-001");
   assert(updated.status === "ARBITRATION", "更新後狀態應為 ARBITRATION");
 
-  // 解凍
-  await dispute.unfreezeProvider(PROVIDER1);
+  // 解凍最後一筆 → 集合清空，凍結解除
+  await dispute.unfreezeProvider(PROVIDER1, "dispute-001");
   const unfrozen = await dispute.isProviderFrozen(PROVIDER1);
-  assert(!unfrozen.frozen, "解凍後不應被凍結");
+  assert(!unfrozen.frozen, "所有爭議結案後不應被凍結");
+
+  // 防呆：不得無差別清空整個凍結集合
+  let threw = false;
+  try {
+    await dispute.unfreezeProvider(PROVIDER1);
+  } catch (e) {
+    threw = true;
+  }
+  assert(threw, "unfreezeProvider 未帶 disputeId 應拋錯");
 }
 
 async function testIndexerService() {

@@ -1,0 +1,86 @@
+// src/core/errors.js
+// 統一業務錯誤碼 — 對應設計文件 §3 錯誤碼表與 Gateway_interface.yaml
+//
+// ⚠️ 三層同步要求: 此處新增/修改錯誤碼時，必須同步
+//    docs/Gateway_interface.yaml 的 ErrorResponse.code 說明
+//    docs/X402_Interface_Design.md §3 統一錯誤碼表
+
+"use strict";
+
+/** @type {Record<string, {code:number, status:number, message:string}>} */
+const ERRORS = {
+  // ── 請求 / 簽名 ──
+  BAD_REQUEST:            { code: 40001, status: 400, message: "Invalid request format" },
+  INVALID_ADDRESS:        { code: 40010, status: 400, message: "Address does not conform to EIP-55 checksum" },
+  INVALID_AMOUNT:         { code: 40011, status: 400, message: "Amount must be a positive integer string (USDC micro-units)" },
+  INVALID_SIGNATURE:      { code: 40013, status: 400, message: "Invalid EIP-712 signature" },
+  INVALID_PROVIDER_SIG:   { code: 40014, status: 400, message: "Invalid provider signature (UsageReport)" },
+  UNSUPPORTED_CHAIN:      { code: 40016, status: 400, message: "Unsupported chainId" },
+  INVALID_LOCK_AUTH:      { code: 40017, status: 400, message: "Invalid LockAuthorization signature" },
+
+  // ── 餘額 / 額度 ──
+  INSUFFICIENT_BALANCE:   { code: 40012, status: 402, message: "Insufficient available balance" },
+  AMOUNT_EXCEEDS_CAP:     { code: 40015, status: 400, message: "Actual amount exceeds max cap" },
+  DAILY_LIMIT_EXCEEDED:   { code: 40043, status: 400, message: "Daily withdraw limit exceeded" },
+  BELOW_MIN_WITHDRAW:     { code: 40044, status: 400, message: "Below minimum withdraw amount" },
+  EXCEEDS_ONCHAIN_BALANCE:{ code: 40047, status: 402, message: "Amount exceeds on-chain settled balance. Retry after next settlement batch (hourly)." },
+
+  // ── 供應商 / 爭議 ──
+  PROVIDER_INACTIVE:      { code: 40020, status: 403, message: "Provider not registered or inactive" },
+  PROVIDER_FROZEN:        { code: 40031, status: 403, message: "Provider has active disputes. Withdrawal frozen." },
+  EVIDENCE_PERIOD_ENDED:  { code: 40040, status: 400, message: "Evidence period has ended" },
+  NOT_DISPUTE_PARTY:      { code: 40041, status: 400, message: "Not a party to this dispute" },
+  AUTO_RESOLVE_NOT_READY: { code: 40042, status: 400, message: "Auto-resolve conditions not met" },
+  DISPUTE_WINDOW_PASSED:  { code: 40045, status: 400, message: "Dispute window has passed" },
+  REASON_NOT_ADJUDICABLE: { code: 40046, status: 400, message: "Dispute reason is not objectively adjudicable" },
+
+  // ── 不存在 ──
+  MACAROON_NOT_FOUND:     { code: 40401, status: 404, message: "Macaroon not found" },
+  PROVIDER_NOT_FOUND:     { code: 40402, status: 404, message: "Provider not found" },
+  USER_NOT_FOUND:         { code: 40403, status: 404, message: "User not found" },
+
+  // ── 衝突 / 冪等 ──
+  ALREADY_SETTLED:        { code: 40901, status: 409, message: "Macaroon already settled (replay rejected)" },
+  NONCE_USED:             { code: 40902, status: 409, message: "Nonce already used" },
+  DISPUTE_EXISTS:         { code: 40903, status: 409, message: "Dispute already exists for this macaroon" },
+  BATCH_ALREADY_POSTED:   { code: 40904, status: 409, message: "Settlement batch already posted" },
+
+  // ── 認證 ──
+  UNAUTHORIZED:           { code: 40100, status: 401, message: "Unauthorized" },
+
+  // ── 限流 / 系統 ──
+  RATE_LIMITED:           { code: 42901, status: 429, message: "Rate limit exceeded. Try again later." },
+  REDIS_UNAVAILABLE:      { code: 50001, status: 500, message: "Redis connection failed" },
+  SIGNER_UNAVAILABLE:     { code: 50002, status: 500, message: "Signing service unavailable" },
+  FEATURE_DISABLED:       { code: 50003, status: 501, message: "Feature disabled" },
+  INTERNAL:               { code: 50000, status: 500, message: "Internal server error" },
+};
+
+/**
+ * 業務錯誤 — 由路由拋出，統一由 errorHandler 中介層轉為 HTTP 回應
+ */
+class ApiError extends Error {
+  /**
+   * @param {keyof typeof ERRORS} key
+   * @param {string} [detail] 覆寫或補充訊息（不會洩漏內部細節時才使用）
+   * @param {object} [meta] 附加於回應的欄位
+   */
+  constructor(key, detail, meta) {
+    const spec = ERRORS[key] || ERRORS.INTERNAL;
+    super(detail || spec.message);
+    this.name = "ApiError";
+    this.key = key;
+    this.code = spec.code;
+    this.status = spec.status;
+    this.meta = meta;
+  }
+
+  toJSON(requestId) {
+    const body = { code: this.code, message: this.message };
+    if (requestId) body.requestId = requestId;
+    if (this.meta) Object.assign(body, this.meta);
+    return body;
+  }
+}
+
+module.exports = { ERRORS, ApiError };

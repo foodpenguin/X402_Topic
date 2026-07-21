@@ -126,8 +126,8 @@ contract SolverTest is TestSetup {
         vm.prank(solver1);
         solverContract.fulfillIntent(intent);
 
-        // 報銷
-        vm.prank(solver1);
+        // 報銷（F9: 僅限指定的報銷見證者呼叫，金額須等於應報銷額）
+        vm.prank(reimbursementReporter);
         solverContract.confirmReimbursement(intent.intentId, 1, 1000e6);
 
         ISolver.SolverInfo memory info = solverContract.getSolverInfo(solver1);
@@ -136,7 +136,7 @@ contract SolverTest is TestSetup {
 
     // ── 分頁查詢 ───────────────────────────────
 
-    function test_getAuthorizedSolvers() public {
+    function test_getAuthorizedSolvers() public view {
         (address[] memory solvers, uint256 total) = solverContract.getAuthorizedSolvers(0, 10);
         assertEq(total, 1);
         assertEq(solvers[0], solver1);

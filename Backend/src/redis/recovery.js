@@ -301,6 +301,56 @@ async function step6_rebuildMacaroonLocks(redis) {
 }
 
 /**
+ * Step 6b: 重建結算冪等鎖 (Key Pattern F) — v2.0 新增
+ *
+ * 為何必須重建（審計發現 F12）:
+ *   `idempotent:settle:{macaroonId}` 是防止供應商對同一憑證重複回報結算的鎖。
+ *   Redis 全毀後若不重建，該鎖消失，7 天內已結算的憑證可被重放回報。
+ *
+ *   PostgreSQL 的樂觀鎖（UPDATE ... WHERE status='LOCKED'）是最終防線，
+ *   但那是「事後擋下」；重建冪等鎖能讓重放在進入結算邏輯前就被拒絕，
+ *   屬縱深防禦，且成本極低。
+ *
+ * TTL 對齊: 冪等鎖原始 TTL 為 7 天（自 settledAt 起算），
+ *           重建時依剩餘時間設定，已逾 7 天者不需重建。
+ */
+async function step6b_rebuildSettlementIdempotency(redis) {
+  log("6b", "重建結算冪等鎖...");
+
+  const IDEMPOTENT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const cutoff = new Date(Date.now() - IDEMPOTENT_TTL_MS);
+
+  const recentlySettled = await prisma.macaroonTicket.findMany({
+    where: {
+      status: { in: ["SETTLED", "DISPUTED"] },
+      settledAt: { gt: cutoff },
+    },
+    select: { macaroonId: true, settledAt: true },
+  });
+
+  logDetail(`找到 ${recentlySettled.length} 筆 7 天內已結算的憑證`);
+
+  if (isDryRun) {
+    for (const m of recentlySettled) {
+      logDetail(`SET ${keys.idempotentSettle(m.macaroonId)} 1 EX <剩餘秒數>`);
+    }
+    return;
+  }
+
+  const pipeline = redis.pipeline();
+  let rebuilt = 0;
+  for (const m of recentlySettled) {
+    const elapsedMs = Date.now() - m.settledAt.getTime();
+    const ttl = Math.floor((IDEMPOTENT_TTL_MS - elapsedMs) / 1000);
+    if (ttl <= 0) continue;
+    pipeline.set(keys.idempotentSettle(m.macaroonId), "1", "EX", ttl);
+    rebuilt++;
+  }
+  await pipeline.exec();
+  logDetail(`已重建 ${rebuilt} 個結算冪等鎖`);
+}
+
+/**
  * Step 7: 重建供應商索引
  */
 async function step7_rebuildProviderIndices(redis) {
@@ -367,7 +417,7 @@ async function step8_rebuildDisputeFlags(redis) {
   if (isDryRun) {
     for (const d of activeDisputes) {
       logDetail(
-        `SET ${keys.disputeFreezeProvider(d.providerAddress)} ${d.id}`
+        `SADD ${keys.disputeFreezeProvider(d.providerAddress)} ${d.id}`
       );
       logDetail(`HSET ${keys.disputeStatus(d.id)} status=${d.status} ...`);
     }
@@ -376,8 +426,10 @@ async function step8_rebuildDisputeFlags(redis) {
 
   const pipeline = redis.pipeline();
   for (const d of activeDisputes) {
-    // 凍結標記
-    pipeline.set(
+    // 凍結標記 (v2.0: Set)
+    // 舊版用 SET 會讓同一供應商的多筆爭議互相覆蓋，重建後只剩最後一筆，
+    // 其餘進行中的爭議失去凍結保護 (F8)。SADD 可正確累積。
+    pipeline.sadd(
       keys.disputeFreezeProvider(d.providerAddress),
       d.id.toString()
     );
@@ -447,6 +499,8 @@ async function main() {
     await step5_rebuildNonces(redis);
     console.log();
     await step6_rebuildMacaroonLocks(redis);
+    console.log();
+    await step6b_rebuildSettlementIdempotency(redis);
     console.log();
     await step7_rebuildProviderIndices(redis);
     console.log();

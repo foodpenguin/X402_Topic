@@ -4,22 +4,16 @@ pragma solidity ^0.8.28;
 import {TestSetup} from "./helpers/TestSetup.sol";
 import {Dispute} from "../src/Dispute.sol";
 import {IDispute} from "../src/interface/IDispute.sol";
+import {X402Types} from "../src/lib/X402Types.sol";
 
 contract DisputeTest is TestSetup {
-    // ── openDisputeWithDetails ─────────────────
+    // ── openDispute (LockAuthorization 雙簽) ────
 
     function test_openDispute() public {
         // 先讓 provider1 有餘額（模擬已結算款項）
         _creditProviderBalance(provider1, 500e6);
 
-        vm.prank(user1);
-        bytes32 disputeId = dispute.openDisputeWithDetails(
-            keccak256("mac1"),
-            IDispute.DisputeReason.SERVICE_OFFLINE,
-            keccak256("evidence1"),
-            provider1,
-            500e6
-        );
+        bytes32 disputeId = _openDisputeFor(keccak256("mac1"), 500e6, 500e6);
 
         IDispute.DisputeInfo memory info = dispute.getDispute(disputeId);
         assertEq(info.user, user1);
@@ -31,13 +25,75 @@ contract DisputeTest is TestSetup {
 
     function test_openDispute_revert_duplicateMacaroon() public {
         bytes32 macId = keccak256("dup-mac");
+        _openDisputeFor(macId, 100e6, 100e6);
 
-        vm.prank(user1);
-        dispute.openDisputeWithDetails(macId, IDispute.DisputeReason.OVERCHARGE, keccak256("e"), provider1, 100e6);
+        X402Types.LockAuthorization memory auth = _makeLockAuth(macId, 100e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
 
         vm.prank(user1);
         vm.expectRevert(abi.encodeWithSelector(Dispute.Dispute__MacaroonAlreadyDisputed.selector, macId));
-        dispute.openDisputeWithDetails(macId, IDispute.DisputeReason.OVERCHARGE, keccak256("e"), provider1, 100e6);
+        dispute.openDispute(auth, userSig, gwSig, IDispute.DisputeReason.OVERCHARGE, 100e6, keccak256("e"));
+    }
+
+    // ── F2 修復：虛構爭議防護 ───────────────────
+
+    function test_openDispute_revert_forgedUserSignature() public {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("forged"), 500e6);
+        // 攻擊者用自己的 key 偽造使用者簽名
+        bytes memory forgedSig = _signLockAuth(solver1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
+
+        vm.prank(user1);
+        vm.expectRevert(Dispute.Dispute__InvalidUserSignature.selector);
+        dispute.openDispute(auth, forgedSig, gwSig, IDispute.DisputeReason.OVERCHARGE, 500e6, keccak256("e"));
+    }
+
+    function test_openDispute_revert_forgedGatewaySignature() public {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("no-gw"), 500e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        // 沒有真的 Gateway 附署，用使用者自己的 key 冒充
+        bytes memory forgedGwSig = _signLockAuth(user1Pk, auth);
+
+        vm.prank(user1);
+        vm.expectRevert(Dispute.Dispute__InvalidGatewaySignature.selector);
+        dispute.openDispute(auth, userSig, forgedGwSig, IDispute.DisputeReason.OVERCHARGE, 500e6, keccak256("e"));
+    }
+
+    function test_openDispute_revert_notAuthUser() public {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("not-me"), 500e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
+
+        // 第三者持有真簽名也不能代開爭議
+        address outsider = makeAddr("outsider");
+        vm.prank(outsider);
+        vm.expectRevert(abi.encodeWithSelector(Dispute.Dispute__NotAuthUser.selector, outsider, user1));
+        dispute.openDispute(auth, userSig, gwSig, IDispute.DisputeReason.OVERCHARGE, 500e6, keccak256("e"));
+    }
+
+    function test_openDispute_revert_amountExceedsCap() public {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("over-cap"), 500e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
+
+        // 爭議金額不能超過圈存上限（F2 的損害上界）
+        vm.prank(user1);
+        vm.expectRevert(abi.encodeWithSelector(Dispute.Dispute__AmountExceedsCap.selector, 600e6, 500e6));
+        dispute.openDispute(auth, userSig, gwSig, IDispute.DisputeReason.OVERCHARGE, 600e6, keccak256("e"));
+    }
+
+    function test_openDispute_revert_windowPassed() public {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("stale"), 500e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
+
+        // 超過 Macaroon 到期 + DISPUTE_WINDOW
+        vm.warp(auth.expiresAt + dispute.getDisputeWindow() + 1);
+
+        vm.prank(user1);
+        vm.expectRevert();
+        dispute.openDispute(auth, userSig, gwSig, IDispute.DisputeReason.OVERCHARGE, 500e6, keccak256("e"));
     }
 
     // ── submitEvidence ─────────────────────────
@@ -179,12 +235,74 @@ contract DisputeTest is TestSetup {
         dispute.setEvidencePeriod(1 hours);
     }
 
+    // ── setGatewayAttestationSigner ────────────
+
+    function test_setGatewayAttestationSigner() public {
+        address newSigner = makeAddr("newAttestation");
+        vm.prank(owner);
+        dispute.setGatewayAttestationSigner(newSigner);
+        assertEq(dispute.getGatewayAttestationSigner(), newSigner);
+    }
+
+    function test_setGatewayAttestationSigner_revert_notOwner() public {
+        vm.prank(user1);
+        vm.expectRevert();
+        dispute.setGatewayAttestationSigner(user1);
+    }
+
+    // ── F13: 附署金鑰輪換不得摧毀使用者的求償權 ──
+
+    /// @dev 輪換後，使用者仍須能以**舊金鑰**附署的憑證開啟爭議
+    function test_F13_rotatedSigner_oldAttestationStillDisputable() public {
+        bytes32 macId = keccak256("pre-rotate-dispute");
+        X402Types.LockAuthorization memory auth = _makeLockAuth(macId, 500e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory oldGwSig = _signLockAuth(gatewayPk, auth);
+
+        (address newSigner, ) = makeAddrAndKey("newDisputeSigner");
+        vm.prank(owner);
+        dispute.setGatewayAttestationSigner(newSigner);
+
+        // 舊附署仍可開爭議 —— 否則輪換金鑰即等同剝奪使用者求償權
+        vm.prank(user1);
+        bytes32 disputeId = dispute.openDispute(
+            auth, userSig, oldGwSig,
+            IDispute.DisputeReason.OVERCHARGE, 500e6, keccak256("evidence")
+        );
+        assertEq(dispute.getDispute(disputeId).disputedAmount, 500e6);
+    }
+
+    function test_F13_revokedSigner_disputeRejected() public {
+        bytes32 macId = keccak256("revoked-dispute");
+        X402Types.LockAuthorization memory auth = _makeLockAuth(macId, 500e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory oldGwSig = _signLockAuth(gatewayPk, auth);
+
+        (address newSigner, ) = makeAddrAndKey("newDisputeSigner2");
+        vm.startPrank(owner);
+        dispute.setGatewayAttestationSigner(newSigner);
+        dispute.revokeAttestationSigner(gateway);
+        vm.stopPrank();
+
+        vm.prank(user1);
+        vm.expectRevert(Dispute.Dispute__InvalidGatewaySignature.selector);
+        dispute.openDispute(
+            auth, userSig, oldGwSig,
+            IDispute.DisputeReason.OVERCHARGE, 500e6, keccak256("evidence")
+        );
+    }
+
+    function test_F13_cannotRevokeActiveSigner() public {
+        vm.prank(owner);
+        vm.expectRevert(Dispute.Dispute__CannotRevokeActiveSigner.selector);
+        dispute.revokeAttestationSigner(gateway);
+    }
+
     // ── getMacaroonDispute ─────────────────────
 
     function test_getMacaroonDispute() public {
         bytes32 macId = keccak256("mac-query");
-        vm.prank(user1);
-        bytes32 dId = dispute.openDisputeWithDetails(macId, IDispute.DisputeReason.OTHER, keccak256("e"), provider1, 100e6);
+        bytes32 dId = _openDisputeFor(macId, 100e6, 100e6);
 
         (bool has, bytes32 result) = dispute.getMacaroonDispute(macId);
         assertTrue(has);
@@ -196,15 +314,24 @@ contract DisputeTest is TestSetup {
 
     // ── Helpers ─────────────────────────────────
 
-    function _openTestDispute() internal returns (bytes32) {
+    function _openDisputeFor(bytes32 macaroonId, uint256 maxCap, uint256 disputedAmount)
+        internal returns (bytes32)
+    {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(macaroonId, maxCap);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
+
         vm.prank(user1);
-        return dispute.openDisputeWithDetails(
-            keccak256(abi.encodePacked("mac", block.timestamp)),
-            IDispute.DisputeReason.SERVICE_OFFLINE,
-            keccak256("evidence"),
-            provider1,
-            500e6
+        return dispute.openDispute(
+            auth, userSig, gwSig,
+            IDispute.DisputeReason.SERVICE_NOT_DELIVERED,
+            disputedAmount,
+            keccak256("evidence")
         );
+    }
+
+    function _openTestDispute() internal returns (bytes32) {
+        return _openDisputeFor(keccak256(abi.encodePacked("mac", block.timestamp)), 500e6, 500e6);
     }
 
     function _creditProviderBalance(address provider, uint256 amount) internal {

@@ -12,6 +12,8 @@ import {CrossChainSettlement} from "../../src/CrossChainSettlement.sol";
 import {PaymentGateway} from "../../src/PaymentGateway.sol";
 import {Solver} from "../../src/Solver.sol";
 import {Dispute} from "../../src/Dispute.sol";
+import {ExitManager} from "../../src/ExitManager.sol";
+import {X402Types} from "../../src/lib/X402Types.sol";
 
 /**
  * @title TestSetup
@@ -35,6 +37,8 @@ abstract contract TestSetup is Test {
     uint256 solver1Pk;
 
     address paymaster;
+    address settlementPoster;        // 結算入帳角色（實際部署 = Gateway 的結算服務）
+    address reimbursementReporter;   // CCTP 報銷見證者（實際部署 = Indexer / Solver Bot）
 
     // ── 合約實例 ────────────────────────────────
     MockUSDC usdc;
@@ -44,6 +48,7 @@ abstract contract TestSetup is Test {
     PaymentGateway paymentGateway;
     Solver solverContract;
     Dispute dispute;
+    ExitManager exitManager;
 
     function setUp() public virtual {
         // 生成測試金鑰對（EIP-712 簽名需要）
@@ -53,6 +58,8 @@ abstract contract TestSetup is Test {
         (provider1, provider1Pk) = makeAddrAndKey("provider1");
         (solver1, solver1Pk) = makeAddrAndKey("solver1");
         paymaster = makeAddr("paymaster");
+        settlementPoster = makeAddr("settlementPoster");
+        reimbursementReporter = makeAddr("reimbursementReporter");
 
         // 部署 Mock USDC
         usdc = new MockUSDC();
@@ -92,11 +99,11 @@ abstract contract TestSetup is Test {
         );
         crossChain = CrossChainSettlement(address(new ERC1967Proxy(address(xsetImpl), xsetData)));
 
-        // 4. PaymentGateway
+        // 4. PaymentGateway (v2.0: 僅 ERC-4337 Gas 代付結算)
         PaymentGateway payImpl = new PaymentGateway();
         bytes memory payData = abi.encodeCall(
             PaymentGateway.initialize,
-            (address(vault), gateway, owner)
+            (address(vault), owner)
         );
         paymentGateway = PaymentGateway(address(new ERC1967Proxy(address(payImpl), payData)));
 
@@ -115,6 +122,14 @@ abstract contract TestSetup is Test {
             (address(vault), address(registry), 2 days, owner)
         );
         dispute = Dispute(address(new ERC1967Proxy(address(disputeImpl), disputeData)));
+
+        // 7. ExitManager (免信任逃生梯, challengePeriod = 47hr → EXIT_WINDOW = 48hr)
+        ExitManager exitImpl = new ExitManager();
+        bytes memory exitData = abi.encodeCall(
+            ExitManager.initialize,
+            (address(vault), address(dispute), gateway, 47 hours, owner)
+        );
+        exitManager = ExitManager(address(new ERC1967Proxy(address(exitImpl), exitData)));
     }
 
     function _wireContracts() private {
@@ -124,6 +139,11 @@ abstract contract TestSetup is Test {
         vault.setAuthorizedContract(vault.ROLE_CROSS_CHAIN(), address(crossChain));
         vault.setAuthorizedContract(vault.ROLE_PAYMENT_GATEWAY(), address(paymentGateway));
         vault.setAuthorizedContract(vault.ROLE_DISPUTE(), address(dispute));
+        vault.setAuthorizedContract(vault.ROLE_SETTLEMENT(), settlementPoster);
+        vault.setAuthorizedContract(vault.ROLE_EXIT(), address(exitManager));
+
+        // Dispute 設定 Gateway 附署簽名者
+        dispute.setGatewayAttestationSigner(gateway);
 
         // CrossChainSettlement 設定 Solver 合約
         crossChain.setSolverContract(address(solverContract));
@@ -131,8 +151,9 @@ abstract contract TestSetup is Test {
         // Registry 設定 Dispute 合約
         registry.setDisputeContract(address(dispute));
 
-        // Solver 加入白名單
+        // Solver 加入白名單 + 設定 CCTP 報銷見證者 (F9)
         solverContract.addSolver(solver1);
+        solverContract.setReimbursementReporter(reimbursementReporter);
 
         // PaymentGateway 設定 paymaster
         paymentGateway.setPaymaster(paymaster);
@@ -182,29 +203,43 @@ abstract contract TestSetup is Test {
         return abi.encodePacked(r, s, v);
     }
 
-    // ── Helper: 產生 EIP-712 ExternalPaymentProof 簽名 ──
-    function _signExternalPaymentProof(
-        uint256 signerPk,
-        address user,
-        address to,
-        uint256 amount,
-        uint256 deadline,
-        uint256 nonce
-    ) internal view returns (bytes memory) {
+    // ── Helper: LockAuthorization digest（手動組裝，獨立驗證 X402Types 編碼）──
+    function _lockAuthDigest(X402Types.LockAuthorization memory auth) internal view returns (bytes32) {
         bytes32 structHash = keccak256(abi.encode(
-            keccak256("ExternalPaymentProof(address user,address to,uint256 amount,address token,uint256 deadline,uint256 nonce)"),
-            user, to, amount, address(usdc), deadline, nonce
+            keccak256("LockAuthorization(address user,address provider,bytes32 macaroonId,uint256 maxCap,uint256 chainId,uint256 expiresAt,uint256 nonce)"),
+            auth.user, auth.provider, auth.macaroonId, auth.maxCap, auth.chainId, auth.expiresAt, auth.nonce
         ));
-        // PaymentGateway 有自己的 domain separator
         bytes32 domainSep = keccak256(abi.encode(
             keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
-            keccak256("X402PaymentGateway"),
+            keccak256("X402"),
             keccak256("1"),
             block.chainid,
-            address(paymentGateway)
+            address(vault)
         ));
-        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", domainSep, structHash));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
+        return keccak256(abi.encodePacked("\x19\x01", domainSep, structHash));
+    }
+
+    // ── Helper: 簽署 LockAuthorization ──
+    function _signLockAuth(uint256 signerPk, X402Types.LockAuthorization memory auth)
+        internal view returns (bytes memory)
+    {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, _lockAuthDigest(auth));
         return abi.encodePacked(r, s, v);
     }
+
+    // ── Helper: 建立標準測試用 LockAuthorization ──
+    function _makeLockAuth(bytes32 macaroonId, uint256 maxCap)
+        internal view returns (X402Types.LockAuthorization memory)
+    {
+        return X402Types.LockAuthorization({
+            user: user1,
+            provider: provider1,
+            macaroonId: macaroonId,
+            maxCap: maxCap,
+            chainId: block.chainid,
+            expiresAt: block.timestamp + 3600,
+            nonce: uint256(macaroonId)  // 測試用：以 macaroonId 派生
+        });
+    }
+
 }
