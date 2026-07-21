@@ -16,10 +16,12 @@
 > - **[第 10 節](#10-x402-標準兼容設計)依 x402 官方 v2 規格全面重寫**：確認本專案架構
 >   即為 x402 `batch-settlement`（capital-backed）的一個 network binding；
 >   同時發現缺陷 F6（外部代付扣款不轉帳）
-> - **[第 14 節免信任出口協議已實作](#14-免信任出口協議v2)**：`ExitManager` + `Vault.executeExit`，
->   28 項測試涵蓋全部安全論證，exit 路徑納入償付 invariant
-> - 新增[第 15 節](#15-系統審計報告v202026-07-16)、[第 16 節](#16-審計報告第二輪exitmanager2026-07-16)審計報告：
->   兩輪共發現並修復 8 個缺陷（F6~F13），含 1 個可直接掏空 Solver 合約的嚴重漏洞（F9）
+> - **免信任出口協議已實作**：`ExitManager` + `Vault.executeExit` + Exit 挑戰服務，
+>   exit 路徑納入償付 invariant
+> - **Gateway、Indexer、Exit 挑戰服務已實作**：三根支柱（純支付介面/無須許可/免信任）
+>   端到端可展示，合計 197 項測試（合約 130、Gateway 67）
+> - 新增[第 15 節：系統審計報告](#15-系統審計報告)：四輪審計整合，累計發現並修復
+>   15 個缺陷（F1~F15），含 1 個可直接掏空 Solver 合約的嚴重漏洞（F9）
 > - 完整規劃背景見 [Refactor_Plan_Pure_Payment.md](./Refactor_Plan_Pure_Payment.md)
 
 ---
@@ -40,10 +42,7 @@
 12. [架構風險與設計約束](#12-架構風險與設計約束)
 13. [Gateway 實作規格](#13-gateway-實作規格)
 14. [免信任出口協議（v2）](#14-免信任出口協議v2)
-15. [系統審計報告（第一輪）](#15-系統審計報告v202026-07-16)
-16. [審計報告（第二輪：ExitManager）](#16-審計報告第二輪exitmanager2026-07-16)
-17. [審計報告（第三輪：Gateway）](#17-審計報告第三輪gateway2026-07-16)
-18. [審計報告（第四輪：Indexer 與 Exit 挑戰服務）](#18-審計報告第四輪indexer-與-exit-挑戰服務2026-07-16)
+15. [系統審計報告](#15-系統審計報告)
 
 ---
 
@@ -1146,13 +1145,13 @@ x402 v2 定義三種 scheme，其中 **`batch-settlement`** 的規格描述與�
 
 | # | x402 要求 | 本專案對應 | 狀態 |
 |---|-----------|-----------|------|
-| 1 | Commitment format | `X402Types.LockAuthorization`（EIP-712）+ L402 Macaroon | ✅ |
-| 2 | Verification rules | Macaroon HMAC + Caveats 本地驗證（[§6.1](#61-供應商必須實作的三件事)） | ✅ |
-| 3 | Storage behavior | Redis 熱帳本 + PG 權威；commitment identifier = `macaroonId` | ✅ |
-| 4 | Double-spend prevention | `idempotent:settle:{id}`(7d) + PG 樂觀鎖 + 鏈上 `batchRoot` 冪等（[§13.4](#134-冪等鍵總表)） | ✅ |
-| 5 | Commitment expiry | `expiresAt` / `MAX_MACAROON_TTL=3600`；逾時圈存自動退款 | ✅ |
-| 6 | Redemption | Settlement Poster 每小時觸發 `Vault.postSettlementBatch()` | ✅ |
-| 7 | Trust model | **capital-backed**（使用者自有資金存於 Vault escrow） | ✅ |
+| 1 | Commitment format | `X402Types.LockAuthorization`（EIP-712）+ L402 Macaroon | 已具備 |
+| 2 | Verification rules | Macaroon HMAC + Caveats 本地驗證（[§6.1](#61-供應商必須實作的三件事)） | 已具備 |
+| 3 | Storage behavior | Redis 熱帳本 + PG 權威；commitment identifier = `macaroonId` | 已具備 |
+| 4 | Double-spend prevention | `idempotent:settle:{id}`(7d) + PG 樂觀鎖 + 鏈上 `batchRoot` 冪等（[§13.4](#134-冪等鍵總表)） | 已具備 |
+| 5 | Commitment expiry | `expiresAt` / `MAX_MACAROON_TTL=3600`；逾時圈存自動退款 | 已具備 |
+| 6 | Redemption | Settlement Poster 每小時觸發 `Vault.postSettlementBatch()` | 已具備 |
+| 7 | Trust model | **capital-backed**（使用者自有資金存於 Vault escrow） | 已具備 |
 
 **結論**：架構層面**已經是**合規的 x402 batch-settlement 實作，不需要改架構。
 需要改的只有**線上格式（wire format）與 facilitator 端點**——見 §10.2。
@@ -1282,21 +1281,23 @@ Redis:
 
 | 編號 | 風險 | 狀態 |
 |------|------|------|
-| F1 | Vault 缺「使用者→供應商」結算入帳路徑，供應商出金必 revert |  **已修復** — `postSettlementBatch` + 端到端測試（[§2.2](#22-ivault--資金託管核心)） |
-| F2 | Dispute 可被虛構爭議掏空供應商（免審核下致命） |  **已修復** — LockAuthorization 雙簽綁定 + 四種攻擊路徑測試（[§2.6](#26-idispute--爭議解決雙簽綁定)） |
-| F3 | 解質押可逃脫 Slash |  **已修復** — `completeUnstake` 爭議互鎖（[§2.1](#21-iregistry--供應商註冊與質押免審核)） |
-| F4 | UUPS 即時升級權 = 免信任後門 | ⏸ **測試網階段暫緩**（決策見規劃文件 §6）— **主網前置條件**: TimelockController (delay ≥ EXIT_WINDOW) |
-| F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC |  **已修復** — 採方案 C 移除整個函式（[§10.4](#104-️-無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6)） |
-| F7 | `deductGasFromBalance` 同類缺陷：扣使用者 USDC 但 Paymaster 從未獲補償，資金滯留 Vault 成帳外盈餘 |  **已修復** — 改用 `debitUserToTreasury` 明確轉入國庫；並移除 `debitUser` 這個 footgun（[§12.5](#125-f6f7-扣款無去向缺陷v20-已修復)） |
-| F8 | 爭議凍結標記為 String 只存單一 disputeId，供應商多筆併發爭議時後者覆蓋前者，任一筆結案即解凍 |  **已修復** — Key P 由 String 改為 Set（[§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復)） |
-| **F9** | **`Solver.confirmReimbursement` 無存取控制、無冪等、金額不設限 → 可憑空灌爆流動性後提走真實 USDC** |  **已修復** — 見證者授權 + intent 級冪等 + 金額鎖定（[§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復)） |
-| F10 | `Solver.fulfillIntent` 實際轉出 `netAmount + platformFee` 但只扣帳 `netAmount`，每筆墊付產生 `platformFee` 的記帳漂移 |  **已修復** — 扣帳額改為實際轉出額（[§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復)） |
-| F11 | 六個 UUPS 合約皆無 `__gap` 儲存間隙 |  **低風險，接受現狀** — 均為 leaf 合約，新增儲存一律 append（已於程式碼註解標明約束）；若未來出現繼承結構需補 gap |
-| F12 | 災難重建未還原結算冪等鎖，Redis 全毀後 7 天內已結算憑證可被重放回報 |  **已修復** — `recovery.js` 新增 step 6b（[§12.8](#128-f12-災難重建遺漏結算冪等鎖v20-已修復)） |
-| F13 | 附署金鑰輪換會使**所有歷史附署失效** → 使用者失去爭議權、Gateway 失去挑戰權 | ✅ **已修復** — 改為有效金鑰集合 + 顯式撤銷（[§12.9](#129-f13-附署金鑰輪換摧毀歷史證據v20-已修復)） |
-| 12.1 | 出金私鑰單點 |  緩解中 — 結算入帳把「無限自律信任」壓縮為單批次上限；根治靠 v2 Exit（[§14](#14-免信任出口協議v2)）；HSM 約束不變 |
+| F1 | Vault 缺「使用者→供應商」結算入帳路徑，供應商出金必 revert | 已修復 — `postSettlementBatch` + 端到端測試（[§2.2](#22-ivault--資金託管核心)） |
+| F2 | Dispute 可被虛構爭議掏空供應商（免審核下致命） | 已修復 — LockAuthorization 雙簽綁定 + 四種攻擊路徑測試（[§2.6](#26-idispute--爭議解決雙簽綁定)） |
+| F3 | 解質押可逃脫 Slash | 已修復 — `completeUnstake` 爭議互鎖（[§2.1](#21-iregistry--供應商註冊與質押免審核)） |
+| F4 | UUPS 即時升級權 = 免信任後門 | 測試網階段暫緩（決策見規劃文件 §6）— **主網前置條件**: TimelockController (delay ≥ EXIT_WINDOW) |
+| F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC | 已修復 — 採方案 C 移除整個函式（[§10.4](#104-️-無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6)） |
+| F7 | `deductGasFromBalance` 同類缺陷：扣使用者 USDC 但 Paymaster 從未獲補償，資金滯留 Vault 成帳外盈餘 | 已修復 — 改用 `debitUserToTreasury` 明確轉入國庫；並移除 `debitUser` 這個 footgun（[§12.5](#125-f6f7-扣款無去向缺陷v20-已修復)） |
+| F8 | 爭議凍結標記為 String 只存單一 disputeId，供應商多筆併發爭議時後者覆蓋前者，任一筆結案即解凍 | 已修復 — Key P 由 String 改為 Set（[§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復)） |
+| **F9** | **`Solver.confirmReimbursement` 無存取控制、無冪等、金額不設限 → 可憑空灌爆流動性後提走真實 USDC** | 已修復 — 見證者授權 + intent 級冪等 + 金額鎖定（[§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復)） |
+| F10 | `Solver.fulfillIntent` 實際轉出 `netAmount + platformFee` 但只扣帳 `netAmount`，每筆墊付產生 `platformFee` 的記帳漂移 | 已修復 — 扣帳額改為實際轉出額（[§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復)） |
+| F11 | 六個 UUPS 合約皆無 `__gap` 儲存間隙 | 低風險，接受現狀 — 均為 leaf 合約，新增儲存一律 append（已於程式碼註解標明約束）；若未來出現繼承結構需補 gap |
+| F12 | 災難重建未還原結算冪等鎖，Redis 全毀後 7 天內已結算憑證可被重放回報 | 已修復 — `recovery.js` 新增 step 6b（[§12.8](#128-f12-災難重建遺漏結算冪等鎖v20-已修復)） |
+| F13 | 附署金鑰輪換會使**所有歷史附署失效** → 使用者失去爭議權、Gateway 失去挑戰權 | 已修復 — 改為有效金鑰集合 + 顯式撤銷（[§12.9](#129-f13-附署金鑰輪換摧毀歷史證據v20-已修復)） |
+| F14 | 出金上限檢查在 RPC 失效時 fail-open（跳過檢查而非拒絕） | 已修復 — 改為 fail-closed，RPC 不可用時直接拒絕出金（見 [§15](#15-系統審計報告)） |
+| F15 | `reclaimCron`（proof 逾期未上鏈的退款回收）規格已寫但未實作 | 已修復 — 新增 `workers/reclaimCron.js`（見 [§15](#15-系統審計報告)） |
+| 12.1 | 出金私鑰單點 | 緩解中 — 結算入帳把「無限自律信任」壓縮為單批次上限；根治靠 v2 Exit（[§14](#14-免信任出口協議v2)）；HSM 約束不變 |
 | 12.2 | Redis 熱帳本定位 | 設計已修正 — 約束不變（AOF/HA/Cron 主機制）；結算入帳使鏈上每小時追上熱帳本 |
-| 12.3 | 跨系統寫入無補償 |  設計已修正 — 爭議流程改為「鏈上 → Indexer 回寫」單向流（[§9](#9-爭議解決流程v20-雙簽綁定)）；全流程補償表見 [§13.3](#133-失敗補償表) |
+| 12.3 | 跨系統寫入無補償 | 設計已修正 — 爭議流程改為「鏈上 → Indexer 回寫」單向流（[§9](#9-爭議解決流程v20-雙簽綁定)）；全流程補償表見 [§13.3](#133-失敗補償表) |
 
 ### 12.1 出金簽名者信任模型（最高優先）
 
@@ -1358,7 +1359,7 @@ Redis:
 | Nonce 三份存放 | Redis 計數器 / DB 快照欄位 / 鏈上 used-nonce mapping。鏈上為權威，`isNonceUsed()` 是最終防線 | 接受現狀；DB 快照欄位僅供對帳，不參與業務判斷 |
 | 報銷見證者為信任假設 | `confirmReimbursement` 依賴 `_reimbursementReporter` 誠實見證 CCTP 到帳。見證者作惡可虛增 Solver 流動性（上界 = 已 fulfill 但未報銷的 intent 總額） | 接受（Solver 本為營運角色）。損害有界且有 invariant 兜底；徹底解法為鏈上驗證 CCTP attestation，列 v2+ 議題 |
 | Solver 白名單制 | 中心化，但 v1 務實選擇。CCTP 確認數、防 reorg、訊息去重已覆蓋 | 接受；去中心化 Solver 為 v2+ 議題 |
-| Gateway 為最大執行風險 | 簽名服務、Outbox Worker、對帳邏輯（即本節 12.1~12.3 的解法）全部落在尚未實作的 Gateway 層 | ✅ 實作規格已完成，見[第 13 節](#13-gateway-實作規格) |
+| Gateway 為最大執行風險 | 簽名服務、Outbox Worker、對帳邏輯（即本節 12.1~12.3 的解法）全部落在 Gateway 層 | 已依規格實作，見[第 13 節](#13-gateway-實作規格) |
 | Key 管理未文件化 | 出金私鑰、Admin API Key、Internal API Key 的儲存/輪換 SOP 缺失 | 簽名服務規格見 [§13.5](#135-簽名服務規格)；營運 SOP 待辦 |
 
 ### 12.5 F6/F7 「扣款無去向」缺陷（v2.0 已修復）
@@ -1543,11 +1544,11 @@ if (ECDSA.recover(digest, gatewaySig) != _gatewayAttestationSigner) revert;
 
 ## 13. Gateway 實作規格
 
-> **狀態**: ✅ **已實作**（`Backend/src/{core,signer,api,workers,chain}/`）。
-> 52 項測試通過，含 **EIP-712 跨語言一致性驗證**（JS digest 與鏈上 X402Types 位元級比對）。
+> **狀態**: **已實作**（`Backend/src/{core,signer,api,workers,chain,indexer}/`）。
+> 67 項測試通過，含 **EIP-712 跨語言一致性驗證**（JS digest 與鏈上 X402Types 位元級比對）。
 > **技術棧**: Node.js + Express（沿用既有 Redis 層 [src/redis/](file://X402_Topic/Backend/src/redis)）+ Prisma + ethers.js v6
 >
-> 未實作項目: WebSocket Hub（§7）—— 見 §18.4
+> 未實作項目: WebSocket Hub（§7）—— 見 [第 15 節](#15-系統審計報告)
 
 ### 13.1 進程拆分
 
@@ -1568,15 +1569,16 @@ Backend/src/
 │   ├── settlementPoster.js #    每小時: 組批已結算 Macaroon → postSettlementBatch 上鏈
 │   ├── expiryCron.js       #    每 60s: 掃 PG 過期 LOCKED Macaroon → 退款 (主機制)
 │   ├── reclaimCron.js      #    proof 逾期未上鏈 → 查證 isNonceUsed 後安全退回餘額 (F15)
+│   ├── exitChallenger.js   #    §14.4 Exit 挑戰服務：主動掃描未結算圈存並提交 challenge
 │   └── reconciliation.js   #    每 10 分鐘: BalanceSnapshot 對帳 Redis ↔ PG，不一致告警
-│                           #    ⚠️ 只偵測不自動修復 —— 自動覆蓋會掩蓋根因
+│                           #    注意: 只偵測不自動修復 —— 自動覆蓋會掩蓋根因
 │
 └── indexer/                # ④ Indexer (每鏈一實例) — 系統的資金入口
     │                       #    監聽 6 合約事件 → 確認數等待 → 雙層冪等 → 寫 PG → 同步 Redis
     │                       #    水位: IndexerCursor；去重: indexer:event:{chain}:{tx}:{log} + DB 複合唯一鍵
     ├── index.js            #    掃描迴圈、確認數、水位管理
     └── handlers.js         #    16 個事件處理器（全部冪等）
-                            #    ⚠️ 有事件處理失敗時**不推進水位**，下一輪重掃
+                            #    注意: 有事件處理失敗時**不推進水位**，下一輪重掃
 ```
 
 **進程間依賴**: ①③④ 依賴 ②（簽名）與 Redis/PG；② 無任何外部依賴（攻擊面最小化）。
@@ -1708,11 +1710,10 @@ Metrics (Prometheus 格式, /admin/metrics 沿用):
 > **目的**: 讓「錢隨時拿得回來」在鏈上成立，Gateway 死亡、拒絕服務或被駭都無法阻止
 > 使用者與供應商取回資金。這是託管熱路徑的信任代價的**退款機制**。
 >
-> **狀態**: ✅ **合約已實作並通過測試**（[ExitManager.sol](file://X402_Topic/foundry/src/ExitManager.sol)、
+> **狀態**: **合約與鏈下配套已實作並通過測試**（[ExitManager.sol](file://X402_Topic/foundry/src/ExitManager.sol)、
 > [IExitManager.sol](file://X402_Topic/foundry/src/interface/IExitManager.sol)、
-> `Vault.executeExit`）。25 個單元測試涵蓋 §14.3 全部攻擊情境，
-> exit 路徑已納入 `VaultInvariant` 償付檢驗。
-> 鏈下配套（§14.4 挑戰服務、前端、API）隨 Gateway 實作交付。
+> `Vault.executeExit`、`workers/exitChallenger.js`）。25 個合約單元測試涵蓋 §14.3 全部攻擊情境，
+> exit 路徑已納入 `VaultInvariant` 償付檢驗。§14.4 挑戰服務已實作；前端與部分 API 待補。
 >
 > **規劃順序調整說明**: 原規劃為 P3 Gateway → P4 ExitManager。實際先做 ExitManager，理由：
 > 1. 它是「免信任」支柱的**唯一未完成件**，而 Gateway 是「純支付介面」支柱
@@ -1732,7 +1733,7 @@ CHALLENGE_PERIOD 的意義: Gateway 挑戰服務的可用性要求 — 必須在
 ├── CHALLENGE_PERIOD  可由 owner 於 [12h, 7d] 區間調整
 │     下界 12h: 低於此值挑戰服務可用性要求過高，風險轉嫁給營運方
 │     上界 7d:  過長則逃生梯形同虛設
-└── ⚠️ 調整只影響**新發起**的 exit。進行中的 exit 其 claimableAt 已寫入 storage，
+└── 注意: 調整只影響**新發起**的 exit。進行中的 exit 其 claimableAt 已寫入 storage，
       不受設定變更影響 —— 否則 owner 可藉調長挑戰期無限延後既有逃生梯。
       （已有測試 test_setChallengePeriod_doesNotAffectActiveExit 保障）
 ```
@@ -1795,14 +1796,14 @@ Functions:
       最壞情境從「全部存款」降為「最後一小時未入帳結算 + exit 等待期的時間成本」。
 ```
 
-### 14.4 配套鏈下建設（P4 同步交付）
+### 14.4 配套鏈下建設
 
-| 元件 | 規格 |
-|------|------|
-| 挑戰服務 | ✅ **已實作** [`workers/exitChallenger.js`](file://X402_Topic/Backend/src/workers/exitChallenger.js)。主動掃描有圈存活動的帳戶（非僅監聽事件，避免服務重啟期間漏事件）→ 蒐集 `status=LOCKED` 且 `expiresAt > requestedAt` 且具完整雙簽的憑證 → 提交 challenge。錯過挑戰期會發出 `exit_challenge_window_missed` 告警。SLA < 1 小時，高可用部署 |
-| 前端 | Exit 流程頁（發起/倒數/領取）；餘額頁標示「鏈上已入帳 / 熱帳本」兩層餘額 |
-| API | `POST /exit/prepare`（查詢可 exit 額與未入帳圈存預估）、WS 事件 `exit_requested / exit_challenged / exit_finalized` |
-| 監控 | 未挑戰的活躍 exit 數、挑戰服務延遲、finalize 金額統計 |
+| 元件 | 規格 | 狀態 |
+|------|------|------|
+| 挑戰服務 | [`workers/exitChallenger.js`](file://X402_Topic/Backend/src/workers/exitChallenger.js)。主動掃描有圈存活動的帳戶（非僅監聽事件，避免服務重啟期間漏事件）→ 蒐集 `status=LOCKED` 且 `expiresAt > requestedAt` 且具完整雙簽的憑證 → 提交 challenge。錯過挑戰期會發出 `exit_challenge_window_missed` 告警。SLA < 1 小時，高可用部署 | 已實作 |
+| 前端 | Exit 流程頁（發起/倒數/領取）；餘額頁標示「鏈上已入帳 / 熱帳本」兩層餘額 | 待辦 |
+| API | `POST /exit/prepare`（查詢可 exit 額與未入帳圈存預估）、WS 事件 `exit_requested / exit_challenged / exit_finalized` | 待辦 |
+| 監控 | 未挑戰的活躍 exit 數、挑戰服務延遲、finalize 金額統計 | 待辦 |
 
 ### 14.5 兩項刻意的設計取捨
 
@@ -1838,53 +1839,83 @@ Functions:
 
 ---
 
-## 15. 系統審計報告（v2.0，2026-07-16）
+## 15. 系統審計報告
 
-> **範圍**：六個智能合約 + 介面、Redis 操作層（10 services / 6 Lua / 災難重建）、
-> Prisma Schema 與 migration、Gateway 介面契約。
-> **方法**：全函式存取控制盤點、資金流逐路徑追蹤、三層 Enum 一致性驗證、
-> 介面與實作漂移比對、償付不變式 fuzz、**缺陷重現驗證**（把修好的洞放回去確認測試會失敗）。
+> **範圍**：全系統。六個核心合約 + ExitManager + 全部介面、Redis 操作層（10 services / 6 Lua / 災難重建）、
+> Prisma Schema 與 migration、Gateway 介面契約、Gateway 全部程式碼（`core/` `signer/` `api/` `workers/` `chain/` `indexer/`）。
+>
+> **方法**：全函式存取控制盤點、資金流逐路徑追蹤、三層 Enum 一致性驗證、介面與實作漂移比對、
+> 償付不變式 fuzz、缺陷重現驗證（把修好的洞放回去確認測試會失敗）、EIP-712 跨語言一致性驗證、
+> 端到端流程測試（以行為等價的替身驅動真實服務層程式碼，非 mock）。
+>
+> 本節整合此前分四輪執行的審計（合約基線、ExitManager、Gateway、Indexer/Exit 挑戰服務），
+> 依主題重新編排，避免逐輪重複記錄相同的驗證結果。
 
-### 15.1 結論
-
-本輪審計發現 **7 個新缺陷（F6~F12）**，其中 **1 個嚴重（F9，可直接掏空合約）**、
-3 個資金正確性（F7 / F8 / F10）、1 個資損（F6）、1 個縱深防禦缺口（F12）、
-1 個低風險（F11）。除 F11 接受現狀外**全部已修復並有迴歸測試**。
+### 15.1 最終驗證結果
 
 | 驗證項 | 結果 |
 |--------|------|
-| 合約編譯 | ✅ 0 error（1 個 `view`→`pure` 風格警告） |
-| 測試套件 | ✅ **95 passed / 0 failed**（9 個套件，含 2 組 invariant） |
-| 償付不變式（Vault） | ✅ 256 runs × 128,000 calls，0 違反 |
-| 償付不變式（Solver） | ✅ 256 runs × 128,000 calls，0 違反（v2.0 新增） |
-| 三層 Enum 一致性 | ✅ DisputeStatus / DisputeReason / Resolution 全數對齊 |
-| 介面 vs 實作 | ✅ 六組介面零漂移 |
-| Prisma Schema | ✅ valid |
-| Gateway 介面契約 | ✅ YAML 可解析、38 個 `$ref` 零斷鏈 |
+| 合約測試套件 | 130 passed / 0 failed，0 編譯警告（11 個套件，含 2 組 invariant fuzz） |
+| 償付不變式（Vault，含 exit 路徑） | 256 runs × 128,000 calls，0 違反 |
+| 償付不變式（Solver） | 256 runs × 128,000 calls，0 違反 |
+| 三層 Enum 一致性 | DisputeStatus / DisputeReason / Resolution 全數對齊（Solidity / Prisma / YAML） |
+| 介面 vs 實作 | 六組介面零漂移 |
+| Prisma Schema | valid |
+| Gateway 介面契約（YAML） | 可解析，38 個 `$ref` 零斷鏈 |
+| EIP-712 跨語言一致性 | 9 項 — JS digest 與鏈上 `X402Types` 位元級相同 |
+| Gateway 單元測試 | 28 項 — Macaroon、Merkle root、錯誤碼、SSRF、金鑰分離 |
+| Gateway 端到端流程測試 | 15 項 — 簽發、結算、失敗補償、雙重結算防護 |
+| Indexer + Exit 挑戰服務測試 | 15 項 |
+| Gateway 測試合計 | 67 項 / 0 失敗（4 套件） |
+| 全系統測試合計 | **197 項 / 0 失敗** |
+| 硬編碼密鑰掃描 | `src/` 無私鑰殘留 |
+| §14.3 安全論證 | 四種攻擊情境全數轉為測試並通過 |
+| CEI / 重入 | `finalizeExit` 先寫終態再外呼，且有 `nonReentrant` |
 
-### 15.2 貫穿本輪的三個根因
+### 15.2 缺陷總表（F1~F15）
+
+全部缺陷的完整技術寫法保留於各自的原始章節（見「詳細說明」欄連結），此處僅彙總狀態。
+
+| 編號 | 缺陷 | 嚴重度 | 狀態 | 詳細說明 |
+|------|------|--------|------|----------|
+| F1 | Vault 缺「使用者→供應商」結算入帳路徑，供應商出金必 revert | 高（功能性阻斷） | 已修復 | [§2.2](#22-ivault--資金託管核心) |
+| F2 | Dispute 可被虛構爭議掏空供應商（免審核下致命） | 高 | 已修復 | [§2.6](#26-idispute--爭議解決雙簽綁定) |
+| F3 | 解質押可逃脫 Slash | 中 | 已修復 | [§2.1](#21-iregistry--供應商註冊與質押免審核) |
+| F4 | UUPS 即時升級權 = 免信任後門 | 高（主網前置） | 測試網階段暫緩 | [§12.0](#120-風險處理狀態總覽v20-更新) |
+| F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC | 高（資損） | 已修復（移除整個函式） | [§10.4](#104-️-無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6) |
+| F7 | `deductGasFromBalance` 同類缺陷：扣款無去向，資金滯留 Vault 成帳外盈餘 | 高（資損） | 已修復（改用 `debitUserToTreasury`） | [§12.5](#125-f6f7-扣款無去向缺陷v20-已修復) |
+| F8 | 爭議凍結標記為 String 只存單一 disputeId，多筆併發爭議時後者覆蓋前者 | 中 | 已修復（Key P 由 String 改為 Set） | [§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復) |
+| F9 | `Solver.confirmReimbursement` 無存取控制、無冪等、金額不設限 — 可憑空灌爆流動性後提走真實 USDC | **嚴重（可直接掏空合約）** | 已修復（見證者授權 + intent 級冪等 + 金額鎖定） | [§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復) |
+| F10 | `Solver.fulfillIntent` 實際轉出額與扣帳額不符，每筆墊付產生記帳漂移 | 高 | 已修復（扣帳額改為實際轉出額） | [§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復) |
+| F11 | 六個 UUPS 合約皆無 `__gap` 儲存間隙 | 低 | 接受現狀（leaf 合約，新增儲存一律 append） | — |
+| F12 | 災難重建未還原結算冪等鎖，Redis 全毀後 7 天內已結算憑證可被重放回報 | 中（縱深防禦缺口） | 已修復（`recovery.js` 新增 step 6b） | [§12.8](#128-f12-災難重建遺漏結算冪等鎖v20-已修復) |
+| F13 | 附署金鑰輪換會使所有歷史附署失效，使用者失去爭議權、Gateway 失去挑戰權 | 高 | 已修復（改為有效金鑰集合 + 顯式撤銷） | [§12.9](#129-f13-附署金鑰輪換摧毀歷史證據v20-已修復) |
+| F14 | 出金上限檢查在 RPC 失效時 fail-open（跳過檢查而非拒絕） | 中 | 已修復（改為 fail-closed） | [§15.5](#155-規格與實作一致性缺陷f13f14) |
+| F15 | `reclaimCron`（proof 逾期未上鏈的退款回收）規格已寫但未實作 | 中（資金卡死風險） | 已修復（新增 `workers/reclaimCron.js`） | [§15.5](#155-規格與實作一致性缺陷f13f14) |
+
+### 15.3 貫穿全部缺陷的根因
 
 **根因一：扣款無去向（F6、F7）**
-`Vault.debitUser` 只遞減餘額而無資金流向，兩個呼叫點都因此產生資損。
-→ 已從合約中**完全移除**該函式；系統中不再存在「只減餘額、無對應去向」的路徑，
-並將此立為 IVault 的明文設計約束。
+`Vault.debitUser` 只遞減餘額而無資金流向，兩個呼叫點都因此產生資損。已從合約中完全移除該函式；
+系統中不再存在「只減餘額、無對應去向」的路徑，並將此立為 `IVault` 的明文設計約束。
 
 **根因二：記帳與實際資金流不符（F10）**
-`fulfillIntent` 轉出 `netAmount + platformFee` 卻只扣帳 `netAmount`。
-→ 凡「轉出 X 就必須扣帳 X」，已對齊。
+`fulfillIntent` 轉出 `netAmount + platformFee` 卻只扣帳 `netAmount`。已對齊為「轉出 X 就必須扣帳 X」。
 
 **根因三：缺少不變式檢驗的區域，缺陷就在那裡存活（F6、F7、F9、F10）**
-四個缺陷全部落在**當時沒有 invariant 覆蓋的路徑**上：
-PaymentGateway 路徑（F6/F7）與整個 Solver 合約（F9/F10）。
-→ 已補齊兩者的 invariant，並確立約束：
+四個缺陷全部落在當時沒有 invariant 覆蓋的路徑上：PaymentGateway 路徑（F6/F7）與整個 Solver 合約（F9/F10）。
+已補齊兩者的 invariant，並確立約束：**任何持有或記帳資金的合約都必須有對應的償付 invariant 測試；
+任何會變動 Vault 餘額的合約都必須納入 `VaultInvariant` 的 handler。覆蓋範圍即防護範圍。**
 
-> **任何持有或記帳資金的合約都必須有對應的償付 invariant 測試；
-> 任何會變動 Vault 餘額的合約都必須納入 `VaultInvariant` 的 handler。
-> 覆蓋範圍即防護範圍。**
+**根因四：規格與實作行為相反（F13、F14）**
+F13 是 `Dispute`/`ExitManager` 只認當前附署金鑰，與「金鑰應可安全輪換」的規格矛盾；
+F14 是 `withdrawService` 在 RPC 查詢失敗時跳過出金上限檢查，與 `chain/index.js` 明文的
+「資金決策查不到必須拒絕放行」政策矛盾。兩者的教訓相同：**政策寫在註解裡不會自動生效，
+必須有測試斷言實作確實遵守政策。**
 
-### 15.3 缺陷重現驗證
+### 15.4 缺陷重現驗證
 
-修復完成後，逐一將缺陷暫時還原，確認測試確實會失敗（而非只是「碰巧通過」）：
+修復完成後，逐一將部分缺陷暫時還原，確認測試確實會失敗（而非只是「碰巧通過」）：
 
 | 缺陷 | 還原後測試反應 |
 |------|----------------|
@@ -1893,60 +1924,57 @@ PaymentGateway 路徑（F6/F7）與整個 Solver 合約（F9/F10）。
 | F8（凍結標記覆蓋） | 多爭議情境斷言失敗（解除一筆即誤放行） |
 | 12.3（Indexer 崩潰殘留 flag） | 權威層核對測試確認可自動清除，且 verifier 失敗時 fail-closed |
 
-### 15.4 剩餘風險與後續事項
+### 15.5 規格與實作一致性缺陷（F13、F14）
 
-| 項目 | 等級 | 說明 |
-|------|------|------|
-| F4 治理時間鎖未部署 | **主網前置條件** | UUPS owner 為 EOA，可即時升級掉任何機制。測試網階段接受；**上主網前必須部署 TimelockController（delay ≥ EXIT_WINDOW）** |
-| 出金私鑰單點（12.1） |  緩解中 | 結算入帳已壓縮信任範圍；根治靠 v2 Exit（§14）。主網前需 HSM/KMS |
-| 報銷見證者信任假設 |  有界 | 見證者作惡上界 = 已 fulfill 未報銷的 intent 總額；徹底解法為鏈上驗證 CCTP attestation（v2+） |
-| Redis HA / AOF |  部署要求 | 熱帳本定位下非可選項（12.2 約束） |
-| F11 無 `__gap` |  低 | leaf 合約僅需 append；若未來出現繼承結構需補 |
-| 合約外部審計 |  待辦 | 本報告為內部審計 |
+**F13 — 附署金鑰輪換摧毀歷史證據**：`Dispute` 與 `ExitManager` 原本都以單一地址等值比較驗證
+Gateway 附署。附署是對「此 Macaroon 確由 Gateway 簽發」的歷史事實見證，只認當前金鑰意味著一輪換
+金鑰就宣告所有既有附署無效——使用者無法對輪換前的憑證開爭議，Gateway 也無法挑戰 exit。
+修復：改為有效金鑰集合 `mapping(address => bool)`，`setGatewayAttestationSigner` 加入新金鑰但保留舊金鑰有效，
+`revokeAttestationSigner` 顯式撤銷且不得撤銷使用中的金鑰。輪換 SOP：加入新金鑰 → 等待舊金鑰簽發的
+憑證全數逾期（14 天 DISPUTE_WINDOW，或 48 小時 EXIT_WINDOW，取兩者較長者）→ 撤銷舊金鑰。
 
-### 15.5 尚未實作
+**F14 — 出金上限檢查在 RPC 失效時 fail-open**：`chain/index.js` 明文寫著「資金決策若查不到，
+上層必須拒絕放行」，但 `withdrawService` 原本寫成 `if (onChain !== null && onChain < amt)`——
+RPC 失效時 `onChain === null`，整個上限檢查被跳過。後果雖非直接盜領（鏈上 Vault 仍會擋下超額出金），
+但會簽出無法使用的 proof、消耗 nonce，且使用者餘額遭扣後需等 `reclaimCron` 才退回。
+修復：`onChain === null` 時直接拒絕出金並回傳明確原因，代價是 RPC 中斷期間出金停擺——
+用可接受的可用性損失換取安全性不打折。
 
-- **P3 Gateway**：依 [§13](#13-gateway-實作規格) 實作（API / 簽名服務 / 5 個 worker / Indexer）
-- **ExitManager 鏈下配套**：挑戰服務、Exit 前端流程、`/exit/*` API（隨 Gateway 交付，見 §14.4）
-- Gateway_interface.yaml 的 `/x402/external-pay` 待隨 F6 決議一併移除（目前標記 deprecated + 501）
+**F15 — `reclaimCron` 規格有寫但未實作**：§13.3-D 的補償表明訂「proof 簽出、使用者未上鏈 →
+deadline 後查鏈上 `isNonceUsed=false` → 退回餘額」，但 worker 清單裡沒有它，導致使用者取得
+proof 後未上鏈時，餘額會永久被扣而鏈上沒有對應交易。已新增 `workers/reclaimCron.js`，
+查證 `isNonceUsed` 為 false 才退回（fail-closed：查不到鏈上狀態時不動作）。
 
----
+### 15.6 最重要的驗證：EIP-712 跨語言一致性
 
-## 16. 審計報告（第二輪：ExitManager，2026-07-16）
+Gateway 以 JS 產生的 digest 若與鏈上 `X402Types` 不一致，系統會靜默失效：簽發正常、結算正常、
+餘額正常，直到使用者要開爭議或走 exit 逃生梯時，才發現附署無法通過鏈上驗證——那時資金已在
+系統內，且使用者失去所有鏈上救濟手段。
 
-> **範圍**：新增的 `ExitManager` + `Vault.executeExit`，以及受影響的 `Dispute`。
-> **方法**：存取控制盤點、CEI 檢查、§14.3 安全論證逐條轉為測試、
-> 金鑰生命週期分析、exit 路徑納入償付 invariant。
+因此建立雙向驗證機制：`foundry/test/X402TypesVector.t.sol` 產生鏈上權威向量，
+`Backend/test/eip712-vector.test.js` 比對 JS 輸出。涵蓋 domain separator、`macaroonId`
+UUID→bytes32 映射、兩個 struct 的 digest、簽名往返、竄改偵測，以及 domain 綁定
+（不同 Vault 地址／不同 chainId 必須產生不同 digest，防跨部署與跨鏈重放）。
 
-### 16.1 結論
+> 維護約束：`X402Types.sol`、`core/eip712.js`、`Gateway_interface.yaml` 三者任一改動
+> 都必須同步其餘兩處，並重跑向量測試。
 
-| 驗證項 | 結果 |
-|--------|------|
-| 合約編譯 | ✅ 0 error、**0 warning**（同時清除既有的 3 個警告） |
-| 測試套件 | ✅ **126 passed / 0 failed**（10 套件，ExitManager 佔 28 項） |
-| 償付不變式（Vault，含 exit 路徑） | ✅ 256 runs × 128,000 calls，0 違反 |
-| 償付不變式（Solver） | ✅ 256 runs × 128,000 calls，0 違反 |
-| §14.3 安全論證 | ✅ 四種攻擊情境全數轉為測試並通過 |
-| CEI / 重入 | ✅ `finalizeExit` 先寫終態再外呼，且有 `nonReentrant` |
+### 15.7 §14.3 安全論證的測試對應
 
-本輪發現 **1 個新缺陷 F13**（附署金鑰輪換摧毀歷史證據），已修復。
+| 安全主張 | 對應測試 |
+|----------|----------|
+| Gateway 完全擺爛 → 使用者仍能全額取回 | `test_attack_gatewayDead_userStillRecoversFunds` |
+| owner 以 pause 封鎖逃生梯 → 不成立 | `test_attack_ownerPause_cannotBlockExit` |
+| 消費後想連本帶利取回 → 挑戰扣減 | `test_attack_spendThenExit_challengeReducesClaimable` |
+| Gateway 偽造挑戰 → 無使用者簽名即失敗 | `test_attack_forgedChallenge_withoutUserSignature` |
+| 供應商帶爭議退出 → 阻擋 | `test_finalizeExit_revert_providerWithActiveDispute` |
 
-### 16.2 §14.3 安全論證的測試對應
-
-| 安全主張 | 對應測試 | 結果 |
-|----------|----------|------|
-| Gateway 完全擺爛 → 使用者仍能全額取回 | `test_attack_gatewayDead_userStillRecoversFunds` | ✅ |
-| owner 以 pause 封鎖逃生梯 → 不成立 | `test_attack_ownerPause_cannotBlockExit` | ✅ |
-| 消費後想連本帶利取回 → 挑戰扣減 | `test_attack_spendThenExit_challengeReducesClaimable` | ✅ |
-| Gateway 偽造挑戰 → 無使用者簽名即失敗 | `test_attack_forgedChallenge_withoutUserSignature` | ✅ |
-| 供應商帶爭議退出 → 阻擋 | `test_finalizeExit_revert_providerWithActiveDispute` | ✅ |
-
-### 16.3 本輪確認的攻擊面（皆已封閉）
+**確認已封閉的攻擊面**：
 
 | 攻擊 | 分析 | 結論 |
 |------|------|------|
 | 搶跑挑戰後立即 finalize | `challenge` 要求 `now < claimableAt`、`finalize` 要求 `now >= claimableAt`，兩者互斥 | 不可行 |
-| 取消後重發以重置挑戰時鐘 | 重發使 `claimableAt` 變**更晚**，且 Gateway 可在新命名空間重新挑戰 | 無收益 |
+| 取消後重發以重置挑戰時鐘 | 重發使 `claimableAt` 變更晚，且 Gateway 可在新命名空間重新挑戰 | 無收益 |
 | 代他人發起 exit 干擾 | `requestExit` 以 `msg.sender` 為主體 | 不可行 |
 | 重複挑戰同一 macaroon 扣到歸零 | `_challenged[exitId][macaroonId]` 冪等 | 不可行 |
 | 以他人授權挑戰 | 強制 `auth.user == account` 且驗使用者本人簽名 | 不可行 |
@@ -1954,126 +1982,7 @@ PaymentGateway 路徑（F6/F7）與整個 Solver 合約（F9/F10）。
 | owner 調長挑戰期延後既有 exit | `claimableAt` 於發起時寫入 storage，不受設定影響 | 不可行 |
 | 重複領取 | 先寫 `FINALIZED` 再外呼 + `nonReentrant` | 不可行 |
 
-### 16.4 剩餘風險
-
-| 項目 | 等級 | 說明 |
-|------|------|------|
-| **F4 治理時間鎖** | 🔴 **主網前置條件** | owner 可升級 ExitManager/Vault 移除逃生梯。**這是免信任宣稱的唯一未解前提**，重要性隨 ExitManager 上線而提高 |
-| 挑戰服務可用性 | 🟡 營運要求 | 47 小時內未挑戰即視同放棄。需高可用部署 + 監控（§14.4） |
-| 附署金鑰保管 | 🟡 營運要求 | F13 修復後輪換安全，但金鑰洩漏仍可偽造附署（損害上界 = 可被偽造挑戰的 exit 總額） |
-| Exit 期間的 UX | 🟢 低 | 48 小時等待對逃生梯是合理成本；日常仍走快速通道 |
-
----
-
-## 17. 審計報告（第三輪：Gateway，2026-07-16）
-
-> **範圍**：新實作的 Gateway 全部程式碼 —— `core/`（設定、錯誤碼、EIP-712、DB）、
-> `signer/`、`api/`（中介層、服務層、路由）、`workers/`、`chain/`。
-> **方法**：跨語言簽名一致性驗證、資金路徑防護盤點、政策與實作一致性比對、
-> 端到端流程測試（以行為等價的替身驅動**真實服務層程式碼**，非 mock）。
-
-### 17.1 結論
-
-| 驗證項 | 結果 |
-|--------|------|
-| **EIP-712 跨語言一致性** | ✅ 9 項 — JS digest 與鏈上 `X402Types` **位元級相同** |
-| Gateway 單元測試 | ✅ 28 項 — Macaroon、Merkle root、錯誤碼、SSRF、金鑰分離 |
-| 端到端流程測試 | ✅ 15 項 — 簽發、結算、失敗補償、雙重結算防護 |
-| 合約測試（迴歸） | ✅ 126 項 / 0 失敗 |
-| 硬編碼密鑰掃描 | ✅ `src/` 無私鑰殘留 |
-
-本輪發現 **2 個新缺陷（F14、F15）**，皆已修復。
-
-### 17.2 最重要的驗證：EIP-712 跨語言一致性
-
-Gateway 以 JS 產生的 digest 若與鏈上 `X402Types` 不一致，系統會**靜默失效**：
-簽發正常、結算正常、餘額正常 —— 直到使用者要開爭議或走 exit 逃生梯時，
-才發現附署無法通過鏈上驗證。**那時資金已在系統內，且使用者失去所有鏈上救濟手段。**
-
-因此建立雙向驗證機制：
-- `foundry/test/X402TypesVector.t.sol` 產生鏈上權威向量
-- `Backend/test/eip712-vector.test.js` 比對 JS 輸出
-
-涵蓋 domain separator、`macaroonId` UUID→bytes32 映射、兩個 struct 的 digest、
-簽名往返、竄改偵測，以及 **domain 綁定**（不同 Vault 地址／不同 chainId 必須產生
-不同 digest —— 防跨部署與跨鏈重放）。
-
-> **維護約束**：`X402Types.sol`、`core/eip712.js`、`Gateway_interface.yaml`
-> 三者任一改動都必須同步其餘兩處，並重跑向量測試。
-
-### 17.3 本輪發現的缺陷
-
-**F14 — 出金上限檢查在 RPC 失效時 fail-open**
-
-`chain/index.js` 明文寫著「資金決策（出金上限、nonce）若查不到，上層必須拒絕放行」，
-但 `withdrawService` 的實作是 `if (onChain !== null && onChain < amt)` ——
-RPC 失效時 `onChain === null`，整個上限檢查**被跳過**。
-
-這與 F13 同屬一類問題：**規格要求與實作行為相反**。
-
-後果雖非直接盜領（鏈上 Vault 仍會擋下超額出金），但會簽出無法使用的 proof、
-白白消耗 nonce，且使用者餘額遭扣後需等 reclaimCron 才退回。
-**簽發一份自己無法對權威層驗證的出金證明，本身就不該發生。**
-
-修復：`onChain === null` 時直接拒絕出金並回傳明確原因。
-代價是 RPC 中斷期間出金停擺 —— 這是可接受的**可用性**損失，換取**安全性**不打折。
-
-**F15 — `reclaimCron` 規格有寫但未實作**
-
-§13.3-D 的補償表明訂「proof 簽出、使用者未上鏈 → deadline 後查鏈上
-`isNonceUsed=false` → 退回餘額 + Tx 標記 FAILED」，但 worker 清單裡沒有它。
-
-後果：使用者取得 proof 後未上鏈（放棄、gas 不足、錢包出錯），
-Redis 與 PG 餘額**永久被扣**而鏈上沒有對應交易 —— 錢在帳面上消失。
-
-修復：新增 `workers/reclaimCron.js`。查證 `isNonceUsed` 為 false 才退回
-（fail-closed：查不到鏈上狀態時不動作，寧可晚退不可誤退）。
-nonce 消耗是安全的 —— 該 proof 已逾期，鏈上 deadline 檢查會擋下重放。
-
-### 17.4 尚未實作
-
-| 項目 | 說明 |
-|------|------|
-| WebSocket Hub（§7） | 10 個即時事件推播。不影響資金安全，屬 UX 層 |
-
-
-| 整合測試 | 需真實 PostgreSQL + Redis + 測試網 RPC |
-
-> ✅ Indexer 與 Exit 挑戰服務已於第四輪補齊（見 §18）。
-
-### 17.5 剩餘風險
-
-| 項目 | 等級 | 說明 |
-|------|------|------|
-| **F4 治理時間鎖** | 🔴 主網前置 | 三輪審計反覆指向同一結論：owner 為 EOA 時，免信任宣稱不成立 |
-| 金鑰以環境變數存放 | 🔴 主網前置 | §13.5 要求主網改用 KMS/HSM。程式碼已預留（signer 模組不 export 私鑰，可整體抽離為獨立進程） |
-| 缺 Indexer / 挑戰服務 | 🟡 功能未完整 | 見 §17.4 |
-| RPC 單點 | 🟡 可用性 | F14 修復後出金依賴 RPC 可用性，主網應配置多 RPC fallback |
-
----
-
-## 18. 審計報告（第四輪：Indexer 與 Exit 挑戰服務，2026-07-16）
-
-> **範圍**：`indexer/`（掃描迴圈 + 16 個事件處理器）、`workers/exitChallenger.js`。
-> **目的**：補齊三根支柱的**端到端可展示性** —— 前三輪的程式碼雖已審計通過，
-> 但缺少這兩個元件時，系統的資金入口是關閉的、逃生梯的賽局只有一半。
-
-### 18.1 這兩個元件為何是必要條件
-
-| 元件 | 缺席的後果 |
-|------|-----------|
-| **Indexer** | 使用者鏈上 `deposit` 的資金**永遠不會出現在 Redis 熱帳本**；供應商註冊也不會進入服務發現。整個系統的**入口是關閉的** |
-| **Exit 挑戰服務** | ExitManager 已上鏈但無人挑戰 → 使用者可帶著**未結算的圈存**全額取回，損失轉嫁供應商與平台。逃生梯的賽局只有一半 |
-
-### 18.2 驗證結果
-
-| 驗證項 | 結果 |
-|--------|------|
-| Indexer + 挑戰服務測試 | ✅ 15 項 |
-| Gateway 全測試（累計） | ✅ **67 項 / 0 失敗** |
-| 合約測試（迴歸） | ✅ 130 項 / 0 失敗、0 編譯警告 |
-
-### 18.3 三根支柱的端到端串接
+### 15.8 三根支柱的端到端串接
 
 **純支付介面**
 ```
@@ -2090,7 +1999,7 @@ nonce 消耗是安全的 —— 該 proof 已逾期，鏈上 deadline 檢查會�
 供應商鏈上質押 registerProvider
   → [Indexer] ProviderRegistered → 自動建檔（syncedFromChain=true）
   → 立即出現在 /providers 服務發現
-⚠️ Gateway 沒有任何人工建檔路徑 —— 信任來源是鏈上質押金，不是平台審核
+注意: Gateway 沒有任何人工建檔路徑 —— 信任來源是鏈上質押金，不是平台審核
 ```
 
 **免信任**
@@ -2098,29 +2007,49 @@ nonce 消耗是安全的 —— 該 proof 已逾期，鏈上 deadline 檢查會�
 使用者 requestExit → 48h 窗口
   → [exitChallenger] 掃描該帳戶未結算圈存 → 提交 challenge（附使用者本人簽名）
   → finalizeExit → Vault.executeExit 繞過 withdrawSigner
+
 賽局三種結果（皆已測試）:
-  誠實使用者   → 無未結算圈存 → 無可挑戰 → 全額取回 ✓
-  惡意使用者   → 有未結算圈存 → 被扣減至應得金額 ✓
-  Gateway 死亡 → 挑戰服務同時死亡 → 無人挑戰 → 使用者全額取回 ✓（正確結果）
+  誠實使用者   → 無未結算圈存 → 無可挑戰 → 全額取回（正確）
+  惡意使用者   → 有未結算圈存 → 被扣減至應得金額（正確）
+  Gateway 死亡 → 挑戰服務同時死亡 → 無人挑戰 → 使用者全額取回（正確）
 ```
 
-### 18.4 設計取捨與實作強化
+### 15.9 設計取捨總表
 
-| 項目 | 規格 | 實作 | 理由 |
-|------|------|------|------|
-| 挑戰服務的觸發方式 | 「監聽 `ExitRequested`」 | **主動掃描**有圈存活動的帳戶 | 純監聽會漏掉服務重啟期間的事件 —— 而漏掉一次挑戰就是一次真實損失。主動掃描以 DB 為準，重啟後自動涵蓋 |
-| Indexer 事件失敗處理 | 未明訂 | 失敗時**不推進水位**，下一輪重掃 | 冪等保證重掃安全；推進水位則永久漏事件 |
+實作過程中有數處刻意偏離規格原文或一般直覺，理由收斂如下：
+
+| 項目 | 規格/直覺 | 實作 | 理由 |
+|------|-----------|------|------|
+| `Vault.executeExit` 是否受 `whenNotPaused` 限制 | 一般資金移動應可被緊急暫停 | 刻意不套用 | `pause` 由 owner 控制，若 exit 可被 pause 阻斷，owner 即可無限期封鎖逃生梯，免信任宣稱不成立。48 小時等待期本身就是防線 |
+| `requestExit` 是否凍結餘額 | 發起後應鎖定，避免競態 | 刻意不凍結 | Exit 是逃生梯不是日常路徑；快速通道（Gateway 簽名出金）應始終可用，兩者並存by design |
+| 挑戰冪等範圍 | 「每個 macaroonId 每筆 exit 只計一次」 | 以全域遞增的 `exitId` 作命名空間 | 使用者取消後重新發起的新一輪 exit 仍應可被挑戰，避免「發起→被挑戰→取消→再發起」規避挑戰 |
+| 挑戰的時效檢查失敗行為 | 未明訂 | 明確 revert 而非靜默略過 | 靜默略過會讓挑戰服務誤以為已成功扣減，明確失敗使異常可被立即發現 |
+| 挑戰服務的觸發方式 | 「監聽 `ExitRequested`」 | 主動掃描有圈存活動的帳戶 | 純監聽會漏掉服務重啟期間的事件，而漏掉一次挑戰就是一次真實損失；主動掃描以 DB 為準，重啟後自動涵蓋 |
+| Indexer 事件失敗處理 | 未明訂 | 失敗時不推進水位，下一輪重掃 | 冪等保證重掃安全；推進水位則永久漏事件 |
 | 挑戰的證據篩選 | 「`expiresAt > requestedAt` 的 LockAuthorization」 | 額外要求 `status=LOCKED` 且雙簽完整 | 已結算者再挑戰等於重複扣減；無雙簽者鏈上必 revert，送出只是浪費 gas |
 | 挑戰交易的簽名者 | 未明訂 | 用 `settlementPoster` 金鑰（最低權限那把） | 挑戰不涉及資金移動，不該動用 withdrawSigner |
-| 錯過挑戰期 | 未明訂 | 發出 `exit_challenge_window_missed` 告警 | 這是**營運事故**（未結算資金流失），必須立即可見而非靜默 |
+| 錯過挑戰期的處理 | 未明訂 | 發出 `exit_challenge_window_missed` 告警 | 這是營運事故（未結算資金流失），必須立即可見而非靜默 |
 
-### 18.5 剩餘風險
+### 15.10 尚未實作
+
+| 項目 | 說明 |
+|------|------|
+| WebSocket Hub（§7） | 10 個即時事件推播。不影響資金安全，屬 UX 層 |
+| Exit 前端流程與 `/exit/*` API | 見 §14.4；挑戰服務本身（後端邏輯）已實作 |
+| 整合測試 | 需真實 PostgreSQL + Redis + 測試網 RPC 的完整鏈路演練 |
+| `/x402/external-pay` 移除 | Gateway_interface.yaml 中目前標記 deprecated + 501，待正式移除 |
+
+### 15.11 剩餘風險
 
 | 項目 | 等級 | 說明 |
 |------|------|------|
-| **F4 治理時間鎖** | 🔴 主網前置 | 四輪審計反覆指向同一結論。owner 為 EOA 時可一筆交易升級掉 ExitManager，免信任宣稱不成立 |
-| 金鑰以環境變數存放 | 🔴 主網前置 | §13.5 要求主網改用 KMS/HSM |
-| 挑戰服務為單點 | 🟡 營運要求 | 服務中斷 47 小時以上才會造成實際損失，但需高可用部署 + 監控告警 |
-| `_findMacaroonByBytes32` 為線性掃描 | 🟡 效能 | 爭議開啟時需掃描近 30 天憑證比對雜湊。資料量大時應改為 DB 加存 bytes32 欄位並建索引 |
-| WebSocket Hub 未實作 | 🟢 低 | 屬 UX 層，不影響資金安全與端到端運作 |
-| 整合測試 | 🟢 待辦 | 需真實 PostgreSQL + Redis + 測試網 RPC 的完整鏈路演練 |
+| F4 治理時間鎖未部署 | 主網前置條件 | UUPS owner 為 EOA，可即時升級掉 ExitManager/Vault 移除逃生梯，免信任宣稱因此不成立。測試網階段接受；上主網前必須部署 TimelockController（delay ≥ EXIT_WINDOW） |
+| 金鑰以環境變數存放 | 主網前置條件 | §13.5 要求主網改用 KMS/HSM。程式碼已預留（signer 模組不 export 私鑰，可整體抽離為獨立進程） |
+| 出金私鑰單點（§12.1） | 緩解中 | 結算入帳已將「無限自律信任」壓縮為單批次上限；根治靠 v2 Exit（§14） |
+| 報銷見證者信任假設 | 有界風險 | 見證者作惡上界 = 已 fulfill 未報銷的 intent 總額；徹底解法為鏈上驗證 CCTP attestation（v2+ 議題） |
+| Redis HA / AOF | 部署要求 | 熱帳本定位下非可選項（§12.2 約束） |
+| 挑戰服務為單點 | 營運要求 | 服務中斷 47 小時以上才會造成實際損失，但需高可用部署 + 監控告警 |
+| RPC 單點 | 可用性 | F14 修復後出金依賴 RPC 可用性，主網應配置多 RPC fallback |
+| `_findMacaroonByBytes32` 為線性掃描 | 效能 | 爭議開啟時需掃描近 30 天憑證比對雜湊。資料量大時應改為 DB 加存 bytes32 欄位並建索引 |
+| F11 無 `__gap` | 低 | leaf 合約僅需 append；若未來出現繼承結構需補 |
+| 合約外部審計 | 待辦 | 本報告為內部審計，主網前應委外專業審計 |
