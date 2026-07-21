@@ -3,6 +3,8 @@ pragma solidity ^0.8.28;
 
 import {TestSetup} from "./helpers/TestSetup.sol";
 import {Registry} from "../src/Registry.sol";
+import {IDispute} from "../src/interface/IDispute.sol";
+import {X402Types} from "../src/lib/X402Types.sol";
 
 contract RegistryTest is TestSetup {
     // ── 註冊 ───────────────────────────────────
@@ -30,10 +32,21 @@ contract RegistryTest is TestSetup {
     function test_registerProvider_revert_invalidPubKeyLength() public {
         vm.startPrank(provider1);
         usdc.approve(address(registry), 200e6);
-        bytes memory shortKey = new bytes(16); // 不是 32 bytes
+        bytes memory shortKey = new bytes(16); // 非 0 也非 32 bytes
         vm.expectRevert(Registry.Registry__InvalidPubKeyLength.selector);
         registry.registerProvider("https://api.com", shortKey, "", 200e6);
         vm.stopPrank();
+    }
+
+    function test_registerProvider_emptyPubKey() public {
+        // 純支付定位：pubKey 為選填 metadata，空值可註冊
+        vm.startPrank(provider1);
+        usdc.approve(address(registry), 200e6);
+        registry.registerProvider("https://api.provider1.com", "", "ipfs://openapi", 200e6);
+        vm.stopPrank();
+
+        assertTrue(registry.isProviderActive(provider1));
+        assertEq(registry.getProvider(provider1).pubKey.length, 0);
     }
 
     function test_registerProvider_revert_alreadyRegistered() public {
@@ -81,6 +94,38 @@ contract RegistryTest is TestSetup {
         registry.completeUnstake();
 
         assertEq(usdc.balanceOf(provider1), balBefore + 200e6);
+    }
+
+    function test_completeUnstake_revert_hasActiveDispute() public {
+        // F3 修復：有進行中爭議時禁止完成解質押（防作惡後跑路逃脫 Slash）
+        _registerProvider(provider1, 200e6);
+        _openDisputeAgainstProvider1();
+
+        vm.prank(provider1);
+        registry.initiateUnstake();
+
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(provider1);
+        vm.expectRevert(abi.encodeWithSelector(Registry.Registry__HasActiveDisputes.selector, 1));
+        registry.completeUnstake();
+    }
+
+    function test_completeUnstake_afterDisputeResolved() public {
+        _registerProvider(provider1, 200e6);
+        bytes32 disputeId = _openDisputeAgainstProvider1();
+
+        vm.prank(provider1);
+        registry.initiateUnstake();
+
+        // 裁決駁回爭議後，解質押恢復可用
+        vm.prank(owner);
+        dispute.resolveDispute(disputeId, IDispute.Resolution.NO_REFUND, 0, 0);
+
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(provider1);
+        registry.completeUnstake();
+
+        assertEq(registry.getProvider(provider1).registeredAt, 0);
     }
 
     // ── Slash ──────────────────────────────────
@@ -154,5 +199,19 @@ contract RegistryTest is TestSetup {
         bytes memory pubKey = new bytes(32);
         registry.registerProvider("https://api.test.com", pubKey, "ipfs://test", amount);
         vm.stopPrank();
+    }
+
+    function _openDisputeAgainstProvider1() internal returns (bytes32) {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("registry-dispute-mac"), 100e6);
+        bytes memory userSig = _signLockAuth(user1Pk, auth);
+        bytes memory gwSig = _signLockAuth(gatewayPk, auth);
+
+        vm.prank(user1);
+        return dispute.openDispute(
+            auth, userSig, gwSig,
+            IDispute.DisputeReason.SERVICE_NOT_DELIVERED,
+            100e6,
+            keccak256("evidence")
+        );
     }
 }

@@ -31,11 +31,21 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     error Vault__DailyLimitExceeded(uint256 dailyUsed, uint256 limit);
     error Vault__Unauthorized(address caller, bytes32 requiredRole);
     error Vault__UnsupportedToken(address token);
+    error Vault__ArrayLengthMismatch();
+    error Vault__BatchAmountMismatch(uint256 totalDebits, uint256 totalCredits, uint256 treasuryFee);
+    error Vault__BatchAlreadyPosted(bytes32 batchRoot);
 
     // ── Constants ──────────────────────────────
     bytes32 public constant ROLE_CROSS_CHAIN = keccak256("CROSS_CHAIN_SETTLEMENT");
     bytes32 public constant ROLE_PAYMENT_GATEWAY = keccak256("PAYMENT_GATEWAY");
     bytes32 public constant ROLE_DISPUTE = keccak256("DISPUTE");
+    bytes32 public constant ROLE_SETTLEMENT = keccak256("SETTLEMENT_POSTER");
+    // v2 ExitManager 預留槽位，經 setAuthorizedContract(ROLE_EXIT, ...) 掛載
+    bytes32 public constant ROLE_EXIT = keccak256("EXIT_MANAGER");
+
+    /// @notice Macaroon 最大存續期（秒）。安全參數：v2 exit 挑戰窗口的下界，
+    ///         Gateway 簽發憑證的 ttlSeconds 不得超過此值。
+    uint256 public constant MAX_MACAROON_TTL = 3600;
 
     // EIP-712 TypeHash — 出金簽名結構
     bytes32 private constant WITHDRAW_TYPEHASH =
@@ -60,6 +70,10 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     mapping(address => bool) private _supportedTokens;
 
     address private _withdrawSigner;              // Gateway 簽發出金 proof 的公鑰
+
+    // 結算批次冪等（batchRoot = 批內 macaroonIds 的 Merkle root）
+    // 注意: UUPS 升級，新增儲存必須 append 於此之後
+    mapping(bytes32 => bool) private _postedBatches;
 
     // ── Initializer ────────────────────────────
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -177,6 +191,69 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit DisputeRefundExecuted(disputeId, user, refundAmount);
     }
 
+    // ── 結算入帳 (Settlement Posting) ──────────
+
+    /// @notice Gateway 每小時把鏈下已結算的淨額批次上鏈
+    /// @dev 解決鏈下結算後「使用者鏈上餘額虛高、供應商鏈上餘額為零」的帳實分歧。
+    ///      微支付明細不上鏈，只上 netting 後的淨額 + Merkle root 審計錨點。
+    ///      不變式: Σdebits == Σcredits + treasuryFee
+    /// @param users        本批被扣款的使用者
+    /// @param debits       每位使用者本批被扣總額
+    /// @param providers    本批入帳的供應商
+    /// @param credits      每位供應商本批入帳總額
+    /// @param treasuryFee  本批平台手續費（入國庫）
+    /// @param batchRoot    批內 macaroonIds 的 Merkle root（冪等鍵 + 審計錨點）
+    function postSettlementBatch(
+        address[] calldata users,
+        uint256[] calldata debits,
+        address[] calldata providers,
+        uint256[] calldata credits,
+        uint256 treasuryFee,
+        bytes32 batchRoot
+    ) external onlyRole(ROLE_SETTLEMENT) whenNotPaused nonReentrant {
+        if (users.length != debits.length || providers.length != credits.length) {
+            revert Vault__ArrayLengthMismatch();
+        }
+        if (_postedBatches[batchRoot]) revert Vault__BatchAlreadyPosted(batchRoot);
+        _postedBatches[batchRoot] = true;
+
+        uint256 totalDebits = _applyDebits(users, debits);
+        uint256 totalCredits = _applyCredits(providers, credits);
+
+        if (totalDebits != totalCredits + treasuryFee) {
+            revert Vault__BatchAmountMismatch(totalDebits, totalCredits, treasuryFee);
+        }
+        _treasuryBalance += treasuryFee;
+
+        emit SettlementPosted(batchRoot, totalDebits, users.length, providers.length);
+    }
+
+    /// @dev 批次扣款（結算入帳的使用者側）
+    function _applyDebits(address[] calldata users, uint256[] calldata debits)
+        private returns (uint256 total)
+    {
+        for (uint256 i; i < users.length; ++i) {
+            uint256 debit = debits[i];
+            if (debit == 0) revert Vault__ZeroAmount();
+            uint256 balance = _userBalances[users[i]];
+            if (balance < debit) revert Vault__InsufficientBalance(balance, debit);
+            _userBalances[users[i]] = balance - debit;
+            total += debit;
+        }
+    }
+
+    /// @dev 批次入帳（結算入帳的供應商側）
+    function _applyCredits(address[] calldata providers, uint256[] calldata credits)
+        private returns (uint256 total)
+    {
+        for (uint256 i; i < providers.length; ++i) {
+            uint256 credit = credits[i];
+            if (credit == 0) revert Vault__ZeroAmount();
+            _userBalances[providers[i]] += credit;
+            total += credit;
+        }
+    }
+
     // ── 授權合約餘額操作 ───────────────────────
 
     /// @notice ICrossChainSettlement 跨鏈入帳
@@ -194,11 +271,46 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit BalanceAdjusted(address(this), amount, true, msg.sender);
     }
 
-    /// @notice IPaymentGateway 代付扣款
-    function debitUser(address user, uint256 amount) external onlyRole(ROLE_PAYMENT_GATEWAY) {
+    // ── 免信任出口通道 (ROLE_EXIT) ─────────────
+
+    /// @notice 執行 Exit 出金 — 免信任逃生梯（設計文件 §14）
+    /// @dev 僅限掛載於 ROLE_EXIT 的 ExitManager 呼叫。
+    ///
+    ///      **刻意繞過 _withdrawSigner**：這正是本函式存在的意義。
+    ///      正常出金需 Gateway 簽發 WithdrawProof；若 Gateway 死亡、拒絕服務或作惡，
+    ///      使用者仍可經 ExitManager 的 48 小時挑戰期取回資金。
+    ///      金額正確性由 ExitManager 的挑戰賽局保證（挑戰需出示使用者本人簽名的
+    ///      LockAuthorization，無法偽造）。
+    ///
+    ///      **刻意不套用 whenNotPaused**：pause 由 owner 控制，若 exit 可被 pause 阻斷，
+    ///      owner 即可無限期封鎖逃生梯，免信任的宣稱將不成立。
+    ///      緊急事件的防線是 48 小時 EXIT_WINDOW 本身——owner 有充裕時間以
+    ///      Timelock 治理流程回應，而非仰賴單方面凍結使用者資金的能力。
+    ///      （此取捨記錄於設計文件 §14.5）
+    function executeExit(address account, uint256 amount) external onlyRole(ROLE_EXIT) nonReentrant {
         if (amount == 0) revert Vault__ZeroAmount();
+        if (account == address(0)) revert Vault__ZeroAddress();
+        if (_userBalances[account] < amount) {
+            revert Vault__InsufficientBalance(_userBalances[account], amount);
+        }
+
+        _userBalances[account] -= amount;
+        _usdc.safeTransfer(account, amount);
+
+        emit ExitExecuted(account, amount, msg.sender);
+    }
+
+    /// @notice IPaymentGateway 扣款轉入國庫（ERC-4337 Gas 代付結算）
+    /// @dev F7 修復: 舊版 `debitUser` 只遞減使用者餘額而無資金去向，
+    ///      導致扣款憑空消失並破壞償付不變式 (Σ 餘額 + 國庫 == 實際持有)。
+    ///      本函式強制資金流入國庫，扣款必有去向。
+    ///      **設計約束: 本合約不得再新增任何「只減餘額、無對應去向」的函式。**
+    function debitUserToTreasury(address user, uint256 amount) external onlyRole(ROLE_PAYMENT_GATEWAY) {
+        if (amount == 0) revert Vault__ZeroAmount();
+        if (user == address(0)) revert Vault__ZeroAddress();
         if (_userBalances[user] < amount) revert Vault__InsufficientBalance(_userBalances[user], amount);
         _userBalances[user] -= amount;
+        _treasuryBalance += amount;
         emit BalanceAdjusted(user, amount, false, msg.sender);
     }
 
@@ -223,7 +335,9 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
 
     function setWithdrawSigner(address signer) external onlyOwner {
         if (signer == address(0)) revert Vault__ZeroAddress();
+        address oldSigner = _withdrawSigner;
         _withdrawSigner = signer;
+        emit WithdrawSignerUpdated(oldSigner, signer);
     }
 
     function pause() external onlyOwner {
@@ -278,6 +392,10 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
 
     function getWithdrawSigner() external view returns (address) {
         return _withdrawSigner;
+    }
+
+    function isBatchPosted(bytes32 batchRoot) external view returns (bool) {
+        return _postedBatches[batchRoot];
     }
 
     // ── Internal ───────────────────────────────

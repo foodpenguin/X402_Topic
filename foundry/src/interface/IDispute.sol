@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import {X402Types} from "../lib/X402Types.sol";
+
 /**
  * @title IDispute
- * @dev 爭議解決合約介面 — 處理供應商服務失敗、離線、品質爭議等情境
- * @notice 當供應商未能正常提供服務（離線、逾時、品質不符），使用者或系統可發起爭議。
- *         爭議流程支援自動裁決（超時自動判使用者勝訴）與人工仲裁（多簽裁決）。
+ * @dev 爭議解決合約介面 — 僅處理可客觀裁決的爭議（超收、未交付）
+ * @notice 開啟爭議必須出示 LockAuthorization 雙簽（使用者 + Gateway 附署），
+ *         證明爭議綁定真實簽發的 Macaroon，防止免審核架構下的虛構爭議攻擊。
+ *         爭議流程支援自動裁決（供應商逾時未回應）與人工仲裁。
  *
  * 爭議生命週期:
  *   OPENED → EVIDENCE_PERIOD → ARBITRATION → RESOLVED
@@ -26,13 +29,11 @@ interface IDispute {
         AUTO_RESOLVED      // 供應商逾時未回應，自動判使用者勝訴
     }
 
+    // 純支付定位下，協議看不到資料流量，僅保留可用簽名回執客觀裁決的理由。
+    // 服務品質等不可客觀證明的申訴降級為鏈下信譽機制，不觸發退款。
     enum DisputeReason {
-        SERVICE_OFFLINE,      // 供應商離線，完全無法連線
-        SERVICE_TIMEOUT,      // 服務超時，未在合理時間內回應
-        QUALITY_MISMATCH,     // 服務品質與描述不符
-        OVERCHARGE,           // 收費超過預期（actualAmount 異常）
-        DATA_BREACH,          // 懷疑 E2EE 資料洩漏
-        OTHER                 // 其他原因
+        OVERCHARGE,             // 收費超過回執/預期（可比對雙方簽名的 UsageReport）
+        SERVICE_NOT_DELIVERED   // 已扣款但無供應商簽名回執（未交付）
     }
 
     enum Resolution {
@@ -109,6 +110,16 @@ interface IDispute {
      */
     event EvidencePeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
 
+    /**
+     * @notice Gateway 附署簽名者已更新
+     */
+    event GatewayAttestationSignerUpdated(address indexed oldSigner, address indexed newSigner);
+
+    /**
+     * @notice 舊附署金鑰已撤銷（F13：撤銷後該金鑰附署的憑證無法再開啟爭議）
+     */
+    event AttestationSignerRevoked(address indexed signer);
+
     // ==========================================
     // Structs
     // ==========================================
@@ -135,20 +146,27 @@ interface IDispute {
     // ==========================================
 
     /**
-     * @notice 使用者開啟爭議
-     * @dev 限制條件：
-     *      - macaroon 必須處於 SETTLED 或 LOCKED 狀態
+     * @notice 使用者開啟爭議 — 必須出示 LockAuthorization 雙簽
+     * @dev 限制條件（F2 修復，虛構爭議防護）：
+     *      - userSig 必須由 auth.user 簽署、gatewaySig 必須由 Gateway 附署簽名者簽署
+     *      - msg.sender 必須等於 auth.user
+     *      - disputedAmount 不得超過 auth.maxCap（不再由呼叫者自由填寫）
+     *      - 必須在 auth.expiresAt + DISPUTE_WINDOW 內開啟（防陳年舊帳）
      *      - 同一 macaroon 不能重複開啟爭議
-     *      - 開啟後進入 EVIDENCE_PERIOD (如 48 小時)
-     *      - 爭議開啟後，相關的供應商 pending_balance 會被凍結
-     * @param macaroonId 關聯的 Macaroon ID
+     * @param auth 簽發 Macaroon 時的圈存授權（見 X402Types.LockAuthorization）
+     * @param userSig 使用者對 auth 的 EIP-712 簽名
+     * @param gatewaySig Gateway 附署簽名（證明 Macaroon 確實簽發）
      * @param reason 爭議原因
+     * @param disputedAmount 爭議金額（<= auth.maxCap）
      * @param evidenceHash 初始證據的 keccak256 雜湊
      * @return disputeId 生成的爭議 ID
      */
     function openDispute(
-        bytes32 macaroonId,
+        X402Types.LockAuthorization calldata auth,
+        bytes calldata userSig,
+        bytes calldata gatewaySig,
         DisputeReason reason,
+        uint256 disputedAmount,
         bytes32 evidenceHash
     ) external returns (bytes32 disputeId);
 
@@ -231,4 +249,32 @@ interface IDispute {
      * @param periodInSeconds 證據期時長 (秒)
      */
     function setEvidencePeriod(uint256 periodInSeconds) external;
+
+    /**
+     * @notice 設定 Gateway 附署簽名者（驗證 gatewaySig 用）
+     * @dev 僅限 owner 呼叫。與 Vault 的 withdrawSigner 分離，遵循最小權限原則。
+     */
+    function setGatewayAttestationSigner(address signer) external;
+
+    /**
+     * @notice 撤銷已輪換的舊附署金鑰（F13）
+     * @dev 撤銷後該金鑰附署的 Macaroon 無法再開啟爭議，
+     *      務必等其簽發的憑證全數逾 DISPUTE_WINDOW 後才執行。
+     */
+    function revokeAttestationSigner(address signer) external;
+
+    /**
+     * @notice 查詢當前 Gateway 附署簽名者
+     */
+    function getGatewayAttestationSigner() external view returns (address);
+
+    /**
+     * @notice 查詢某金鑰是否仍為有效附署金鑰（含已輪換但未撤銷的舊金鑰）
+     */
+    function isValidAttestationSigner(address signer) external view returns (bool);
+
+    /**
+     * @notice 查詢爭議開啟窗口（Macaroon 到期後仍可開爭議的期限，秒）
+     */
+    function getDisputeWindow() external pure returns (uint256);
 }

@@ -130,7 +130,8 @@ const keys = {
     return `${prefix}:indexer:event:${chainId}:${txHash}:${logIndex}`;
   },
 
-  // ─── P. 爭議凍結標記 ───
+  // ─── P. 爭議凍結標記 (Set of active disputeIds, v2.0 由 String 改為 Set) ───
+  // 凍結 = 集合非空。Set 使多筆併發爭議正確處理，SADD/SREM 天然冪等 (F8 修復)。
   disputeFreezeProvider(address) {
     return `${prefix}:dispute:freeze:provider:${validateAddress(address)}`;
   },

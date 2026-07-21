@@ -121,6 +121,100 @@ contract VaultTest is TestSetup {
         vault.userWithdraw(300e6, deadline, 1, sig2);
     }
 
+    // ── 結算入帳 (Settlement Posting, F1 修復) ──
+
+    function test_postSettlementBatch() public {
+        _depositFor(user1, 1000e6);
+
+        // user1 被扣 500，provider1 入帳 490，國庫收 10
+        (address[] memory users, uint256[] memory debits,
+         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 490e6);
+
+        vm.prank(settlementPoster);
+        vault.postSettlementBatch(users, debits, providers, credits, 10e6, keccak256("batch-1"));
+
+        assertEq(vault.getUserBalance(user1), 500e6);
+        assertEq(vault.getUserBalance(provider1), 490e6);
+        assertEq(vault.getTreasuryBalance(), 10e6);
+        assertTrue(vault.isBatchPosted(keccak256("batch-1")));
+    }
+
+    function test_postSettlementBatch_thenProviderWithdraw() public {
+        // F1 端到端驗證：結算入帳後，供應商出金真的走得通
+        _depositFor(user1, 1000e6);
+
+        (address[] memory users, uint256[] memory debits,
+         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 500e6);
+
+        vm.prank(settlementPoster);
+        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("batch-e2e"));
+
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, provider1, 500e6, deadline, 0);
+
+        uint256 balBefore = usdc.balanceOf(provider1);
+        vm.prank(provider1);
+        vault.providerWithdraw(500e6, deadline, 0, sig);
+
+        assertEq(usdc.balanceOf(provider1), balBefore + 500e6);
+        assertEq(vault.getUserBalance(provider1), 0);
+    }
+
+    function test_postSettlementBatch_revert_unauthorized() public {
+        (address[] memory users, uint256[] memory debits,
+         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 100e6, provider1, 100e6);
+
+        vm.prank(user1);
+        vm.expectRevert();
+        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("b"));
+    }
+
+    function test_postSettlementBatch_revert_duplicateBatch() public {
+        _depositFor(user1, 1000e6);
+        (address[] memory users, uint256[] memory debits,
+         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 100e6, provider1, 100e6);
+
+        vm.startPrank(settlementPoster);
+        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("dup"));
+
+        // 冪等鍵：同一 batchRoot 不可重複入帳
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__BatchAlreadyPosted.selector, keccak256("dup")));
+        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("dup"));
+        vm.stopPrank();
+    }
+
+    function test_postSettlementBatch_revert_amountMismatch() public {
+        _depositFor(user1, 1000e6);
+        // 扣 500 但只入帳 490 + 費 5 = 495 ≠ 500
+        (address[] memory users, uint256[] memory debits,
+         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 490e6);
+
+        vm.prank(settlementPoster);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__BatchAmountMismatch.selector, 500e6, 490e6, 5e6));
+        vault.postSettlementBatch(users, debits, providers, credits, 5e6, keccak256("mismatch"));
+    }
+
+    function test_postSettlementBatch_revert_insufficientUserBalance() public {
+        _depositFor(user1, 100e6);
+        (address[] memory users, uint256[] memory debits,
+         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 500e6);
+
+        vm.prank(settlementPoster);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__InsufficientBalance.selector, 100e6, 500e6));
+        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("insufficient"));
+    }
+
+    function test_postSettlementBatch_revert_lengthMismatch() public {
+        address[] memory users = new address[](2);
+        uint256[] memory debits = new uint256[](1);
+        address[] memory providers = new address[](1);
+        uint256[] memory credits = new uint256[](1);
+
+        vm.prank(settlementPoster);
+        vm.expectRevert(Vault.Vault__ArrayLengthMismatch.selector);
+        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("len"));
+    }
+
     // ── 國庫 ───────────────────────────────────
 
     function test_withdrawTreasury() public {
@@ -144,10 +238,27 @@ contract VaultTest is TestSetup {
         vault.creditUser(user1, 100e6);
     }
 
-    function test_debitUser_onlyAuthorized() public {
+    function test_debitUserToTreasury_onlyAuthorized() public {
         vm.prank(user1);
         vm.expectRevert();
-        vault.debitUser(user1, 100e6);
+        vault.debitUserToTreasury(user1, 100e6);
+    }
+
+    /// @dev F7 修復：扣款必有去向 — 使用者餘額轉入國庫，總量守恆
+    function test_debitUserToTreasury_movesToTreasury() public {
+        _depositFor(user1, 1000e6);
+        uint256 treasuryBefore = vault.getTreasuryBalance();
+
+        vm.prank(address(paymentGateway));
+        vault.debitUserToTreasury(user1, 300e6);
+
+        assertEq(vault.getUserBalance(user1), 700e6);
+        assertEq(vault.getTreasuryBalance(), treasuryBefore + 300e6);
+        // 總量守恆
+        assertEq(
+            usdc.balanceOf(address(vault)),
+            vault.getUserBalance(user1) + vault.getTreasuryBalance()
+        );
     }
 
     // ── Pause ──────────────────────────────────
@@ -198,6 +309,20 @@ contract VaultTest is TestSetup {
         usdc.approve(address(vault), amount);
         vault.deposit(amount);
         vm.stopPrank();
+    }
+
+    function _singleBatch(address user, uint256 debit, address provider, uint256 credit)
+        internal pure
+        returns (address[] memory users, uint256[] memory debits, address[] memory providers, uint256[] memory credits)
+    {
+        users = new address[](1);
+        users[0] = user;
+        debits = new uint256[](1);
+        debits[0] = debit;
+        providers = new address[](1);
+        providers[0] = provider;
+        credits = new uint256[](1);
+        credits[0] = credit;
     }
 
     function _creditTreasuryViaProxy(uint256 amount) internal {

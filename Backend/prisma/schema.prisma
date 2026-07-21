@@ -1,6 +1,15 @@
 // schema.prisma
 // X402 AI Cross-chain Micropayment System — 完整資料庫 Schema
-// 版本: v1.2 (2026-06-04)
+// 版本: v2.0 (2026-07-16)
+//
+// v2.0 變更（純支付介面 + 免審核 + 免信任，見 docs/X402_Interface_Design.md §4）:
+//   - MacaroonTicket 新增 userLockSignature / gatewayAttestation / lockNonce
+//     → 爭議與 v2 Exit 挑戰的證據，**簽發當下即存，事後不可補**
+//   - MacaroonTicket 新增 settlementBatchId → 結算入帳歸屬
+//   - 新 Model SettlementBatch → 每小時 postSettlementBatch() 的審計記錄
+//   - Provider.syncedFromChain → 免審核原則：建檔只能來自 Indexer 鏈上事件
+//   - Provider.pubKey 改選填 → 資料層出協議，E2EE 降為 metadata
+//   - DisputeReason 收窄為可客觀裁決的兩項（OVERCHARGE / SERVICE_NOT_DELIVERED）
 //
 // 使用方式:
 //   1. 確保 .env 中 DATABASE_URL 指向正確的 PostgreSQL 資料庫
@@ -41,7 +50,12 @@ enum TxType {
   SOLVER_FUNDED      // Solver 跨鏈墊付
   PROVIDER_WITHDRAW  // 供應商出金
   USER_WITHDRAW      // 使用者出金
-  EXTERNAL_PAYMENT   // (擴充) Solver 代付外部 x402
+  SETTLEMENT_POSTED  // v2.0: 每小時結算入帳批次上鏈 (Vault.postSettlementBatch)
+  GAS_DEDUCTED       // v2.0: ERC-4337 Gas 代付結算（使用者餘額 → 國庫）
+  // EXTERNAL_PAYMENT 已移除 (F6/F7)：
+  //   x402 exact scheme 要求付款方為持幣 EOA，Vault 為合約且 USDC 不支援 ERC-1271，
+  //   架構上不可能作為 exact 付款方；舊實作亦有「扣款但從未轉出」的缺陷。
+  //   詳見設計文件 §10.4。
 }
 
 // L402 Macaroon 憑證狀態
@@ -55,6 +69,8 @@ enum MacaroonStatus {
 // 國庫收支類型
 enum TreasuryTxType {
   FEE_INCOME       // Solver 跨鏈手續費收入
+  SETTLEMENT_FEE   // v2.0: 結算入帳批次的平台手續費
+  GAS_REIMBURSE    // v2.0: ERC-4337 Gas 代付收入（使用者餘額 → 國庫，用於補償 Paymaster）
   WITHDRAWAL       // 國庫提款
   SLASH_INCOME     // 供應商罰款收入
 }
@@ -70,13 +86,16 @@ enum DisputeStatus {
 }
 
 // 爭議原因
+// v2.0 收窄：純支付定位下協議看不到服務流量，僅保留可用簽名回執客觀裁決的理由。
+// 服務品質等主觀申訴降級為鏈下信譽機制，不觸發鏈上退款。
+// ⚠️ 必須與 foundry/src/interface/IDispute.sol 的 enum 順序完全一致。
 enum DisputeReason {
-  SERVICE_OFFLINE      // 供應商離線
-  SERVICE_TIMEOUT      // 服務超時
-  QUALITY_MISMATCH     // 服務品質與描述不符
-  OVERCHARGE           // 收費超過預期
-  DATA_BREACH          // 懷疑 E2EE 資料洩漏
-  OTHER                // 其他原因
+  OVERCHARGE             // 收費超過回執 — 比對雙方簽名的 UsageReport
+  SERVICE_NOT_DELIVERED  // 已扣款但無供應商簽名回執（未交付）
+  // 已移除: SERVICE_OFFLINE / SERVICE_TIMEOUT / QUALITY_MISMATCH / DATA_BREACH / OTHER
+  // 既有資料遷移: SERVICE_OFFLINE, SERVICE_TIMEOUT → SERVICE_NOT_DELIVERED
+  //               QUALITY_MISMATCH, DATA_BREACH, OTHER → 標記 legacy，不可再開新爭議
+  // (遷移 SQL 見 migrations/002_v2_upgrade.sql)
 }
 
 // 爭議裁決結果
@@ -98,13 +117,14 @@ enum IntentStatus {
 // 審計操作類型
 enum AuditAction {
   MACAROON_ISSUED
+  LOCK_AUTH_ISSUED           // v2.0: 簽發 LockAuthorization 附署（爭議/Exit 證據產生）
   MACAROON_SETTLED
   MACAROON_EXPIRED
   USER_WITHDRAW_REQUESTED
   USER_WITHDRAW_SIGNED
   PROVIDER_WITHDRAW_REQUESTED
   PROVIDER_WITHDRAW_SIGNED
-  EXTERNAL_PAYMENT
+  SETTLEMENT_BATCH_POSTED    // v2.0: 結算入帳批次上鏈
   SOLVER_DEPOSIT
   SOLVER_REIMBURSED
   TREASURY_WITHDRAWAL
@@ -115,6 +135,14 @@ enum AuditAction {
   DISPUTE_RESOLVED
   DISPUTE_AUTO_RESOLVED
   GAS_DEDUCTED
+  // EXTERNAL_PAYMENT 已移除 (F6)
+}
+
+// v2.0: 結算入帳批次狀態
+enum SettlementBatchStatus {
+  PENDING     // 已組批並寫入 DB，尚未上鏈
+  POSTED      // 鏈上 SettlementPosted 事件已確認
+  FAILED      // 上鏈交易 revert，成員已解除歸屬待重組
 }
 
 // ============================================================================
@@ -147,8 +175,14 @@ model User {
 model Provider {
   address         String   @id @db.VarChar(42)
   endpointUrl     String                           // AI 服務 API Base URL
-  pubKey          String                           // E2EE X25519 公鑰 (Base64, 32 bytes)
+  // v2.0: 資料層出協議範圍，E2EE 公鑰降為選填 metadata。
+  // 加密與否由供應商與客戶自行決定，協議不介入（對應 Registry.pubKey 允許空值）。
+  pubKey          String?                          // X25519 公鑰 (Base64, 32 bytes)，可為 null
   openapiURI      String?                          // OpenAPI 連結 (如 ipfs://...)
+
+  // v2.0 免審核原則: 供應商建檔只能來自 Indexer 監聽鏈上 ProviderRegistered 事件。
+  // 禁止任何人工/後台寫入路徑；此欄位為 false 者視為異常，對帳 Job 應告警。
+  syncedFromChain Boolean  @default(true)
   stakeToken      String?  @db.VarChar(42)         // 質押代幣地址 (目前為 USDC)
   stakeAmount     BigInt   @default(0) @db.BigInt  // 質押金額
   isActive        Boolean  @default(true)          // 是否接受新訂單
@@ -272,7 +306,23 @@ model MacaroonTicket {
   description     String?                          // 人類可讀描述
   settledAt       DateTime? @db.Timestamptz(3)     // 結算完成時間
   callbackUrl     String?                          // 結算回呼 URL
-  gatewaySignature String?                         // Macaroon HMAC 簽名
+  gatewaySignature String?                         // Macaroon HMAC 簽名 (L402 憑證本體)
+
+  // ── v2.0 免信任證據鏈 ──────────────────────────────────────────────
+  // ⚠️ 以下三欄必須在簽發當下寫入。歷史憑證若無這些簽名，
+  //    將無法開啟鏈上爭議、也無法被 v2 Exit 挑戰機制涵蓋 —— 事後無從補救。
+  //
+  // EIP-712 domain: { name:"X402", version:"1", chainId, verifyingContract: <Vault> }
+  // TypeHash: LockAuthorization(address user,address provider,bytes32 macaroonId,
+  //                             uint256 maxCap,uint256 chainId,uint256 expiresAt,uint256 nonce)
+  userLockSignature  String?                       // 使用者對 LockAuthorization 的 ECDSA 簽名
+  gatewayAttestation String?                       // Gateway attestation key 的附署 (非上方 HMAC)
+  lockNonce          BigInt?  @db.BigInt           // LockAuthorization.nonce 快照
+
+  // ── v2.0 結算入帳歸屬 ─────────────────────────────────────────────
+  // Settlement Poster 以 `WHERE status='SETTLED' AND settlementBatchId IS NULL` 組批。
+  // NULL = 已鏈下結算但尚未上鏈入帳（供應商此部分收入尚不可提領）。
+  settlementBatchId String? @db.Uuid
 
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime @updatedAt @db.Timestamptz(3)
@@ -280,6 +330,7 @@ model MacaroonTicket {
   user            User     @relation("UserMacaroons", fields: [userAddress], references: [address])
   provider        Provider @relation("ProviderMacaroons", fields: [providerAddress], references: [address])
   dispute         Dispute? @relation("MacaroonDispute")
+  settlementBatch SettlementBatch? @relation("BatchMacaroons", fields: [settlementBatchId], references: [id])
 
   @@index([userAddress, status])
   @@index([providerAddress, status])
@@ -288,11 +339,53 @@ model MacaroonTicket {
   @@index([status, expiresAt])
   @@index([userAddress, createdAt])
   @@index([providerAddress, createdAt])
+  // Settlement Poster 組批查詢（部分索引由 002 migration 建立以縮小體積）
+  @@index([status, settlementBatchId])
+  @@index([settlementBatchId])
 }
 
 // ============================================================================
 // Financial Models
 // ============================================================================
+
+// v2.0: 結算入帳批次 — 對應鏈上 Vault.postSettlementBatch()
+//
+// 為何存在（修 F1）: 鏈下 Redis 熱帳本結算後，供應商在鏈上並無真實餘額，
+// 出金必定失敗。Settlement Poster 每小時將 netting 後的淨額批次上鏈，
+// 使鏈上餘額追上熱帳本（帳實誤差上限 = 單小時結算量）。
+//
+// 鏈上強制不變式: Σdebits == Σcredits + treasuryFee
+// 冪等鍵: batchRoot（同時是審計錨點，任何人可用 Vault.isBatchPosted 獨立驗證）
+model SettlementBatch {
+  id              String   @id @default(uuid()) @db.Uuid
+  // 批內 macaroonIds 的 Merkle root，對應鏈上冪等鍵
+  batchRoot       String   @unique
+  chainId         Int
+  status          SettlementBatchStatus @default(PENDING)
+  txHash          String?
+
+  // 金額（USDC 微單位）— CHECK 約束見 migrations/002_v2_upgrade.sql
+  totalDebits     BigInt   @db.BigInt   // 本批使用者扣款總額
+  totalCredits    BigInt   @db.BigInt   // 本批供應商入帳總額
+  treasuryFee     BigInt   @default(0) @db.BigInt
+
+  macaroonCount   Int      @default(0)
+  userCount       Int      @default(0)
+  providerCount   Int      @default(0)
+
+  postedAt        DateTime? @db.Timestamptz(3)
+  failureReason   String?
+  retryCount      Int      @default(0)
+
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  macaroons       MacaroonTicket[] @relation("BatchMacaroons")
+
+  @@index([status, createdAt])
+  @@index([chainId, status])
+  @@index([txHash])
+}
 
 // 國庫收支明細
 model TreasuryLedger {

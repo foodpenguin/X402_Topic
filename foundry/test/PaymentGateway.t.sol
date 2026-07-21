@@ -3,41 +3,32 @@ pragma solidity ^0.8.28;
 
 import {TestSetup} from "./helpers/TestSetup.sol";
 import {PaymentGateway} from "../src/PaymentGateway.sol";
-import {IPaymentGateway} from "../src/interface/IPaymentGateway.sol";
+import {Vault} from "../src/Vault.sol";
 
 contract PaymentGatewayTest is TestSetup {
-    function test_executeExternalPayment() public {
-        // 使用者先入金
-        _depositFor(user1, 1000e6);
-
-        address recipient = makeAddr("recipient");
-        uint256 deadline = block.timestamp + 1 hours;
-        uint256 nonce = 100; // 用不同 nonce 避免與 vault 衝突
-
-        // user1 簽名
-        bytes memory sig = _signExternalPaymentProof(user1Pk, user1, recipient, 200e6, deadline, nonce);
-
-        vm.prank(gateway);
-        paymentGateway.executeExternalPayment(
-            user1, recipient, 200e6, IPaymentGateway.PaymentScheme.EXACT, deadline, nonce, sig, ""
-        );
-
-        assertEq(vault.getUserBalance(user1), 800e6);
-    }
-
-    function test_executeExternalPayment_revert_notGateway() public {
-        vm.prank(user1);
-        vm.expectRevert(PaymentGateway.Payment__UnauthorizedGateway.selector);
-        paymentGateway.executeExternalPayment(user1, makeAddr("to"), 100e6, IPaymentGateway.PaymentScheme.EXACT, 0, 0, "", "");
-    }
+    // ── Gas 代付結算 (F7 修復後) ────────────────
 
     function test_deductGasFromBalance() public {
         _depositFor(user1, 1000e6);
+        uint256 treasuryBefore = vault.getTreasuryBalance();
 
         vm.prank(paymaster);
         paymentGateway.deductGasFromBalance(user1, 5e6); // 5 USDC gas
 
         assertEq(vault.getUserBalance(user1), 995e6);
+        // F7 修復核心：扣款必有去向 — 轉入國庫而非憑空消失
+        assertEq(vault.getTreasuryBalance(), treasuryBefore + 5e6);
+    }
+
+    /// @dev F7 迴歸測試：Gas 扣款不得破壞償付不變式
+    function test_deductGasFromBalance_preservesSolvency() public {
+        _depositFor(user1, 1000e6);
+
+        vm.prank(paymaster);
+        paymentGateway.deductGasFromBalance(user1, 5e6);
+
+        uint256 tracked = vault.getUserBalance(user1) + vault.getTreasuryBalance();
+        assertEq(usdc.balanceOf(address(vault)), tracked, "solvency violated after gas deduction");
     }
 
     function test_deductGasFromBalance_revert_notPaymaster() public {
@@ -46,14 +37,54 @@ contract PaymentGatewayTest is TestSetup {
         paymentGateway.deductGasFromBalance(user1, 5e6);
     }
 
+    function test_deductGasFromBalance_revert_zeroAmount() public {
+        vm.prank(paymaster);
+        vm.expectRevert(PaymentGateway.Payment__ZeroAmount.selector);
+        paymentGateway.deductGasFromBalance(user1, 0);
+    }
+
+    function test_deductGasFromBalance_revert_insufficientBalance() public {
+        _depositFor(user1, 1e6);
+
+        vm.prank(paymaster);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__InsufficientBalance.selector, 1e6, 5e6));
+        paymentGateway.deductGasFromBalance(user1, 5e6);
+    }
+
+    // ── Vault 存取控制 ─────────────────────────
+
+    /// @dev 只有掛載在 ROLE_PAYMENT_GATEWAY 的合約能扣款轉國庫
+    function test_debitUserToTreasury_revert_unauthorized() public {
+        _depositFor(user1, 100e6);
+
+        vm.prank(user1);
+        vm.expectRevert();
+        vault.debitUserToTreasury(user1, 10e6);
+    }
+
+    // ── Admin ──────────────────────────────────
+
+    function test_setPaymaster() public {
+        address newPaymaster = makeAddr("newPaymaster");
+        vm.prank(owner);
+        paymentGateway.setPaymaster(newPaymaster);
+        assertEq(paymentGateway.getPaymaster(), newPaymaster);
+    }
+
+    function test_setPaymaster_revert_notOwner() public {
+        vm.prank(user1);
+        vm.expectRevert();
+        paymentGateway.setPaymaster(user1);
+    }
+
     // ── View ───────────────────────────────────
 
     function test_getVault() public view {
         assertEq(paymentGateway.getVault(), address(vault));
     }
 
-    function test_getGateway() public view {
-        assertEq(paymentGateway.getGateway(), gateway);
+    function test_getPaymaster() public view {
+        assertEq(paymentGateway.getPaymaster(), paymaster);
     }
 
     // ── Helpers ─────────────────────────────────

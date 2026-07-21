@@ -1,6 +1,6 @@
 {
   "name": "x402-backend",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "X402 AI Cross-chain Micropayment System — Backend",
   "main": "index.js",
   "scripts": {
@@ -15,7 +15,15 @@
     "redis:recovery": "node src/redis/recovery.js",
     "redis:recovery:dry-run": "node src/redis/recovery.js --dry-run",
     "redis:test": "node src/redis/test.js",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "start:api": "node src/api/server.js",
+    "start:workers": "node src/workers",
+    "test:eip712": "node test/eip712-vector.test.js",
+    "test:gateway": "node test/gateway-unit.test.js",
+    "test:flow": "node test/gateway-flow.test.js",
+    "test": "node test/eip712-vector.test.js && node test/gateway-unit.test.js && node test/gateway-flow.test.js && node test/indexer-exit.test.js",
+    "start:indexer": "node src/indexer",
+    "test:indexer": "node test/indexer-exit.test.js"
   },
   "keywords": [
     "x402",
@@ -29,8 +37,12 @@
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "dotenv": "^17.4.2",
+    "ethers": "^6.17.0",
+    "express": "^5.2.1",
     "ioredis": "^5.11.1",
-    "pg": "^8.21.0"
+    "pg": "^8.21.0",
+    "pino": "^10.3.1",
+    "ws": "^8.21.1"
   },
   "devDependencies": {
     "prisma": "^7.8.0"

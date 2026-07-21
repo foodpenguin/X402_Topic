@@ -358,17 +358,38 @@
 #   若需更長保留期，可配合 PostgreSQL AuditLog 查詢歷史。
 
 # ==============================================================================
-# P. 爭議凍結標記 (Dispute Freeze Flag)
+# P. 爭議凍結標記 (Dispute Freeze Set) — v2.0 由 String 改為 Set
 # ==============================================================================
 # Key:    dispute:freeze:provider:{address}
-# Type:   String (disputeId)
-# TTL:    無 (爭議裁決後手動刪除)
+# Type:   Set (成員 = 進行中的 disputeId)
+# TTL:    無 (逐筆爭議裁決後 SREM，集合空即自動消失)
+#
+# ⚠️ v2.0 型別變更 (F8 修復)
+#   舊版為 String 只能存單一 disputeId，導致嚴重缺陷:
+#     1. 使用者甲開爭議 A → SET key = A
+#     2. 使用者乙開爭議 B → SET key = B (A 被覆蓋)
+#     3. 爭議 B 先裁決 → DEL key
+#     4. 爭議 A 仍進行中，但供應商已解凍可自由出金 → 退款保障落空
+#   災難重建亦有同樣問題（逐筆 SET 互相覆蓋，重建後只剩最後一筆）。
+#
+#   改為 Set 後「凍結 = 集合非空」，SADD/SREM 天然冪等且併發正確。
+#
+# 升級注意: 型別變更為破壞性。既有 String key 必須先刪除，
+#           再由 recovery.js step 8 重建，或執行一次性轉換腳本。
 #
 # 用途:
-#   - 當使用者對供應商開啟爭議時，設置此 key
-#   - Gateway 檢查此 key 決定是否凍結供應商的 pending_balance
-#   - 供應商申請出金時，若此 key 存在則拒絕 (錯誤碼 40031)
-#   - 爭議裁決 (RESOLVED/REJECTED) 後刪除此 key
+#   - 開啟爭議時 SADD disputeId
+#   - Gateway 檢查 SCARD > 0 決定是否凍結供應商出金 (錯誤碼 40031)
+#   - 單筆爭議裁決後 SREM 該 disputeId（**不可 DEL 整個 key**）
+#   - 集合為空時凍結自動解除
+#
+# 權威層 fallback (設計文件 §12.3):
+#   Redis flag 僅為加速快取。Indexer 若在裁決後、SREM 前崩潰，
+#   供應商會被永久凍結。因此**資金決策路徑（出金）**必須以
+#   disputeService.isProviderFrozen(addr, { verifyActive }) 查詢，
+#   由 verifier 回查 PostgreSQL Dispute.status 確認是否真的仍進行中，
+#   已結案者自動 SREM 清除。
+#   ⚠️ verifier 拋錯時 fail-closed（維持凍結），寧可誤擋不可誤放行資金。
 
 # ==============================================================================
 # Q. 爭議狀態快取 (Dispute Status Cache)
@@ -480,6 +501,14 @@
 #       HSET x402:v1:macaroon:{id}:locked userAddress {userAddress} providerAddress {providerAddress} amount {maxCapAmount} ...
 #       EXPIREAT x402:v1:macaroon:{id}:locked {expiresAt_unix}
 #
+#   Step 6b: 重建結算冪等鎖 (v2.0 新增，審計發現 F12)
+#     - 查詢 MacaroonTicket WHERE status IN ('SETTLED','DISPUTED')
+#       AND settledAt > now() - 7 days:
+#       SET x402:v1:idempotent:settle:{id} 1 EX {7 天剩餘秒數}
+#     - 為何必須重建: 不重建則 7 天內已結算的憑證可被供應商重放回報。
+#       PostgreSQL 樂觀鎖 (UPDATE ... WHERE status='LOCKED') 是最終防線，
+#       但重建冪等鎖能讓重放在進入結算邏輯前即被拒絕（縱深防禦，成本極低）。
+#
 #   Step 7: 重建供應商索引
 #     - 查詢 Provider WHERE isActive = true:
 #       ZADD x402:v1:providers:active {stakeAmount} {address}
@@ -488,7 +517,9 @@
 #
 #   Step 8: 重建爭議凍結標記
 #     - 查詢 Dispute WHERE status IN ('OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION'):
-#       SET x402:v1:dispute:freeze:provider:{providerAddress} {disputeId}
+#       SADD x402:v1:dispute:freeze:provider:{providerAddress} {disputeId}
+#       ⚠️ v2.0 必須用 SADD 而非 SET —— 同一供應商可能有多筆爭議，
+#          用 SET 會互相覆蓋，重建後只剩最後一筆 (F8)
 #     - 查詢 Dispute (所有進行中的):
 #       HSET x402:v1:dispute:{disputeId}:status status {status} userAddress ... providerAddress ...
 #

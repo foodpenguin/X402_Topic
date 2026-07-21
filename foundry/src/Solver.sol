@@ -31,6 +31,10 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
     error Solver__IntentNotFulfilled(bytes32 intentId);
     error Solver__InvalidFeeRate(uint256 bps);
     error Solver__FeeExceedsGross(uint256 totalFees, uint256 gross);
+    // F9 修復
+    error Solver__NotReimbursementReporter(address caller);
+    error Solver__IntentAlreadyReimbursed(bytes32 intentId);
+    error Solver__ReimbursementAmountMismatch(uint256 provided, uint256 due);
 
     // ── Constants ──────────────────────────────
     uint256 private constant MAX_FEE_BPS = 1_000; // 10%
@@ -48,6 +52,17 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
 
     // ── 額外追蹤：intent → solver (報銷時驗證用)
     mapping(bytes32 => address) private _intentSolver;
+
+    // ── F9 修復：報銷授權、冪等與金額上限 ────────
+    // 注意: UUPS 升級，新增儲存必須 append 於此之後
+    //
+    // 報銷見證者：confirmReimbursement 是對「CCTP receiveMessage 已在鏈上完成」的見證，
+    // 屬於受信任的預言機角色，必須由指定地址擔任（Indexer / Solver Bot）。
+    address private _reimbursementReporter;
+    // 每筆 intent 的應報銷金額（fulfillIntent 時鎖定，報銷時必須完全相符）
+    mapping(bytes32 => uint256) private _intentReimbursementDue;
+    // 冪等：已完成報銷的 intent
+    mapping(bytes32 => bool) private _reimbursedIntents;
 
     // ── Initializer ────────────────────────────
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -115,6 +130,16 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
         _crossChainSettlement = ICrossChainSettlement(crossChainSettlement_);
     }
 
+    /// @notice 設定報銷見證者（F9）
+    /// @dev confirmReimbursement 是對「CCTP 已在目標鏈 mint USDC」的鏈下見證，
+    ///      屬受信任的預言機角色，僅此地址可呼叫。實務上由 Indexer / Solver Bot 擔任。
+    function setReimbursementReporter(address reporter) external onlyOwner {
+        if (reporter == address(0)) revert Solver__ZeroAddress();
+        address oldReporter = _reimbursementReporter;
+        _reimbursementReporter = reporter;
+        emit ReimbursementReporterUpdated(oldReporter, reporter);
+    }
+
     // ── Solver Functions ───────────────────────
 
     /// @notice Solver 注入 USDC 流動性
@@ -161,19 +186,26 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
 
         uint256 netAmount = intent.grossAmount - totalFees;
 
-        // 從 Solver 可用流動性中扣除 netAmount（Solver 墊付部分）
+        // Solver 實際墊付並轉出的 USDC = netAmount + platformFee（見下方 safeTransfer）
+        // F10 修復: 舊版只扣帳 netAmount，與實際轉出額相差 platformFee，
+        //           每筆墊付都讓帳上流動性高於實際持有，長期累積可提走他人資金。
+        uint256 outlay = netAmount + intent.platformFee;
+
         SolverInfo storage info = _solvers[msg.sender];
-        if (info.availableLiquidity < netAmount) {
-            revert Solver__InsufficientLiquidity(info.availableLiquidity, netAmount);
+        if (info.availableLiquidity < outlay) {
+            revert Solver__InsufficientLiquidity(info.availableLiquidity, outlay);
         }
-        info.availableLiquidity -= netAmount;
+        info.availableLiquidity -= outlay;
         info.totalFulfilled += intent.grossAmount;
         info.totalSpreadEarned += intent.solverSpread;
+        // CCTP 將於目標鏈 mint grossAmount 回本合約
         info.pendingReimbursement += intent.grossAmount;
 
         // 標記 intent 已處理
         _fulfilledIntents[intent.intentId] = true;
         _intentSolver[intent.intentId] = msg.sender;
+        // F9: 鎖定應報銷金額，confirmReimbursement 必須完全相符
+        _intentReimbursementDue[intent.intentId] = intent.grossAmount;
 
         // 產生 CCTP message hash（用 intent 關鍵參數推導）
         bytes32 cctpMessageHash = keccak256(abi.encodePacked(
@@ -208,25 +240,44 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
     }
 
     /// @notice CCTP 報銷完成，歸還 Solver 本金
-    /// @dev 由 Indexer 或 Solver Bot 在 CCTP receiveMessage 成功後呼叫
+    /// @dev 由指定的報銷見證者（Indexer / Solver Bot）在 CCTP receiveMessage
+    ///      於目標鏈成功 mint USDC 至本合約後呼叫。
+    ///
+    ///      F9 修復 — 舊版此函式為嚴重漏洞:
+    ///        1. 無存取控制 → 任何人可呼叫
+    ///        2. 無冪等 → 同一 intentId 可無限重放
+    ///        3. amount 由呼叫者自由指定且直接累加流動性
+    ///        4. 不驗證 USDC 是否真的入帳
+    ///        → 可憑空灌爆 availableLiquidity 後 withdrawLiquidity 提走真實 USDC
+    ///
+    ///      現行三重防護: 見證者授權 + intent 級冪等 + 金額必須等於 fulfillIntent 時鎖定的應報銷額
     function confirmReimbursement(
         bytes32 intentId,
         uint64 cctpNonce,
         uint256 amount
     ) external nonReentrant {
+        if (msg.sender != _reimbursementReporter) {
+            revert Solver__NotReimbursementReporter(msg.sender);
+        }
         if (!_fulfilledIntents[intentId]) revert Solver__IntentNotFulfilled(intentId);
-        if (amount == 0) revert Solver__ZeroAmount();
+        if (_reimbursedIntents[intentId]) revert Solver__IntentAlreadyReimbursed(intentId);
+
+        uint256 due = _intentReimbursementDue[intentId];
+        if (amount != due) revert Solver__ReimbursementAmountMismatch(amount, due);
+
+        // 冪等標記先行（checks-effects-interactions）
+        _reimbursedIntents[intentId] = true;
+        _intentReimbursementDue[intentId] = 0;
 
         address solver = _intentSolver[intentId];
-
         SolverInfo storage info = _solvers[solver];
-        // 安全扣減：避免底溢
-        uint256 deduction = amount > info.pendingReimbursement ? info.pendingReimbursement : amount;
-        info.pendingReimbursement -= deduction;
-        info.availableLiquidity += amount;
-        info.totalLiquidity += amount;
 
-        emit SolverReimbursed(solver, intentId, amount, cctpNonce);
+        // due 於 fulfillIntent 時同額計入 pendingReimbursement，故此處必然不會底溢
+        info.pendingReimbursement -= due;
+        info.availableLiquidity += due;
+        info.totalLiquidity += due;
+
+        emit SolverReimbursed(solver, intentId, due, cctpNonce);
     }
 
     // ── View Functions ─────────────────────────
@@ -267,6 +318,19 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
 
     function isIntentFulfilled(bytes32 intentId) external view returns (bool) {
         return _fulfilledIntents[intentId];
+    }
+
+    function isIntentReimbursed(bytes32 intentId) external view returns (bool) {
+        return _reimbursedIntents[intentId];
+    }
+
+    /// @notice 該 intent 尚待 CCTP 報銷的金額（已報銷則為 0）
+    function getIntentReimbursementDue(bytes32 intentId) external view returns (uint256) {
+        return _intentReimbursementDue[intentId];
+    }
+
+    function getReimbursementReporter() external view returns (address) {
+        return _reimbursementReporter;
     }
 
     function getTotalAvailableLiquidity() external view returns (uint256) {

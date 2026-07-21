@@ -120,14 +120,28 @@ async function setMetadata(address, metadata) {
  */
 async function getMetadata(address) {
   const redis = getClient();
-  const data = await redis.hgetall(keys.providerMetadata(address));
-  if (!data || Object.keys(data).length === 0) return null;
+  const raw = await redis.hgetall(keys.providerMetadata(address));
+  if (!raw || Object.keys(raw).length === 0) return null;
 
-  // 反序列化 JSON 欄位
-  if (data.tags) data.tags = JSON.parse(data.tags);
-  if (data.supportedChains)
-    data.supportedChains = JSON.parse(data.supportedChains);
+  // 複製後再反序列化：不修改 client 回傳的物件。
+  // 真實 ioredis 每次回傳新物件，原地修改雖無害，但這是隱性假設 ——
+  // 一旦底層改為回傳共用參照（如快取層、測試替身），二次呼叫就會
+  // 對已解析的陣列再做 JSON.parse 而爆炸。
+  const data = { ...raw };
+  data.tags = parseJsonField(raw.tags, []);
+  data.supportedChains = parseJsonField(raw.supportedChains, []);
   return data;
+}
+
+/** 容錯解析 JSON 欄位：已是物件則直接沿用，格式錯誤則退回預設值 */
+function parseJsonField(value, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
 }
 
 /**
