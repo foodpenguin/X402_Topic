@@ -56,6 +56,8 @@ enum TxType {
   //   x402 exact scheme 要求付款方為持幣 EOA，Vault 為合約且 USDC 不支援 ERC-1271，
   //   架構上不可能作為 exact 付款方；舊實作亦有「扣款但從未轉出」的缺陷。
   //   詳見設計文件 §10.4。
+  EXIT               // v3: ExitManager 放款
+  SETTLEMENT_ITEM    // v3: 逐筆結算上鏈
 }
 
 // L402 Macaroon 憑證狀態
@@ -64,6 +66,9 @@ enum MacaroonStatus {
   SETTLED     // 已結算 (完成多退少補)
   EXPIRED     // 逾時未回報，已由系統自動解凍退款
   DISPUTED    // 已結算但正在爭議中
+  PREPARED    // v3: prepare 已配發 ID，尚未簽發（無資金效果）
+  CANCELLED   // v3: PREPARED 逾時未簽發
+  VOID        // v3: 已鏈下結算但超過結算期限仍未上鏈，依 D22 反向沖銷
 }
 
 // 國庫收支類型
@@ -83,6 +88,7 @@ enum DisputeStatus {
   RESOLVED          // 已解決（使用者勝訴）
   REJECTED          // 已駁回（供應商勝訴）
   AUTO_RESOLVED     // 供應商逾時未回應，自動判使用者勝訴
+  TIMED_OUT         // v3: 仲裁逾時，不退款、保證金退還（D1）
 }
 
 // 爭議原因
@@ -115,28 +121,7 @@ enum IntentStatus {
 }
 
 // 審計操作類型
-enum AuditAction {
-  MACAROON_ISSUED
-  LOCK_AUTH_ISSUED           // v2.0: 簽發 LockAuthorization 附署（爭議/Exit 證據產生）
-  MACAROON_SETTLED
-  MACAROON_EXPIRED
-  USER_WITHDRAW_REQUESTED
-  USER_WITHDRAW_SIGNED
-  PROVIDER_WITHDRAW_REQUESTED
-  PROVIDER_WITHDRAW_SIGNED
-  SETTLEMENT_BATCH_POSTED    // v2.0: 結算入帳批次上鏈
-  SOLVER_DEPOSIT
-  SOLVER_REIMBURSED
-  TREASURY_WITHDRAWAL
-  PROVIDER_SLASHED
-  BALANCE_SYNC
-  DISPUTE_OPENED
-  DISPUTE_EVIDENCE_SUBMITTED
-  DISPUTE_RESOLVED
-  DISPUTE_AUTO_RESOLVED
-  GAS_DEDUCTED
-  // EXTERNAL_PAYMENT 已移除 (F6)
-}
+// v3: AuditAction enum 已移除，AuditLog.action 改為字串
 
 // v2.0: 結算入帳批次狀態
 enum SettlementBatchStatus {
@@ -319,6 +304,22 @@ model MacaroonTicket {
   gatewayAttestation String?                       // Gateway attestation key 的附署 (非上方 HMAC)
   lockNonce          BigInt?  @db.BigInt           // LockAuthorization.nonce 快照
 
+  // ── v3（規格 v3 §4、§8、§9）──
+  macaroonIdHash       String?  @unique @db.VarChar(66)   // bytes32 hex（小寫）；對外唯一識別、鏈上 key
+  usageReportSignature String?                            // 供應商對最終 UsageReport 的簽名（65-byte）
+  reportedAt           BigInt?  @db.BigInt                // UsageReport.reportedAt（Unix 秒）
+  settlementAttestation String?                           // Gateway 對 (macaroonId, actualAmount) 的結算附署
+  feeAmount            BigInt   @default(0) @db.BigInt    // 鏈下預估的平台費（以回報當下的鏈上費率計）
+  settleSource         String?                            // "GATEWAY"（回報）｜"CHAIN"（供應商自行送鏈）
+  settleDeadline       DateTime? @db.Timestamptz(3)       // expiresAt + SETTLEMENT_GRACE + SELF_SETTLE_WINDOW
+  onChainStatus        OnChainSettleStatus @default(NONE)
+  onChainAmount        BigInt?  @db.BigInt                // 鏈上 SettlementRecord.amount
+  onChainFee           BigInt?  @db.BigInt
+  onChainTxHash        String?
+  onChainPostedAt      DateTime? @db.Timestamptz(3)
+  lastRejectReason     Int?                               // 最近一次鏈上／模擬拒絕原因碼（規格 v3 §5）
+  conflict             Boolean  @default(false)           // 鏈上金額與鏈下回報不同（雙簽）
+
   // ── v2.0 結算入帳歸屬 ─────────────────────────────────────────────
   // Settlement Poster 以 `WHERE status='SETTLED' AND settlementBatchId IS NULL` 組批。
   // NULL = 已鏈下結算但尚未上鏈入帳（供應商此部分收入尚不可提領）。
@@ -331,6 +332,8 @@ model MacaroonTicket {
   provider        Provider @relation("ProviderMacaroons", fields: [providerAddress], references: [address])
   dispute         Dispute? @relation("MacaroonDispute")
   settlementBatch SettlementBatch? @relation("BatchMacaroons", fields: [settlementBatchId], references: [id])
+  settlementTxItems SettlementTxItem[] @relation("TicketTxItems")
+  usageReports    UsageReportEvidence[] @relation("TicketReports")
 
   @@index([userAddress, status])
   @@index([providerAddress, status])
@@ -342,6 +345,8 @@ model MacaroonTicket {
   // Settlement Poster 組批查詢（部分索引由 002 migration 建立以縮小體積）
   @@index([status, settlementBatchId])
   @@index([settlementBatchId])
+  @@index([onChainStatus, settledAt])
+  @@index([status, settleDeadline])
 }
 
 // ============================================================================
@@ -425,7 +430,7 @@ model IndexerCursor {
 // ⚠️ 資料保留: 建議 90 天後歸檔至冷儲存
 model AuditLog {
   id              String      @id @default(uuid()) @db.Uuid
-  action          AuditAction
+  action          String                           // v3: 由 enum 改為字串（歷史值保留）
   actorAddress    String?     @db.VarChar(42)
   actorRole       String?                          // "user" | "provider" | "solver" | "system" | "admin"
   targetId        String?
@@ -467,7 +472,14 @@ model Dispute {
   resolveReason       String?
   arbitratorAddress   String?           @db.VarChar(42)
 
-  onChainDisputeId    String?                    // IDispute bytes32
+  onChainDisputeId    String?   @unique          // IDispute bytes32
+  // ── v3（F18／F20）──
+  bondAmount          BigInt            @default(0) @db.BigInt
+  paidFromBalance     BigInt?           @db.BigInt
+  paidFromStake       BigInt?           @db.BigInt
+  unpaid              BigInt?           @db.BigInt
+  openedTxHash        String?
+  closedTxHash        String?
 
   createdAt           DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
@@ -569,6 +581,9 @@ model OutboxEvent {
   processedAt     DateTime? @db.Timestamptz(3)
   retryCount      Int      @default(0)
   error           String?
+  // v3: 多 worker 原子 claim 與租約（CR-WK-01）
+  lockedBy        String?
+  lockedUntil     DateTime? @db.Timestamptz(3)
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([processed, createdAt])
@@ -597,4 +612,274 @@ model BalanceSnapshot {
 
   @@index([entityType, entityAddress])
   @@index([isConsistent, createdAt])
+}
+
+
+// ============================================================================
+// v3: PostgreSQL 權威帳本（D8，規格 v3 §7）
+// ============================================================================
+
+/// 每個地址一個帳戶。所有資金判斷讀此表並以 SELECT ... FOR UPDATE 鎖定。
+/// 各桶只能透過 core/ledger.js 的 applyOp 變動；available 允許為負（deficit），不截斷。
+model Account {
+  address          String   @id @db.VarChar(42)
+  available        BigInt   @default(0) @db.BigInt
+  locked           BigInt   @default(0) @db.BigInt
+  spentUnposted    BigInt   @default(0) @db.BigInt
+  withdrawPending  BigInt   @default(0) @db.BigInt
+  earnedUnposted   BigInt   @default(0) @db.BigInt
+  bondHeld         BigInt   @default(0) @db.BigInt
+  disputeReserved  BigInt   @default(0) @db.BigInt   // 鏡像鏈上 Vault.getReservedAmount（非分桶）
+  totalEarned      BigInt   @default(0) @db.BigInt   // 供應商累計收益（鏈下入帳時累加，退款與沖銷時扣減）
+  withdrawNonce    Int      @default(0)              // 最後一次配發的出金 nonce
+  version          BigInt   @default(0)              // 每次變動遞增；Redis 投影只接受較新的版本
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// 一個資金效果 = 一筆 LedgerOp（唯一 opKey）+ 若干 LedgerEntry。同一 opKey 第二次套用為無動作。
+model LedgerOp {
+  opKey        String   @id
+  kind         String                              // deposit / lock / settle / expire / posted / void / withdraw / ...
+  refType      String?
+  refId        String?
+  revertOf     String?                             // 重組撤銷時指向原 opKey
+  earned       Json?                               // 累計收益（Account.totalEarned）的變動 [{address, delta}]；撤銷時反向套用
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  entries      LedgerEntry[]
+
+  @@index([refType, refId])
+  @@index([createdAt])
+}
+
+model LedgerEntry {
+  id        BigInt       @id @default(autoincrement())
+  opKey     String
+  address   String       @db.VarChar(42)
+  bucket    LedgerBucket
+  delta     BigInt       @db.BigInt
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+
+  op        LedgerOp     @relation(fields: [opKey], references: [opKey])
+
+  @@index([address, bucket])
+  @@index([opKey])
+}
+
+/// 供應商用量回報證據（TASK-BE-18）。每一份收到的有效簽名都保存，包含被拒絕的衝突回報。
+model UsageReportEvidence {
+  id              String   @id @default(uuid()) @db.Uuid
+  macaroonId      String
+  macaroonIdHash  String   @db.VarChar(66)
+  providerAddress String   @db.VarChar(42)
+  actualAmount    BigInt   @db.BigInt
+  reportedAt      BigInt   @db.BigInt
+  signature       String
+  accepted        Boolean                           // 是否成為該憑證的最終回報
+  rejectReason    String?
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+
+  ticket          MacaroonTicket @relation("TicketReports", fields: [macaroonId], references: [macaroonId])
+
+  @@unique([macaroonIdHash, signature])
+  @@index([macaroonId])
+  @@index([providerAddress, createdAt])
+}
+
+/// 一筆結算代送交易（規格 v3 §9）。廣播前先保存簽名交易與 hash；結果不明時保持 SENDING。
+model SettlementTx {
+  id           String   @id @default(uuid()) @db.Uuid
+  chainId      Int
+  status       SettlementTxStatus @default(PENDING)
+  fromAddress  String   @db.VarChar(42)
+  txNonce      Int
+  txHash       String   @unique
+  rawTx        String                              // 已簽名交易，供原樣重送
+  itemCount    Int
+  appliedCount Int?
+  skippedCount Int?
+  blockNumber  BigInt?
+  error        String?
+  sentAt       DateTime? @db.Timestamptz(3)
+  minedAt      DateTime? @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  items        SettlementTxItem[]
+
+  // 在途交易的 (chainId, fromAddress, txNonce) 唯一性由部分唯一索引保證（見 0002 migration）
+  @@index([chainId, fromAddress, txNonce])
+  @@index([status, createdAt])
+}
+
+model SettlementTxItem {
+  settlementTxId String @db.Uuid
+  macaroonId     String
+
+  settlementTx   SettlementTx   @relation(fields: [settlementTxId], references: [id])
+  ticket         MacaroonTicket @relation("TicketTxItems", fields: [macaroonId], references: [macaroonId])
+
+  @@id([settlementTxId, macaroonId])
+  @@index([macaroonId])
+}
+
+/// 每一張出金 proof（TASK-BE-05）。nonce 於 PG 交易內配發並與扣款同時提交。
+model Withdrawal {
+  id            String   @id @default(uuid()) @db.Uuid
+  chainId       Int
+  account       String   @db.VarChar(42)
+  role          String                              // "user" | "provider"
+  amount        BigInt   @db.BigInt
+  nonce         Int
+  deadline      DateTime @db.Timestamptz(3)
+  signature     String
+  requestDigest String   @unique                    // WithdrawRequest 的 EIP-712 digest（請求一次性）
+  status        WithdrawalStatus @default(PENDING)
+  txHash        String?
+  usedAt        DateTime? @db.Timestamptz(3)
+  reclaimedAt   DateTime? @db.Timestamptz(3)
+  note          String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([chainId, account, nonce])
+  @@index([status, deadline])
+  @@index([account, createdAt])
+}
+
+/// 已處理的鏈上事件（TASK-IX-02）。與業務更新同一 PG 交易寫入；永久去重。
+model ProcessedEvent {
+  id          BigInt   @id @default(autoincrement())
+  chainId     Int
+  txHash      String
+  logIndex    Int
+  blockNumber BigInt
+  blockHash   String
+  contract    String   @db.VarChar(42)
+  eventName   String
+  status      ProcessedEventStatus
+  args        Json                                 // 解碼後的事件參數（重放與撤銷用）
+  topics      Json?                                // DEAD 且無法解碼時保存原始 log
+  data        String?
+  accounts    String[] @default([])                // 事件涉及的地址（缺口期間停止其資金操作）
+  error       String?
+  attempts    Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  // 以 blockHash 為鍵：重組後同一交易落在新區塊時是另一筆事件
+  @@unique([chainId, blockHash, logIndex])
+  @@index([chainId, txHash])
+  @@index([chainId, blockNumber])
+  @@index([status])
+}
+
+/// 已掃描區塊的 hash（TASK-IX-03，重組偵測）
+model IndexedBlock {
+  chainId    Int
+  number     BigInt
+  hash       String
+  parentHash String
+  timestamp  BigInt
+
+  @@id([chainId, number])
+}
+
+/// Indexer 進度（規格 v3 §10）。每個（鏈、部署）一列。
+model IndexerState {
+  id            String   @id                        // "{chainId}:{vault 地址小寫}"
+  chainId       Int
+  startBlock    BigInt
+  scannedBlock  BigInt                              // 已取回 log 的最高區塊
+  headBlock     BigInt?
+  safeBlock     BigInt?
+  finality      String   @default("safe")
+  lastError     String?
+  reorgCount    Int      @default(0)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// 鏈上 Exit 的鏡像（TASK-IX-04／BE-11）
+model ExitRequest {
+  id            String   @id                        // "{chainId}:{exitId}"
+  chainId       Int
+  exitId        BigInt
+  account       String   @db.VarChar(42)
+  amount        BigInt   @db.BigInt
+  claimable     BigInt   @db.BigInt
+  requestedAt   DateTime @db.Timestamptz(3)
+  claimableAt   DateTime @db.Timestamptz(3)
+  status        ExitRequestStatus @default(ACTIVE)
+  payout        BigInt?  @db.BigInt
+  lastCheckedAt DateTime? @db.Timestamptz(3)
+  lastError     String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([account, status])
+  @@index([status, claimableAt])
+}
+
+/// 治理與設定變更事件（TASK-SC-08：測試網無 timelock，特權操作必須可見）
+model GovernanceEvent {
+  id          BigInt   @id @default(autoincrement())
+  chainId     Int
+  contract    String   @db.VarChar(42)
+  eventName   String
+  args        Json
+  txHash      String
+  logIndex    Int
+  blockNumber BigInt
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([eventName, createdAt])
+}
+
+// ── v3 enums ────────────────────────────────────────────────────────────────
+
+/// 憑證的鏈上結算進度（與鏈下生命週期 MacaroonStatus 分離）
+enum OnChainSettleStatus {
+  NONE
+  QUEUED
+  SENDING
+  POSTED
+  VOID
+}
+
+/// 鏈下帳本分桶（規格 v3 §7）
+enum LedgerBucket {
+  AVAILABLE
+  LOCKED
+  SPENT_UNPOSTED
+  WITHDRAW_PENDING
+  EARNED_UNPOSTED
+  BOND_HELD
+}
+
+enum SettlementTxStatus {
+  PENDING
+  SENDING
+  MINED
+  DROPPED
+}
+
+enum WithdrawalStatus {
+  PENDING
+  USED
+  RECLAIMED
+  NEEDS_REVIEW
+}
+
+enum ProcessedEventStatus {
+  APPLIED
+  DEAD
+  REVERTED
+}
+
+enum ExitRequestStatus {
+  ACTIVE
+  FINALIZED
+  CANCELLED
 }

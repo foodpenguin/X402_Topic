@@ -5,6 +5,11 @@ import {TestSetup} from "./helpers/TestSetup.sol";
 import {CrossChainSettlement} from "../src/CrossChainSettlement.sol";
 
 contract CrossChainSettlementTest is TestSetup {
+    function setUp() public override {
+        super.setUp();
+        _wireFrozenModules();
+    }
+
     function test_solverDeposit() public {
         // Vault 需要持有 USDC 才能 creditUser 有意義（帳務記錄層面）
         usdc.mint(address(vault), 1000e6);

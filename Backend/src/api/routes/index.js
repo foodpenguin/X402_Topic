@@ -1,52 +1,227 @@
 // src/api/routes/index.js
-// REST 路由 — 對應 docs/Gateway_interface.yaml
+// Gateway API v3 路由（契約：docs/Gateway_interface.yaml、docs/API_v3_Frontend_Contract.md）
 //
-// 免審核: 使用者/供應商端點皆為純簽名認證，無 API key、無審批。
+// 資料來源：
+//   - 資金判斷（簽發、回報、出金）只在服務層以 PostgreSQL 帳本進行。
+//   - 餘額讀取端點先讀 Redis 投影，未命中時讀 PostgreSQL 並回填；兩者不一致由對帳修復。
+//   - 讀取端點為公開（D18）：內容都是鏈上可得或可由鏈上推導的資料。
+//     結算證據（含簽名）需以 AuthQuery 簽名證明是當事人才可取得。
 
 "use strict";
 
 const express = require("express");
 const { ethers } = require("ethers");
-
 const { config } = require("../../core/config");
 const { ApiError } = require("../../core/errors");
-const eip712 = require("../../core/eip712");
+const clock = require("../../core/clock");
 const { getPrisma } = require("../../core/db");
+const ledger = require("../../core/ledger");
+const eip712 = require("../../core/eip712");
+const credential = require("../../core/credential");
 const redis = require("../../redis");
 const chain = require("../../chain");
 const signer = require("../../signer");
+const abis = require("../../chain/abis");
+const indexerStatus = require("../../indexer/status");
+const indexer = require("../../indexer");
+const reconciliation = require("../../workers/reconciliation");
 
 const issuance = require("../services/issuanceService");
 const settlement = require("../services/settlementService");
 const withdraw = require("../services/withdrawService");
 
 const mw = require("../middlewares");
-const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireInternal } = mw;
+const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
 
 const router = express.Router();
+const byIp = { keyExtractor: () => null };
+const TICKET_STATUSES = ["PREPARED", "LOCKED", "SETTLED", "EXPIRED", "DISPUTED", "CANCELLED", "VOID"];
+const ISSUED_STATUSES = ["LOCKED", "SETTLED", "EXPIRED", "VOID", "DISPUTED"];
+const ONCHAIN_STATUSES = ["NONE", "QUEUED", "SENDING", "POSTED", "VOID"];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// ── helpers ─────────────────────────────────
+
+function _pagination(req, defaultSize = 20) {
+  const page = Math.min(100000, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
+  const pageSize = Math.min(100, Math.max(1, Number.parseInt(req.query.pageSize, 10) || defaultSize));
+  return { page, pageSize, skip: (page - 1) * pageSize, take: pageSize };
+}
+
+function _pageMeta(page, pageSize, totalItems) {
+  return { page, pageSize, totalItems, totalPages: Math.max(1, Math.ceil(totalItems / pageSize)) };
+}
+
+const _unix = (d) => (d ? Math.floor(new Date(d).getTime() / 1000) : null);
+const _str = (v) => (v === null || v === undefined ? null : v.toString());
+
+/** 帳戶餘額：Redis 投影優先，未命中或 Redis 不可用時讀 PG（並回填） */
+async function _readAccount(address) {
+  try {
+    const cached = await redis.projection.readSnapshot(address);
+    if (cached) return cached;
+  } catch {
+    /* Redis 不可用：改讀 PG */
+  }
+  const account = await ledger.getAccount(getPrisma(), address);
+  if (account.updatedAt) {
+    redis.projection.writeSnapshot(account).catch(() => {});
+    return { ...account, updatedAt: account.updatedAt.toISOString() };
+  }
+  return account;
+}
+
+async function _asOf(account) {
+  const st = await indexerStatus.getStatus(getPrisma());
+  return { appliedBlock: st.appliedBlock, updatedAt: account.updatedAt || null };
+}
+
+function _nextBatchEta(lastTx) {
+  const interval = Math.floor(config.settlement.intervalMs / 1000);
+  const now = clock.nowSec();
+  const last = lastTx ? _unix(lastTx.createdAt) : null;
+  // 上次送出時間加一個週期；無紀錄或已過期時以「最晚一個週期內」表示
+  return last && last + interval > now ? last + interval : now + interval;
+}
+
+function _serializeTicket(t) {
+  return {
+    macaroonId: t.macaroonId,
+    macaroonIdHash: t.macaroonIdHash,
+    userAddress: t.userAddress,
+    providerAddress: t.providerAddress,
+    maxCapAmount: t.maxCapAmount.toString(),
+    actualAmount: _str(t.actualAmount),
+    refundedAmount: _str(t.refundedAmount),
+    feeAmount: t.feeAmount.toString(),
+    status: t.status,
+    onChainStatus: t.onChainStatus,
+    onChainAmount: _str(t.onChainAmount),
+    onChainTxHash: t.onChainTxHash,
+    legacy: !t.settleDeadline,
+    lastRejectReason: t.lastRejectReason === null ? null : abis.SETTLEMENT_REJECT_REASON[t.lastRejectReason] || "UNKNOWN",
+    conflict: t.conflict,
+    chainId: t.chainId,
+    expiresAt: _unix(t.expiresAt),
+    settleDeadline: _unix(t.settleDeadline),
+    settledAt: _unix(t.settledAt),
+    createdAt: t.createdAt.toISOString(),
+  };
+}
+
+function _serializeProvider(p) {
+  return {
+    address: p.address,
+    endpointUrl: p.endpointUrl,
+    pubKey: p.pubKey,
+    openapiURI: p.openapiURI,
+    stakeAmount: p.stakeAmount.toString(),
+    isActive: p.isActive,
+    tags: p.tags,
+    supportedChains: p.supportedChains,
+    cooldownEnd: _unix(p.cooldownEnd),
+  };
+}
+
+function _serializeTx(t) {
+  return {
+    id: t.id,
+    txHash: t.txHash,
+    chainId: t.chainId,
+    type: t.type,
+    status: t.status,
+    userAddress: t.userAddress,
+    providerAddress: t.providerAddress,
+    grossAmount: t.grossAmount.toString(),
+    netAmount: t.netAmount.toString(),
+    feeAmount: t.feeAmount.toString(),
+    blockNumber: t.blockNumber === null ? null : Number(t.blockNumber),
+    logIndex: t.logIndex,
+    createdAt: t.createdAt.toISOString(),
+  };
+}
+
+function _serializeDispute(d) {
+  return {
+    id: d.id,
+    onChainDisputeId: d.onChainDisputeId,
+    macaroonId: d.macaroonId,
+    userAddress: d.userAddress,
+    providerAddress: d.providerAddress,
+    reason: d.reason,
+    status: d.status,
+    resolution: d.resolution,
+    disputedAmount: d.disputedAmount.toString(),
+    bondAmount: d.bondAmount.toString(),
+    refundAmount: _str(d.refundAmount),
+    slashAmount: _str(d.slashAmount),
+    paidFromBalance: _str(d.paidFromBalance),
+    paidFromStake: _str(d.paidFromStake),
+    unpaid: _str(d.unpaid),
+    evidenceDeadline: _unix(d.evidenceDeadline),
+    resolvedAt: _unix(d.resolvedAt),
+    openedTxHash: d.openedTxHash,
+    closedTxHash: d.closedTxHash,
+    createdAt: d.createdAt.toISOString(),
+  };
+}
 
 // ============================================================
-// Authentication — 兩段式憑證簽發
+// Meta — 部署、協議參數與同步狀態
+// ============================================================
+
+router.get(
+  "/meta",
+  rateLimit("meta", byIp),
+  asyncRoute(async (req, res) => {
+    const params = chain.getParams();
+    const [idx, feeBps] = await Promise.all([indexerStatus.getStatus(getPrisma()), chain.getSettlementFeeBps()]);
+    res.json({
+      protocolVersion: config.chain.protocolVersion,
+      chainId: config.chain.chainId,
+      caip2: config.chain.caip2,
+      deployment: {
+        deployBlock: config.chain.deployBlock,
+        contracts: Object.fromEntries(Object.entries(config.chain.contracts).map(([k, v]) => [k, ethers.getAddress(v)])),
+      },
+      usdcDecimals: config.chain.usdcDecimals,
+      params: {
+        maxMacaroonTtl: params.maxMacaroonTtl,
+        reportGrace: config.macaroon.reportGraceSeconds,
+        settlementGrace: params.settlementGrace,
+        selfSettleWindow: params.selfSettleWindow,
+        disputeWindow: params.disputeWindow,
+        challengePeriod: params.challengePeriod,
+        settlementIntervalSec: Math.floor(config.settlement.intervalMs / 1000),
+        settlementFeeBps: feeBps === null ? null : Number(feeBps),
+        providerExposureMultiplier: config.macaroon.providerExposureMultiplier,
+        minWithdrawAmount: config.withdraw.minAmount.toString(),
+      },
+      signers: {
+        attestation: signer.getAddresses().attestationSigner,
+        withdraw: signer.getAddresses().withdrawSigner,
+      },
+      // 已揭露的信任假設（D17）：測試網沒有 timelock，owner 可即時升級與變更設定
+      governance: { timelock: false },
+      indexer: idx,
+      serverTime: clock.nowSec(),
+    });
+  })
+);
+
+// ============================================================
+// 憑證簽發（兩段式）
 // ============================================================
 
 router.post(
   "/auth/macaroon/prepare",
-  rateLimit("auth_macaroon"),
+  rateLimit("auth_prepare"),
   asyncRoute(async (req, res) => {
-    const { userAddress, providerAddress, maxCapAmount, chainId, serviceId, ttlSeconds } = req.body || {};
-    if (!userAddress || !providerAddress || !maxCapAmount || chainId === undefined) {
-      throw new ApiError("BAD_REQUEST", "userAddress, providerAddress, maxCapAmount, chainId are required");
+    const { userAddress, providerAddress, maxCapAmount, chainId, ttlSeconds } = req.body || {};
+    if (!userAddress || !providerAddress || maxCapAmount === undefined) {
+      throw new ApiError("BAD_REQUEST", "userAddress, providerAddress, maxCapAmount are required");
     }
-    res.json(
-      await issuance.prepare({
-        userAddress,
-        providerAddress,
-        maxCapAmount,
-        chainId: Number(chainId),
-        serviceId,
-        ttlSeconds: ttlSeconds !== undefined ? Number(ttlSeconds) : undefined,
-      })
-    );
+    res.json(await issuance.prepare({ userAddress, providerAddress, maxCapAmount: String(maxCapAmount), chainId, ttlSeconds }));
   })
 );
 
@@ -54,49 +229,108 @@ router.post(
   "/auth/macaroon",
   rateLimit("auth_macaroon"),
   asyncRoute(async (req, res) => {
-    const { lockAuthorization, userSignature, macaroonUuid, serviceId, callbackUrl } = req.body || {};
-    if (!lockAuthorization || !userSignature || !macaroonUuid) {
-      throw new ApiError("BAD_REQUEST", "lockAuthorization, userSignature, macaroonUuid are required");
+    const { lockAuthorization, userSignature } = req.body || {};
+    if (!lockAuthorization || typeof lockAuthorization !== "object" || !userSignature) {
+      throw new ApiError("BAD_REQUEST", "lockAuthorization and userSignature are required");
     }
-    _assertSafeCallbackUrl(callbackUrl);
-    res.json(
-      await issuance.issue({ lockAuthorization, userSignature, macaroonUuid, serviceId, callbackUrl, requestId: req.id })
-    );
+    res.json(await issuance.issue({ lockAuthorization, userSignature, requestId: req.id }));
   })
 );
 
 // ============================================================
-// Settlement — 用量回報
+// 用量回報
 // ============================================================
 
 router.post(
   "/provider/report",
-  rateLimit("provider_report", { keyExtractor: (r) => null }),
+  rateLimit("provider_report", byIp),
   asyncRoute(async (req, res) => {
-    const { macaroonId, actualAmount, reportedAt, providerSignature, usageBreakdown, metadata } = req.body || {};
+    const { macaroonId, actualAmount, reportedAt, providerSignature } = req.body || {};
     if (!macaroonId || actualAmount === undefined || reportedAt === undefined || !providerSignature) {
       throw new ApiError("BAD_REQUEST", "macaroonId, actualAmount, reportedAt, providerSignature are required");
     }
-    res.json(
-      await settlement.reportUsage({
-        macaroonId,
-        actualAmount: String(actualAmount),
-        reportedAt,
-        providerSignature,
-        usageBreakdown,
-        metadata,
-        requestId: req.id,
-      })
-    );
+    res.json(await settlement.reportUsage({ macaroonId, actualAmount: String(actualAmount), reportedAt, providerSignature, requestId: req.id }));
   })
 );
 
 router.post(
   "/provider/report/batch",
-  rateLimit("provider_report_batch", { keyExtractor: (r) => null }),
+  rateLimit("provider_report", byIp),
   asyncRoute(async (req, res) => {
-    const { reports, batchSignature } = req.body || {};
-    res.json(await settlement.reportUsageBatch({ reports, batchSignature, requestId: req.id }));
+    res.json(await settlement.reportUsageBatch({ reports: (req.body || {}).reports, requestId: req.id }));
+  })
+);
+
+// ============================================================
+// 結算證據（需當事人簽名）
+// ============================================================
+
+/** 單筆：使用者或供應商；AuthQuery.macaroonId = 路徑上的 id 字串 */
+router.get(
+  "/macaroons/:id/evidence",
+  rateLimit("provider_evidence", byIp),
+  requireAuthQuery((req) => req.params.id),
+  asyncRoute(async (req, res) => {
+    const prisma = getPrisma();
+    const t = await settlement.findTicket(prisma, req.params.id);
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+    if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
+    if (req.authAccount !== t.userAddress && req.authAccount !== t.providerAddress) throw new ApiError("FORBIDDEN");
+    const reports = await prisma.usageReportEvidence.findMany({ where: { macaroonId: t.macaroonId }, orderBy: { createdAt: "asc" } });
+    res.json({
+      ticket: _serializeTicket(t),
+      evidence: credential.buildEvidence({ chainId: config.chain.chainId, vault: config.chain.contracts.vault, ticket: t }),
+      // 收到過的全部供應商簽名回報（含被拒絕的衝突回報，可用於 Dispute.slashEquivocation）
+      reports: reports.map((r) => ({
+        actualAmount: r.actualAmount.toString(),
+        reportedAt: r.reportedAt.toString(),
+        signature: r.signature,
+        accepted: r.accepted,
+        rejectReason: r.rejectReason,
+        receivedAt: r.createdAt.toISOString(),
+      })),
+    });
+  })
+);
+
+/** 整批匯出：供應商備份自己的證據以便 Gateway 失聯時自行結算；AuthQuery.macaroonId = "*" */
+router.get(
+  "/provider/:address/evidence",
+  validateAddressParam,
+  rateLimit("provider_evidence"),
+  requireAuthQuery(() => "*"),
+  asyncRoute(async (req, res) => {
+    if (req.authAccount !== req.params.address) throw new ApiError("FORBIDDEN");
+    const { page, pageSize, skip, take } = _pagination(req, 50);
+    const where = {
+      providerAddress: req.params.address,
+      chainId: config.chain.chainId,
+      status: { in: ["LOCKED", "SETTLED"] },
+      settleDeadline: { not: null },
+    };
+    if (req.query.onChainStatus) {
+      if (!ONCHAIN_STATUSES.includes(String(req.query.onChainStatus))) throw new ApiError("BAD_REQUEST", "Unknown onChainStatus");
+      where.onChainStatus = String(req.query.onChainStatus);
+    }
+    if (req.query.since) {
+      const since = Number(req.query.since);
+      if (!Number.isSafeInteger(since) || since < 0 || since > 4102444800) throw new ApiError("BAD_REQUEST", "since must be unix seconds");
+      where.createdAt = { gte: new Date(since * 1000) };
+    }
+    const prisma = getPrisma();
+    const [rows, total] = await Promise.all([
+      prisma.macaroonTicket.findMany({ where, orderBy: { createdAt: "asc" }, skip, take }),
+      prisma.macaroonTicket.count({ where }),
+    ]);
+    res.json({
+      data: rows.map((t) => ({
+        macaroonId: t.macaroonId,
+        status: t.status,
+        onChainStatus: t.onChainStatus,
+        evidence: credential.buildEvidence({ chainId: config.chain.chainId, vault: config.chain.contracts.vault, ticket: t }),
+      })),
+      pagination: _pageMeta(page, pageSize, total),
+    });
   })
 );
 
@@ -110,20 +344,24 @@ router.get(
   rateLimit("user_balance"),
   asyncRoute(async (req, res) => {
     const addr = req.params.address;
-    const { available, locked } = await redis.balance.getBalance(addr);
-    const onChain = await chain.getVaultBalance(addr);
-
-    const activeMacaroons = await getPrisma().macaroonTicket.count({
-      where: { userAddress: addr, status: "LOCKED" },
-    });
-
+    const [a, onChain, activeMacaroons] = await Promise.all([
+      _readAccount(addr),
+      chain.getVaultBalance(addr),
+      getPrisma().macaroonTicket.count({ where: { userAddress: addr, status: "LOCKED", settleDeadline: { not: null } } }),
+    ]);
     res.json({
-      availableBalance: available.toString(),
-      lockedBalance: locked.toString(),
-      totalBalance: (available + locked).toString(),
-      // 兩層餘額語意（設計文件 §3）：出金上限以鏈上為準
-      onChainBalance: onChain !== null ? onChain.toString() : null,
+      address: addr,
+      availableBalance: a.available.toString(),
+      lockedBalance: a.locked.toString(),
+      spentUnposted: a.spentUnposted.toString(),
+      withdrawPending: a.withdrawPending.toString(),
+      bondHeld: a.bondHeld.toString(),
+      disputeReserved: a.disputeReserved.toString(),
+      totalBalance: (BigInt(a.available) + BigInt(a.locked)).toString(),
+      onChainBalance: onChain === null ? null : onChain.toString(), // 未知是 null，不是 0
       activeMacaroons,
+      deficit: BigInt(a.available) < 0n,
+      asOf: await _asOf(a),
     });
   })
 );
@@ -133,36 +371,13 @@ router.post(
   validateAddressParam,
   rateLimit("user_withdraw"),
   asyncRoute(async (req, res) => {
-    const { amount, chainId, signature, timestamp } = req.body || {};
+    const { amount, timestamp, signature } = req.body || {};
+    if (amount === undefined || timestamp === undefined || !signature) {
+      throw new ApiError("BAD_REQUEST", "amount, timestamp, signature are required");
+    }
     res.json(
-      await withdraw.requestWithdraw({
-        address: req.params.address,
-        amount: String(amount),
-        chainId,
-        signature,
-        timestamp,
-        role: "user",
-        requestId: req.id,
-      })
+      await withdraw.requestWithdraw({ role: "user", account: req.params.address, amount: String(amount), timestamp, signature, requestId: req.id })
     );
-  })
-);
-
-router.get(
-  "/user/:address/transactions",
-  validateAddressParam,
-  rateLimit("user_transactions"),
-  asyncRoute(async (req, res) => {
-    const { page, pageSize, skip, take } = _pagination(req);
-    const where = { userAddress: req.params.address };
-    if (req.query.type) where.type = req.query.type;
-    if (req.query.status) where.status = req.query.status;
-
-    const [data, total] = await Promise.all([
-      getPrisma().onChainTransaction.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
-      getPrisma().onChainTransaction.count({ where }),
-    ]);
-    res.json({ data: data.map(_serializeTx), pagination: _pageMeta(page, pageSize, total) });
   })
 );
 
@@ -173,72 +388,60 @@ router.get(
   asyncRoute(async (req, res) => {
     const { page, pageSize, skip, take } = _pagination(req);
     const where = { userAddress: req.params.address };
-    if (req.query.status) where.status = req.query.status;
-
-    const [data, total] = await Promise.all([
-      getPrisma().macaroonTicket.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
-      getPrisma().macaroonTicket.count({ where }),
+    // 預設只列出已簽發的憑證；PREPARED／CANCELLED 沒有資金效果
+    if (req.query.status) {
+      if (!TICKET_STATUSES.includes(String(req.query.status))) throw new ApiError("BAD_REQUEST", "Unknown status");
+      where.status = String(req.query.status);
+    } else {
+      where.status = { in: ISSUED_STATUSES };
+    }
+    const prisma = getPrisma();
+    const [rows, total] = await Promise.all([
+      prisma.macaroonTicket.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+      prisma.macaroonTicket.count({ where }),
     ]);
-    res.json({ data: data.map(_serializeMacaroon), pagination: _pageMeta(page, pageSize, total) });
+    res.json({ data: rows.map(_serializeTicket), pagination: _pageMeta(page, pageSize, total) });
   })
 );
 
-/**
- * 取回 LockAuthorization 與雙簽 — 爭議 / Exit 挑戰證據
- *
- * 免信任性質: 取回後使用者可**直接呼叫鏈上合約**開啟爭議或挑戰，
- * 完全不需要 Gateway 配合。Gateway 拒絕服務無法阻止求償。
- */
 router.get(
-  "/user/:address/macaroons/:macaroonId/authorization",
+  "/user/:address/transactions",
   validateAddressParam,
-  rateLimit("user_macaroons"),
+  rateLimit("user_transactions"),
   asyncRoute(async (req, res) => {
-    const { address, macaroonId } = req.params;
-    const { signature, timestamp } = req.query;
+    const { page, pageSize, skip, take } = _pagination(req);
+    const addr = req.params.address;
+    const where = { OR: [{ userAddress: addr }, { providerAddress: addr }], chainId: config.chain.chainId };
+    const prisma = getPrisma();
+    const [rows, total] = await Promise.all([
+      prisma.onChainTransaction.findMany({ where, orderBy: [{ blockNumber: "desc" }, { logIndex: "desc" }], skip, take }),
+      prisma.onChainTransaction.count({ where }),
+    ]);
+    res.json({ data: rows.map(_serializeTx), pagination: _pageMeta(page, pageSize, total) });
+  })
+);
 
-    if (!signature || !timestamp) {
-      throw new ApiError("BAD_REQUEST", "signature and timestamp query params are required");
-    }
-    const ts = Number(timestamp);
-    const now = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(ts) || Math.abs(now - ts) > config.auth.signatureWindowSeconds) {
-      throw new ApiError("INVALID_SIGNATURE", "timestamp outside allowed window");
-    }
-
-    let recovered;
-    try {
-      recovered = eip712.recoverAuthQuerySigner({ account: address, macaroonId, timestamp: ts }, signature);
-    } catch {
-      throw new ApiError("INVALID_SIGNATURE");
-    }
-    if (!eip712.addressEquals(recovered, address)) throw new ApiError("INVALID_SIGNATURE");
-
-    const t = await getPrisma().macaroonTicket.findUnique({ where: { macaroonId } });
-    if (!t || !eip712.addressEquals(t.userAddress, address)) throw new ApiError("MACAROON_NOT_FOUND");
-    if (!t.userLockSignature || !t.gatewayAttestation) {
-      throw new ApiError("MACAROON_NOT_FOUND", "This macaroon predates the signature evidence chain");
-    }
-
-    const expiresAtSec = Math.floor(t.expiresAt.getTime() / 1000);
+/** 進行中的 Exit（鏡像自鏈上事件） */
+router.get(
+  "/user/:address/exit",
+  validateAddressParam,
+  rateLimit("user_balance"),
+  asyncRoute(async (req, res) => {
+    const rows = await getPrisma().exitRequest.findMany({
+      where: { account: req.params.address, chainId: config.chain.chainId },
+      orderBy: { exitId: "desc" },
+      take: 10,
+    });
     res.json({
-      lockAuthorization: {
-        user: ethers.getAddress(t.userAddress),
-        provider: ethers.getAddress(t.providerAddress),
-        macaroonId: eip712.macaroonIdToBytes32(t.macaroonId),
-        maxCap: t.maxCapAmount.toString(),
-        chainId: t.chainId,
-        expiresAt: expiresAtSec,
-        nonce: (t.lockNonce ?? 0n).toString(),
-      },
-      userSignature: t.userLockSignature,
-      gatewayAttestation: t.gatewayAttestation,
-      macaroonUuid: t.macaroonId,
-      // 14 天 DISPUTE_WINDOW（對應 Dispute.DISPUTE_WINDOW）
-      disputeDeadline: expiresAtSec + 14 * 24 * 3600,
-      disputeContractAddress: config.chain.contracts.dispute,
-      exitManagerAddress: config.chain.contracts.exitManager,
-      vaultAddress: config.chain.contracts.vault,
+      data: rows.map((e) => ({
+        exitId: e.exitId.toString(),
+        amount: e.amount.toString(),
+        claimable: e.claimable.toString(),
+        requestedAt: _unix(e.requestedAt),
+        claimableAt: _unix(e.claimableAt),
+        status: e.status,
+        payout: _str(e.payout),
+      })),
     });
   })
 );
@@ -247,88 +450,17 @@ router.get(
 // Provider
 // ============================================================
 
-router.post(
-  "/provider/:address/withdraw",
-  validateAddressParam,
-  rateLimit("provider_withdraw"),
-  asyncRoute(async (req, res) => {
-    const { amount, chainId, signature, timestamp } = req.body || {};
-    res.json(
-      await withdraw.requestWithdraw({
-        address: req.params.address,
-        amount: String(amount),
-        chainId,
-        signature,
-        timestamp,
-        role: "provider",
-        requestId: req.id,
-      })
-    );
-  })
-);
-
-router.get(
-  "/provider/:address/balance",
-  validateAddressParam,
-  rateLimit("provider_balance"),
-  asyncRoute(async (req, res) => {
-    const addr = req.params.address;
-    const pending = await redis.provider.getPendingBalance(addr);
-    const onChain = await chain.getVaultBalance(addr);
-    const row = await getPrisma().provider.findUnique({ where: { address: addr } });
-
-    const frozen = await redis.dispute.isProviderFrozen(addr);
-    const activeMacaroons = await getPrisma().macaroonTicket.count({
-      where: { providerAddress: addr, status: "LOCKED" },
-    });
-
-    res.json({
-      pendingBalance: pending.toString(),
-      onChainBalance: onChain !== null ? onChain.toString() : null,
-      awaitingSettlement: onChain !== null ? (pending > onChain ? (pending - onChain).toString() : "0") : null,
-      nextBatchEta: _nextSettlementEta(),
-      totalEarned: row ? row.totalEarned.toString() : "0",
-      activeMacaroons,
-      isFrozen: frozen.frozen,
-    });
-  })
-);
-
-// ============================================================
-// Discovery — 免審核服務發現
-// ============================================================
-
 router.get(
   "/providers",
-  rateLimit("providers_list"),
+  rateLimit("providers_list", byIp),
   asyncRoute(async (req, res) => {
-    const { page, pageSize, skip, take } = _pagination(req);
-    const where = { isActive: true };
-    if (req.query.chainId) where.supportedChains = { has: Number(req.query.chainId) };
-    if (req.query.tag) where.tags = { has: String(req.query.tag) };
-
+    const { page, pageSize, skip, take } = _pagination(req, 24);
+    const where = { isActive: true, chainId: config.chain.chainId };
+    const prisma = getPrisma();
     const [rows, total] = await Promise.all([
-      getPrisma().provider.findMany({ where, orderBy: { stakeAmount: "desc" }, skip, take }),
-      getPrisma().provider.count({ where }),
+      prisma.provider.findMany({ where, orderBy: [{ stakeAmount: "desc" }, { address: "asc" }], skip, take }),
+      prisma.provider.count({ where }),
     ]);
-
-    // x402 Bazaar 相容格式（設計文件 §10.3）
-    if (req.query.format === "x402-bazaar") {
-      return res.json({
-        x402Version: 2,
-        items: rows.map((p) => ({
-          resource: { url: p.endpointUrl, description: p.tags.join(", ") || undefined },
-          accepts: [_paymentRequirements(p)],
-          metadata: {
-            providerAddress: p.address,
-            stakeAmount: p.stakeAmount.toString(),
-            tags: p.tags,
-          },
-        })),
-        pagination: _pageMeta(page, pageSize, total),
-      });
-    }
-
     res.json({ data: rows.map(_serializeProvider), pagination: _pageMeta(page, pageSize, total) });
   })
 );
@@ -338,131 +470,362 @@ router.get(
   validateAddressParam,
   rateLimit("provider_detail"),
   asyncRoute(async (req, res) => {
-    const row = await getPrisma().provider.findUnique({ where: { address: req.params.address } });
-    if (!row) throw new ApiError("PROVIDER_NOT_FOUND");
-
-    const spec = await redis.provider.getOpenapiSpec(req.params.address);
-    const activeDisputeCount = await getPrisma().dispute.count({
-      where: { providerAddress: req.params.address, status: { in: ["OPENED", "EVIDENCE_PERIOD", "ARBITRATION"] } },
-    });
-
+    const prisma = getPrisma();
+    const addr = req.params.address;
+    const p = await prisma.provider.findUnique({ where: { address: addr } });
+    if (!p || p.chainId !== config.chain.chainId) throw new ApiError("PROVIDER_NOT_FOUND");
+    const [account, activeDisputeCount] = await Promise.all([
+      _readAccount(addr),
+      prisma.dispute.count({ where: { providerAddress: addr, status: { in: ["OPENED", "EVIDENCE_PERIOD", "ARBITRATION"] } } }),
+    ]);
     res.json({
-      ..._serializeProvider(row),
-      openapiSpec: spec ? JSON.parse(spec) : null,
-      registeredAt: Math.floor(row.registeredAt.getTime() / 1000),
-      totalEarned: row.totalEarned.toString(),
+      ..._serializeProvider(p),
+      registeredAt: _unix(p.registeredAt),
+      totalEarned: account.totalEarned.toString(),
       activeDisputeCount,
-      cooldownEnd: row.cooldownEnd ? Math.floor(row.cooldownEnd.getTime() / 1000) : null,
+      openapiSpec: null,
     });
   })
 );
 
 router.get(
-  "/providers/:address/openapi",
+  "/provider/:address/balance",
   validateAddressParam,
-  rateLimit("provider_openapi"),
+  rateLimit("provider_balance"),
   asyncRoute(async (req, res) => {
-    const spec = await redis.provider.getOpenapiSpec(req.params.address);
-    if (!spec) throw new ApiError("PROVIDER_NOT_FOUND", "No cached OpenAPI spec");
-    res.type("application/json").send(spec);
+    const addr = req.params.address;
+    const prisma = getPrisma();
+    const [a, onChain, activeMacaroons, lastTx] = await Promise.all([
+      _readAccount(addr),
+      chain.getVaultBalance(addr),
+      prisma.macaroonTicket.count({ where: { providerAddress: addr, status: "LOCKED", settleDeadline: { not: null } } }),
+      prisma.settlementTx.findFirst({ where: { chainId: config.chain.chainId }, orderBy: { createdAt: "desc" } }),
+    ]);
+    const available = BigInt(a.available);
+    const reserved = BigInt(a.disputeReserved);
+    const withdrawable = available - reserved > 0n ? available - reserved : 0n;
+    res.json({
+      address: addr,
+      totalEarned: a.totalEarned.toString(),
+      pendingBalance: a.earnedUnposted.toString(),
+      availableBalance: available.toString(),
+      disputeReserved: reserved.toString(),
+      withdrawableBalance: withdrawable.toString(),
+      withdrawPending: a.withdrawPending.toString(),
+      onChainBalance: onChain === null ? null : onChain.toString(),
+      awaitingSettlement: a.earnedUnposted.toString(),
+      nextBatchEta: _nextBatchEta(lastTx),
+      activeMacaroons,
+      isFrozen: reserved > 0n,
+      deficit: available < 0n,
+      asOf: await _asOf(a),
+    });
+  })
+);
+
+router.post(
+  "/provider/:address/withdraw",
+  validateAddressParam,
+  rateLimit("provider_withdraw"),
+  asyncRoute(async (req, res) => {
+    const { amount, timestamp, signature } = req.body || {};
+    if (amount === undefined || timestamp === undefined || !signature) {
+      throw new ApiError("BAD_REQUEST", "amount, timestamp, signature are required");
+    }
+    res.json(
+      await withdraw.requestWithdraw({ role: "provider", account: req.params.address, amount: String(amount), timestamp, signature, requestId: req.id })
+    );
+  })
+);
+
+router.get(
+  "/provider/:address/macaroons",
+  validateAddressParam,
+  rateLimit("user_macaroons"),
+  asyncRoute(async (req, res) => {
+    const { page, pageSize, skip, take } = _pagination(req);
+    const where = { providerAddress: req.params.address, status: { in: ISSUED_STATUSES } };
+    const prisma = getPrisma();
+    const [rows, total] = await Promise.all([
+      prisma.macaroonTicket.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+      prisma.macaroonTicket.count({ where }),
+    ]);
+    res.json({ data: rows.map(_serializeTicket), pagination: _pageMeta(page, pageSize, total) });
   })
 );
 
 // ============================================================
-// x402 v2 Facilitator（batch-settlement scheme）
+// 結算紀錄與爭議（公開讀取）
+// ============================================================
+
+/** 一筆憑證的結算狀態：鏈下狀態、鏈上紀錄、爭議窗口與開爭議所需參數 */
+router.get(
+  "/settlements/:id",
+  rateLimit("settlements", byIp),
+  asyncRoute(async (req, res) => {
+    const prisma = getPrisma();
+    const t = await settlement.findTicket(prisma, req.params.id);
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+    if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
+    const rec = await chain.getSettlement(t.macaroonIdHash);
+    const params = chain.getParams();
+    const dispute = await prisma.dispute.findUnique({ where: { macaroonId: t.macaroonId } });
+    const amount = rec && rec.settled ? BigInt(rec.amount) : null;
+    const bond = amount === null ? null : amount / 10n > 100000n ? amount / 10n : 100000n;
+    res.json({
+      ticket: _serializeTicket(t),
+      // null = 鏈上狀態未知（RPC 不可用），不是「未結算」
+      onChain:
+        rec === null
+          ? null
+          : rec.settled
+            ? { settled: true, user: rec.user, provider: rec.provider, amount: rec.amount.toString(), postedAt: rec.postedAt }
+            : { settled: false },
+      dispute: dispute ? _serializeDispute(dispute) : null,
+      disputeParams:
+        rec && rec.settled
+          ? {
+              contract: ethers.getAddress(config.chain.contracts.dispute),
+              macaroonId: t.macaroonIdHash,
+              maxDisputableAmount: rec.amount.toString(),
+              windowEndsAt: rec.postedAt + params.disputeWindow,
+              // 全額爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)（D2），由合約計算
+              bondForFullAmount: bond.toString(),
+            }
+          : null,
+    });
+  })
+);
+
+router.get(
+  "/settlement/txs",
+  rateLimit("settlements", byIp),
+  asyncRoute(async (req, res) => {
+    const { page, pageSize, skip, take } = _pagination(req);
+    const where = { chainId: config.chain.chainId };
+    const prisma = getPrisma();
+    const [rows, total] = await Promise.all([
+      prisma.settlementTx.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+      prisma.settlementTx.count({ where }),
+    ]);
+    res.json({
+      data: rows.map((s) => ({
+        txHash: s.txHash,
+        status: s.status,
+        itemCount: s.itemCount,
+        appliedCount: s.appliedCount,
+        skippedCount: s.skippedCount,
+        blockNumber: s.blockNumber === null ? null : Number(s.blockNumber),
+        sentAt: _unix(s.sentAt),
+        minedAt: _unix(s.minedAt),
+      })),
+      pagination: _pageMeta(page, pageSize, total),
+    });
+  })
+);
+
+router.get(
+  "/disputes",
+  rateLimit("disputes", byIp),
+  asyncRoute(async (req, res) => {
+    const { page, pageSize, skip, take } = _pagination(req);
+    const where = {};
+    for (const k of ["userAddress", "providerAddress"]) {
+      if (req.query[k]) {
+        if (!ethers.isAddress(String(req.query[k]))) throw new ApiError("INVALID_ADDRESS");
+        where[k] = ethers.getAddress(String(req.query[k]));
+      }
+    }
+    if (req.query.status) {
+      if (!abis.DISPUTE_STATUS.includes(String(req.query.status))) throw new ApiError("BAD_REQUEST", "Unknown status");
+      where.status = String(req.query.status);
+    }
+    const prisma = getPrisma();
+    const [rows, total] = await Promise.all([
+      prisma.dispute.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+      prisma.dispute.count({ where }),
+    ]);
+    res.json({ data: rows.map(_serializeDispute), pagination: _pageMeta(page, pageSize, total) });
+  })
+);
+
+router.get(
+  "/disputes/:id",
+  rateLimit("disputes", byIp),
+  asyncRoute(async (req, res) => {
+    const id = req.params.id;
+    const prisma = getPrisma();
+    const d = eip712.isBytes32(id)
+      ? await prisma.dispute.findUnique({ where: { onChainDisputeId: id.toLowerCase() }, include: { evidences: true } })
+      : UUID_RE.test(id)
+        ? await prisma.dispute.findUnique({ where: { id }, include: { evidences: true } })
+        : null;
+    if (!d) throw new ApiError("MACAROON_NOT_FOUND", "Dispute not found");
+    res.json({
+      ..._serializeDispute(d),
+      evidences: d.evidences.map((e) => ({
+        submitterAddress: e.submitterAddress,
+        submitterRole: e.submitterRole,
+        evidenceHash: e.evidenceHash,
+        createdAt: e.createdAt.toISOString(),
+      })),
+    });
+  })
+);
+
+// ============================================================
+// x402 Facilitator（batch-settlement scheme）
 // ============================================================
 
 router.get(
   "/x402/supported",
+  rateLimit("x402_supported", byIp),
   asyncRoute(async (req, res) => {
     res.json({
-      kinds: [{ x402Version: 2, scheme: "batch-settlement", network: config.chain.caip2 }],
+      kinds: [
+        {
+          x402Version: 2,
+          scheme: credential.SCHEME,
+          network: config.chain.caip2,
+          extra: {
+            vault: ethers.getAddress(config.chain.contracts.vault),
+            asset: ethers.getAddress(config.chain.contracts.usdc),
+            commitmentModel: "capital-backed",
+          },
+        },
+      ],
       extensions: [],
-      signers: { [`eip155:*`]: [signer.getAddresses().attestationSigner].filter(Boolean) },
+      // 供應商以此（或直接讀 Vault.isValidAttestationSigner）驗證憑證上的 Gateway 附署
+      signers: { [config.chain.caip2]: [signer.getAddresses().attestationSigner].filter(Boolean) },
     });
   })
 );
+
+/**
+ * 驗證 PaymentPayload 是否滿足供應商提出的 paymentRequirements。
+ * 以**請求中的 requirements**（供應商的條件）為準，不採信 payload 自述的 accepted。
+ */
+async function _x402Verify(paymentPayload, requirements) {
+  const invalid = (invalidReason, payer) => ({ isValid: false, invalidReason, payer: payer || undefined });
+  if (!paymentPayload || paymentPayload.x402Version !== 2) return invalid("unsupported_version");
+  if (!requirements || typeof requirements !== "object") return invalid("missing_payment_requirements");
+  if (requirements.scheme !== credential.SCHEME) return invalid("unsupported_scheme");
+  if (requirements.network !== config.chain.caip2) return invalid("unsupported_network");
+  if (!requirements.payTo || !ethers.isAddress(requirements.payTo)) return invalid("invalid_payment_requirements");
+  if (!requirements.asset || !eip712.addressEquals(requirements.asset, config.chain.contracts.usdc)) return invalid("unsupported_asset");
+  if (typeof requirements.amount !== "string" || !/^[0-9]+$/.test(requirements.amount)) return invalid("invalid_payment_requirements");
+
+  const p = paymentPayload.payload;
+  if (!p || !p.authorization || !p.signature) return invalid("malformed_payload");
+  let auth;
+  let payer;
+  try {
+    auth = eip712.normalizeLockAuth(p.authorization);
+    payer = eip712.recoverLockAuthSigner(auth, p.signature);
+  } catch {
+    return invalid("malformed_payload");
+  }
+  if (payer !== auth.user) return invalid("invalid_signature");
+  if (Number(auth.chainId) !== config.chain.chainId) return invalid("unsupported_network", payer);
+  if (auth.provider !== ethers.getAddress(requirements.payTo)) return invalid("recipient_mismatch", payer);
+  if (auth.maxCap < BigInt(requirements.amount)) return invalid("insufficient_amount", payer);
+
+  const now = clock.nowSec();
+  if (auth.expiresAt <= BigInt(now)) return invalid("expired", payer);
+  if (auth.expiresAt - BigInt(now) > BigInt(config.macaroon.maxTtlSeconds)) return invalid("ttl_too_long", payer);
+
+  const prisma = getPrisma();
+  const provider = await prisma.provider.findUnique({ where: { address: auth.provider } });
+  if (!provider || !provider.isActive || provider.cooldownEnd || provider.chainId !== config.chain.chainId) {
+    return invalid("provider_inactive", payer);
+  }
+
+  const ticket = await prisma.macaroonTicket.findUnique({ where: { macaroonIdHash: auth.macaroonId } });
+
+  if (p.gatewayAttestation) {
+    // 已簽發的憑證：附署必須有效，且 Gateway 帳本中仍為有效圈存
+    let attester;
+    try {
+      attester = eip712.recoverLockAuthSigner(auth, p.gatewayAttestation);
+    } catch {
+      return invalid("invalid_attestation", payer);
+    }
+    const ours = signer.getAddresses().attestationSigner;
+    if (attester !== ours) {
+      const vault = chain.getVault();
+      const ok = vault ? await vault.isValidAttestationSigner(attester).catch(() => null) : null;
+      if (ok !== true) return invalid("invalid_attestation", payer);
+    }
+    if (!ticket || settlement.isLegacy(ticket) || ticket.status !== "LOCKED" || ticket.userLockSignature !== eip712.normalizeSignature(p.signature)) {
+      return invalid("credential_not_active", payer);
+    }
+    return { isValid: true, payer, commitmentId: ticket.macaroonId };
+  }
+
+  // 尚未簽發（由 /x402/settle 圈存）：ID 不得已存在，且餘額需足夠（非鎖定檢查，最終以 settle 為準）
+  if (ticket) return invalid("duplicate_commitment", payer);
+  const account = await ledger.getAccount(prisma, auth.user);
+  if (ledger.spendable(account) < auth.maxCap) return invalid("insufficient_funds", payer);
+  return { isValid: true, payer };
+}
 
 router.post(
   "/x402/verify",
-  rateLimit("x402_verify"),
+  rateLimit("x402_verify", byIp),
   asyncRoute(async (req, res) => {
     const { paymentPayload, paymentRequirements } = req.body || {};
-    const out = await _x402Verify(paymentPayload, paymentRequirements);
-    res.json(out);
+    res.json(await _x402Verify(paymentPayload, paymentRequirements));
   })
 );
 
+/**
+ * batch-settlement 的 settle：不廣播交易，而是由 Gateway 圈存並附署（capital-backed commitment）。
+ * 價值在之後的批次結算上鏈時移轉。已附署的憑證再次 settle 回傳同一結果（冪等）。
+ */
 router.post(
   "/x402/settle",
-  rateLimit("x402_settle"),
+  rateLimit("x402_settle", byIp),
   asyncRoute(async (req, res) => {
-    const { paymentPayload } = req.body || {};
-    const verify = await _x402Verify(paymentPayload, req.body?.paymentRequirements);
-    if (!verify.isValid) {
-      return res.json({
-        success: false,
-        errorReason: verify.invalidReason,
-        payer: verify.payer,
-        transaction: "",
-        network: config.chain.caip2,
-      });
-    }
+    const { paymentPayload, paymentRequirements } = req.body || {};
+    const verify = await _x402Verify(paymentPayload, paymentRequirements);
+    const base = { transaction: "", network: config.chain.caip2, payer: verify.payer };
+    if (!verify.isValid) return res.json({ success: false, errorReason: verify.invalidReason, ...base });
 
-    // batch-settlement: settle 階段**不廣播交易**，而是接受並儲存 commitment
     const p = paymentPayload.payload;
-    const result = await issuance.issue({
-      lockAuthorization: p.authorization,
-      userSignature: p.signature,
-      macaroonUuid: p.macaroonUuid,
-      requestId: req.id,
-    });
-
+    let result;
+    try {
+      result = await issuance.issue({
+        lockAuthorization: p.authorization,
+        userSignature: p.signature,
+        allowUnprepared: true,
+        requestId: req.id,
+      });
+    } catch (e) {
+      if (e instanceof ApiError) return res.json({ success: false, errorReason: e.key.toLowerCase(), ...base });
+      throw e;
+    }
     res.json({
       success: true,
-      payer: verify.payer,
-      transaction: "", // 依 x402 規格，batch-settlement 的價值於 Redeem 階段移轉
-      network: config.chain.caip2,
+      ...base,
       amount: result.lockedAmount,
-      extensions: { commitmentId: result.macaroonId, redeemEta: _nextSettlementEta() },
+      extensions: {
+        commitmentId: result.macaroonId,
+        gatewayAttestation: result.gatewayAttestation,
+        paymentPayload: result.paymentPayload,
+        settleDeadline: result.expiresAt + chain.getParams().settleSpan,
+      },
     });
   })
 );
 
-// ============================================================
-// Settlement Batches — 公開審計
-// ============================================================
-
-router.get(
-  "/settlement/batches",
-  asyncRoute(async (req, res) => {
-    const { page, pageSize, skip, take } = _pagination(req);
-    const where = {};
-    if (req.query.status) where.status = req.query.status;
-
-    const [data, total] = await Promise.all([
-      getPrisma().settlementBatch.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
-      getPrisma().settlementBatch.count({ where }),
-    ]);
-    res.json({ data: data.map(_serializeBatch), pagination: _pageMeta(page, pageSize, total) });
-  })
-);
-
-router.get(
-  "/settlement/batches/:batchRoot",
-  asyncRoute(async (req, res) => {
-    const batch = await getPrisma().settlementBatch.findUnique({
-      where: { batchRoot: req.params.batchRoot },
-      include: { macaroons: { select: { macaroonId: true } } },
-    });
-    if (!batch) throw new ApiError("MACAROON_NOT_FOUND", "Settlement batch not found");
-    res.json({
-      ..._serializeBatch(batch),
-      macaroonIds: batch.macaroons.map((m) => m.macaroonId),
-      onChainVerified: await chain.isBatchPosted(req.params.batchRoot),
-    });
-  })
-);
+router.post("/x402/external-pay", (req, res, next) => {
+  next(
+    new ApiError(
+      "FEATURE_DISABLED",
+      "x402 `exact` scheme is not supported: it requires an EOA payer signing EIP-3009, while funds here are held in the Vault."
+    )
+  );
+});
 
 // ============================================================
 // System
@@ -471,251 +834,126 @@ router.get(
 router.get(
   "/health",
   asyncRoute(async (req, res) => {
-    const services = { redis: "down", postgresql: "down", blockchain: "down" };
+    const services = { postgresql: "down", redis: "down", blockchain: "down" };
+    try {
+      await getPrisma().$queryRawUnsafe("SELECT 1");
+      services.postgresql = "up";
+    } catch {
+      /* down */
+    }
     try {
       await redis.getClient().ping();
       services.redis = "up";
-    } catch { /* stays down */ }
-    try {
-      await getPrisma().$queryRaw`SELECT 1`;
-      services.postgresql = "up";
-    } catch { /* stays down */ }
-    try {
-      if (await chain.getVaultBalance(ethers.ZeroAddress) !== null) services.blockchain = "up";
-    } catch { /* stays down */ }
+    } catch {
+      /* down */
+    }
+    if ((await chain.getSettlementFeeBps()) !== null) services.blockchain = "up";
 
-    const healthy = Object.values(services).every((s) => s === "up");
-    const degraded = services.redis === "up" && services.postgresql === "up";
+    let idx = { status: "unknown" };
+    if (services.postgresql === "up") idx = await indexerStatus.getStatus(getPrisma());
 
-    res.status(healthy || degraded ? 200 : 503).json({
-      status: healthy ? "healthy" : degraded ? "degraded" : "unhealthy",
+    // PostgreSQL 是權威帳本：不可用即不健康。其餘元件不可用或 Indexer 有缺口為降級。
+    const healthy = Object.values(services).every((s) => s === "up") && idx.status === "synced";
+    const status = services.postgresql !== "up" ? "unhealthy" : healthy ? "healthy" : "degraded";
+    res.status(status === "unhealthy" ? 503 : 200).json({
+      status,
       version: require("../../../package.json").version,
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       services,
+      indexer: { status: idx.status, reason: idx.reason ?? null, appliedBlock: idx.appliedBlock ?? null, gaps: idx.gaps ?? null },
     });
   })
 );
+
+// ============================================================
+// Admin（營運；需 X-Admin-Api-Key）
+// ============================================================
 
 router.get(
   "/admin/metrics",
   requireAdmin,
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
-    const [totalUsers, totalProviders, activeProviders, activeMacaroons, lastBatch, batchFailures] =
+    const cid = config.chain.chainId;
+    const [users, providers, activeProviders, locked, queued, sending, inFlightTx, dead, oldestOutbox, deficits, lastTx, conflicts] =
       await Promise.all([
-        prisma.user.count(),
+        prisma.account.count(),
         prisma.provider.count(),
         prisma.provider.count({ where: { isActive: true } }),
-        prisma.macaroonTicket.count({ where: { status: "LOCKED" } }),
-        prisma.settlementBatch.findFirst({ where: { status: "POSTED" }, orderBy: { postedAt: "desc" } }),
-        prisma.settlementBatch.count({
-          where: { status: "FAILED", createdAt: { gt: new Date(Date.now() - 86400000) } },
-        }),
+        prisma.macaroonTicket.aggregate({ where: { status: "LOCKED", chainId: cid }, _count: { _all: true }, _sum: { maxCapAmount: true } }),
+        prisma.macaroonTicket.aggregate({ where: { onChainStatus: "QUEUED", chainId: cid }, _count: { _all: true }, _sum: { actualAmount: true } }),
+        prisma.macaroonTicket.count({ where: { onChainStatus: "SENDING", chainId: cid } }),
+        prisma.settlementTx.count({ where: { chainId: cid, status: { in: ["PENDING", "SENDING"] } } }),
+        prisma.processedEvent.count({ where: { chainId: cid, status: "DEAD" } }),
+        prisma.outboxEvent.findFirst({ where: { processed: false }, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+        prisma.account.count({ where: { available: { lt: 0 } } }),
+        prisma.settlementTx.findFirst({ where: { chainId: cid, status: "MINED" }, orderBy: { minedAt: "desc" } }),
+        prisma.macaroonTicket.count({ where: { conflict: true, chainId: cid } }),
       ]);
-
-    const awaiting = await prisma.macaroonTicket.aggregate({
-      where: { status: "SETTLED", settlementBatchId: null },
-      _sum: { actualAmount: true },
-    });
-
-    const oldestOutbox = await prisma.outboxEvent.findFirst({
-      where: { processed: false },
-      orderBy: { createdAt: "asc" },
-      select: { createdAt: true },
-    });
-
-    const lastSnapshot = await prisma.balanceSnapshot.findFirst({
-      where: { isConsistent: false },
-      orderBy: { createdAt: "desc" },
-    });
-
     res.json({
-      totalUsers,
-      totalProviders,
+      accounts: users,
+      totalProviders: providers,
       activeProviders,
-      activeMacaroons,
-      // §13.6 告警紅線
-      reconciliationDiscrepancy: lastSnapshot ? (lastSnapshot.discrepancy ?? 0n).toString() : "0",
-      awaitingSettlementTotal: (awaiting._sum.actualAmount ?? 0n).toString(),
-      lastBatchPostedAt: lastBatch?.postedAt ? Math.floor(lastBatch.postedAt.getTime() / 1000) : null,
-      batchPostFailures24h: batchFailures,
+      activeMacaroons: locked._count._all,
+      lockedTotal: (locked._sum.maxCapAmount ?? 0n).toString(),
+      awaitingSettlementCount: queued._count._all,
+      awaitingSettlementTotal: (queued._sum.actualAmount ?? 0n).toString(),
+      itemsInFlight: sending,
+      settlementTxInFlight: inFlightTx,
+      lastSettlementMinedAt: lastTx ? _unix(lastTx.minedAt) : null,
+      deadLetters: dead,
+      deficitAccounts: deficits,
+      conflictingTickets: conflicts,
       outboxLagSeconds: oldestOutbox ? Math.floor((Date.now() - oldestOutbox.createdAt.getTime()) / 1000) : 0,
+      indexer: await indexerStatus.getStatus(prisma),
+      lastReconciliation: reconciliation.lastResult(),
     });
   })
 );
 
-// ============================================================
-// Deprecated — F6
-// ============================================================
+router.get(
+  "/admin/dead-letters",
+  requireAdmin,
+  asyncRoute(async (req, res) => {
+    const rows = await getPrisma().processedEvent.findMany({
+      where: { chainId: config.chain.chainId, status: "DEAD" },
+      orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }],
+      take: 200,
+    });
+    res.json({
+      data: rows.map((r) => ({
+        id: r.id.toString(),
+        txHash: r.txHash,
+        logIndex: r.logIndex,
+        blockNumber: Number(r.blockNumber),
+        contract: r.contract,
+        eventName: r.eventName,
+        accounts: r.accounts,
+        error: r.error,
+        attempts: r.attempts,
+        args: r.args?.decoded ?? null,
+      })),
+    });
+  })
+);
 
-router.post("/x402/external-pay", (req, res, next) => {
-  next(
-    new ApiError(
-      "FEATURE_DISABLED",
-      "External payment is disabled pending F6 resolution. " +
-        "x402 `exact` scheme requires an EOA payer signing EIP-3009; " +
-        "the Vault is a contract and USDC does not support ERC-1271."
-    )
-  );
-});
+router.post(
+  "/admin/dead-letters/:id/retry",
+  requireAdmin,
+  asyncRoute(async (req, res) => {
+    if (!/^[0-9]+$/.test(req.params.id)) throw new ApiError("BAD_REQUEST");
+    res.json(await indexer.retryDead(req.params.id));
+  })
+);
 
-// ============================================================
-// Helpers
-// ============================================================
-
-async function _x402Verify(paymentPayload, paymentRequirements) {
-  if (!paymentPayload || paymentPayload.x402Version !== 2) {
-    return { isValid: false, invalidReason: "unsupported_version" };
-  }
-  const accepted = paymentPayload.accepted || paymentRequirements;
-  if (!accepted || accepted.scheme !== "batch-settlement") {
-    return { isValid: false, invalidReason: "unsupported_scheme" };
-  }
-  if (accepted.network !== config.chain.caip2) {
-    return { isValid: false, invalidReason: "unsupported_network" };
-  }
-
-  const p = paymentPayload.payload;
-  if (!p?.signature || !p?.authorization) {
-    return { isValid: false, invalidReason: "malformed_payload" };
-  }
-
-  let payer;
-  try {
-    payer = eip712.recoverLockAuthSigner(p.authorization, p.signature);
-  } catch {
-    return { isValid: false, invalidReason: "invalid_signature" };
-  }
-  if (!eip712.addressEquals(payer, p.authorization.user)) {
-    return { isValid: false, invalidReason: "invalid_signature", payer };
-  }
-
-  // capital-backed：確認使用者確有足額資本
-  const { available } = await redis.balance.getBalance(payer);
-  if (available < BigInt(p.authorization.maxCap)) {
-    return { isValid: false, invalidReason: "insufficient_funds", payer };
-  }
-
-  return { isValid: true, payer };
-}
-
-function _paymentRequirements(p) {
-  return {
-    scheme: "batch-settlement",
-    network: config.chain.caip2,
-    amount: "0", // 由 client 於 LockAuthorization 中指定 maxCap
-    asset: config.chain.contracts.usdc,
-    payTo: p.address,
-    maxTimeoutSeconds: config.macaroon.maxTtlSeconds,
-    extra: {
-      name: "USDC",
-      version: "2",
-      commitmentModel: "capital-backed",
-      vault: config.chain.contracts.vault,
-    },
-  };
-}
-
-function _assertSafeCallbackUrl(url) {
-  if (!url) return;
-  let u;
-  try {
-    u = new URL(url);
-  } catch {
-    throw new ApiError("BAD_REQUEST", "callbackUrl is not a valid URL");
-  }
-  // SSRF 防護（Gateway_interface.yaml 約束）
-  if (u.protocol !== "https:") throw new ApiError("BAD_REQUEST", "callbackUrl must use https");
-  const host = u.hostname;
-  const blocked =
-    /^(localhost|\[?::1\]?)$/i.test(host) ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^0\./.test(host);
-  if (blocked) throw new ApiError("BAD_REQUEST", "callbackUrl must not target private networks");
-}
-
-function _pagination(req) {
-  const page = Math.max(1, Number(req.query.page) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
-  return { page, pageSize, skip: (page - 1) * pageSize, take: pageSize };
-}
-
-function _pageMeta(page, pageSize, totalItems) {
-  return { page, pageSize, totalItems, totalPages: Math.ceil(totalItems / pageSize) };
-}
-
-function _nextSettlementEta() {
-  const i = config.settlement.intervalMs;
-  return Math.floor((Math.ceil(Date.now() / i) * i) / 1000);
-}
-
-function _serializeProvider(p) {
-  return {
-    address: p.address,
-    endpointUrl: p.endpointUrl,
-    pubKey: p.pubKey || null, // 選填 metadata
-    openapiURI: p.openapiURI || null,
-    stakeAmount: p.stakeAmount.toString(),
-    isActive: p.isActive,
-    tags: p.tags,
-    supportedChains: p.supportedChains,
-  };
-}
-
-function _serializeTx(t) {
-  return {
-    id: t.id,
-    txHash: t.txHash,
-    chainId: t.chainId,
-    type: t.type,
-    status: t.status,
-    grossAmount: t.grossAmount.toString(),
-    netAmount: t.netAmount.toString(),
-    feeAmount: t.feeAmount.toString(),
-    tokenAddress: t.tokenAddress,
-    blockNumber: t.blockNumber ? Number(t.blockNumber) : null,
-    confirmations: t.confirmations,
-    createdAt: t.createdAt.toISOString(),
-  };
-}
-
-function _serializeMacaroon(m) {
-  return {
-    macaroonId: m.macaroonId,
-    providerAddress: m.providerAddress,
-    maxCapAmount: m.maxCapAmount.toString(),
-    actualAmount: m.actualAmount ? m.actualAmount.toString() : null,
-    refundedAmount: m.refundedAmount ? m.refundedAmount.toString() : null,
-    status: m.status,
-    chainId: m.chainId,
-    serviceId: m.serviceId,
-    expiresAt: Math.floor(m.expiresAt.getTime() / 1000),
-    settledAt: m.settledAt ? m.settledAt.toISOString() : null,
-    settlementBatchId: m.settlementBatchId,
-    createdAt: m.createdAt.toISOString(),
-  };
-}
-
-function _serializeBatch(b) {
-  return {
-    batchRoot: b.batchRoot,
-    chainId: b.chainId,
-    status: b.status,
-    txHash: b.txHash,
-    totalDebits: b.totalDebits.toString(),
-    totalCredits: b.totalCredits.toString(),
-    treasuryFee: b.treasuryFee.toString(),
-    macaroonCount: b.macaroonCount,
-    userCount: b.userCount,
-    providerCount: b.providerCount,
-    postedAt: b.postedAt ? b.postedAt.toISOString() : null,
-    createdAt: b.createdAt.toISOString(),
-  };
-}
+router.post(
+  "/admin/reconcile",
+  requireAdmin,
+  asyncRoute(async (req, res) => {
+    res.json(await reconciliation.runOnce());
+  })
+);
 
 module.exports = router;
+module.exports._x402Verify = _x402Verify;

@@ -1,172 +1,96 @@
 // src/workers/outboxWorker.js
-// Outbox → Redis 冪等同步 — 設計文件 §13.1 ③、§13.3
+// Outbox → Redis 投影（D8；TASK-BE-07／WK-01）
 //
-// 職責: PG 是權威層，Redis 是熱帳本。凡「PG 已寫但 Redis 未跟上」的操作
-// 都由本 worker 重放至成功，這是 §13.3 補償表中多數項目的執行者。
+// PostgreSQL 是權威帳本；Redis 只保存帳戶餘額快照。本 worker 消費 ACCOUNT_PROJECTION 事件：
+// 讀取 PG 當下的 Account 列，以版本號覆寫 Redis 快照（只會前進，重複或亂序投遞都安全）。
 //
-// 查詢模式: FOR UPDATE SKIP LOCKED —— 多實例可安全並行，不會重複處理同一事件。
+// 多行程安全：以單一 UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED) 原子取得租約，
+// 其他行程在租約到期前不會取到同一批事件；行程當掉後租約到期即可被接手。
 
 "use strict";
 
+const crypto = require("crypto");
 const { config } = require("../core/config");
 const { getPrisma } = require("../core/db");
 const redis = require("../redis");
+const { makeLoop, log } = require("./loop");
 
-let _running = false;
-let _timer = null;
+const WORKER_ID = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
 
-/** 處理單一事件 — 所有 handler 都必須冪等 */
-async function handleEvent(evt) {
-  const p = evt.payload || {};
-
-  switch (evt.eventType) {
-    case "MACAROON_SETTLED": {
-      // Redis Lua settle 內含冪等鎖，重放安全
-      const r = await redis.macaroon.settle(evt.aggregateId, {
-        userAddress: p.userAddress,
-        providerAddress: p.providerAddress,
-        maxCapAmount: BigInt(p.maxCapAmount),
-        actualAmount: BigInt(p.actualAmount),
-      });
-      // ALREADY_SETTLED / MACAROON_EXPIRED 都代表無需再做，視為完成
-      return { done: true, note: r.success ? "settled" : r.reason };
-    }
-
-    case "MACAROON_EXPIRED": {
-      // 以 PG status=EXPIRED 為準；釋放圈存
-      await redis.balance.releaseFromLocked(p.userAddress, BigInt(p.maxCapAmount));
-      await redis.getClient().del(require("../redis/keyBuilder").keys.macaroonLocked(evt.aggregateId));
-      return { done: true };
-    }
-
-    case "MACAROON_ISSUED":
-      // 圈存於簽發時已同步寫入 Redis（Redis-first），此事件僅供稽核與 WS 推播
-      return { done: true };
-
-    case "WITHDRAW_SIGNED":
-      // 扣款於出金流程中同步完成，此事件僅供稽核
-      return { done: true };
-
-    case "BALANCE_CREDITED": {
-      await redis.balance.increaseAvailable(p.address, BigInt(p.amount));
-      return { done: true };
-    }
-
-    case "PROVIDER_SYNCED": {
-      await redis.provider.setMetadata(p.address, p.metadata);
-      if (p.metadata?.isActive === "true" || p.metadata?.isActive === true) {
-        await redis.provider.addActiveProvider(p.address, p.metadata.stakeAmount || 0);
-      } else {
-        await redis.provider.removeActiveProvider(p.address);
-      }
-      return { done: true };
-    }
-
-    case "DISPUTE_OPENED": {
-      await redis.dispute.freezeProvider(p.providerAddress, evt.aggregateId);
-      await redis.dispute.setDisputeStatus(evt.aggregateId, {
-        status: p.status || "EVIDENCE_PERIOD",
-        userAddress: p.userAddress,
-        providerAddress: p.providerAddress,
-        macaroonId: p.macaroonId,
-        disputedAmount: p.disputedAmount,
-        evidenceDeadline: p.evidenceDeadline,
-        onChainDisputeId: p.onChainDisputeId,
-      });
-      return { done: true };
-    }
-
-    case "DISPUTE_RESOLVED": {
-      // 只解除該筆爭議 —— 供應商若仍有其他爭議，凍結必須維持（F8）
-      await redis.dispute.unfreezeProvider(p.providerAddress, evt.aggregateId);
-      await redis.dispute.updateDisputeStatus(evt.aggregateId, { status: p.status });
-      await redis.dispute.setDisputeExpiry(evt.aggregateId);
-      return { done: true };
-    }
-
-    case "SETTLEMENT_BATCH_POSTED":
-      // 鏈上入帳不影響 Redis 熱帳本（熱帳本早已反映），僅稽核
-      return { done: true };
-
-    default:
-      // 未知事件不阻塞佇列，標記完成並記錄
-      console.warn(JSON.stringify({ level: "warn", type: "unknown_outbox_event", eventType: evt.eventType, id: evt.id }));
-      return { done: true, note: "unknown_event_type" };
-  }
+async function claim(prisma, workerId, limit) {
+  return prisma.$queryRawUnsafe(
+    `UPDATE "OutboxEvent" SET "lockedBy" = $1, "lockedUntil" = now() + ($2 || ' milliseconds')::interval
+     WHERE "id" IN (
+       SELECT "id" FROM "OutboxEvent"
+       WHERE "processed" = false AND "retryCount" < $3
+         AND ("lockedUntil" IS NULL OR "lockedUntil" < now())
+       ORDER BY "createdAt" ASC
+       LIMIT $4
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING "id", "aggregateType", "aggregateId", "eventType", "payload", "retryCount"`,
+    workerId,
+    String(config.workers.outboxLeaseMs),
+    config.workers.outboxMaxRetry,
+    limit
+  );
 }
 
-/** 拉取並處理一批 */
-async function processBatch() {
+async function handle(prisma, evt) {
+  if (evt.eventType === "ACCOUNT_PROJECTION") {
+    const address = evt.payload?.address || evt.aggregateId;
+    const account = await prisma.account.findUnique({ where: { address } });
+    if (account) await redis.projection.writeSnapshot(account);
+    return;
+  }
+  // 舊版事件型別（v2 的 Redis 熱帳本同步）在 v3 沒有對應動作：帳戶投影已涵蓋全部餘額變動
+}
+
+/**
+ * 處理一批事件
+ * @returns {Promise<{claimed:number, done:number, failed:number}>}
+ */
+async function runOnce({ workerId = WORKER_ID, limit = config.workers.outboxBatchSize } = {}) {
   const prisma = getPrisma();
+  const events = await claim(prisma, workerId, limit);
+  let done = 0;
+  let failed = 0;
 
-  // FOR UPDATE SKIP LOCKED: 多實例安全並行
-  const rows = await prisma.$queryRaw`
-    SELECT id, "aggregateType", "aggregateId", "eventType", payload, "retryCount"
-    FROM "OutboxEvent"
-    WHERE processed = false AND "retryCount" < ${config.workers.outboxMaxRetry}
-    ORDER BY "createdAt" ASC
-    LIMIT ${config.workers.outboxBatchSize}
-    FOR UPDATE SKIP LOCKED
-  `;
-
-  if (rows.length === 0) return 0;
-
-  for (const evt of rows) {
+  for (const evt of events) {
     try {
-      const result = await handleEvent(evt);
-      if (result.done) {
-        await prisma.outboxEvent.update({
-          where: { id: evt.id },
-          data: { processed: true, processedAt: new Date(), error: result.note || null },
-        });
-      }
-    } catch (e) {
-      const retryCount = evt.retryCount + 1;
-      await prisma.outboxEvent.update({
-        where: { id: evt.id },
-        data: { retryCount, error: e.message },
+      await handle(prisma, evt);
+      // 只有仍持有租約時才標記完成
+      const r = await prisma.outboxEvent.updateMany({
+        where: { id: evt.id, lockedBy: workerId, processed: false },
+        data: { processed: true, processedAt: new Date(), lockedBy: null, lockedUntil: null, error: null },
       });
-
-      // §13.3: 重試 >5 次即告警（可能是資料異常而非暫時性故障）
+      done += r.count;
+    } catch (e) {
+      failed++;
+      const retryCount = evt.retryCount + 1;
+      await prisma.outboxEvent.updateMany({
+        where: { id: evt.id, lockedBy: workerId },
+        data: { retryCount, error: String(e.message).slice(0, 1000), lockedBy: null, lockedUntil: null },
+      });
       if (retryCount >= config.workers.outboxMaxRetry) {
-        console.error(
-          JSON.stringify({
-            level: "alert",
-            type: "outbox_event_exhausted",
-            eventId: evt.id,
-            eventType: evt.eventType,
-            aggregateId: evt.aggregateId,
-            error: e.message,
-            hint: "已達重試上限並停止處理；Redis 熱帳本可能落後於 PG，需人工介入",
-          })
-        );
+        // 不再重試的投影事件不影響帳本正確性；對帳 worker 會以 PG 重寫 Redis
+        log("alert", "outbox", "event exceeded retry limit", { id: evt.id, eventType: evt.eventType, error: e.message });
       }
     }
   }
-
-  return rows.length;
+  return { claimed: events.length, done, failed };
 }
 
-async function start() {
-  _running = true;
-  const loop = async () => {
-    if (!_running) return;
-    try {
-      const n = await processBatch();
-      // 有事件時立即續處理，無事件才等待（降低尖峰延遲）
-      _timer = setTimeout(loop, n > 0 ? 0 : config.workers.outboxPollMs);
-    } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "outbox_loop_error", error: e.message }));
-      _timer = setTimeout(loop, config.workers.outboxPollMs);
-    }
-  };
-  loop();
-  console.log(JSON.stringify({ level: "info", msg: "outboxWorker started" }));
+/** 持續處理直到沒有待辦（測試與重建腳本使用） */
+async function drain(opts) {
+  let total = 0;
+  for (;;) {
+    const r = await runOnce(opts);
+    total += r.done;
+    if (r.claimed === 0 || r.done === 0) return total;
+  }
 }
 
-function stop() {
-  _running = false;
-  if (_timer) clearTimeout(_timer);
-}
+const loop = makeLoop("outbox", () => config.workers.outboxPollMs, () => runOnce());
 
-module.exports = { start, stop, processBatch, handleEvent };
+module.exports = { ...loop, runOnce, drain, claim, WORKER_ID };

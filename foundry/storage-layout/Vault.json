@@ -1,0 +1,116 @@
+[
+  {
+    "slot": "0",
+    "offset": 0,
+    "label": "_usdc",
+    "type": "contract IERC20"
+  },
+  {
+    "slot": "1",
+    "offset": 0,
+    "label": "_userBalances",
+    "type": "mapping(address => uint256)"
+  },
+  {
+    "slot": "2",
+    "offset": 0,
+    "label": "_treasuryBalance",
+    "type": "uint256"
+  },
+  {
+    "slot": "3",
+    "offset": 0,
+    "label": "_usedNonces",
+    "type": "mapping(address => mapping(uint256 => bool))"
+  },
+  {
+    "slot": "4",
+    "offset": 0,
+    "label": "_dailyWithdrawLimit",
+    "type": "uint256"
+  },
+  {
+    "slot": "5",
+    "offset": 0,
+    "label": "_dailyWithdrawn",
+    "type": "mapping(address => uint256)"
+  },
+  {
+    "slot": "6",
+    "offset": 0,
+    "label": "_dailyResetAt",
+    "type": "mapping(address => uint256)"
+  },
+  {
+    "slot": "7",
+    "offset": 0,
+    "label": "_authorizedContracts",
+    "type": "mapping(bytes32 => address)"
+  },
+  {
+    "slot": "8",
+    "offset": 0,
+    "label": "__deprecated_supportedTokens",
+    "type": "mapping(address => bool)"
+  },
+  {
+    "slot": "9",
+    "offset": 0,
+    "label": "_withdrawSigner",
+    "type": "address"
+  },
+  {
+    "slot": "10",
+    "offset": 0,
+    "label": "__deprecated_postedBatches",
+    "type": "mapping(bytes32 => bool)"
+  },
+  {
+    "slot": "11",
+    "offset": 0,
+    "label": "_settlements",
+    "type": "mapping(bytes32 => struct IVault.SettlementRecord)"
+  },
+  {
+    "slot": "12",
+    "offset": 0,
+    "label": "_lastSettledAt",
+    "type": "mapping(address => uint64)"
+  },
+  {
+    "slot": "13",
+    "offset": 0,
+    "label": "_validAttestationSigners",
+    "type": "mapping(address => bool)"
+  },
+  {
+    "slot": "14",
+    "offset": 0,
+    "label": "_attestationSigner",
+    "type": "address"
+  },
+  {
+    "slot": "15",
+    "offset": 0,
+    "label": "_settlementFeeBps",
+    "type": "uint256"
+  },
+  {
+    "slot": "16",
+    "offset": 0,
+    "label": "_reserved",
+    "type": "mapping(address => uint256)"
+  },
+  {
+    "slot": "17",
+    "offset": 0,
+    "label": "_bonds",
+    "type": "mapping(bytes32 => struct Vault.Bond)"
+  },
+  {
+    "slot": "18",
+    "offset": 0,
+    "label": "_totalBondHeld",
+    "type": "uint256"
+  }
+]

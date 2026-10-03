@@ -1,0 +1,73 @@
+/**
+ * React Query 快取鍵（TASK-FE-A2／A3）。本檔不依賴任何套件。
+ *
+ * 規則：
+ * - 所有業務資料的鍵都包含「部署範圍」＝ chainId ＋ Vault 地址。合約重新部署（Vault 地址改變）
+ *   或 Gateway 換鏈後，舊部署的快取不會被新畫面讀到。
+ * - 帳戶資料的鍵另含帳戶地址（小寫）。切換帳戶後鍵不同，舊帳戶的回應即使晚到也寫不進新帳戶的畫面。
+ * - 不使用 placeholderData／keepPreviousData：那正是會把上一個帳戶的數字留在畫面上的機制。
+ */
+
+export interface DeploymentScope {
+  chainId: number
+  /** Vault 合約地址，作為部署版本的識別。 */
+  vault: string
+}
+
+const ROOT = 'x402'
+
+function scopeParts(scope: DeploymentScope): [number, string] {
+  return [scope.chainId, scope.vault.toLowerCase()]
+}
+
+export const queryKeys = {
+  /** meta 是決定部署範圍的來源，本身只以 API 位址區分。 */
+  meta: (apiBaseUrl: string | null) => [ROOT, 'meta', apiBaseUrl ?? ''] as const,
+
+  /** 所有帳戶資料的共同前綴，用於切換帳戶／登出時一次取消並清除。 */
+  accountRoot: [ROOT, 'account'] as const,
+
+  userBalance: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-balance'] as const,
+
+  userMacaroonCount: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-macaroon-count'] as const,
+
+  providerProfile: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-profile'] as const,
+
+  providerBalance: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-balance'] as const,
+
+  /** 公開資料：不含帳戶，但仍含部署範圍。 */
+  providers: (scope: DeploymentScope, page: number, pageSize: number) =>
+    [ROOT, 'public', ...scopeParts(scope), 'providers', page, pageSize] as const,
+
+  /** 錢包帳戶型別（EOA／合約）檢查；資料來自錢包自己的 RPC，不屬於 Gateway 帳戶資料。 */
+  walletKind: (chainId: number, address: string) => [ROOT, 'wallet-kind', chainId, address.toLowerCase()] as const,
+}
+
+/** 尚未取得部署範圍或帳戶時使用的佔位鍵；對應的查詢一律 disabled，永遠不會有資料。 */
+export const DISABLED_KEY = [ROOT, 'disabled'] as const
+
+/** 是否為帳戶資料的鍵。 */
+export function isAccountQueryKey(key: readonly unknown[]): boolean {
+  return key[0] === ROOT && key[1] === 'account'
+}
+
+/** 取出帳戶資料鍵中的地址（小寫）；不是帳戶鍵回傳 null。 */
+export function accountOfQueryKey(key: readonly unknown[]): string | null {
+  if (!isAccountQueryKey(key)) return null
+  const address = key[4]
+  return typeof address === 'string' ? address : null
+}
+
+/**
+ * 是否為「目前帳戶以外」的帳戶資料。切換帳戶或登出時用它挑出要取消與清除的查詢。
+ * `currentAddress` 為 null（已登出）時，所有帳戶資料都算。
+ */
+export function isStaleAccountQueryKey(key: readonly unknown[], currentAddress: string | null): boolean {
+  if (!isAccountQueryKey(key)) return false
+  if (currentAddress === null) return true
+  return accountOfQueryKey(key) !== currentAddress.toLowerCase()
+}

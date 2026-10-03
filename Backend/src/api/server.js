@@ -1,27 +1,35 @@
 // src/api/server.js
-// API Server 進程 — 設計文件 §13.1 ①
+// API Server 進程
 //
-// 啟動順序（含災難恢復）: Indexer → Outbox Worker → API Server
+// 啟動時核對部署（chainId、合約間參照、簽署者、協議常數）；任何不一致即不啟動，
+// 避免對錯誤的鏈或舊部署簽發憑證（TASK-OPS-02）。
 
 "use strict";
 
 const express = require("express");
 const { config, validate } = require("../core/config");
 const { getPrisma, disconnect } = require("../core/db");
+const { assertLedgerMatchesDeployment } = require("../core/deployment");
 const redis = require("../redis");
 const signer = require("../signer");
 const chain = require("../chain");
 const mw = require("./middlewares");
-const routes = require("./routes");
 
 function createApp() {
+  const routes = require("./routes");
   const app = express();
 
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "512kb" }));
+  // 只有明確設定 TRUST_PROXY 才採信 X-Forwarded-For；否則限流以直接連線的來源 IP 為準（無法偽造）
+  if (config.server.trustProxy) {
+    const tp = config.server.trustProxy;
+    app.set("trust proxy", /^[0-9]+$/.test(tp) ? Number(tp) : tp);
+  }
   app.use(mw.requestId);
+  app.use(mw.cors);
+  app.use(express.json({ limit: "512kb" }));
 
-  // BigInt 無法直接 JSON 序列化 —— 統一在此攔截，避免各路由重複處理
+  // BigInt 無法直接 JSON 序列化：統一轉為十進位字串
   app.set("json replacer", (_key, value) => (typeof value === "bigint" ? value.toString() : value));
 
   app.use("/v1", routes);
@@ -34,25 +42,37 @@ function createApp() {
   return app;
 }
 
-async function start() {
-  validate("api");
+/** 初始化共用元件（簽名、Redis、部署核對、協議參數）。測試與腳本也使用。 */
+async function init() {
   signer.init();
   await redis.initialize();
+  const addrs = signer.getAddresses();
+  const verified = await chain.verifyDeployment({
+    attestationSigner: addrs.attestationSigner,
+    withdrawSigner: addrs.withdrawSigner,
+  });
+  await chain.loadParams();
+  await assertLedgerMatchesDeployment(getPrisma());
+  return verified;
+}
 
-  // 啟動時核對鏈上安全常數（MAX_MACAROON_TTL）
-  // 設定值大於鏈上常數會使簽發的憑證超出 Exit 挑戰窗口涵蓋範圍
-  await chain.verifyOnChainConstants();
+async function start() {
+  validate("api");
+  const verified = await init();
 
   const app = createApp();
   const server = app.listen(config.server.port, () => {
+    const addrs = signer.getAddresses();
     console.log(
       JSON.stringify({
         level: "info",
         msg: "x402 Gateway API started",
         port: config.server.port,
         env: config.env,
-        chainId: config.chain.chainId,
-        signers: signer.getAddresses(),
+        deployment: verified,
+        contracts: config.chain.contracts,
+        signers: { attestation: addrs.attestationSigner, withdraw: addrs.withdrawSigner },
+        corsOrigins: config.server.corsOrigins,
       })
     );
   });
@@ -61,10 +81,9 @@ async function start() {
     console.log(JSON.stringify({ level: "info", msg: `received ${sig}, shutting down` }));
     server.close(async () => {
       await disconnect();
-      await redis.close?.();
+      await redis.close();
       process.exit(0);
     });
-    // 逾時強制退出，避免卡在未關閉的連線
     setTimeout(() => process.exit(1), 10000).unref();
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
@@ -80,4 +99,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp, start };
+module.exports = { createApp, init, start };

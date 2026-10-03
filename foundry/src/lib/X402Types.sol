@@ -8,7 +8,8 @@ pragma solidity ^0.8.20;
  *         在鏈上驗證（Dispute 爭議綁定 / v2 ExitManager 挑戰）。
  *
  *         Domain 以 Vault 地址為 verifyingContract（系統的資金信任錨），
- *         使 Dispute 與未來的 ExitManager 能驗證同一份簽名。
+ *         使 Vault、Dispute 與 ExitManager 能驗證同一份簽名。
+ *         規格見 Backend/docs/Protocol_Spec_v3.md §4。
  *
  * EIP-712 Domain: { name: "X402", version: "1", chainId, verifyingContract: vault }
  */
@@ -48,6 +49,34 @@ library X402Types {
         uint256 reportedAt;
     }
 
+    /**
+     * @dev 結算附署 — Gateway 附署金鑰對「此憑證的最終結算金額」簽名。
+     *      階段一（expiresAt + SETTLEMENT_GRACE 之前）的鏈上結算必須附此簽名，
+     *      防止供應商以另一份較高金額的 UsageReport 搶先上鏈（規格 v3 §3、D14）。
+     */
+    struct SettlementAttestation {
+        bytes32 macaroonId;
+        uint256 actualAmount;
+    }
+
+    /**
+     * @dev 鏈上逐筆結算項目（規格 v3 §5）。每筆都帶齊當事人簽名，任何人可代送。
+     * @param auth                  使用者簽發時的圈存授權
+     * @param userSig               使用者對 auth 的簽名
+     * @param lockAttestation       Gateway 對 auth 同一 digest 的附署（資金已於鏈下保留）
+     * @param report                供應商用量回報
+     * @param providerSig           供應商對 report 的簽名
+     * @param settlementAttestation Gateway 對 (macaroonId, actualAmount) 的附署；階段二可為空
+     */
+    struct SettlementItem {
+        LockAuthorization auth;
+        bytes userSig;
+        bytes lockAttestation;
+        UsageReport report;
+        bytes providerSig;
+        bytes settlementAttestation;
+    }
+
     // ==========================================
     // TypeHashes
     // ==========================================
@@ -58,6 +87,10 @@ library X402Types {
 
     bytes32 internal constant USAGE_REPORT_TYPEHASH = keccak256(
         "UsageReport(bytes32 macaroonId,uint256 actualAmount,uint256 reportedAt)"
+    );
+
+    bytes32 internal constant SETTLEMENT_ATTESTATION_TYPEHASH = keccak256(
+        "SettlementAttestation(bytes32 macaroonId,uint256 actualAmount)"
     );
 
     bytes32 private constant EIP712_DOMAIN_TYPEHASH = keccak256(
@@ -113,5 +146,15 @@ library X402Types {
         internal view returns (bytes32)
     {
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator(vault), hashUsageReport(report)));
+    }
+    /// @dev SettlementAttestation 的最終簽名 digest
+    function settlementAttestationDigest(bytes32 macaroonId, uint256 actualAmount, address vault)
+        internal view returns (bytes32)
+    {
+        return keccak256(abi.encodePacked(
+            "\x19\x01",
+            domainSeparator(vault),
+            keccak256(abi.encode(SETTLEMENT_ATTESTATION_TYPEHASH, macaroonId, actualAmount))
+        ));
     }
 }

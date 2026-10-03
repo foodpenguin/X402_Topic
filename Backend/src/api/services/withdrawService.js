@@ -1,266 +1,158 @@
 // src/api/services/withdrawService.js
-// 出金 — 設計文件 §13.2 流程 [D]
+// 出金 proof 簽發（規格 v3 §4、§7；TASK-BE-05／BE-13）
 //
-// 這是資金決策路徑，防護最密：
-//   1. 分散式鎖（防併發雙重出金）
-//   2. 身份簽名驗證
-//   3. 供應商加驗爭議凍結（**含權威層 fallback**，修 12.3）
-//   4. 出金上限 = min(熱帳本, 鏈上已入帳)  ← 鏈上有最多 1 小時入帳延遲
-//   5. nonce 遞增（鏈上 isNonceUsed 為最終權威）
-//   6. 扣款 → 簽發 proof
-//   7. 任一步失敗即同步反向補償
+// 流程（全部在單一 PG 交易內，提交成功才回傳 proof）：
+//   驗證 WithdrawRequest 簽名（一次性：digest 唯一）→ 鎖定帳戶列 → 檢查可動用額與帳戶狀態 →
+//   配發 nonce → 簽 WithdrawProof → 寫入 Withdrawal 與帳本分錄（AVAILABLE → WITHDRAW_PENDING）。
+//
+// 帳本先扣款再交出 proof：proof 逾期未用時，由 reclaimCron 在**鏈上確認 nonce 未使用**後才回收。
+// 鏈上狀態未知（RPC 錯誤）時一律停止，不簽、不回收（CR-WD-01）。
 
 "use strict";
 
 const { ethers } = require("ethers");
 const { config } = require("../../core/config");
 const { ApiError } = require("../../core/errors");
-const { getPrisma, enqueueOutbox } = require("../../core/db");
+const clock = require("../../core/clock");
+const { getPrisma, audit } = require("../../core/db");
+const ledger = require("../../core/ledger");
+const eip712 = require("../../core/eip712");
 const signer = require("../../signer");
-const redis = require("../../redis");
-const { keys } = require("../../redis/keyBuilder");
 const chain = require("../../chain");
+const guards = require("./guards");
 
-const ACTIVE_DISPUTE_STATUSES = ["OPENED", "EVIDENCE_PERIOD", "ARBITRATION"];
+const TX_OPTS = { timeout: 15000, maxWait: 5000 };
 
-/**
- * 使用者出金
- * @param {'user'|'provider'} role
- */
-async function requestWithdraw({ address, amount, chainId, signature, timestamp, role, requestId }) {
-  const account = ethers.getAddress(address);
-  const amt = _parseAmount(amount);
-
-  if (chainId !== undefined && Number(chainId) !== config.chain.chainId) {
-    throw new ApiError("UNSUPPORTED_CHAIN");
-  }
-  if (amt < config.withdraw.minAmount) {
-    throw new ApiError("BELOW_MIN_WITHDRAW");
-  }
-
-  const lockKey = role === "provider" ? keys.lockProviderWithdraw(account) : keys.lockUserWithdraw(account);
-
-  return redis.lock.withLock(lockKey, async () => {
-    // 2. 身份簽名（證明請求由帳戶持有人發起）
-    _verifyIdentitySignature({ account, amount: amt, timestamp, signature });
-
-    // 3. 供應商: 爭議凍結檢查（含權威層 fallback）
-    if (role === "provider") {
-      await _assertNotFrozen(account);
-    }
-
-    // 4. 出金上限 = min(熱帳本餘額, 鏈上已入帳餘額)
-    const hot = role === "provider"
-      ? await redis.provider.getPendingBalance(account)
-      : (await redis.balance.getBalance(account)).available;
-
-    if (hot < amt) throw new ApiError("INSUFFICIENT_BALANCE");
-
-    // F14 修復: 資金決策路徑 **fail-closed**。
-    //
-    // 舊版在 RPC 失效（onChain === null）時直接跳過上限檢查，屬 fail-open ——
-    // 與 chain/index.js 明文政策「資金決策若查不到，上層必須拒絕放行」矛盾。
-    //
-    // 後果雖非盜領（鏈上 Vault 仍會擋下超額出金），但會簽出無法使用的 proof、
-    // 白白消耗 nonce，且使用者餘額遭扣後需等 reclaimCron 才退回。
-    // 簽發一份自己無法對權威層驗證的出金證明，本身就不該發生。
-    const onChain = await chain.getVaultBalance(account);
-    if (onChain === null) {
-      throw new ApiError(
-        "SIGNER_UNAVAILABLE",
-        "Cannot verify on-chain balance (RPC unavailable). Withdrawals are halted until the authoritative layer is reachable."
-      );
-    }
-    if (onChain < amt) {
-      throw new ApiError("EXCEEDS_ONCHAIN_BALANCE", undefined, {
-        onChainBalance: onChain.toString(),
-        awaitingSettlement: (hot > onChain ? hot - onChain : 0n).toString(),
-      });
-    }
-
-    // 5. nonce（鏈上為最終權威，此處僅取得候選值）
-    const nonce = await redis.nonce.getAndIncrement(account);
-    const used = await chain.isNonceUsed(account, nonce);
-    if (used) {
-      // Redis 計數器落後於鏈上（可能來自災難重建）→ 拒絕並要求重試
-      throw new ApiError("NONCE_USED", "Nonce already used on-chain; please retry");
-    }
-
-    // 6. 扣款
-    const debited = role === "provider"
-      ? await redis.provider.decreasePending(account, amt)
-      : await redis.balance.decreaseAvailable(account, amt);
-
-    if (!debited.success) throw new ApiError("INSUFFICIENT_BALANCE");
-
-    const deadline = Math.floor(Date.now() / 1000) + config.withdraw.proofTtlSeconds;
-
-    try {
-      // 7. PG 記錄 + 簽發
-      const prisma = getPrisma();
-      await prisma.$transaction(async (tx) => {
-        await tx.onChainTransaction.create({
-          data: {
-            chainId: config.chain.chainId,
-            type: role === "provider" ? "PROVIDER_WITHDRAW" : "USER_WITHDRAW",
-            status: "PENDING",
-            userAddress: role === "user" ? account : null,
-            providerAddress: role === "provider" ? account : null,
-            grossAmount: amt,
-            netAmount: amt,
-          },
-        });
-
-        if (role === "provider") {
-          await tx.provider.update({
-            where: { address: account },
-            data: { withdrawNonce: Number(nonce), pendingBalance: { decrement: amt } },
-          });
-        } else {
-          await tx.user.update({
-            where: { address: account },
-            data: { nonce: Number(nonce), availableBalance: { decrement: amt } },
-          });
-        }
-
-        await enqueueOutbox(tx, {
-          aggregateType: role === "provider" ? "Provider" : "User",
-          aggregateId: account,
-          eventType: "WITHDRAW_SIGNED",
-          payload: { amount: amt, nonce, deadline },
-        });
-      });
-
-      const proof = await signer.signWithdrawProof({
-        account,
-        amount: amt,
-        deadline,
-        nonce,
-        requestId,
-        actorRole: role,
-      });
-
-      return {
-        withdrawProof: {
-          account,
-          amount: amt.toString(),
-          token: config.chain.contracts.usdc,
-          deadline,
-          nonce: nonce.toString(),
-        },
-        gatewaySignature: proof.signature,
-        contractAddress: config.chain.contracts.vault,
-        chainId: config.chain.chainId,
-      };
-    } catch (err) {
-      // §13.3-D 同步補償: 已扣款但無 proof → 立即退回
-      await _compensateWithdraw(account, amt, role, nonce, requestId, err);
-      throw err instanceof ApiError ? err : new ApiError("SIGNER_UNAVAILABLE");
-    }
-  }, 30000);
+function _proofResponse(w, replay) {
+  return {
+    withdrawalId: w.id,
+    account: w.account,
+    role: w.role,
+    amount: w.amount.toString(),
+    token: ethers.getAddress(config.chain.contracts.usdc),
+    nonce: w.nonce,
+    deadline: Math.floor(w.deadline.getTime() / 1000),
+    signature: w.signature,
+    vault: ethers.getAddress(config.chain.contracts.vault),
+    chainId: config.chain.chainId,
+    // 使用者呼叫的 Vault 函式；兩者驗證同一種 WithdrawProof
+    method: w.role === "provider" ? "providerWithdraw" : "userWithdraw",
+    replay,
+  };
 }
 
 /**
- * 爭議凍結檢查 —— 12.3 修復的落地點
- *
- * Redis flag 僅為加速快取。Indexer 若在裁決後、清除 flag 前崩潰，
- * 供應商會被永久凍結。因此資金決策路徑必須回查 PostgreSQL 權威狀態。
+ * @param {object} p
+ * @param {'user'|'provider'} p.role
+ * @param {string} p.account
+ * @param {string} p.amount       USDC 最小單位字串
+ * @param {string|number} p.timestamp  WithdrawRequest.timestamp（Unix 秒）
+ * @param {string} p.signature    帳戶持有人對 WithdrawRequest 的簽名
  */
-async function _assertNotFrozen(providerAddress) {
-  const result = await redis.dispute.isProviderFrozen(providerAddress, {
-    verifyActive: async (disputeId) => {
-      const row = await getPrisma().dispute.findUnique({
-        where: { id: disputeId },
-        select: { status: true },
-      });
-      // 查無資料 → 視為已結案（flag 為殘留）
-      if (!row) return false;
-      return ACTIVE_DISPUTE_STATUSES.includes(row.status);
-    },
-  });
+async function requestWithdraw({ role, account, amount, timestamp, signature, requestId }) {
+  if (role !== "user" && role !== "provider") throw new ApiError("BAD_REQUEST", "role must be user or provider");
+  if (typeof account !== "string" || !ethers.isAddress(account)) throw new ApiError("INVALID_ADDRESS");
+  const addr = ethers.getAddress(account);
+  if (typeof amount !== "string" || !/^[0-9]+$/.test(amount)) throw new ApiError("INVALID_AMOUNT");
+  const amt = BigInt(amount);
+  if (amt <= 0n || amt > 9223372036854775807n) throw new ApiError("INVALID_AMOUNT");
+  if (amt < config.withdraw.minAmount) throw new ApiError("BELOW_MIN_WITHDRAW");
 
-  if (result.staleCleared.length > 0) {
-    console.warn(
-      JSON.stringify({
-        level: "warn",
-        type: "stale_freeze_flags_cleared",
-        provider: providerAddress,
-        cleared: result.staleCleared,
-        hint: "Indexer 可能曾在裁決後崩潰；已由權威層自動修正",
-      })
-    );
-  }
-
-  if (result.frozen) {
-    throw new ApiError("PROVIDER_FROZEN", undefined, { activeDisputes: result.disputeIds });
-  }
-}
-
-/** 出金失敗的反向補償 */
-async function _compensateWithdraw(account, amt, role, nonce, requestId, cause) {
-  try {
-    if (role === "provider") {
-      await redis.provider.increasePending(account, amt);
-    } else {
-      await redis.balance.increaseAvailable(account, amt);
-    }
-  } catch (compErr) {
-    console.error(
-      JSON.stringify({
-        level: "alert",
-        type: "withdraw_compensation_failed",
-        requestId,
-        account,
-        role,
-        amount: amt.toString(),
-        nonce: nonce.toString(),
-        cause: cause?.message,
-        compensationError: compErr.message,
-        hint: "使用者餘額已扣但未取得 proof；需人工退回。nonce 已耗損（安全，不可重放）",
-      })
-    );
-  }
-}
-
-/**
- * 驗證出金請求的身份簽名
- * 結構: WithdrawRequest(address account,uint256 amount,uint256 timestamp)
- */
-function _verifyIdentitySignature({ account, amount, timestamp, signature }) {
   const ts = Number(timestamp);
-  const now = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(ts) || Math.abs(now - ts) > config.auth.signatureWindowSeconds) {
-    throw new ApiError("INVALID_SIGNATURE", "timestamp outside allowed window");
+  const nowSec = clock.nowSec();
+  if (!Number.isInteger(ts) || Math.abs(nowSec - ts) > config.auth.signatureWindowSeconds) {
+    throw new ApiError("INVALID_SIGNATURE", "Request timestamp is outside the accepted window");
   }
 
+  const req = { account: addr, amount: amt, timestamp: BigInt(ts) };
   let recovered;
   try {
-    recovered = ethers.verifyTypedData(
-      require("../../core/eip712").domain(),
-      {
-        WithdrawRequest: [
-          { name: "account", type: "address" },
-          { name: "amount", type: "uint256" },
-          { name: "timestamp", type: "uint256" },
-        ],
-      },
-      { account, amount, timestamp: BigInt(ts) },
-      signature
-    );
+    recovered = eip712.recoverWithdrawRequestSigner(req, signature);
   } catch {
     throw new ApiError("INVALID_SIGNATURE");
   }
+  if (recovered !== addr) throw new ApiError("INVALID_SIGNATURE");
+  const digest = eip712.withdrawRequestDigest(req);
 
-  if (!require("../../core/eip712").addressEquals(recovered, account)) {
-    throw new ApiError("INVALID_SIGNATURE", "Signature does not match account");
+  const prisma = getPrisma();
+
+  // 同一份簽名請求的重試：回傳同一張仍有效的 proof；其餘情況拒絕（不會簽出第二張）
+  const existing = await prisma.withdrawal.findUnique({ where: { requestDigest: digest } });
+  if (existing) {
+    if (existing.status === "PENDING" && existing.deadline.getTime() > clock.nowMs()) return _proofResponse(existing, true);
+    throw new ApiError("REPLAYED_REQUEST");
   }
-}
 
-function _parseAmount(v) {
-  if (typeof v !== "string" || !/^[0-9]+$/.test(v)) throw new ApiError("INVALID_AMOUNT");
-  const n = BigInt(v);
-  if (n <= 0n) throw new ApiError("INVALID_AMOUNT");
-  return n;
+  // 鏈上可動用額：proof 金額不得超過鏈上此刻可提領的數字。未知即停止。
+  const onChainAvailable = await chain.getAvailableBalance(addr);
+  if (onChainAvailable === null) throw new ApiError("CHAIN_UNAVAILABLE");
+
+  const out = await prisma
+    .$transaction(async (tx) => {
+      const acct = await ledger.lockAccount(tx, addr);
+      await guards.assertAccountOperable(tx, addr, acct);
+      await guards.assertNoActiveExit(tx, addr);
+
+      if (ledger.spendable(acct) < amt) throw new ApiError("INSUFFICIENT_BALANCE");
+      // 鏈下帳本認為可動用、但鏈上尚未入帳（例如供應商收入尚未上鏈）→ 請稍後再試
+      // 鏈上可動用額扣除全部鏈下保留（圈存、已消費未上鏈、已簽未用的出金）後仍須足夠：
+      // 鏈上餘額若因尚未鏡像的事件而低於帳本，不會簽出動用到圈存擔保的 proof
+      const committed = BigInt(acct.locked) + BigInt(acct.spentUnposted) + BigInt(acct.withdrawPending);
+      if (BigInt(onChainAvailable) - committed < amt) throw new ApiError("EXCEEDS_ONCHAIN_BALANCE");
+
+      // nonce：PG 帳戶列鎖下遞增，與扣款同一交易提交
+      const nonce = Number(acct.withdrawNonce) + 1;
+      const used = await chain.isNonceUsed(addr, nonce);
+      if (used === null) throw new ApiError("CHAIN_UNAVAILABLE");
+      if (used) {
+        // 鏈上已使用此 nonce 但鏈下沒有紀錄：不同部署或資料遺失。停止並交由人工處理。
+        throw new ApiError("NONCE_USED", "On-chain nonce is ahead of the ledger; manual review required");
+      }
+
+      const deadline = nowSec + config.withdraw.proofTtlSeconds;
+      const proof = await signer.signWithdrawProof({ account: addr, amount: amt, deadline, nonce });
+
+      await tx.$executeRawUnsafe(`UPDATE "Account" SET "withdrawNonce" = $2 WHERE "address" = $1`, addr, nonce);
+      const w = await tx.withdrawal.create({
+        data: {
+          chainId: config.chain.chainId,
+          account: addr,
+          role,
+          amount: amt,
+          nonce,
+          deadline: new Date(deadline * 1000),
+          signature: proof.signature,
+          requestDigest: digest,
+          status: "PENDING",
+        },
+      });
+
+      await ledger.applyOp(tx, {
+        opKey: `withdraw:${w.id}`,
+        kind: "withdraw",
+        refType: "Withdrawal",
+        refId: w.id,
+        entries: [
+          { address: addr, bucket: ledger.BUCKET.AVAILABLE, delta: -amt },
+          { address: addr, bucket: ledger.BUCKET.WITHDRAW_PENDING, delta: amt },
+        ],
+      });
+
+      await audit(tx, {
+        action: "WITHDRAW_PROOF_ISSUED",
+        actorAddress: addr,
+        actorRole: role,
+        targetId: w.id,
+        targetType: "Withdrawal",
+        details: { amount: amt, nonce, deadline, signer: proof.signer, alert: proof.alert },
+        requestId,
+      });
+
+      return w;
+    }, TX_OPTS)
+    .catch((e) => guards.rethrowUnique(e, "REPLAYED_REQUEST"));
+
+  return _proofResponse(out, false);
 }
 
 module.exports = { requestWithdraw };

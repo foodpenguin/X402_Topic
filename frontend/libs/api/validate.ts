@@ -1,0 +1,277 @@
+/**
+ * 回應內容的執行期檢查（TASK-FE-A3「非預期回應」）。
+ *
+ * TypeScript 型別無法保證後端實際回傳的內容。這裡把關鍵欄位驗過一次，
+ * 不符契約就拋 `invalid_response`，讓畫面顯示錯誤，而不是把 undefined 或浮點數當成金額顯示。
+ *
+ * 原則：
+ * - 金額必須是十進位整數「字串」。number 一律拒絕（可能已經是失去精度的浮點數）。
+ * - 契約允許為 null 的欄位：缺漏視為 null（未知），不補 0。
+ * - 核心欄位缺漏或型別錯誤：整筆回應視為無效。
+ */
+import { ApiError } from './errors'
+import type {
+  AsOf,
+  IndexerStatus,
+  Meta,
+  MetaIndexer,
+  Pagination,
+  ProviderBalance,
+  ProviderList,
+  ProviderProfile,
+  ProviderSummary,
+  UserBalance,
+} from './types'
+
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
+/** uint256 最多 78 位十進位數字；允許負號（帳本差異不可被截成 0 掩蓋）。 */
+const AMOUNT_RE = /^-?\d{1,78}$/
+
+export function isAddress(value: unknown): value is string {
+  return typeof value === 'string' && ADDRESS_RE.test(value)
+}
+
+export function isAmountString(value: unknown): value is string {
+  return typeof value === 'string' && AMOUNT_RE.test(value)
+}
+
+function invalid(field: string, requestId: string | null): never {
+  throw new ApiError({
+    kind: 'invalid_response',
+    requestId,
+    message: `Gateway 回應格式不符預期（欄位 ${field}）`,
+  })
+}
+
+type Rec = Record<string, unknown>
+
+function asRecord(value: unknown, field: string, requestId: string | null): Rec {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) invalid(field, requestId)
+  return value as Rec
+}
+
+function reqAmount(rec: Rec, key: string, requestId: string | null): string {
+  const value = rec[key]
+  if (!isAmountString(value)) invalid(key, requestId)
+  return value as string
+}
+
+/** 缺漏或 null → null（未知）；有值但格式錯 → 無效回應。 */
+function optAmount(rec: Rec, key: string, requestId: string | null): string | null {
+  const value = rec[key]
+  if (value === undefined || value === null) return null
+  if (!isAmountString(value)) invalid(key, requestId)
+  return value as string
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function reqCount(rec: Rec, key: string, requestId: string | null): number {
+  const value = rec[key]
+  if (!isCount(value)) invalid(key, requestId)
+  return value as number
+}
+
+function optCount(rec: Rec, key: string, requestId: string | null): number | null {
+  const value = rec[key]
+  if (value === undefined || value === null) return null
+  if (!isCount(value)) invalid(key, requestId)
+  return value as number
+}
+
+function optString(rec: Rec, key: string): string | null {
+  const value = rec[key]
+  return typeof value === 'string' ? value : null
+}
+
+function optBoolean(rec: Rec, key: string): boolean | null {
+  const value = rec[key]
+  return typeof value === 'boolean' ? value : null
+}
+
+function optAddress(rec: Rec, key: string): string | null {
+  const value = rec[key]
+  return isAddress(value) ? value : null
+}
+
+function parseAsOf(value: unknown, requestId: string | null): AsOf | null {
+  if (value === undefined || value === null) return null
+  const rec = asRecord(value, 'asOf', requestId)
+  return {
+    appliedBlock: optCount(rec, 'appliedBlock', requestId),
+    updatedAt: optString(rec, 'updatedAt'),
+  }
+}
+
+const INDEXER_STATUSES: readonly IndexerStatus[] = ['synced', 'lagging', 'degraded', 'unknown']
+
+function parseIndexer(value: unknown, requestId: string | null): MetaIndexer {
+  const rec = asRecord(value, 'indexer', requestId)
+  const rawStatus = typeof rec.status === 'string' ? rec.status : ''
+  // 未知的 status 值一律降為 unknown，絕不當成 synced。
+  const status = (INDEXER_STATUSES as readonly string[]).includes(rawStatus)
+    ? (rawStatus as IndexerStatus)
+    : 'unknown'
+  let gaps: MetaIndexer['gaps'] = null
+  if (rec.gaps !== undefined && rec.gaps !== null) {
+    const gapsRec = asRecord(rec.gaps, 'indexer.gaps', requestId)
+    gaps = {
+      count: reqCount(gapsRec, 'count', requestId),
+      lowestBlock: optCount(gapsRec, 'lowestBlock', requestId),
+    }
+  }
+  return {
+    status,
+    rawStatus,
+    reason: optString(rec, 'reason'),
+    finality: optString(rec, 'finality'),
+    headBlock: optCount(rec, 'headBlock', requestId),
+    safeBlock: optCount(rec, 'safeBlock', requestId),
+    scannedBlock: optCount(rec, 'scannedBlock', requestId),
+    appliedBlock: optCount(rec, 'appliedBlock', requestId),
+    lagBlocks: optCount(rec, 'lagBlocks', requestId),
+    gaps,
+    updatedAt: optString(rec, 'updatedAt'),
+  }
+}
+
+export function parseMeta(body: unknown, requestId: string | null = null): Meta {
+  const rec = asRecord(body, 'meta', requestId)
+  const chainId = rec.chainId
+  if (!isCount(chainId) || chainId === 0) invalid('chainId', requestId)
+  if (typeof rec.caip2 !== 'string') invalid('caip2', requestId)
+  const deployment = asRecord(rec.deployment, 'deployment', requestId)
+  const contracts = asRecord(deployment.contracts, 'deployment.contracts', requestId)
+  if (!isAddress(contracts.vault)) invalid('deployment.contracts.vault', requestId)
+  if (typeof rec.usdcDecimals !== 'number' || !Number.isInteger(rec.usdcDecimals)) invalid('usdcDecimals', requestId)
+
+  const params: Record<string, number> = {}
+  if (rec.params !== null && typeof rec.params === 'object' && !Array.isArray(rec.params)) {
+    for (const [key, value] of Object.entries(rec.params as Rec)) {
+      if (typeof value === 'number' && Number.isFinite(value)) params[key] = value
+    }
+  }
+
+  return {
+    protocolVersion: optString(rec, 'protocolVersion'),
+    chainId: chainId as number,
+    caip2: rec.caip2 as string,
+    deployment: {
+      deployBlock: optCount(deployment, 'deployBlock', requestId),
+      contracts: {
+        vault: contracts.vault as string,
+        usdc: optAddress(contracts, 'usdc'),
+        registry: optAddress(contracts, 'registry'),
+        dispute: optAddress(contracts, 'dispute'),
+        exitManager: optAddress(contracts, 'exitManager'),
+      },
+    },
+    usdcDecimals: rec.usdcDecimals as number,
+    params,
+    indexer: parseIndexer(rec.indexer, requestId),
+    serverTime: optCount(rec, 'serverTime', requestId),
+  }
+}
+
+export function parseUserBalance(body: unknown, requestId: string | null = null): UserBalance {
+  const rec = asRecord(body, 'balance', requestId)
+  if (!isAddress(rec.address)) invalid('address', requestId)
+  return {
+    address: rec.address as string,
+    availableBalance: reqAmount(rec, 'availableBalance', requestId),
+    lockedBalance: reqAmount(rec, 'lockedBalance', requestId),
+    spentUnposted: optAmount(rec, 'spentUnposted', requestId),
+    withdrawPending: optAmount(rec, 'withdrawPending', requestId),
+    bondHeld: optAmount(rec, 'bondHeld', requestId),
+    disputeReserved: optAmount(rec, 'disputeReserved', requestId),
+    totalBalance: optAmount(rec, 'totalBalance', requestId),
+    onChainBalance: optAmount(rec, 'onChainBalance', requestId),
+    activeMacaroons: reqCount(rec, 'activeMacaroons', requestId),
+    deficit: optBoolean(rec, 'deficit'),
+    asOf: parseAsOf(rec.asOf, requestId),
+  }
+}
+
+export function parsePagination(value: unknown, requestId: string | null = null): Pagination {
+  const rec = asRecord(value, 'pagination', requestId)
+  return {
+    page: reqCount(rec, 'page', requestId),
+    pageSize: reqCount(rec, 'pageSize', requestId),
+    totalItems: reqCount(rec, 'totalItems', requestId),
+    totalPages: reqCount(rec, 'totalPages', requestId),
+  }
+}
+
+/** `GET /user/{address}/macaroons`：本階段只需要分頁資訊中的總數。 */
+export function parseMacaroonCount(body: unknown, requestId: string | null = null): number {
+  const rec = asRecord(body, 'macaroons', requestId)
+  if (!Array.isArray(rec.data)) invalid('data', requestId)
+  return parsePagination(rec.pagination, requestId).totalItems
+}
+
+const ENDPOINT_MAX_LENGTH = 2048
+
+function parseProviderSummary(value: unknown, requestId: string | null): ProviderSummary {
+  const rec = asRecord(value, 'provider', requestId)
+  if (!isAddress(rec.address)) invalid('provider.address', requestId)
+  if (typeof rec.isActive !== 'boolean') invalid('provider.isActive', requestId)
+  // endpointUrl 由供應商自填：不要求是合法 URL，只限制長度；是否可顯示由 format 層判斷。
+  const endpointUrl = typeof rec.endpointUrl === 'string' ? rec.endpointUrl.slice(0, ENDPOINT_MAX_LENGTH) : ''
+  const tags = Array.isArray(rec.tags)
+    ? rec.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
+    : []
+  const supportedChains = Array.isArray(rec.supportedChains)
+    ? rec.supportedChains.filter((id): id is number => isCount(id) && id > 0)
+    : []
+  return {
+    address: rec.address as string,
+    endpointUrl,
+    stakeAmount: reqAmount(rec, 'stakeAmount', requestId),
+    isActive: rec.isActive as boolean,
+    tags,
+    supportedChains,
+    cooldownEnd: optCount(rec, 'cooldownEnd', requestId),
+  }
+}
+
+export function parseProviderList(body: unknown, requestId: string | null = null): ProviderList {
+  const rec = asRecord(body, 'providers', requestId)
+  if (!Array.isArray(rec.data)) invalid('data', requestId)
+  return {
+    data: (rec.data as unknown[]).map((item) => parseProviderSummary(item, requestId)),
+    pagination: parsePagination(rec.pagination, requestId),
+  }
+}
+
+export function parseProviderProfile(body: unknown, requestId: string | null = null): ProviderProfile {
+  const rec = asRecord(body, 'provider', requestId)
+  return {
+    ...parseProviderSummary(rec, requestId),
+    registeredAt: optCount(rec, 'registeredAt', requestId),
+    totalEarned: optAmount(rec, 'totalEarned', requestId),
+    activeDisputeCount: optCount(rec, 'activeDisputeCount', requestId),
+  }
+}
+
+export function parseProviderBalance(body: unknown, requestId: string | null = null): ProviderBalance {
+  const rec = asRecord(body, 'providerBalance', requestId)
+  if (!isAddress(rec.address)) invalid('address', requestId)
+  return {
+    address: rec.address as string,
+    totalEarned: reqAmount(rec, 'totalEarned', requestId),
+    pendingBalance: optAmount(rec, 'pendingBalance', requestId),
+    availableBalance: optAmount(rec, 'availableBalance', requestId),
+    disputeReserved: optAmount(rec, 'disputeReserved', requestId),
+    // 區分「後端沒有這個欄位」（undefined）與「後端回報未知」（null）。
+    withdrawableBalance:
+      rec.withdrawableBalance === undefined ? undefined : optAmount(rec, 'withdrawableBalance', requestId),
+    onChainBalance: optAmount(rec, 'onChainBalance', requestId),
+    awaitingSettlement: optAmount(rec, 'awaitingSettlement', requestId),
+    nextBatchEta: optCount(rec, 'nextBatchEta', requestId),
+    activeMacaroons: reqCount(rec, 'activeMacaroons', requestId),
+    isFrozen: optBoolean(rec, 'isFrozen'),
+    asOf: parseAsOf(rec.asOf, requestId),
+  }
+}

@@ -1,136 +1,134 @@
 // src/workers/reconciliation.js
-// Redis ↔ PostgreSQL 對帳 — 設計文件 §12.2 約束 5、§13.6
+// 三方對帳：鏈上 ↔ PostgreSQL 帳本 ↔ Redis 投影（D8；TASK-BE-12）
 //
-// 「對帳是託管系統的生命線。」
-// Redis 在 Macaroon 生命週期內是即時熱帳本，PG 經 Outbox 非同步跟上。
-// 兩者若長期分歧，代表 Outbox 有事件卡住或某條路徑漏寫 —— 必須立即察覺。
+// 對帳式（規格 v3 §7）：Indexer 已掃描到區塊 B 時，
+//   Vault.getUserBalance(addr, B) = AVAILABLE + LOCKED + SPENT_UNPOSTED + WITHDRAW_PENDING
+// 鏈下操作（圈存、回報、到期、出金簽發、回收）只在桶之間搬移，不改變右式；只有鏈上事件會改變它。
+// 因此以同一個 PG 快照讀取 scannedBlock 與帳戶列，再查詢鏈上在該區塊的餘額，即可逐帳戶比對。
 //
-// 本 worker **只偵測與記錄，不自動修復**：
-//   自動「修復」等於用可能錯誤的一方覆蓋另一方，反而掩蓋根因。
-//   差額非零即告警，由人工判斷哪一方為真。
+// 修復範圍：
+//   - Redis 與 PG 不一致 → 以 PG 重寫 Redis（Redis 是投影，可安全覆寫）。
+//   - 鏈上與 PG 不一致 → **只告警與記錄**，不自動調整帳本。金額差異必須由人查明來源。
+//   - 有死信的帳戶另外標示為缺口（差異是預期的），不計入不一致。
 
 "use strict";
 
 const { config } = require("../core/config");
-const { getPrisma } = require("../core/db");
+const { getPrisma, audit } = require("../core/db");
 const redis = require("../redis");
+const chain = require("../chain");
+const { stateId } = require("../indexer/status");
+const { makeLoop, log } = require("./loop");
 
-let _running = false;
-let _timer = null;
+let _last = null;
 
-/** 對帳單一使用者 */
-async function reconcileUser(user) {
-  const { available, locked } = await redis.balance.getBalance(user.address);
-  const isConsistent = available === user.availableBalance && locked === user.lockedBalance;
-  const discrepancy = available - user.availableBalance;
-
-  return {
-    entityType: "user",
-    entityAddress: user.address,
-    redisAvailable: available,
-    redisLocked: locked,
-    pgAvailable: user.availableBalance,
-    pgLocked: user.lockedBalance,
-    isConsistent,
-    discrepancy: isConsistent ? 0n : discrepancy,
-  };
+function sumOnChainBuckets(a) {
+  return a.available + a.locked + a.spentUnposted + a.withdrawPending;
 }
 
-/** 對帳單一供應商 */
-async function reconcileProvider(provider) {
-  const pending = await redis.provider.getPendingBalance(provider.address);
-  const isConsistent = pending === provider.pendingBalance;
-
-  return {
-    entityType: "provider",
-    entityAddress: provider.address,
-    redisAvailable: pending,
-    redisPending: pending,
-    pgAvailable: provider.pendingBalance,
-    pgPending: provider.pendingBalance,
-    isConsistent,
-    discrepancy: isConsistent ? 0n : pending - provider.pendingBalance,
-  };
-}
-
-async function runOnce() {
+async function runOnce({ repairRedis = true } = {}) {
   const prisma = getPrisma();
-  const snapshots = [];
+  const startedAt = new Date();
 
-  // 只對帳近期活躍的帳戶，避免全表掃描
-  const cutoff = new Date(Date.now() - 7 * 24 * 3600 * 1000);
-  const [users, providers] = await Promise.all([
-    prisma.user.findMany({ where: { updatedAt: { gt: cutoff } }, take: 1000 }),
-    prisma.provider.findMany({ where: { updatedAt: { gt: cutoff } }, take: 1000 }),
-  ]);
-
-  for (const u of users) snapshots.push(await reconcileUser(u));
-  for (const p of providers) snapshots.push(await reconcileProvider(p));
-
-  const inconsistent = snapshots.filter((s) => !s.isConsistent);
-
-  if (snapshots.length > 0) {
-    await prisma.balanceSnapshot.createMany({
-      data: snapshots.map((s) => ({
-        entityType: s.entityType,
-        entityAddress: s.entityAddress,
-        redisAvailable: s.redisAvailable,
-        redisLocked: s.redisLocked ?? null,
-        redisPending: s.redisPending ?? null,
-        pgAvailable: s.pgAvailable,
-        pgLocked: s.pgLocked ?? null,
-        pgPending: s.pgPending ?? null,
-        isConsistent: s.isConsistent,
-        discrepancy: s.discrepancy,
-        autoRepaired: false,
-      })),
-    });
-  }
-
-  // §13.6 告警紅線: 對帳不一致
-  if (inconsistent.length > 0) {
-    console.error(
-      JSON.stringify({
-        level: "alert",
-        type: "reconciliation_discrepancy",
-        count: inconsistent.length,
-        totalChecked: snapshots.length,
-        samples: inconsistent.slice(0, 5).map((s) => ({
-          entity: `${s.entityType}:${s.entityAddress}`,
-          redis: s.redisAvailable.toString(),
-          pg: s.pgAvailable.toString(),
-          diff: s.discrepancy.toString(),
-        })),
-        hint:
-          "不自動修復 —— 先確認 Outbox 是否有卡住的事件（processed=false 且 retryCount 高），" +
-          "再判斷哪一方為真。權威層級: 鏈上 > PostgreSQL > Redis",
-      })
-    );
-  }
-
-  return { checked: snapshots.length, inconsistent: inconsistent.length };
-}
-
-async function start() {
-  _running = true;
-  const loop = async () => {
-    if (!_running) return;
-    try {
-      await runOnce();
-    } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "reconciliation_error", error: e.message }));
-    }
-    _timer = setTimeout(loop, config.workers.reconciliationMs);
-  };
-  loop();
-  console.log(
-    JSON.stringify({ level: "info", msg: "reconciliation started", intervalMs: config.workers.reconciliationMs })
+  // 同一個快照讀取進度與帳戶
+  const snap = await prisma.$transaction(
+    async (tx) => {
+      const state = await tx.indexerState.findUnique({ where: { id: stateId() } });
+      const accounts = await tx.account.findMany();
+      const dead = await tx.processedEvent.findMany({
+        where: { chainId: config.chain.chainId, status: "DEAD" },
+        select: { accounts: true },
+      });
+      return { state, accounts, dead };
+    },
+    { isolationLevel: "RepeatableRead" }
   );
+
+  const out = {
+    startedAt: startedAt.toISOString(),
+    block: snap.state ? Number(snap.state.scannedBlock) : null,
+    accounts: snap.accounts.length,
+    chainMismatches: [],
+    chainUnknown: 0,
+    gapAccounts: 0,
+    deficits: [],
+    redisRepaired: 0,
+    redisMismatches: 0,
+  };
+
+  const gapAll = snap.dead.some((d) => d.accounts.includes("*"));
+  const gapSet = new Set(snap.dead.flatMap((d) => d.accounts));
+
+  for (const a of snap.accounts) {
+    if (a.available < 0n) out.deficits.push({ address: a.address, available: a.available.toString() });
+
+    // 鏈上 ↔ PG
+    if (snap.state && snap.state.scannedBlock >= snap.state.startBlock) {
+      const onChain = await chain.getVaultBalance(a.address, Number(snap.state.scannedBlock));
+      if (onChain === null) {
+        out.chainUnknown++;
+      } else if (gapAll || gapSet.has(a.address)) {
+        out.gapAccounts++;
+      } else {
+        const expected = sumOnChainBuckets(a);
+        if (BigInt(onChain) !== expected) {
+          out.chainMismatches.push({
+            address: a.address,
+            onChain: onChain.toString(),
+            ledger: expected.toString(),
+            diff: (BigInt(onChain) - expected).toString(),
+          });
+        }
+      }
+    }
+
+    // PG ↔ Redis
+    try {
+      const cached = await redis.projection.readSnapshot(a.address);
+      const same =
+        cached &&
+        cached.version === a.version &&
+        redis.projection.FIELDS.every((f) => cached[f] === BigInt(a[f]));
+      // Redis 版本較新代表 PG 在快照後又有變動（投影領先於此快照），不算不一致
+      if (!same && !(cached && cached.version > a.version)) {
+        out.redisMismatches++;
+        if (repairRedis) {
+          const fresh = await prisma.account.findUnique({ where: { address: a.address } });
+          await redis.projection.repairSnapshot(fresh);
+          out.redisRepaired++;
+        }
+      }
+    } catch (e) {
+      log("error", "reconciliation", "redis check failed", { address: a.address, error: e.message });
+    }
+  }
+
+  out.finishedAt = new Date().toISOString();
+  out.consistent = out.chainMismatches.length === 0 && out.deficits.length === 0 && out.gapAccounts === 0 && out.chainUnknown === 0;
+
+  if (out.chainMismatches.length > 0 || out.deficits.length > 0) {
+    log("alert", "reconciliation", "ledger does not match on-chain balances", {
+      block: out.block,
+      chainMismatches: out.chainMismatches.slice(0, 20),
+      deficits: out.deficits.slice(0, 20),
+    });
+    await audit(prisma, {
+      action: "RECONCILIATION_MISMATCH",
+      actorRole: "system",
+      details: { block: out.block, chainMismatches: out.chainMismatches.slice(0, 100), deficits: out.deficits.slice(0, 100) },
+    });
+  } else if (out.redisRepaired > 0) {
+    log("info", "reconciliation", "redis projection repaired from PostgreSQL", { repaired: out.redisRepaired });
+  }
+
+  _last = out;
+  return out;
 }
 
-function stop() {
-  _running = false;
-  if (_timer) clearTimeout(_timer);
+function lastResult() {
+  return _last;
 }
 
-module.exports = { start, stop, runOnce };
+const loop = makeLoop("reconciliation", () => config.workers.reconciliationMs, () => runOnce());
+
+module.exports = { ...loop, runOnce, lastResult };

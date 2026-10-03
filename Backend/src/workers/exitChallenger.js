@@ -1,274 +1,143 @@
 // src/workers/exitChallenger.js
-// Exit 挑戰服務 — 設計文件 §14.4
+// Exit 挑戰服務（規格 v3 §3；F19；TASK-BE-11）
 //
-// ⚠️ 這是免信任逃生梯**賽局的另一半**。
+// 帳戶發起 Exit 後，在可領取前把它尚未上鏈的債務反映到鏈上：
+//   1. 已回報金額的憑證：優先直接送鏈結算（扣的是實際金額 X）。
+//   2. 尚未回報的有效圈存：以使用者簽名的 LockAuthorization 挑戰（扣減 maxCap）。
+//   3. 已回報但結算一直無法上鏈、且接近可領取時間：同樣以挑戰保護。
 //
-//   ExitManager 讓使用者能在 Gateway 死亡時取回資金（無人挑戰 → 全額可領）。
-//   但同一機制若無人挑戰，使用者也能帶著**未結算的圈存**全額取回 ——
-//   損失轉嫁給供應商與平台。
+// 資料來源是 Indexer 鏡像的 ExitRequest（由 ExitRequested／Challenged／Finalized／Cancelled 事件維護），
+// 不逐一查詢所有使用者。每個帳戶的憑證分頁處理；送出前逐筆 eth_call 模擬，
+// 一筆無效的授權不會讓整批挑戰 revert。挑戰在合約內以 (exitId, macaroonId) 冪等。
 //
-//   本服務的存在使賽局完整：
-//     誠實使用者 → 無未結算圈存 → 無可挑戰 → 全額取回 ✓
-//     惡意使用者 → 有未結算圈存 → 被扣減至應得金額 ✓
-//     Gateway 死亡 → 本服務同時死亡 → 無人挑戰 → 使用者全額取回 ✓（正確）
-//
-// 挑戰證據: 簽發當下保存的 LockAuthorization + 使用者簽名 + Gateway 附署。
-//   Gateway 無法偽造 —— 挑戰必須附使用者本人的 ECDSA 簽名。
-//
-// SLA: 必須在 claimableAt 前完成挑戰（EXIT_WINDOW 48h，扣除 Macaroon TTL 後
-//      實質有 47 小時）。本服務需高可用部署 + 監控（§14.4）。
+// 本服務未執行時，使用者可帶著未結算圈存全額 Exit —— 這是部署 ExitManager 的前提條件之一。
 
 "use strict";
 
-const { ethers } = require("ethers");
 const { config } = require("../core/config");
 const { getPrisma } = require("../core/db");
-const chain = require("../chain");
-const signer = require("../signer");
 const eip712 = require("../core/eip712");
+const credential = require("../core/credential");
+const signer = require("../signer");
+const chain = require("../chain");
+const settlementPoster = require("./settlementPoster");
+const { makeLoop, withSender, log } = require("./loop");
 
-const EXIT_MANAGER_ABI = [
-  "function getExit(address) view returns (tuple(uint256 exitId, uint256 amount, uint256 claimable, uint256 requestedAt, uint256 claimableAt, uint8 status))",
-  "function challenge(address account, tuple(address user,address provider,bytes32 macaroonId,uint256 maxCap,uint256 chainId,uint256 expiresAt,uint256 nonce)[] auths, bytes[] userSigs, bytes[] gatewaySigs)",
-  "function isChallenged(uint256 exitId, bytes32 macaroonId) view returns (bool)",
-  "event ExitRequested(address indexed account, uint256 indexed exitId, uint256 amount, uint256 claimableAt)",
-];
+const CHUNK = 20;
+const PAGE = 200;
+// 距可領取時間少於此秒數時，已回報但仍未上鏈的憑證也改以挑戰保護
+const LATE_MARGIN_SECONDS = 3600;
 
-const STATUS_ACTIVE = 1; // IExitManager.ExitStatus.ACTIVE
-const POLL_MS = Number(process.env.EXIT_CHALLENGER_POLL_MS || 60000);
-// 挑戰截止前的安全邊際：留時間給交易上鏈與失敗重試
-const SAFETY_MARGIN_SECONDS = Number(process.env.EXIT_CHALLENGE_MARGIN || 3600);
-
-let _running = false;
-let _timer = null;
-
-function getExitManager(runner) {
-  const addr = config.chain.contracts.exitManager;
-  if (!addr) return null;
-  return new ethers.Contract(addr, EXIT_MANAGER_ABI, runner || chain.getProvider());
+function evidenceOf(t) {
+  return credential.buildEvidence({ chainId: config.chain.chainId, vault: config.chain.contracts.vault, ticket: t });
 }
 
-/**
- * 蒐集可用於挑戰的圈存承諾
- *
- * 條件（必須與 ExitManager.challenge 的鏈上驗證一致，否則交易會 revert）:
- *   1. auth.user == 被挑戰帳戶
- *   2. auth.expiresAt > exit.requestedAt   （發起時仍有效的圈存才算數）
- *   3. 具備完整雙簽（歷史憑證若無簽名則無法挑戰）
- *   4. 尚未結算 —— 已結算的圈存已透過 postSettlementBatch 反映於鏈上餘額，
- *      再挑戰等於重複扣減
- */
-async function collectChallengeEvidence(account, requestedAt) {
-  const rows = await getPrisma().macaroonTicket.findMany({
-    where: {
-      userAddress: account,
-      // 只有仍圈存中的憑證代表「錢還沒真正付掉」
-      status: "LOCKED",
-      expiresAt: { gt: new Date(Number(requestedAt) * 1000) },
-      userLockSignature: { not: null },
-      gatewayAttestation: { not: null },
-    },
-    select: {
-      macaroonId: true,
-      providerAddress: true,
-      maxCapAmount: true,
-      chainId: true,
-      expiresAt: true,
-      lockNonce: true,
-      userLockSignature: true,
-      gatewayAttestation: true,
-    },
-    take: 100, // 單筆交易的 gas 上限考量
-  });
-
-  const auths = [];
-  const userSigs = [];
-  const gatewaySigs = [];
-
-  for (const r of rows) {
-    auths.push({
-      user: ethers.getAddress(account),
-      provider: ethers.getAddress(r.providerAddress),
-      macaroonId: eip712.macaroonIdToBytes32(r.macaroonId),
-      maxCap: r.maxCapAmount,
-      chainId: BigInt(r.chainId),
-      expiresAt: BigInt(Math.floor(r.expiresAt.getTime() / 1000)),
-      nonce: r.lockNonce ?? 0n,
-    });
-    userSigs.push(r.userLockSignature);
-    gatewaySigs.push(r.gatewayAttestation);
-  }
-
-  return { auths, userSigs, gatewaySigs, macaroonIds: rows.map((r) => r.macaroonId) };
-}
-
-/**
- * 對單一 exit 提交挑戰
- * @returns {Promise<{action:string, [k:string]:any}>}
- */
-async function challengeExit(account) {
+async function challengeAccount(prisma, exit, nowSec) {
   const provider = chain.getProvider();
-  if (!provider) return { action: "skipped", reason: "no_rpc" };
+  const sender = signer.getSender(provider);
+  const exitManager = chain.getExitManager(sender);
+  const out = { account: exit.account, challenged: 0, invalid: 0 };
 
-  const em = getExitManager();
-  if (!em) return { action: "skipped", reason: "no_exit_manager" };
+  const late = Math.floor(exit.claimableAt.getTime() / 1000) - nowSec < LATE_MARGIN_SECONDS;
+  const statuses = late
+    ? [{ status: "LOCKED" }, { status: "SETTLED", onChainStatus: { in: ["QUEUED", "SENDING"] } }]
+    : [{ status: "LOCKED" }];
 
-  const exitReq = await em.getExit(account);
-  if (Number(exitReq.status) !== STATUS_ACTIVE) {
-    return { action: "skipped", reason: "not_active" };
-  }
-  if (exitReq.claimable === 0n) {
-    return { action: "skipped", reason: "nothing_left_to_challenge" };
-  }
+  let cursor = null;
+  for (;;) {
+    const tickets = await prisma.macaroonTicket.findMany({
+      where: {
+        userAddress: exit.account,
+        chainId: config.chain.chainId,
+        expiresAt: { gt: exit.requestedAt }, // 發起 Exit 時已到期的圈存不能用於挑戰（合約規則）
+        settleDeadline: { gt: new Date(nowSec * 1000) },
+        OR: statuses,
+      },
+      orderBy: { macaroonId: "asc" },
+      take: PAGE,
+      ...(cursor ? { cursor: { macaroonId: cursor }, skip: 1 } : {}),
+    });
+    if (tickets.length === 0) break;
+    cursor = tickets[tickets.length - 1].macaroonId;
 
-  const now = Math.floor(Date.now() / 1000);
-  if (now >= Number(exitReq.claimableAt)) {
-    // 已過挑戰期 —— 鏈上會 revert。此處記錄為**錯過 SLA**，屬營運事故
-    console.error(
-      JSON.stringify({
-        level: "alert",
-        type: "exit_challenge_window_missed",
-        account,
-        exitId: exitReq.exitId.toString(),
-        claimableAt: Number(exitReq.claimableAt),
-        hint: "挑戰期已過，未結算圈存將由使用者取回。檢查挑戰服務可用性（§14.4 SLA）",
-      })
-    );
-    return { action: "missed", exitId: exitReq.exitId.toString() };
-  }
-
-  const evidence = await collectChallengeEvidence(account, exitReq.requestedAt);
-  if (evidence.auths.length === 0) {
-    return { action: "no_evidence", note: "使用者無未結算圈存，全額取回為正確結果" };
-  }
-
-  // 過濾已挑戰過的（鏈上冪等，但先過濾可省 gas）
-  const fresh = { auths: [], userSigs: [], gatewaySigs: [], macaroonIds: [] };
-  for (let i = 0; i < evidence.auths.length; i++) {
-    const already = await em.isChallenged(exitReq.exitId, evidence.auths[i].macaroonId);
-    if (!already) {
-      fresh.auths.push(evidence.auths[i]);
-      fresh.userSigs.push(evidence.userSigs[i]);
-      fresh.gatewaySigs.push(evidence.gatewaySigs[i]);
-      fresh.macaroonIds.push(evidence.macaroonIds[i]);
-    }
-  }
-  if (fresh.auths.length === 0) {
-    return { action: "already_challenged", count: evidence.auths.length };
-  }
-
-  // 以結算入帳金鑰送交易（挑戰不涉及資金移動，用最低權限的那把）
-  const wallet = signer.getSettlementSigner(provider);
-  const emWrite = getExitManager(wallet);
-
-  const tx = await emWrite.challenge(
-    account,
-    fresh.auths.map((a) => [a.user, a.provider, a.macaroonId, a.maxCap, a.chainId, a.expiresAt, a.nonce]),
-    fresh.userSigs,
-    fresh.gatewaySigs
-  );
-  const receipt = await tx.wait();
-
-  const total = fresh.auths.reduce((s, a) => s + a.maxCap, 0n);
-  console.log(
-    JSON.stringify({
-      level: "info",
-      type: "exit_challenged",
-      account,
-      exitId: exitReq.exitId.toString(),
-      challengedAmount: total.toString(),
-      macaroonCount: fresh.auths.length,
-      txHash: receipt.hash,
-    })
-  );
-
-  return { action: "challenged", txHash: receipt.hash, amount: total.toString(), count: fresh.auths.length };
-}
-
-/**
- * 掃描所有進行中的 exit
- *
- * 資料來源: 監聽 ExitRequested 事件會有遺漏風險（服務重啟期間的事件）。
- * 改為**主動查詢**近期有圈存活動的帳戶 —— 這些才是需要挑戰的對象。
- * 完全無圈存紀錄的帳戶即使 exit 也無可挑戰，不需檢查。
- */
-async function runOnce() {
-  const em = getExitManager();
-  if (!em) return { skipped: true, reason: "no_exit_manager" };
-
-  // 候選帳戶: 曾有 LOCKED 或近期結算過的使用者
-  const candidates = await getPrisma().macaroonTicket.findMany({
-    where: {
-      OR: [
-        { status: "LOCKED" },
-        { settledAt: { gt: new Date(Date.now() - 72 * 3600 * 1000) } },
-      ],
-    },
-    select: { userAddress: true },
-    distinct: ["userAddress"],
-    take: 500,
-  });
-
-  const results = [];
-  for (const c of candidates) {
-    try {
-      const r = await challengeExit(ethers.getAddress(c.userAddress));
-      if (r.action === "challenged" || r.action === "missed") {
-        results.push({ account: c.userAddress, ...r });
+    // 逐筆模擬，排除已挑戰、已結算或簽名無效者
+    const valid = [];
+    for (const t of tickets) {
+      if (await exitManager.isChallenged(exit.exitId, t.macaroonIdHash)) continue;
+      const ev = evidenceOf(t);
+      const auth = eip712.normalizeLockAuth(ev.authorization);
+      try {
+        await exitManager.challenge.staticCall(exit.account, [auth], [ev.userSignature], [ev.lockAttestation]);
+        valid.push({ auth, userSig: ev.userSignature, gatewaySig: ev.lockAttestation, id: t.macaroonId });
+      } catch (e) {
+        out.invalid++;
+        log("info", "exit-challenger", "authorization not challengeable", {
+          macaroonId: t.macaroonId,
+          reason: e.revert?.name || e.shortMessage || e.message,
+        });
       }
-    } catch (e) {
-      console.error(
-        JSON.stringify({
-          level: "error",
-          type: "exit_challenge_failed",
-          account: c.userAddress,
-          error: e.message,
-          hint: "挑戰交易失敗；下一輪會重試（鏈上冪等，重複挑戰安全）",
-        })
+    }
+
+    for (let i = 0; i < valid.length; i += CHUNK) {
+      const chunk = valid.slice(i, i + CHUNK);
+      const tx = await exitManager.challenge(
+        exit.account,
+        chunk.map((c) => c.auth),
+        chunk.map((c) => c.userSig),
+        chunk.map((c) => c.gatewaySig)
       );
+      const receipt = await tx.wait(1, config.settlement.txTimeoutMs);
+      if (!receipt || receipt.status !== 1) throw new Error(`challenge tx failed: ${tx.hash}`);
+      out.challenged += chunk.length;
+      log("info", "exit-challenger", "challenge submitted", {
+        account: exit.account,
+        exitId: exit.exitId,
+        count: chunk.length,
+        txHash: tx.hash,
+      });
     }
+    if (tickets.length < PAGE) break;
   }
-
-  return { checked: candidates.length, actions: results };
+  return out;
 }
 
-async function start() {
-  if (!config.chain.contracts.exitManager) {
-    console.warn(
-      JSON.stringify({
-        level: "warn",
-        msg: "exitChallenger 未啟動：EXIT_MANAGER_ADDRESS 未設定",
-        hint: "ExitManager 已部署但無挑戰服務時，使用者可帶未結算圈存 exit",
-      })
-    );
-    return;
+async function runOnce() {
+  const prisma = getPrisma();
+  const exits = await prisma.exitRequest.findMany({
+    where: { chainId: config.chain.chainId, status: "ACTIVE" },
+    orderBy: { claimableAt: "asc" },
+  });
+  const out = { exits: exits.length, challenged: 0, errors: 0, urgentSettled: 0 };
+  if (exits.length === 0) return out;
+
+  // 1. 已回報的債務優先以結算上鏈（金額精確）
+  try {
+    const r = await settlementPoster.runOnce({ urgentOnly: true });
+    out.urgentSettled = r.sent;
+  } catch (e) {
+    out.errors++;
+    log("error", "exit-challenger", "urgent settlement failed", { error: e.message });
   }
 
-  _running = true;
-  const loop = async () => {
-    if (!_running) return;
+  // 2. 其餘以挑戰保護
+  const head = await chain.getProvider().getBlock("latest");
+  for (const exit of exits) {
     try {
-      await runOnce();
+      const r = await withSender(() => challengeAccount(prisma, exit, head.timestamp));
+      out.challenged += r.challenged;
+      await prisma.exitRequest.update({ where: { id: exit.id }, data: { lastCheckedAt: new Date(), lastError: null } });
     } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "exit_challenger_error", error: e.message }));
+      out.errors++;
+      await prisma.exitRequest.update({
+        where: { id: exit.id },
+        data: { lastCheckedAt: new Date(), lastError: String(e.shortMessage || e.message).slice(0, 500) },
+      });
+      log("alert", "exit-challenger", "challenge failed; will retry next round", { account: exit.account, error: e.message });
     }
-    _timer = setTimeout(loop, POLL_MS);
-  };
-  loop();
-
-  console.log(
-    JSON.stringify({
-      level: "info",
-      msg: "exitChallenger started",
-      pollMs: POLL_MS,
-      safetyMarginSeconds: SAFETY_MARGIN_SECONDS,
-    })
-  );
+  }
+  return out;
 }
 
-function stop() {
-  _running = false;
-  if (_timer) clearTimeout(_timer);
-}
+const loop = makeLoop("exitChallenger", () => config.workers.exitChallengerMs, runOnce);
 
-module.exports = { start, stop, runOnce, challengeExit, collectChallengeEvidence, getExitManager };
+module.exports = { ...loop, runOnce, challengeAccount };

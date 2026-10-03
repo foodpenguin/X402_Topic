@@ -1,259 +1,403 @@
 // src/indexer/index.js
-// Indexer — 設計文件 §13.1 ④、§13.2 流程 [F]
+// Indexer 進程（規格 v3 §10；TASK-IX-01～IX-05）
 //
-// 職責: 鏈上（最高權威層）→ PostgreSQL → Redis 的單向同步。
+// 每輪：
+//   1. 取得 head 與 finality 區塊（預設 safe；RPC 不支援時記錄錯誤並停在原地，不降級為 latest，D20）。
+//   2. 重組偵測：比對已保存的區塊 hash；不符時回溯到共同祖先，撤銷其後已套用的事件。
+//   3. 取回 (scannedBlock, final] 的 log，逐筆在 PG 交易內套用（事件紀錄與業務效果同交易）。
+//   4. 無法處理的事件：永久性錯誤立即記為死信；暫時性錯誤重試，超過次數後記為死信。
+//      死信不阻擋後續事件（不會因一筆毒事件停擺），但 appliedBlock 停在最低死信之前，
+//      且涉及的帳戶停止簽發與出金，直到死信被重試成功（scripts/dead-letters.js）。
 //
-// 三道防護:
-//   1. **確認數等待** — 防 reorg（ETH=12, L2=1）
-//   2. **雙層冪等** — Redis SETNX indexer:event:{chain}:{tx}:{log}
-//                     + DB @@unique([chainId, txHash, logIndex])
-//   3. **水位持久化** — IndexerCursor，重啟後從斷點續掃
-//
-// 為何這是端到端運作的必要條件:
-//   沒有 Indexer，使用者鏈上 deposit 的資金永遠不會出現在 Redis 熱帳本，
-//   供應商註冊也不會出現在服務發現 —— 整個系統的入口是關閉的。
+// 進度語意：scannedBlock = 已取回 log 的最高區塊；appliedBlock = 其下沒有死信的最高區塊（見 status.js）。
 
 "use strict";
 
-const { ethers } = require("ethers");
 const { config, validate } = require("../core/config");
-const { getPrisma, disconnect } = require("../core/db");
-const redis = require("../redis");
+const { getPrisma, disconnect, serializeBigInt } = require("../core/db");
 const chain = require("../chain");
-const abis = require("../chain/abis");
-const { HANDLERS } = require("./handlers");
+const handlers = require("./handlers");
+const { assertLedgerMatchesDeployment } = require("../core/deployment");
 
-// 各鏈所需確認數（防 reorg）
-const CONFIRMATIONS = {
-  1: 12,        // Ethereum mainnet
-  11155111: 3,  // Sepolia（測試網，較快）
-  8453: 1,      // Base
-  84532: 1,     // Base Sepolia
-  10: 1,        // Optimism
-  42161: 1,     // Arbitrum
-};
+const TX_OPTS = { timeout: 30000, maxWait: 10000 };
 
-const POLL_INTERVAL_MS = Number(process.env.INDEXER_POLL_MS || 5000);
-const MAX_BLOCK_RANGE = Number(process.env.INDEXER_MAX_RANGE || 2000);
-
-let _running = false;
-let _timer = null;
-
-/** 監聽目標: 合約地址 + 事件 ABI */
-function buildTargets() {
-  const c = config.chain.contracts;
-  const targets = [];
-  const add = (name, address, events) => {
-    if (address) targets.push({ name, address: ethers.getAddress(address), iface: new ethers.Interface(events) });
-  };
-  add("Vault", c.vault, abis.VAULT_EVENTS);
-  add("Registry", c.registry, abis.REGISTRY_EVENTS);
-  add("Dispute", c.dispute, abis.DISPUTE_EVENTS);
-  add("ExitManager", c.exitManager, abis.EXIT_MANAGER_EVENTS);
-  add("CrossChainSettlement", c.crossChainSettlement, abis.CROSS_CHAIN_EVENTS);
-  add("Solver", c.solver, abis.SOLVER_EVENTS);
-  return targets;
+function stateId() {
+  return `${config.chain.chainId}:${config.chain.contracts.vault.toLowerCase()}`;
 }
 
-function requiredConfirmations() {
-  return CONFIRMATIONS[config.chain.chainId] ?? 12;
+function log(level, msg, extra = {}) {
+  const line = JSON.stringify(serializeBigInt({ level, component: "indexer", msg, ...extra }));
+  if (level === "error" || level === "alert") console.error(line);
+  else console.log(line);
 }
 
-/** 讀取水位；首次啟動從 INDEXER_START_BLOCK 或當前區塊起算 */
-async function getCursor(target, provider) {
-  const id = `${config.chain.chainId}:${target.address}:*`;
-  const row = await getPrisma().indexerCursor.findUnique({ where: { id } });
-  if (row) return Number(row.lastBlockNumber);
-
-  const start = process.env.INDEXER_START_BLOCK
-    ? Number(process.env.INDEXER_START_BLOCK)
-    : await provider.getBlockNumber();
-
-  await getPrisma().indexerCursor.create({
+async function ensureState(prisma) {
+  const id = stateId();
+  let state = await prisma.indexerState.findUnique({ where: { id } });
+  if (state) return state;
+  // 起點必須明確：部署 manifest 的 deployBlock 或 INDEXER_START_BLOCK。不會自動從最新區塊開始（TASK-IX-05）。
+  const start = config.indexer.startBlock ?? config.chain.deployBlock;
+  if (start === null || start === undefined) throw new Error("Indexer 起始區塊未設定");
+  state = await prisma.indexerState.create({
     data: {
       id,
       chainId: config.chain.chainId,
-      contractAddress: target.address,
-      eventName: "*",
-      lastBlockNumber: BigInt(start),
+      startBlock: BigInt(start),
+      scannedBlock: BigInt(start) - 1n,
+      finality: config.indexer.finality,
     },
   });
-  return start;
+  log("info", "indexer state initialised", { startBlock: start });
+  return state;
 }
 
-async function setCursor(target, blockNumber, logIndex = 0) {
-  const id = `${config.chain.chainId}:${target.address}:*`;
-  await getPrisma().indexerCursor.update({
-    where: { id },
-    data: { lastBlockNumber: BigInt(blockNumber), lastLogIndex: logIndex },
-  });
+// 暫時性失敗的重試計數（行程內；重啟後重新計數，只會多試幾次）
+const _attempts = new Map();
+
+/**
+ * 處理單一 log
+ * @returns {Promise<'applied'|'skipped'|'dead'|'retry'>}
+ */
+async function processLog(prisma, rawLog, header) {
+  const chainId = config.chain.chainId;
+  const key = { chainId_blockHash_logIndex: { chainId, blockHash: rawLog.blockHash, logIndex: rawLog.index } };
+  const decoded = handlers.decode(rawLog);
+  const base = {
+    chainId,
+    txHash: rawLog.transactionHash,
+    logIndex: rawLog.index,
+    blockNumber: BigInt(rawLog.blockNumber),
+    blockHash: rawLog.blockHash,
+    contract: rawLog.address,
+  };
+
+  // 重試時必須沿用本次嘗試的世代（gen）：重組後再次出現的事件，其舊世代的 opKey 已被使用
+  let genUsed = 0;
+  const markDead = async (error) => {
+    // 只有 Vault 事件會改變帳本。無法解碼的 Vault 事件不知道涉及誰："*" 使所有帳戶的資金操作停止
+    // （guards.assertAccountOperable）。其他合約的事件只影響鏡像資料，不阻擋任何帳戶。
+    const unknownAccounts = handlers.contractNameOf(rawLog.address) === "vault" ? ["*"] : [];
+    const data = {
+      ...base,
+      eventName: decoded ? decoded.name : "UNKNOWN",
+      status: "DEAD",
+      args: decoded ? { decoded: decoded.args, gen: genUsed } : {},
+      topics: [...rawLog.topics],
+      data: rawLog.data,
+      accounts: decoded ? decoded.accounts : unknownAccounts,
+      error: String(error).split(String.fromCharCode(0)).join("").slice(0, 2000),
+    };
+    await prisma.processedEvent.upsert({
+      where: key,
+      create: data,
+      update: { status: "DEAD", error: data.error, args: data.args, accounts: data.accounts, attempts: { increment: 1 } },
+    });
+    log("alert", "event dead-lettered", { ...base, eventName: data.eventName, error: data.error });
+    return "dead";
+  };
+
+  if (!decoded) return markDead("undecodable log from a watched contract");
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const existing = await tx.processedEvent.findUnique({ where: key });
+      if (existing && (existing.status === "APPLIED" || existing.status === "DEAD")) return "skipped";
+
+      // REVERTED 的事件再次出現（鏈重組回原區塊）：以新的世代重新套用
+      const gen = existing ? Number(existing.args?.gen ?? 0) + 1 : 0;
+      genUsed = gen;
+      const result = await handlers.apply(tx, {
+        chainId,
+        contract: decoded.contract,
+        name: decoded.name,
+        args: decoded.args,
+        address: rawLog.address,
+        txHash: rawLog.transactionHash,
+        logIndex: rawLog.index,
+        blockNumber: rawLog.blockNumber,
+        blockHash: rawLog.blockHash,
+        timestamp: header.timestamp,
+        gen,
+      });
+      const data = {
+        ...base,
+        eventName: decoded.name,
+        status: "APPLIED",
+        args: { decoded: decoded.args, opKeys: result.opKeys, undo: result.undo, gen, timestamp: header.timestamp },
+        accounts: decoded.accounts,
+        error: null,
+      };
+      if (existing) await tx.processedEvent.update({ where: { id: existing.id }, data });
+      else await tx.processedEvent.create({ data });
+      return "applied";
+    }, TX_OPTS);
+  } catch (e) {
+    if (e.permanent) return markDead(e.message);
+    const k = `${rawLog.blockHash}:${rawLog.index}`;
+    const n = (_attempts.get(k) || 0) + 1;
+    _attempts.set(k, n);
+    log("error", "event handler failed", { ...base, eventName: decoded.name, attempt: n, error: e.message });
+    if (n >= config.indexer.maxAttempts) {
+      _attempts.delete(k);
+      return markDead(`transient failure x${n}: ${e.message}`);
+    }
+    return "retry";
+  }
 }
 
 /**
- * 處理單一事件 — 雙層冪等
- * @returns {Promise<'processed'|'duplicate'|'unhandled'|'failed'>}
+ * 重組偵測與撤銷
+ * @returns {Promise<number|null>} 撤銷後的共同祖先區塊；沒有重組時為 null
  */
-async function processLog(log, target, ctx) {
-  let parsed;
-  try {
-    parsed = target.iface.parseLog({ topics: [...log.topics], data: log.data });
-  } catch {
-    return "unhandled"; // 非本合約關注的事件
+async function handleReorg(prisma, provider) {
+  const chainId = config.chain.chainId;
+  const last = await prisma.indexedBlock.findFirst({ where: { chainId }, orderBy: { number: "desc" } });
+  if (!last) return null;
+  const tip = await provider.getBlock(Number(last.number));
+  if (tip && tip.hash === last.hash) return null;
+
+  const stored = await prisma.indexedBlock.findMany({
+    where: { chainId },
+    orderBy: { number: "desc" },
+    take: config.indexer.reorgWindow,
+  });
+  let ancestor = null;
+  for (const b of stored) {
+    const onChain = await provider.getBlock(Number(b.number));
+    if (onChain && onChain.hash === b.hash) {
+      ancestor = b.number;
+      break;
+    }
   }
-  if (!parsed) return "unhandled";
-
-  const handler = HANDLERS[parsed.name];
-  if (!handler) return "unhandled";
-
-  // 第一層冪等: Redis SETNX（24h TTL）
-  const fresh = await redis.indexer.markEventProcessed(ctx.chainId, log.transactionHash, log.index);
-  if (!fresh) return "duplicate";
-
-  const ev = {
-    args: parsed.args,
-    name: parsed.name,
-    transactionHash: log.transactionHash,
-    blockNumber: log.blockNumber,
-    index: log.index,
-  };
-
-  try {
-    // 第二層冪等在各 handler 內（DB 唯一鍵 / 狀態檢查）
-    await handler(ev, ctx);
-    return "processed";
-  } catch (e) {
-    // 處理失敗 → 撤銷 Redis 標記，讓下一輪重試
-    try {
-      await redis.getClient().del(
-        require("../redis/keyBuilder").keys.indexerEvent(ctx.chainId, log.transactionHash, log.index)
-      );
-    } catch { /* 撤銷失敗則靠 24h TTL 自然過期 */ }
-
-    console.error(
-      JSON.stringify({
-        level: "error",
-        type: "indexer_handler_failed",
-        event: parsed.name,
-        contract: target.name,
-        txHash: log.transactionHash,
-        logIndex: log.index,
-        error: e.message,
-      })
-    );
-    return "failed";
+  if (ancestor === null) {
+    const state = await prisma.indexerState.findUnique({ where: { id: stateId() } });
+    const oldest = stored[stored.length - 1].number;
+    if (oldest > state.startBlock) {
+      // 超出保存範圍的深度重組：不猜測，停止並要求人工處理
+      throw new Error(`重組深度超過已保存的區塊範圍（最舊 ${oldest}）；需人工確認後重建`);
+    }
+    ancestor = state.startBlock - 1n;
   }
+
+  const reverted = await prisma.$transaction(async (tx) => {
+    const events = await tx.processedEvent.findMany({
+      where: { chainId, blockNumber: { gt: ancestor }, status: { in: ["APPLIED", "DEAD"] } },
+      orderBy: [{ blockNumber: "desc" }, { logIndex: "desc" }],
+    });
+    for (const ev of events) {
+      if (ev.status === "APPLIED") await handlers.revert(tx, ev.args || {});
+      await tx.processedEvent.update({ where: { id: ev.id }, data: { status: "REVERTED" } });
+    }
+    await tx.indexedBlock.deleteMany({ where: { chainId, number: { gt: ancestor } } });
+    await tx.indexerState.update({
+      where: { id: stateId() },
+      data: { scannedBlock: ancestor, reorgCount: { increment: 1 } },
+    });
+    return events.length;
+  }, { timeout: 120000, maxWait: 10000 });
+
+  log("alert", "chain reorg handled", { ancestor, revertedEvents: reverted, staleTip: last.number });
+  return Number(ancestor);
 }
 
-/** 掃描單一合約的區塊區間 */
-async function scanTarget(target, provider, safeBlock) {
-  const from = (await getCursor(target, provider)) + 1;
-  if (from > safeBlock) return { scanned: 0, processed: 0 };
-
-  const to = Math.min(safeBlock, from + MAX_BLOCK_RANGE - 1);
-
-  const logs = await provider.getLogs({ address: target.address, fromBlock: from, toBlock: to });
-
-  const ctx = { chainId: config.chain.chainId, requiredConfirmations: requiredConfirmations() };
-  let processed = 0;
-  let failed = 0;
-
-  for (const log of logs) {
-    const r = await processLog(log, target, ctx);
-    if (r === "processed") processed++;
-    if (r === "failed") failed++;
-  }
-
-  // 有失敗事件時**不推進水位**，下一輪重掃該區間（冪等保證重掃安全）
-  if (failed === 0) {
-    await setCursor(target, to);
-  } else {
-    console.warn(
-      JSON.stringify({
-        level: "warn",
-        type: "indexer_cursor_held",
-        contract: target.name,
-        range: [from, to],
-        failed,
-        hint: "有事件處理失敗，水位不推進以便重試",
-      })
-    );
-  }
-
-  return { scanned: to - from + 1, processed, failed };
-}
-
-async function runOnce() {
+/**
+ * 執行一輪掃描
+ * @returns {Promise<{from?:number,to?:number,applied?:number,dead?:number,idle?:boolean,retry?:boolean,error?:string}>}
+ */
+async function tick() {
+  const prisma = getPrisma();
   const provider = chain.getProvider();
-  if (!provider) throw new Error("RPC 未設定，Indexer 無法運作");
+  let state = await ensureState(prisma);
 
-  const head = await provider.getBlockNumber();
-  const safeBlock = head - requiredConfirmations();
-  if (safeBlock < 0) return { skipped: true };
-
-  const targets = buildTargets();
-  const results = [];
-  for (const t of targets) {
-    results.push({ target: t.name, ...(await scanTarget(t, provider, safeBlock)) });
+  let fin;
+  try {
+    fin = await chain.getFinalityBlocks();
+  } catch (e) {
+    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: `finality: ${e.message}`.slice(0, 500) } });
+    log("error", "finality block unavailable", { error: e.message });
+    return { idle: true, error: e.message };
   }
 
-  const totalProcessed = results.reduce((a, r) => a + (r.processed || 0), 0);
-  if (totalProcessed > 0) {
-    console.log(JSON.stringify({ level: "info", type: "indexer_batch", head, safeBlock, results }));
+  try {
+    const ancestor = await handleReorg(prisma, provider);
+    if (ancestor !== null) state = await prisma.indexerState.findUnique({ where: { id: state.id } });
+  } catch (e) {
+    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: `reorg: ${e.message}`.slice(0, 500) } });
+    log("alert", "reorg handling failed", { error: e.message });
+    return { idle: true, error: e.message };
   }
-  return { head, safeBlock, results };
+
+  const from = Number(state.scannedBlock) + 1;
+  const to = Math.min(fin.final, from + config.indexer.maxRange - 1);
+  const progress = { headBlock: BigInt(fin.head), safeBlock: BigInt(fin.final), finality: config.indexer.finality };
+  if (to < from) {
+    await prisma.indexerState.update({ where: { id: state.id }, data: { ...progress, lastError: null } });
+    return { idle: true };
+  }
+
+  let logs;
+  const headers = new Map();
+  try {
+    logs = await provider.getLogs({ address: handlers.watchedAddresses(), fromBlock: from, toBlock: to });
+    logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
+    for (const n of new Set([...logs.map((l) => l.blockNumber), to])) {
+      const h = await provider.getBlock(n);
+      if (!h) throw new Error(`block ${n} not available`);
+      headers.set(n, h);
+    }
+    // log 與區塊標頭必須屬於同一條鏈（兩次 RPC 之間發生重組時放棄本輪）
+    for (const l of logs) {
+      if (headers.get(l.blockNumber).hash !== l.blockHash) throw new Error(`block ${l.blockNumber} changed during scan`);
+    }
+  } catch (e) {
+    await prisma.indexerState.update({ where: { id: state.id }, data: { ...progress, lastError: `rpc: ${e.message}`.slice(0, 500) } });
+    log("error", "log fetch failed", { from, to, error: e.message });
+    return { idle: true, error: e.message };
+  }
+
+  let applied = 0;
+  let dead = 0;
+  for (const l of logs) {
+    let r;
+    try {
+      r = await processLog(prisma, l, headers.get(l.blockNumber));
+    } catch (e) {
+      log("alert", "event could not be processed or recorded", { txHash: l.transactionHash, logIndex: l.index, error: e.message });
+      r = "retry";
+    }
+    if (r === "retry") {
+      // 不推進 scannedBlock；下一輪重掃同一範圍（已套用的事件會被略過）
+      await prisma.indexerState.update({ where: { id: state.id }, data: { ...progress, lastError: "handler retry pending" } });
+      return { from, to, applied, dead, retry: true };
+    }
+    if (r === "applied") applied++;
+    if (r === "dead") dead++;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    for (const h of headers.values()) {
+      const row = { hash: h.hash, parentHash: h.parentHash, timestamp: BigInt(h.timestamp) };
+      await tx.indexedBlock.upsert({
+        where: { chainId_number: { chainId: config.chain.chainId, number: BigInt(h.number) } },
+        create: { chainId: config.chain.chainId, number: BigInt(h.number), ...row },
+        update: row,
+      });
+    }
+    // 只保留重組偵測需要的範圍
+    await tx.indexedBlock.deleteMany({
+      where: { chainId: config.chain.chainId, number: { lt: BigInt(to - config.indexer.reorgWindow) } },
+    });
+    await tx.indexerState.update({ where: { id: state.id }, data: { ...progress, scannedBlock: BigInt(to), lastError: null } });
+  });
+
+  if (logs.length > 0) log("info", "range scanned", { from, to, events: logs.length, applied, dead });
+  return { from, to, applied, dead };
 }
+
+/**
+ * 重試一筆死信（營運工具與 admin 端點使用）
+ * @returns {Promise<{ok:boolean, error?:string}>}
+ */
+async function retryDead(id) {
+  const prisma = getPrisma();
+  const row = await prisma.processedEvent.findUnique({ where: { id: BigInt(id) } });
+  if (!row || row.status !== "DEAD") return { ok: false, error: "not a dead-lettered event" };
+  const rawLog = {
+    address: row.contract,
+    topics: row.topics || [],
+    data: row.data || "0x",
+    blockNumber: Number(row.blockNumber),
+    blockHash: row.blockHash,
+    transactionHash: row.txHash,
+    index: row.logIndex,
+  };
+  const decoded = handlers.decode(rawLog);
+  if (!decoded) return { ok: false, error: "still undecodable" };
+  const header = await chain.getProvider().getBlock(Number(row.blockNumber));
+  if (!header || header.hash !== row.blockHash) return { ok: false, error: "block no longer canonical" };
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRawUnsafe(`SELECT "status"::text AS status FROM "ProcessedEvent" WHERE "id" = $1 FOR UPDATE`, row.id);
+      if (locked[0].status !== "DEAD") throw new handlers.PermanentEventError("already handled");
+      const gen = Number(row.args?.gen ?? 0);
+      const result = await handlers.apply(tx, {
+        chainId: row.chainId,
+        contract: decoded.contract,
+        name: decoded.name,
+        args: decoded.args,
+        address: row.contract,
+        txHash: row.txHash,
+        logIndex: row.logIndex,
+        blockNumber: Number(row.blockNumber),
+        blockHash: row.blockHash,
+        timestamp: header.timestamp,
+        gen,
+      });
+      await tx.processedEvent.update({
+        where: { id: row.id },
+        data: {
+          status: "APPLIED",
+          eventName: decoded.name,
+          args: { decoded: decoded.args, opKeys: result.opKeys, undo: result.undo, gen, timestamp: header.timestamp },
+          accounts: decoded.accounts,
+          error: null,
+          attempts: { increment: 1 },
+        },
+      });
+    }, TX_OPTS);
+    log("info", "dead letter applied", { id: String(id) });
+    return { ok: true };
+  } catch (e) {
+    await prisma.processedEvent.update({
+      where: { id: row.id },
+      data: { error: String(e.message).slice(0, 2000), attempts: { increment: 1 } },
+    });
+    return { ok: false, error: e.message };
+  }
+}
+
+let _running = false;
+let _stop = false;
 
 async function start() {
   validate("indexer");
-  await redis.initialize();
-
-  const targets = buildTargets();
-  if (targets.length === 0) {
-    throw new Error("未設定任何合約地址，Indexer 無事可做");
-  }
-
+  await chain.verifyDeployment();
+  await chain.loadParams();
+  await assertLedgerMatchesDeployment(getPrisma());
   _running = true;
-  const loop = async () => {
-    if (!_running) return;
+  log("info", "indexer started", { chainId: config.chain.chainId, finality: config.indexer.finality });
+  while (!_stop) {
+    let r = {};
     try {
-      await runOnce();
+      r = await tick();
     } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "indexer_loop_error", error: e.message }));
+      log("error", "tick failed", { error: e.message, stack: e.stack });
     }
-    _timer = setTimeout(loop, POLL_INTERVAL_MS);
-  };
-  loop();
-
-  console.log(
-    JSON.stringify({
-      level: "info",
-      msg: "indexer started",
-      chainId: config.chain.chainId,
-      confirmations: requiredConfirmations(),
-      targets: targets.map((t) => `${t.name}@${t.address}`),
-    })
-  );
-
-  const shutdown = async (sig) => {
-    console.log(JSON.stringify({ level: "info", msg: `received ${sig}, stopping indexer` }));
-    stop();
-    await disconnect();
-    process.exit(0);
-  };
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
-  process.on("SIGINT", () => shutdown("SIGINT"));
+    // 還有積壓時立即續掃；否則等待下一輪
+    const busy = r.to !== undefined && !r.retry && r.to - r.from + 1 >= config.indexer.maxRange;
+    if (!busy) await new Promise((res) => setTimeout(res, config.indexer.pollMs));
+  }
+  _running = false;
 }
 
-function stop() {
-  _running = false;
-  if (_timer) clearTimeout(_timer);
+async function stop() {
+  _stop = true;
+  while (_running) await new Promise((res) => setTimeout(res, 50));
 }
 
 if (require.main === module) {
+  const shutdown = async () => {
+    await stop();
+    await disconnect();
+    process.exit(0);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
   start().catch((e) => {
-    console.error(JSON.stringify({ level: "fatal", msg: e.message, stack: e.stack }));
+    console.error(JSON.stringify({ level: "fatal", component: "indexer", msg: e.message, stack: e.stack }));
     process.exit(1);
   });
 }
 
-module.exports = { start, stop, runOnce, processLog, scanTarget, buildTargets, requiredConfirmations, CONFIRMATIONS };
+module.exports = { tick, start, stop, retryDead, processLog, handleReorg, stateId };

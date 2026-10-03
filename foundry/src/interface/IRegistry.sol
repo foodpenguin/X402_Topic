@@ -58,7 +58,16 @@ interface IRegistry {
         bytes32 indexed disputeId
     );
 
+    event ProviderCompensated(
+        address indexed provider,
+        address indexed user,
+        uint256 amount,
+        bytes32 indexed disputeId
+    );
     event MaxSlashPercentageUpdated(uint256 oldBps, uint256 newBps);
+    event MinStakeUpdated(uint256 oldMinStake, uint256 newMinStake);
+    event DisputeContractUpdated(address indexed dispute);
+    event VaultUpdated(address indexed vault);
 
     // ==========================================
     // Write Functions
@@ -89,6 +98,14 @@ interface IRegistry {
         bytes32 disputeId
     ) external;
 
+    /// @notice 以質押補償使用者（僅 IDispute）；回傳實付額，質押不足不 revert
+    function compensate(
+        address provider,
+        address user,
+        uint256 amount,
+        bytes32 disputeId
+    ) external returns (uint256 paid);
+
     /// @notice 僅限 owner
     function setMaxSlashPercentage(uint256 bps) external;
 
@@ -108,4 +125,10 @@ interface IRegistry {
     function getMaxSlashPercentage() external view returns (uint256);
 
     function getStakeToken() external view returns (address);
+    function isRegistered(address provider) external view returns (bool);
+    function getVault() external view returns (address);
+    function getDisputeContract() external view returns (address);
+    function setVault(address vault) external;
+    function setDisputeContract(address dispute) external;
+    function setMinStake(uint256 minStake) external;
 }

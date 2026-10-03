@@ -5,6 +5,9 @@ libs = ["lib"]
 solc_version = "0.8.30"
 optimizer = true
 optimizer_runs = 200
+# 部署腳本寫出 manifest；layout 快照腳本讀寫 storage-layout
+extra_output = ["storageLayout"]  # scripts/check-storage-layout.js 需要
+fs_permissions = [{ access = "read-write", path = "./deployments" }]
 
 remappings = [
     "@openzeppelin/contracts/=lib/openzeppelin-contracts-upgradeable/lib/openzeppelin-contracts/contracts/",

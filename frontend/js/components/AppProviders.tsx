@@ -1,0 +1,78 @@
+'use client'
+
+/**
+ * 全站 Provider（TASK-FE-A2、A3）：React Query ＋ Privy ＋ 目前使用的錢包。
+ * 由 index_html/layout.tsx 包住 children；layout 其餘內容不變。
+ */
+import { useMemo, useState, type ReactNode } from 'react'
+import { PrivyProvider, type PrivyClientConfig } from '@privy-io/react-auth'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { walletText } from '@/lang/app'
+import { getKnownChain } from '@/libs/chains'
+import { appConfig } from '@/libs/config'
+import {
+  ActiveWalletContext,
+  unavailableWalletState,
+  usePrivyActiveWalletState,
+} from '@/libs/hooks/useActiveWallet'
+
+function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // 一律實際送出請求並讓它失敗：瀏覽器回報離線時，預設行為是把查詢停在 paused，
+        // 畫面會卡在載入中而沒有任何說明；本機 Gateway 在離線時其實仍可連線。
+        networkMode: 'always',
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
+        // 重試規則由各查詢以 libs/query-policy.ts 指定；未指定者不重試。
+        retry: false,
+      },
+    },
+  })
+}
+
+function buildPrivyConfig(): PrivyClientConfig {
+  const chain = getKnownChain(appConfig.expectedChainId)
+  return {
+    // Wallet 與 Email 兩種登入方式；兩者都必須在 Privy 後台啟用。
+    loginMethods: ['wallet', 'email'],
+    // Email 使用者沒有錢包，由 Privy 建立嵌入式錢包（EOA）。
+    embeddedWallets: { createOnLogin: 'users-without-wallets' },
+    // D12：只支援 EOA。Coinbase Wallet 預設可能開啟智慧合約錢包，這裡限定為 EOA。
+    externalWallets: { coinbaseWallet: { connectionOptions: 'eoaOnly' } },
+    appearance: { walletChainType: 'ethereum-only' },
+    // 只放預期鏈。前端未內建該 chainId 的鏈參數時不指定，改由導覽列提示使用者手動切換。
+    ...(chain ? { defaultChain: chain, supportedChains: [chain] } : {}),
+  }
+}
+
+function PrivyWalletBridge({ children }: { children: ReactNode }) {
+  const state = usePrivyActiveWalletState()
+  return <ActiveWalletContext.Provider value={state}>{children}</ActiveWalletContext.Provider>
+}
+
+export default function AppProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(createQueryClient)
+  const privyConfig = useMemo(buildPrivyConfig, [])
+  const unavailable = useMemo(
+    () =>
+      unavailableWalletState(
+        appConfig.issues.find((issue) => issue.key === 'NEXT_PUBLIC_PRIVY_APP_ID')?.message ?? walletText.unavailable
+      ),
+    []
+  )
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      {appConfig.privyAppId ? (
+        <PrivyProvider appId={appConfig.privyAppId} config={privyConfig}>
+          <PrivyWalletBridge>{children}</PrivyWalletBridge>
+        </PrivyProvider>
+      ) : (
+        // 未設定 App ID：不掛載 Privy（空的 App ID 會讓 SDK 直接拋錯），公開資料仍可瀏覽。
+        <ActiveWalletContext.Provider value={unavailable}>{children}</ActiveWalletContext.Provider>
+      )}
+    </QueryClientProvider>
+  )
+}

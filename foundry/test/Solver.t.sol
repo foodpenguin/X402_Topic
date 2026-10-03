@@ -6,6 +6,11 @@ import {Solver} from "../src/Solver.sol";
 import {ISolver} from "../src/interface/ISolver.sol";
 
 contract SolverTest is TestSetup {
+    function setUp() public override {
+        super.setUp();
+        _wireFrozenModules();
+    }
+
     // ── Admin ──────────────────────────────────
 
     function test_addSolver() public {

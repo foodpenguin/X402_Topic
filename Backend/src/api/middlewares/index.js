@@ -1,8 +1,8 @@
 // src/api/middlewares/index.js
-// Express 中介層 — 設計文件 §13.1
+// Express 中介層
 //
-// 免審核原則: 使用者與供應商端點**全部採純簽名認證，無 API key、無註冊審批**。
-// Admin key 僅保留給營運監控與仲裁代理端點。
+// 無須許可原則：使用者與供應商端點全部採簽名認證，無 API key、無註冊審批。
+// Admin key 只用於營運端點（指標、死信、對帳），不是任何資金操作的前提。
 
 "use strict";
 
@@ -10,65 +10,150 @@ const crypto = require("crypto");
 const { ethers } = require("ethers");
 const { config } = require("../../core/config");
 const { ApiError } = require("../../core/errors");
+const clock = require("../../core/clock");
+const eip712 = require("../../core/eip712");
 const redis = require("../../redis");
 
-/** 為每個請求附上追蹤 ID（分散式追蹤 + 錯誤回報） */
+const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
+const ALLOWED_HEADERS = "Content-Type, X-Request-Id, X-Auth-Account, X-Auth-Timestamp, X-Auth-Signature";
+
+/** 為每個請求附上追蹤 ID */
 function requestId(req, res, next) {
-  req.id = req.get("X-Request-Id") || crypto.randomUUID();
+  const given = req.get("X-Request-Id");
+  req.id = given && /^[A-Za-z0-9._-]{1,128}$/.test(given) ? given : crypto.randomUUID();
   res.set("X-Request-Id", req.id);
   next();
 }
 
-/** 統一錯誤處理 — 所有路由的錯誤最終匯集於此 */
+/**
+ * CORS：只允許設定中列出的來源（CORS_ORIGINS）。未列出的來源不會收到 Allow-Origin 標頭。
+ * 端點不使用 cookie，因此不開啟 credentials。
+ */
+function cors(req, res, next) {
+  const origin = req.get("Origin");
+  if (origin && config.server.corsOrigins.includes(origin)) {
+    res.set("Access-Control-Allow-Origin", origin);
+    res.set("Access-Control-Expose-Headers", EXPOSED_HEADERS);
+    res.append("Vary", "Origin");
+    if (req.method === "OPTIONS") {
+      res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.set("Access-Control-Allow-Headers", ALLOWED_HEADERS);
+      res.set("Access-Control-Max-Age", "600");
+      return res.status(204).end();
+    }
+  } else if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+  next();
+}
+
+/** 統一錯誤處理 */
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, _next) {
   if (err instanceof ApiError) {
     return res.status(err.status).json(err.toJSON(req.id));
   }
+  if (err && err.type === "entity.parse.failed") {
+    const bad = new ApiError("BAD_REQUEST", "Malformed JSON body");
+    return res.status(bad.status).json(bad.toJSON(req.id));
+  }
+  if (err && err.type === "entity.too.large") {
+    return res.status(413).json({ code: 41300, message: "Request body too large", requestId: req.id });
+  }
 
-  // 未預期錯誤: 記錄完整堆疊，但**不對外洩漏內部細節**
-  console.error(
-    JSON.stringify({
-      level: "error",
-      requestId: req.id,
-      path: req.path,
-      message: err.message,
-      stack: err.stack,
-    })
-  );
-
+  // 未預期錯誤：記錄完整堆疊，但不對外洩漏內部細節
+  console.error(JSON.stringify({ level: "error", requestId: req.id, path: req.path, message: err.message, stack: err.stack }));
   const internal = new ApiError("INTERNAL");
   return res.status(internal.status).json(internal.toJSON(req.id));
 }
 
 /**
- * 速率限制 — 使用既有 Redis rateLimiter（Key Pattern J）
+ * 速率限制（Redis 固定窗口）
  *
- * 免審核架構下這是主要的濫用防線之一（另兩道是質押與爭議雙簽）。
- * 依 address + IP 雙維度：純看 address 則攻擊者可無限造地址；
- * 純看 IP 則同一 NAT 後的正常使用者互相影響。
+ * 鍵：有合法地址時同時以地址與來源 IP（較高的總量上限）限流；否則只用來源 IP。
+ * IP 取自 req.ip —— 只有設定 TRUST_PROXY 時才會採信 X-Forwarded-For。
+ * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 503，避免在沒有濫用防護下簽發。
  */
 function rateLimit(routeId, options = {}) {
   return async (req, res, next) => {
+    let result;
     try {
       const addr =
-        options.keyExtractor?.(req) ||
-        req.params?.address ||
-        req.body?.userAddress ||
-        req.body?.lockAuthorization?.user ||
-        null;
-
-      // 有地址時以地址為主鍵；無地址則退回 IP（雜湊為合法地址格式）
-      const key = addr && ethers.isAddress(addr) ? addr : _ipToPseudoAddress(req.ip);
-
-      const result = await redis.rateLimiter.checkLimit(routeId, key, options);
-      res.set("X-RateLimit-Limit", String(result.limit));
-      res.set("X-RateLimit-Remaining", String(result.remaining));
-
-      if (!result.allowed) {
-        res.set("Retry-After", String(result.retryAfter));
-        throw new ApiError("RATE_LIMITED");
+        options.keyExtractor !== undefined
+          ? options.keyExtractor(req)
+          : req.params?.address || req.body?.userAddress || req.body?.lockAuthorization?.user || null;
+      const ipKey = `ip:${req.ip || "unknown"}`;
+      if (addr && ethers.isAddress(addr)) {
+        // 請求中的地址未經簽名驗證，換一個地址就換一個桶：同時套用來源 IP 的總量上限
+        const ip = await redis.rateLimiter.checkLimit(routeId, ipKey, redis.rateLimiter.IP_FACTOR);
+        result = ip.allowed ? await redis.rateLimiter.checkLimit(routeId, addr) : ip;
+      } else {
+        result = await redis.rateLimiter.checkLimit(routeId, ipKey);
       }
+    } catch (e) {
+      console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: e.message }));
+      if (req.method === "GET") return next();
+      return next(new ApiError("REDIS_UNAVAILABLE", "Rate limiter unavailable; write operations are paused"));
+    }
+    res.set("X-RateLimit-Limit", String(result.limit));
+    res.set("X-RateLimit-Remaining", String(result.remaining));
+    if (!result.allowed) {
+      res.set("Retry-After", String(result.retryAfter));
+      return next(new ApiError("RATE_LIMITED"));
+    }
+    next();
+  };
+}
+
+function _timingSafeEqual(a, b) {
+  const ha = crypto.createHash("sha256").update(String(a)).digest();
+  const hb = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+/** Admin API Key（營運端點）。未設定金鑰時端點一律不可用。 */
+function requireAdmin(req, res, next) {
+  const key = req.get("X-Admin-Api-Key");
+  if (!config.auth.adminApiKey || !key || !_timingSafeEqual(key, config.auth.adminApiKey)) {
+    return next(new ApiError("UNAUTHORIZED"));
+  }
+  next();
+}
+
+/** 驗證路徑參數為合法地址，並正規化為 EIP-55 */
+function validateAddressParam(req, res, next) {
+  const raw = req.params.address;
+  if (!raw || !ethers.isAddress(raw)) return next(new ApiError("INVALID_ADDRESS"));
+  req.params.address = ethers.getAddress(raw);
+  next();
+}
+
+/**
+ * AuthQuery 簽名認證（讀取受保護的結算證據）
+ * 標頭：X-Auth-Account、X-Auth-Timestamp、X-Auth-Signature
+ * 簽名內容：AuthQuery{ account, macaroonId: scope(req), timestamp }（domain A）
+ * @param {(req) => string} scope  此請求要求簽署的 macaroonId 字串（單筆為路徑上的 id，整批為 "*"）
+ */
+function requireAuthQuery(scope) {
+  return (req, res, next) => {
+    try {
+      const account = req.get("X-Auth-Account");
+      const timestamp = Number(req.get("X-Auth-Timestamp"));
+      const signature = req.get("X-Auth-Signature");
+      if (!account || !ethers.isAddress(account) || !Number.isInteger(timestamp) || !signature) {
+        throw new ApiError("UNAUTHORIZED", "X-Auth-Account, X-Auth-Timestamp and X-Auth-Signature are required");
+      }
+      if (Math.abs(clock.nowSec() - timestamp) > config.auth.signatureWindowSeconds) {
+        throw new ApiError("UNAUTHORIZED", "Auth timestamp is outside the accepted window");
+      }
+      let recovered;
+      try {
+        recovered = eip712.recoverAuthQuerySigner({ account, macaroonId: scope(req), timestamp }, signature);
+      } catch {
+        throw new ApiError("UNAUTHORIZED", "Invalid auth signature");
+      }
+      if (recovered !== ethers.getAddress(account)) throw new ApiError("UNAUTHORIZED", "Invalid auth signature");
+      req.authAccount = recovered;
       next();
     } catch (e) {
       next(e);
@@ -76,51 +161,18 @@ function rateLimit(routeId, options = {}) {
   };
 }
 
-/** 把 IP 映射為合法的 20-byte 地址格式，以沿用 keyBuilder 的地址驗證 */
-function _ipToPseudoAddress(ip) {
-  const h = crypto.createHash("sha256").update(String(ip || "unknown")).digest("hex");
-  return ethers.getAddress("0x" + h.slice(0, 40));
-}
-
-/** Admin API Key（僅營運監控與仲裁代理） */
-function requireAdmin(req, res, next) {
-  const key = req.get("X-Admin-Api-Key");
-  if (!config.auth.adminApiKey || key !== config.auth.adminApiKey) {
-    return next(new ApiError("UNAUTHORIZED"));
-  }
-  next();
-}
-
-/** Internal API Key（Indexer / Cron webhook） */
-function requireInternal(req, res, next) {
-  const key = req.get("X-Internal-Api-Key");
-  if (!config.auth.internalApiKey || key !== config.auth.internalApiKey) {
-    return next(new ApiError("UNAUTHORIZED"));
-  }
-  next();
-}
-
-/** 驗證路徑參數為合法 EIP-55 地址，並正規化 */
-function validateAddressParam(req, res, next) {
-  const raw = req.params.address;
-  if (!raw || !ethers.isAddress(raw)) {
-    return next(new ApiError("INVALID_ADDRESS"));
-  }
-  req.params.address = ethers.getAddress(raw);
-  next();
-}
-
-/** 非同步路由包裝：讓 async 錯誤自動進入 errorHandler */
+/** 非同步路由包裝 */
 function asyncRoute(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 }
 
 module.exports = {
   requestId,
+  cors,
   errorHandler,
   rateLimit,
   requireAdmin,
-  requireInternal,
   validateAddressParam,
+  requireAuthQuery,
   asyncRoute,
 };

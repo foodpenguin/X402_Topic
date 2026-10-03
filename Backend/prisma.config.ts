@@ -1,24 +1,19 @@
 // prisma.config.ts
-// Prisma v7 配置檔案 — 集中管理資料庫連線與 migration 設定
+// Prisma v7 配置檔 — schema、migration 目錄與 CLI 使用的資料庫連線
 //
+// 應用程式執行期的連線由 src/core/db.js 以 @prisma/adapter-pg 建立；
+// 此處的 datasource.url 只供 Prisma CLI（migrate／db execute）使用。
 // 參考: https://www.prisma.io/docs/orm/reference/prisma-config-reference
 
 import "dotenv/config";
 import { defineConfig, env } from "prisma/config";
 
 export default defineConfig({
-  // Schema 檔案位置
   schema: "prisma/schema.prisma",
-
-  // Migration 設定
-  migrate: {
-    adapter: async () => {
-      const pg = await import("pg");
-      return new (await import("@prisma/adapter-pg")).PrismaPg(
-        new pg.Pool({
-          connectionString: env("DATABASE_URL"),
-        })
-      );
-    },
+  migrations: {
+    path: "prisma/migrations",
+  },
+  datasource: {
+    url: env("DATABASE_URL"),
   },
 });

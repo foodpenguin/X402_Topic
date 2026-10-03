@@ -2,18 +2,22 @@
 pragma solidity ^0.8.28;
 
 import {TestSetup} from "./helpers/TestSetup.sol";
+import {MockUSDC} from "./helpers/MockUSDC.sol";
 import {Vault} from "../src/Vault.sol";
+import {IVault} from "../src/interface/IVault.sol";
+import {X402Types} from "../src/lib/X402Types.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
+import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 
+/// @dev 入金、出金、暫停、角色與管理。逐筆結算見 Settlement.t.sol。
 contract VaultTest is TestSetup {
-    // ── 入金 ───────────────────────────────────
+    // ── 入金 ────────────────────────────────────
 
     function test_deposit() public {
-        vm.startPrank(user1);
-        usdc.approve(address(vault), 1000e6);
-        vault.deposit(1000e6);
-        vm.stopPrank();
-
-        assertEq(vault.getUserBalance(user1), 1000e6);
+        _deposit(user1, 100e6);
+        assertEq(vault.getUserBalance(user1), 100e6);
+        assertEq(usdc.balanceOf(address(vault)), 100e6);
     }
 
     function test_deposit_revert_zeroAmount() public {
@@ -22,314 +26,294 @@ contract VaultTest is TestSetup {
         vault.deposit(0);
     }
 
-    // ── 出金 (EIP-712) ─────────────────────────
+    function test_depositFor_creditsBeneficiary() public {
+        vm.startPrank(provider1);
+        usdc.approve(address(vault), 30e6);
+        vault.depositFor(user1, 30e6);
+        vm.stopPrank();
+        assertEq(vault.getUserBalance(user1), 30e6);
+        assertEq(vault.getUserBalance(provider1), 0);
+        assertEq(usdc.balanceOf(address(vault)), 30e6);
+    }
+
+    function test_depositToTreasury() public {
+        vm.startPrank(provider1);
+        usdc.approve(address(vault), 5e6);
+        vault.depositToTreasury(5e6);
+        vm.stopPrank();
+        assertEq(vault.getTreasuryBalance(), 5e6);
+        assertEq(usdc.balanceOf(address(vault)), 5e6);
+    }
+
+    /// @dev D9／CR-VLT-01：Vault 只有 USDC 入金入口，其他代幣沒有任何換取 USDC 帳面餘額的路徑
+    function test_D9_onlyUsdc_otherTokenCannotCredit() public {
+        _deposit(user1, 1000e6);
+        MockUSDC other = new MockUSDC();
+        address attacker = makeAddr("attacker");
+        other.mint(attacker, 1000e6);
+
+        vm.startPrank(attacker);
+        other.approve(address(vault), 1000e6);
+        // deposit 只會拉 USDC；攻擊者沒有 USDC，轉帳失敗
+        vm.expectRevert();
+        vault.deposit(1000e6);
+        // v2 的 depositToken／addSupportedToken 已不存在
+        (bool ok,) = address(vault).call(abi.encodeWithSignature("depositToken(address,uint256)", address(other), 1000e6));
+        assertFalse(ok);
+        vm.stopPrank();
+        vm.prank(owner);
+        (ok,) = address(vault).call(abi.encodeWithSignature("addSupportedToken(address)", address(other)));
+        assertFalse(ok);
+
+        assertEq(vault.getUserBalance(attacker), 0);
+        assertEq(usdc.balanceOf(address(vault)), 1000e6);
+    }
+
+    // ── 出金 ────────────────────────────────────
 
     function test_userWithdraw() public {
-        // 先入金
-        vm.startPrank(user1);
-        usdc.approve(address(vault), 1000e6);
-        vault.deposit(1000e6);
-        vm.stopPrank();
-
-        uint256 balBefore = usdc.balanceOf(user1);
+        _deposit(user1, 100e6);
         uint256 deadline = block.timestamp + 1 hours;
-        uint256 nonce = 0;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 40e6, deadline, 1);
 
-        // Gateway 簽名
-        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 500e6, deadline, nonce);
-
+        uint256 before = usdc.balanceOf(user1);
         vm.prank(user1);
-        vault.userWithdraw(500e6, deadline, nonce, sig);
+        vault.userWithdraw(40e6, deadline, 1, sig);
 
-        assertEq(vault.getUserBalance(user1), 500e6);
-        assertEq(usdc.balanceOf(user1), balBefore + 500e6);
+        assertEq(vault.getUserBalance(user1), 60e6);
+        assertEq(usdc.balanceOf(user1), before + 40e6);
+        assertTrue(vault.isNonceUsed(user1, 1));
     }
 
     function test_userWithdraw_revert_nonceReused() public {
-        _depositFor(user1, 1000e6);
-
+        _deposit(user1, 100e6);
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 100e6, deadline, 0);
-
-        vm.prank(user1);
-        vault.userWithdraw(100e6, deadline, 0, sig);
-
-        // 重用 nonce
-        vm.prank(user1);
-        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 0));
-        vault.userWithdraw(100e6, deadline, 0, sig);
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        vm.startPrank(user1);
+        vault.userWithdraw(10e6, deadline, 1, sig);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
+        vault.userWithdraw(10e6, deadline, 1, sig);
+        vm.stopPrank();
     }
 
     function test_userWithdraw_revert_expired() public {
-        _depositFor(user1, 1000e6);
-
-        uint256 deadline = block.timestamp - 1; // 已過期
-        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 100e6, deadline, 0);
-
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        vm.warp(deadline + 1);
         vm.prank(user1);
         vm.expectRevert(abi.encodeWithSelector(Vault.Vault__SignatureExpired.selector, deadline));
-        vault.userWithdraw(100e6, deadline, 0, sig);
+        vault.userWithdraw(10e6, deadline, 1, sig);
     }
 
     function test_userWithdraw_revert_invalidSignature() public {
-        _depositFor(user1, 1000e6);
-
+        _deposit(user1, 100e6);
         uint256 deadline = block.timestamp + 1 hours;
-        // 用 user1 的 key 簽名（不是 gateway）
-        bytes memory badSig = _signWithdrawProof(user1Pk, user1, 100e6, deadline, 0);
-
+        bytes memory sig = _signWithdrawProof(user1Pk, user1, 10e6, deadline, 1);
         vm.prank(user1);
         vm.expectRevert(Vault.Vault__InvalidSignature.selector);
-        vault.userWithdraw(100e6, deadline, 0, badSig);
+        vault.userWithdraw(10e6, deadline, 1, sig);
     }
 
-    // ── 批次出金 ───────────────────────────────
-
-    function test_batchProviderWithdraw() public {
-        _depositFor(provider1, 2000e6);
-
+    /// @dev proof 綁定帳戶：他人拿到 proof 也不能用
+    function test_userWithdraw_revert_proofBoundToAccount() public {
+        _deposit(user1, 100e6);
+        _deposit(provider1, 100e6);
         uint256 deadline = block.timestamp + 1 hours;
-        bytes32 macaroonHash = keccak256("mac1mac2");
-        bytes memory sig = _signBatchProof(gatewayPk, provider1, 1500e6, macaroonHash, deadline, 0);
-
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
         vm.prank(provider1);
-        vault.batchProviderWithdraw(1500e6, macaroonHash, deadline, 0, sig);
-
-        assertEq(vault.getUserBalance(provider1), 500e6);
+        vm.expectRevert(Vault.Vault__InvalidSignature.selector);
+        vault.userWithdraw(10e6, deadline, 1, sig);
     }
 
-    // ── 每日限額 ───────────────────────────────
-
-    function test_dailyLimit() public {
-        _depositFor(user1, 5000e6);
-
-        // 設定每日限額 1000 USDC
-        vm.prank(owner);
-        vault.setDailyWithdrawLimit(1000e6);
+    function test_providerWithdraw_afterSettlement() public {
+        _deposit(user1, 100e6);
+        _settle(keccak256("m1"), 50e6, 40e6);
 
         uint256 deadline = block.timestamp + 1 hours;
-
-        // 第一筆 800
-        bytes memory sig1 = _signWithdrawProof(gatewayPk, user1, 800e6, deadline, 0);
-        vm.prank(user1);
-        vault.userWithdraw(800e6, deadline, 0, sig1);
-
-        // 第二筆 300 → 超出限額 (800 + 300 = 1100 > 1000)
-        bytes memory sig2 = _signWithdrawProof(gatewayPk, user1, 300e6, deadline, 1);
-        vm.prank(user1);
-        vm.expectRevert();
-        vault.userWithdraw(300e6, deadline, 1, sig2);
-    }
-
-    // ── 結算入帳 (Settlement Posting, F1 修復) ──
-
-    function test_postSettlementBatch() public {
-        _depositFor(user1, 1000e6);
-
-        // user1 被扣 500，provider1 入帳 490，國庫收 10
-        (address[] memory users, uint256[] memory debits,
-         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 490e6);
-
-        vm.prank(settlementPoster);
-        vault.postSettlementBatch(users, debits, providers, credits, 10e6, keccak256("batch-1"));
-
-        assertEq(vault.getUserBalance(user1), 500e6);
-        assertEq(vault.getUserBalance(provider1), 490e6);
-        assertEq(vault.getTreasuryBalance(), 10e6);
-        assertTrue(vault.isBatchPosted(keccak256("batch-1")));
-    }
-
-    function test_postSettlementBatch_thenProviderWithdraw() public {
-        // F1 端到端驗證：結算入帳後，供應商出金真的走得通
-        _depositFor(user1, 1000e6);
-
-        (address[] memory users, uint256[] memory debits,
-         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 500e6);
-
-        vm.prank(settlementPoster);
-        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("batch-e2e"));
-
-        uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = _signWithdrawProof(gatewayPk, provider1, 500e6, deadline, 0);
-
-        uint256 balBefore = usdc.balanceOf(provider1);
+        bytes memory sig = _signWithdrawProof(gatewayPk, provider1, 40e6, deadline, 1);
+        uint256 before = usdc.balanceOf(provider1);
         vm.prank(provider1);
-        vault.providerWithdraw(500e6, deadline, 0, sig);
-
-        assertEq(usdc.balanceOf(provider1), balBefore + 500e6);
+        vault.providerWithdraw(40e6, deadline, 1, sig);
+        assertEq(usdc.balanceOf(provider1), before + 40e6);
         assertEq(vault.getUserBalance(provider1), 0);
     }
 
-    function test_postSettlementBatch_revert_unauthorized() public {
-        (address[] memory users, uint256[] memory debits,
-         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 100e6, provider1, 100e6);
+    function test_dailyLimit() public {
+        _deposit(user1, 1000e6);
+        vm.prank(owner);
+        vault.setDailyWithdrawLimit(100e6);
 
-        vm.prank(user1);
-        vm.expectRevert();
-        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("b"));
-    }
+        uint256 deadline = block.timestamp + 2 days;
+        vm.startPrank(user1);
+        vault.userWithdraw(60e6, deadline, 1, _signWithdrawProof(gatewayPk, user1, 60e6, deadline, 1));
+        bytes memory sig2 = _signWithdrawProof(gatewayPk, user1, 60e6, deadline, 2);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__DailyLimitExceeded.selector, 60e6, 100e6));
+        vault.userWithdraw(60e6, deadline, 2, sig2);
 
-    function test_postSettlementBatch_revert_duplicateBatch() public {
-        _depositFor(user1, 1000e6);
-        (address[] memory users, uint256[] memory debits,
-         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 100e6, provider1, 100e6);
-
-        vm.startPrank(settlementPoster);
-        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("dup"));
-
-        // 冪等鍵：同一 batchRoot 不可重複入帳
-        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__BatchAlreadyPosted.selector, keccak256("dup")));
-        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("dup"));
+        vm.warp(block.timestamp + 1 days + 1);
+        vault.userWithdraw(60e6, deadline, 2, sig2);
         vm.stopPrank();
+        assertEq(vault.getUserBalance(user1), 880e6);
     }
-
-    function test_postSettlementBatch_revert_amountMismatch() public {
-        _depositFor(user1, 1000e6);
-        // 扣 500 但只入帳 490 + 費 5 = 495 ≠ 500
-        (address[] memory users, uint256[] memory debits,
-         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 490e6);
-
-        vm.prank(settlementPoster);
-        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__BatchAmountMismatch.selector, 500e6, 490e6, 5e6));
-        vault.postSettlementBatch(users, debits, providers, credits, 5e6, keccak256("mismatch"));
-    }
-
-    function test_postSettlementBatch_revert_insufficientUserBalance() public {
-        _depositFor(user1, 100e6);
-        (address[] memory users, uint256[] memory debits,
-         address[] memory providers, uint256[] memory credits) = _singleBatch(user1, 500e6, provider1, 500e6);
-
-        vm.prank(settlementPoster);
-        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__InsufficientBalance.selector, 100e6, 500e6));
-        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("insufficient"));
-    }
-
-    function test_postSettlementBatch_revert_lengthMismatch() public {
-        address[] memory users = new address[](2);
-        uint256[] memory debits = new uint256[](1);
-        address[] memory providers = new address[](1);
-        uint256[] memory credits = new uint256[](1);
-
-        vm.prank(settlementPoster);
-        vm.expectRevert(Vault.Vault__ArrayLengthMismatch.selector);
-        vault.postSettlementBatch(users, debits, providers, credits, 0, keccak256("len"));
-    }
-
-    // ── 國庫 ───────────────────────────────────
 
     function test_withdrawTreasury() public {
-        // 透過 crossChain 增加國庫餘額
-        _creditTreasuryViaProxy(500e6);
+        vm.startPrank(provider1);
+        usdc.approve(address(vault), 5e6);
+        vault.depositToTreasury(5e6);
+        vm.stopPrank();
 
-        uint256 balBefore = usdc.balanceOf(owner);
+        address to = makeAddr("treasuryRecipient");
         vm.prank(owner);
-        vault.withdrawTreasury(500e6, owner);
-
+        vault.withdrawTreasury(5e6, to);
+        assertEq(usdc.balanceOf(to), 5e6);
         assertEq(vault.getTreasuryBalance(), 0);
-        assertEq(usdc.balanceOf(owner), balBefore + 500e6);
-    }
 
-    // ── 授權合約操作 ───────────────────────────
-
-    function test_creditUser_onlyAuthorized() public {
-        // 非授權合約
         vm.prank(user1);
-        vm.expectRevert();
-        vault.creditUser(user1, 100e6);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, user1));
+        vault.withdrawTreasury(1, to);
     }
 
-    function test_debitUserToTreasury_onlyAuthorized() public {
-        vm.prank(user1);
-        vm.expectRevert();
-        vault.debitUserToTreasury(user1, 100e6);
+    // ── 凍結模組與角色 ──────────────────────────
+
+    /// @dev D10／D11／CR-PGW-01：預設佈線下沒有任何地址持有凍結模組角色
+    function test_frozenRoles_notGrantedByDefault() public view {
+        assertEq(vault.getAuthorizedContract(vault.ROLE_PAYMENT_GATEWAY()), address(0));
+        assertEq(vault.getAuthorizedContract(vault.ROLE_CROSS_CHAIN()), address(0));
+        assertEq(vault.getAuthorizedContract(vault.ROLE_DISPUTE()), address(dispute));
+        assertEq(vault.getAuthorizedContract(vault.ROLE_EXIT()), address(exitManager));
     }
 
-    /// @dev F7 修復：扣款必有去向 — 使用者餘額轉入國庫，總量守恆
-    function test_debitUserToTreasury_movesToTreasury() public {
-        _depositFor(user1, 1000e6);
-        uint256 treasuryBefore = vault.getTreasuryBalance();
-
-        vm.prank(address(paymentGateway));
-        vault.debitUserToTreasury(user1, 300e6);
-
-        assertEq(vault.getUserBalance(user1), 700e6);
-        assertEq(vault.getTreasuryBalance(), treasuryBefore + 300e6);
-        // 總量守恆
-        assertEq(
-            usdc.balanceOf(address(vault)),
-            vault.getUserBalance(user1) + vault.getTreasuryBalance()
-        );
-    }
-
-    // ── Pause ──────────────────────────────────
-
-    function test_pause_preventsDeposit() public {
+    function test_CR_PGW_01_paymasterCannotDebitWhenRoleNotGranted() public {
+        _deposit(user1, 100e6);
         vm.prank(owner);
-        vault.pause();
+        paymentGateway.setPaymaster(paymaster);
 
-        vm.startPrank(user1);
-        usdc.approve(address(vault), 100e6);
-        vm.expectRevert(); // EnforcedPause
-        vault.deposit(100e6);
-        vm.stopPrank();
-    }
-
-    function test_unpause_resumesDeposit() public {
-        vm.prank(owner);
-        vault.pause();
-        vm.prank(owner);
-        vault.unpause();
-
-        vm.startPrank(user1);
-        usdc.approve(address(vault), 100e6);
-        vault.deposit(100e6);
-        vm.stopPrank();
-
+        bytes32 role = vault.ROLE_PAYMENT_GATEWAY();
+        vm.prank(paymaster);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, address(paymentGateway), role));
+        paymentGateway.deductGasFromBalance(user1, 100e6);
         assertEq(vault.getUserBalance(user1), 100e6);
     }
 
-    // ── View ───────────────────────────────────
-
-    function test_isPaused() public {
-        assertFalse(vault.isPaused());
+    function test_creditUser_revert_unauthorized() public {
+        bytes32 role = vault.ROLE_CROSS_CHAIN();
         vm.prank(owner);
-        vault.pause();
-        assertTrue(vault.isPaused());
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, owner, role));
+        vault.creditUser(owner, 1e6);
     }
 
-    function test_isSupportedToken() public view {
-        assertTrue(vault.isSupportedToken(address(usdc)));
-        assertFalse(vault.isSupportedToken(address(0x1234)));
-    }
-
-    // ── Helpers ─────────────────────────────────
-
-    function _depositFor(address account, uint256 amount) internal {
-        vm.startPrank(account);
-        usdc.approve(address(vault), amount);
-        vault.deposit(amount);
+    function test_disputeFunctions_revert_unauthorized() public {
+        bytes32 role = vault.ROLE_DISPUTE();
+        vm.startPrank(owner);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, owner, role));
+        vault.executeDisputeRefund(bytes32("d"), user1, provider1, 1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, owner, role));
+        vault.reserveDisputeAmount(provider1, 1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, owner, role));
+        vault.reserveDisputeBond(bytes32("d"), user1, 1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, owner, role));
+        vault.releaseDisputeBond(bytes32("d"), user1);
         vm.stopPrank();
     }
 
-    function _singleBatch(address user, uint256 debit, address provider, uint256 credit)
-        internal pure
-        returns (address[] memory users, uint256[] memory debits, address[] memory providers, uint256[] memory credits)
-    {
-        users = new address[](1);
-        users[0] = user;
-        debits = new uint256[](1);
-        debits[0] = debit;
-        providers = new address[](1);
-        providers[0] = provider;
-        credits = new uint256[](1);
-        credits[0] = credit;
+    function test_executeExit_revert_unauthorized() public {
+        _deposit(user1, 10e6);
+        bytes32 role = vault.ROLE_EXIT();
+        vm.prank(user1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, user1, role));
+        vault.executeExit(user1, 10e6);
     }
 
-    function _creditTreasuryViaProxy(uint256 amount) internal {
-        // 模擬 crossChain 合約呼叫 → 先轉 USDC 給 vault
-        usdc.mint(address(vault), amount);
+    /// @dev F16：v2 的角色制批次扣款入口已不存在
+    function test_F16_legacyRoleSettlementRemoved() public {
+        address[] memory a = new address[](1);
+        uint256[] memory u = new uint256[](1);
+        vm.prank(owner);
+        (bool ok,) = address(vault).call(abi.encodeWithSignature(
+            "postSettlementBatch(address[],uint256[],address[],uint256[],uint256,bytes32)", a, u, a, u, 0, bytes32(0)
+        ));
+        assertFalse(ok);
+    }
 
-        vm.prank(address(crossChain));
-        vault.creditTreasury(amount);
+    // ── 暫停 ────────────────────────────────────
+
+    function test_pause_blocksDepositAndWithdraw() public {
+        _deposit(user1, 100e6);
+        vm.prank(owner);
+        vault.pause();
+        assertTrue(vault.isPaused());
+
+        vm.startPrank(user1);
+        usdc.approve(address(vault), 1e6);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        vault.deposit(1e6);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        vault.userWithdraw(10e6, deadline, 1, sig);
+        vm.stopPrank();
+
+        vm.prank(owner);
+        vault.unpause();
+        vm.prank(user1);
+        vault.deposit(1e6);
+        assertEq(vault.getUserBalance(user1), 101e6);
+    }
+
+    // ── 附署者集合（F13／F17）───────────────────
+
+    function test_attestationSigner_rotationKeepsOldValid() public {
+        (address newSigner,) = makeAddrAndKey("newAttester");
+        vm.prank(owner);
+        vault.setAttestationSigner(newSigner);
+
+        assertEq(vault.getAttestationSigner(), newSigner);
+        assertTrue(vault.isValidAttestationSigner(newSigner));
+        assertTrue(vault.isValidAttestationSigner(gateway), "old signer stays valid until revoked");
+
+        vm.prank(owner);
+        vault.revokeAttestationSigner(gateway);
+        assertFalse(vault.isValidAttestationSigner(gateway));
+    }
+
+    function test_attestationSigner_revert_revokeActive() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__SignerInUse.selector, gateway));
+        vault.revokeAttestationSigner(gateway);
+    }
+
+    function test_attestationSigner_revert_notOwner() public {
+        vm.prank(user1);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, user1));
+        vault.setAttestationSigner(user1);
+    }
+
+    // ── 手續費 ──────────────────────────────────
+
+    function test_setSettlementFeeBps_cap() public {
+        vm.startPrank(owner);
+        vault.setSettlementFeeBps(1000);
+        assertEq(vault.getSettlementFeeBps(), 1000);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__FeeTooHigh.selector, 1001));
+        vault.setSettlementFeeBps(1001);
+        vm.stopPrank();
+    }
+
+    // ── 初始化 ──────────────────────────────────
+
+    function test_initialize_revert_zeroAddress() public {
+        Vault impl = new Vault();
+        vm.expectRevert(Vault.Vault__ZeroAddress.selector);
+        new ERC1967Proxy(address(impl), abi.encodeCall(Vault.initialize, (address(usdc), gateway, address(0), owner)));
+    }
+
+    function test_constants() public view {
+        assertEq(vault.MAX_MACAROON_TTL(), 3600);
+        assertEq(vault.SETTLEMENT_GRACE(), 2 hours);
+        assertEq(vault.SELF_SETTLE_WINDOW(), 2 hours);
+        assertEq(vault.getUSDCAddress(), address(usdc));
+        assertEq(vault.getWithdrawSigner(), gateway);
     }
 }

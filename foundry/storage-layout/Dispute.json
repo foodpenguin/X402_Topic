@@ -1,0 +1,62 @@
+[
+  {
+    "slot": "0",
+    "offset": 0,
+    "label": "_vault",
+    "type": "contract IVault"
+  },
+  {
+    "slot": "1",
+    "offset": 0,
+    "label": "_registry",
+    "type": "contract IRegistry"
+  },
+  {
+    "slot": "2",
+    "offset": 0,
+    "label": "_evidencePeriod",
+    "type": "uint256"
+  },
+  {
+    "slot": "3",
+    "offset": 0,
+    "label": "_disputes",
+    "type": "mapping(bytes32 => struct IDispute.DisputeInfo)"
+  },
+  {
+    "slot": "4",
+    "offset": 0,
+    "label": "_macaroonToDispute",
+    "type": "mapping(bytes32 => bytes32)"
+  },
+  {
+    "slot": "5",
+    "offset": 0,
+    "label": "_activeDisputeCount",
+    "type": "mapping(address => uint256)"
+  },
+  {
+    "slot": "6",
+    "offset": 0,
+    "label": "__deprecated_gatewayAttestationSigner",
+    "type": "address"
+  },
+  {
+    "slot": "7",
+    "offset": 0,
+    "label": "__deprecated_validAttestationSigners",
+    "type": "mapping(address => bool)"
+  },
+  {
+    "slot": "8",
+    "offset": 0,
+    "label": "_compensated",
+    "type": "mapping(bytes32 => uint256)"
+  },
+  {
+    "slot": "9",
+    "offset": 0,
+    "label": "_equivocationPunished",
+    "type": "mapping(bytes32 => bool)"
+  }
+]

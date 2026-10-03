@@ -10,14 +10,16 @@ import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet
 
 import {IRegistry} from "./interface/IRegistry.sol";
 import {IDispute} from "./interface/IDispute.sol";
+import {IVault} from "./interface/IVault.sol";
 
 /**
  * @title Registry
- * @dev 供應商註冊與 USDC 質押管理
+ * @dev 供應商註冊與 USDC 質押管理（規格 v3）
  * @notice 供應商質押 USDC 註冊服務（免審核，質押即上架）。
- *         X25519 公鑰為選填 metadata（純支付定位下 E2EE 出協議範圍）。
- *         支援 7 天冷卻期解質押、IDispute 觸發的 Slash 機制、分頁查詢。
- *         解質押與進行中爭議互鎖，防止作惡後跑路逃脫 Slash（F3 修復）。
+ *         質押是爭議賠付的最後防線：
+ *           - compensate：補足供應商 Vault 餘額不足的退款，經 Vault.depositFor 記給使用者。
+ *           - slash：懲罰性罰沒，經 Vault.depositToTreasury 進國庫（不再滯留本合約）。
+ *         解質押需同時滿足：7 天冷卻期滿、沒有進行中爭議、最後一筆結算的爭議窗口已過。
  */
 contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -30,14 +32,16 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     error Registry__StakeTooLow(uint256 provided, uint256 minimum);
     error Registry__AlreadyRegistered();
     error Registry__NotRegistered();
-    error Registry__NotActive();
     error Registry__CooldownNotStarted();
     error Registry__CooldownNotFinished(uint256 cooldownEnd);
     error Registry__AlreadyInCooldown();
+    error Registry__InCooldown();                // 冷卻期內不得重新啟用
     error Registry__UnauthorizedCaller();        // 非 IDispute 合約
     error Registry__SlashExceedsLimit(uint256 requested, uint256 maxAllowed);
     error Registry__InvalidBps();                // bps > 10000
-    error Registry__HasActiveDisputes(uint256 count);  // 有進行中爭議，禁止完成解質押
+    error Registry__HasActiveDisputes(uint256 count);
+    error Registry__DisputeWindowOpen(uint256 unlockAt);
+    error Registry__NotConfigured();             // vault 或 dispute 尚未設定
 
     // ── Constants ──────────────────────────────
     uint256 public constant COOLDOWN_PERIOD = 7 days;
@@ -45,6 +49,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     uint256 private constant X25519_PUBKEY_LENGTH = 32;
 
     // ── Storage ────────────────────────────────
+    // 注意: UUPS 升級時不得刪除或重排；新增變數一律附加於最後。
     IERC20 private _stakeToken;
     uint256 private _minStake;
     uint256 private _maxSlashBps;
@@ -52,6 +57,9 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
 
     mapping(address => ProviderInfo) private _providers;
     EnumerableSet.AddressSet private _activeProviders;
+
+    // ── v3 新增 ──
+    IVault private _vault;
 
     // ── Initializer ────────────────────────────
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -75,10 +83,14 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
         _maxSlashBps = maxSlashBps_;
     }
 
+    modifier onlyDispute() {
+        if (msg.sender != _disputeContract) revert Registry__UnauthorizedCaller();
+        _;
+    }
+
     // ── Write Functions ────────────────────────
 
     /// @notice 供應商質押 USDC 並註冊服務
-    /// @dev pubKey 選填（空 = 不提供 E2EE metadata），提供時必須為 32 bytes X25519 公鑰
     function registerProvider(
         string calldata endpointUrl,
         bytes calldata pubKey,
@@ -89,7 +101,6 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
         if (stakeAmount < _minStake) revert Registry__StakeTooLow(stakeAmount, _minStake);
         if (_providers[msg.sender].registeredAt != 0) revert Registry__AlreadyRegistered();
 
-        // 從供應商轉入質押金
         _stakeToken.safeTransferFrom(msg.sender, address(this), stakeAmount);
 
         _providers[msg.sender] = ProviderInfo({
@@ -109,6 +120,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     }
 
     /// @notice 供應商更新服務資訊
+    /// @dev 冷卻期內或質押低於最低額時不得設為 active（CR-REG-03）
     function updateProvider(
         string calldata endpointUrl,
         bool isActive,
@@ -117,10 +129,14 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
         ProviderInfo storage info = _providers[msg.sender];
         if (info.registeredAt == 0) revert Registry__NotRegistered();
 
+        if (isActive) {
+            if (info.cooldownEnd != 0) revert Registry__InCooldown();
+            if (info.stakeAmount < _minStake) revert Registry__StakeTooLow(info.stakeAmount, _minStake);
+        }
+
         info.endpointUrl = endpointUrl;
         info.openapiURI = openapiURI;
 
-        // 狀態變更：同步 EnumerableSet
         if (isActive && !info.isActive) {
             info.isActive = true;
             _activeProviders.add(msg.sender);
@@ -140,7 +156,6 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
 
         info.cooldownEnd = block.timestamp + COOLDOWN_PERIOD;
 
-        // 進入冷卻期即視為不活躍
         if (info.isActive) {
             info.isActive = false;
             _activeProviders.remove(msg.sender);
@@ -149,51 +164,89 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
         emit ProviderUnstakeInitiated(msg.sender, info.stakeAmount, info.cooldownEnd);
     }
 
-    /// @notice 冷卻期結束後完成解質押，取回 USDC
-    /// @dev F3 修復: 有進行中爭議時禁止完成解質押，防止作惡後跑路逃脫 Slash。
-    ///      不變式: COOLDOWN_PERIOD 必須 > 最長證據期 + 仲裁緩衝
+    /// @notice 完成解質押，取回剩餘質押
+    /// @dev 三個條件（F3、CR-REG-02）：
+    ///      1. 冷卻期滿
+    ///      2. 沒有進行中爭議
+    ///      3. 最後一筆鏈上結算的爭議窗口已過 —— 否則供應商可在使用者能提出爭議之前取走質押
     function completeUnstake() external nonReentrant {
         ProviderInfo storage info = _providers[msg.sender];
         if (info.cooldownEnd == 0) revert Registry__CooldownNotStarted();
         if (block.timestamp < info.cooldownEnd) revert Registry__CooldownNotFinished(info.cooldownEnd);
+        if (_disputeContract == address(0) || address(_vault) == address(0)) revert Registry__NotConfigured();
 
-        if (_disputeContract != address(0)) {
-            uint256 activeDisputes = IDispute(_disputeContract).getProviderActiveDisputeCount(msg.sender);
-            if (activeDisputes != 0) revert Registry__HasActiveDisputes(activeDisputes);
+        IDispute dispute = IDispute(_disputeContract);
+        uint256 activeDisputes = dispute.getProviderActiveDisputeCount(msg.sender);
+        if (activeDisputes != 0) revert Registry__HasActiveDisputes(activeDisputes);
+
+        uint256 lastSettledAt = _vault.getLastSettledAt(msg.sender);
+        if (lastSettledAt != 0) {
+            uint256 unlockAt = lastSettledAt + dispute.getDisputeWindow();
+            if (block.timestamp <= unlockAt) revert Registry__DisputeWindowOpen(unlockAt);
         }
 
         uint256 amount = info.stakeAmount;
-        // 清除供應商紀錄
         delete _providers[msg.sender];
         _activeProviders.remove(msg.sender);
 
-        _stakeToken.safeTransfer(msg.sender, amount);
+        if (amount != 0) _stakeToken.safeTransfer(msg.sender, amount);
 
         emit ProviderUnstaked(msg.sender, amount);
     }
 
-    /// @notice Slash 供應商質押金（僅限 IDispute 合約呼叫）
-    /// @dev 扣除的 USDC 留在本合約，由 owner 透過其他機制轉至國庫
+    /// @notice 懲罰性罰沒（僅 Dispute）：罰沒款進 Vault 國庫
     function slash(
         address provider,
         uint256 amount,
         bytes32 evidenceHash,
         bytes32 disputeId
-    ) external {
-        if (msg.sender != _disputeContract) revert Registry__UnauthorizedCaller();
+    ) external onlyDispute nonReentrant {
         if (amount == 0) revert Registry__ZeroAmount();
+        if (address(_vault) == address(0)) revert Registry__NotConfigured();
 
         ProviderInfo storage info = _providers[provider];
         if (info.registeredAt == 0) revert Registry__NotRegistered();
 
-        // 上限檢查：不超過 stakeAmount * maxSlashBps / 10000
         uint256 maxSlash = (info.stakeAmount * _maxSlashBps) / BPS_DENOMINATOR;
         if (amount > maxSlash) revert Registry__SlashExceedsLimit(amount, maxSlash);
 
         info.stakeAmount -= amount;
+        _deactivateIfUnderstaked(provider, info);
+
+        _stakeToken.forceApprove(address(_vault), amount);
+        _vault.depositToTreasury(amount);
 
         emit ProviderSlashed(provider, amount, evidenceHash, disputeId);
     }
+
+    /// @notice 以質押補償使用者（僅 Dispute）：補足供應商 Vault 餘額不足的退款
+    /// @dev 不受 maxSlashBps 限制（補償不是懲罰）；質押不足時只付到質押為止並回傳實付額，不 revert。
+    ///      未註冊（已解質押）的供應商回傳 0。
+    function compensate(
+        address provider,
+        address user,
+        uint256 amount,
+        bytes32 disputeId
+    ) external onlyDispute nonReentrant returns (uint256 paid) {
+        if (user == address(0)) revert Registry__ZeroAddress();
+        if (address(_vault) == address(0)) revert Registry__NotConfigured();
+
+        ProviderInfo storage info = _providers[provider];
+        if (info.registeredAt == 0 || amount == 0) return 0;
+
+        paid = amount < info.stakeAmount ? amount : info.stakeAmount;
+        if (paid == 0) return 0;
+
+        info.stakeAmount -= paid;
+        _deactivateIfUnderstaked(provider, info);
+
+        _stakeToken.forceApprove(address(_vault), paid);
+        _vault.depositFor(user, paid);
+
+        emit ProviderCompensated(provider, user, paid, disputeId);
+    }
+
+    // ── Admin ──────────────────────────────────
 
     /// @notice 設定最大 Slash 比例（basis points）
     function setMaxSlashPercentage(uint256 bps) external onlyOwner {
@@ -207,11 +260,21 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     function setDisputeContract(address dispute) external onlyOwner {
         if (dispute == address(0)) revert Registry__ZeroAddress();
         _disputeContract = dispute;
+        emit DisputeContractUpdated(dispute);
+    }
+
+    /// @notice 設定 Vault 地址（補償與罰沒款的去向）
+    function setVault(address vault) external onlyOwner {
+        if (vault == address(0)) revert Registry__ZeroAddress();
+        _vault = IVault(vault);
+        emit VaultUpdated(vault);
     }
 
     /// @notice 設定最低質押額
     function setMinStake(uint256 minStake_) external onlyOwner {
+        uint256 oldMinStake = _minStake;
         _minStake = minStake_;
+        emit MinStakeUpdated(oldMinStake, minStake_);
     }
 
     // ── View Functions ─────────────────────────
@@ -243,6 +306,10 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
         return _providers[provider].isActive;
     }
 
+    function isRegistered(address provider) external view returns (bool) {
+        return _providers[provider].registeredAt != 0;
+    }
+
     function getMinStake() external view returns (uint256) {
         return _minStake;
     }
@@ -257,6 +324,21 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
 
     function getDisputeContract() external view returns (address) {
         return _disputeContract;
+    }
+
+    function getVault() external view returns (address) {
+        return address(_vault);
+    }
+
+    // ── Internal ───────────────────────────────
+
+    /// @dev 質押低於最低額時自動下架，並發 ProviderUpdated 讓 Indexer 同步
+    function _deactivateIfUnderstaked(address provider, ProviderInfo storage info) private {
+        if (info.isActive && info.stakeAmount < _minStake) {
+            info.isActive = false;
+            _activeProviders.remove(provider);
+            emit ProviderUpdated(provider, info.endpointUrl, false, info.openapiURI);
+        }
     }
 
     // ── UUPS ───────────────────────────────────

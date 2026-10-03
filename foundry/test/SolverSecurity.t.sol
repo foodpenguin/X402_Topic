@@ -21,6 +21,7 @@ contract SolverSecurityTest is TestSetup {
 
     function setUp() public override {
         super.setUp();
+        _wireFrozenModules();
         _solverDepositAndFulfill();
     }
 
