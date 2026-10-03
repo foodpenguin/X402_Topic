@@ -1,0 +1,2 @@
+# 相依套件由 npm install 產生，不進版控
+node_modules/
