@@ -1295,6 +1295,11 @@ Redis:
 | F13 | 附署金鑰輪換會使**所有歷史附署失效** → 使用者失去爭議權、Gateway 失去挑戰權 | 已修復 — 改為有效金鑰集合 + 顯式撤銷（[§12.9](#129-f13-附署金鑰輪換摧毀歷史證據v20-已修復)） |
 | F14 | 出金上限檢查在 RPC 失效時 fail-open（跳過檢查而非拒絕） | 已修復 — 改為 fail-closed，RPC 不可用時直接拒絕出金（見 [§15](#15-系統審計報告)） |
 | F15 | `reclaimCron`（proof 逾期未上鏈的退款回收）規格已寫但未實作 | 已修復 — 新增 `workers/reclaimCron.js`（見 [§15](#15-系統審計報告)） |
+| **F16** | **`postSettlementBatch` 扣款未綁定使用者授權：持結算角色者可扣任意使用者並經 exit 領出，惡意 Gateway 可架空逃生梯** | 規劃中 — 改為逐筆三方簽名驗證、無須許可代送（見 [Defect_Fix_Plan.md](./Defect_Fix_Plan.md) §2.1） |
+| F17 | HMAC Macaroon 需分發 root key，與免審核矛盾，供應商無法安全地本地驗證 | 規劃中 — 憑證改為 LockAuthorization + Gateway ECDSA 附署（見 Defect_Fix_Plan.md §2.2） |
+| F18 | 爭議賠付來源可被提光、仲裁無期限、凍結範圍為全部出金、無保證金 | 規劃中 — 質押補足、仲裁逾時、只保留爭議金額、保證金（見 Defect_Fix_Plan.md §2.3） |
+| F19 | 單一帳戶餘額不足使整批結算 revert；exit 期間可持續簽發造成競態 | 規劃中 — 逐筆跳過、poster 預檢、挑戰篩選修正、exit 期間停止簽發（見 Defect_Fix_Plan.md §2.4） |
+| F20 | 爭議金額只受 maxCap 限制，可對未結算（已退款）憑證求償，零成本掏空供應商 | 規劃中 — 開爭議須出示鏈上結算 Merkle 證明，上限為實際付款額（見 Defect_Fix_Plan.md §2.5） |
 | 12.1 | 出金私鑰單點 | 緩解中 — 結算入帳把「無限自律信任」壓縮為單批次上限；根治靠 v2 Exit（[§14](#14-免信任出口協議v2)）；HSM 約束不變 |
 | 12.2 | Redis 熱帳本定位 | 設計已修正 — 約束不變（AOF/HA/Cron 主機制）；結算入帳使鏈上每小時追上熱帳本 |
 | 12.3 | 跨系統寫入無補償 | 設計已修正 — 爭議流程改為「鏈上 → Indexer 回寫」單向流（[§9](#9-爭議解決流程v20-雙簽綁定)）；全流程補償表見 [§13.3](#133-失敗補償表) |
@@ -1682,7 +1687,7 @@ Backend/src/
 |------|------|----------|--------------|
 | withdrawSigner | WithdrawProof（Vault 出金） | 低 | 整個 Vault（受 dailyLimit + pause 緩衝）→ **最高防護等級** |
 | attestationSigner | LockAuthorization 附署（Dispute 驗證） | 高（每次簽發） | 可偽造爭議證據，損害上界 = 單 Macaroon cap × 可開爭議數 |
-| settlementPoster (EOA) | postSettlementBatch 上鏈 | 每小時 | 無法偽造金額（鏈上不變式擋），最多 DoS 入帳 |
+| settlementPoster (EOA) | postSettlementBatch 上鏈 | 每小時 | **此欄原宣稱「無法偽造金額，最多 DoS 入帳」，為錯誤（F16）。** 鏈上不變式只檢查總額平衡，持此金鑰者可扣任意使用者並經 exit 領出，實為權限最大的金鑰。F16 修正後結算改為無須許可，此金鑰將不再具任何特權 |
 
 約束（對照 12.1）:
 1. 三把金鑰**必須分開**——最小權限，單鑰洩漏不全損
@@ -1892,6 +1897,11 @@ Functions:
 | F13 | 附署金鑰輪換會使所有歷史附署失效，使用者失去爭議權、Gateway 失去挑戰權 | 高 | 已修復（改為有效金鑰集合 + 顯式撤銷） | [§12.9](#129-f13-附署金鑰輪換摧毀歷史證據v20-已修復) |
 | F14 | 出金上限檢查在 RPC 失效時 fail-open（跳過檢查而非拒絕） | 中 | 已修復（改為 fail-closed） | [§15.5](#155-規格與實作一致性缺陷f13f14) |
 | F15 | `reclaimCron`（proof 逾期未上鏈的退款回收）規格已寫但未實作 | 中（資金卡死風險） | 已修復（新增 `workers/reclaimCron.js`） | [§15.5](#155-規格與實作一致性缺陷f13f14) |
+| F16 | 結算扣款未綁定使用者授權 | **嚴重（免信任不成立）** | 規劃中 | [Defect_Fix_Plan.md](./Defect_Fix_Plan.md) §2.1 |
+| F17 | HMAC 憑證與免審核矛盾 | 高 | 規劃中 | Defect_Fix_Plan.md §2.2 |
+| F18 | 爭議賠付無保證、可永久卡死、濫訴成本低 | 高 | 規劃中 | Defect_Fix_Plan.md §2.3 |
+| F19 | 結算批次毒化與 exit 競態 | 中 | 規劃中 | Defect_Fix_Plan.md §2.4 |
+| F20 | 爭議金額未綁定實際結算額 | 高 | 規劃中 | Defect_Fix_Plan.md §2.5 |
 
 ### 15.3 貫穿全部缺陷的根因
 
@@ -2026,7 +2036,7 @@ UUID→bytes32 映射、兩個 struct 的 digest、簽名往返、竄改偵測�
 | 挑戰的時效檢查失敗行為 | 未明訂 | 明確 revert 而非靜默略過 | 靜默略過會讓挑戰服務誤以為已成功扣減，明確失敗使異常可被立即發現 |
 | 挑戰服務的觸發方式 | 「監聽 `ExitRequested`」 | 主動掃描有圈存活動的帳戶 | 純監聽會漏掉服務重啟期間的事件，而漏掉一次挑戰就是一次真實損失；主動掃描以 DB 為準，重啟後自動涵蓋 |
 | Indexer 事件失敗處理 | 未明訂 | 失敗時不推進水位，下一輪重掃 | 冪等保證重掃安全；推進水位則永久漏事件 |
-| 挑戰的證據篩選 | 「`expiresAt > requestedAt` 的 LockAuthorization」 | 額外要求 `status=LOCKED` 且雙簽完整 | 已結算者再挑戰等於重複扣減；無雙簽者鏈上必 revert，送出只是浪費 gas |
+| 挑戰的證據篩選 | 「`expiresAt > requestedAt` 的 LockAuthorization」 | 額外要求 `status=LOCKED` 且雙簽完整 | 無雙簽者鏈上必 revert，送出只是浪費 gas。**原理由「已結算者再挑戰等於重複扣減」為錯誤（F19）**：finalize 付的是 `min(claimable, 鏈上餘額)`，挑戰已結算但未上鏈的圈存不會重複扣款，且為必要。修正見 Defect_Fix_Plan.md §2.4 |
 | 挑戰交易的簽名者 | 未明訂 | 用 `settlementPoster` 金鑰（最低權限那把） | 挑戰不涉及資金移動，不該動用 withdrawSigner |
 | 錯過挑戰期的處理 | 未明訂 | 發出 `exit_challenge_window_missed` 告警 | 這是營運事故（未結算資金流失），必須立即可見而非靜默 |
 
