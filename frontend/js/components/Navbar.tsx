@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { Menu, X, Zap } from 'lucide-react'
 import { navLinks } from '@/lang/zh-TW'
+import WalletControl from '@/js/components/WalletControl'
 
 export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -38,10 +39,7 @@ export default function Navbar() {
             <Link href="/login" className="btn-ghost px-4 py-2.5 text-sm">
               登入
             </Link>
-            <button type="button" className="btn-primary px-5 py-2.5 text-sm flex items-center gap-2">
-              <span className="pulse-dot" style={{ width: 6, height: 6 }} />
-              連接錢包
-            </button>
+            <WalletControl variant="desktop" />
           </div>
 
           <button
@@ -71,9 +69,7 @@ export default function Navbar() {
                 <Link href="/login" className="btn-ghost px-4 py-3 text-sm text-center">
                   登入
                 </Link>
-                <button type="button" className="btn-primary px-4 py-3 text-sm">
-                  連接錢包
-                </button>
+                <WalletControl variant="mobile" />
               </div>
             </div>
           </div>

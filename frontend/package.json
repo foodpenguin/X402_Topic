@@ -9,28 +9,32 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --experimental-strip-types --import ./libs/__tests__/register.mjs --test \"libs/__tests__/*.test.mjs\"",
+    "test:gateway": "node --experimental-strip-types --import ./libs/__tests__/register.mjs --test --test-timeout=300000 libs/__tests__/gateway.integration.mjs"
   },
   "dependencies": {
-    "next": "14.2.3",
-    "react": "^18",
-    "react-dom": "^18",
     "@privy-io/react-auth": "^1.80.0",
+    "@tanstack/react-query": "^5.104.1",
+    "clsx": "^2.1.0",
     "framer-motion": "^11.0.0",
     "lucide-react": "^0.383.0",
+    "next": "14.2.3",
+    "react": "^18",
+    "react-countup": "^6.5.3",
+    "react-dom": "^18",
     "recharts": "^2.12.0",
-    "clsx": "^2.1.0",
     "tailwind-merge": "^2.3.0",
-    "react-countup": "^6.5.3"
+    "viem": "^2.57.2"
   },
   "devDependencies": {
-    "typescript": "^5",
+    "@tailwindcss/forms": "^0.5.7",
     "@types/node": "^20",
     "@types/react": "^18",
     "@types/react-dom": "^18",
-    "tailwindcss": "^3.4.1",
     "autoprefixer": "^10.0.1",
     "postcss": "^8",
-    "@tailwindcss/forms": "^0.5.7"
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5"
   }
 }

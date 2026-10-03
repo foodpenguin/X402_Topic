@@ -1,0 +1,695 @@
+# X402_Topic 完整實作 TODO
+
+更新：2026-10-03。狀態：**計畫已整理；本清單沒有任何實作任務完成。**
+
+使用者已採納審查中的推薦決策。本次只更新本文件與 [AGENTS.md](AGENTS.md)，未授權修改系統。後續依當次實作任務推進，不能把「已採納方案」當成「已修復」或部署授權。
+
+## 1. 基準、範圍與使用方式
+
+- 工作目錄基準：`34c1997`；系統審查記載的程式基準：`a46261f`。開始實作時記錄新的 HEAD、未提交變更與相關差異。
+- 來源：[後端與合約審查](Backend/docs/System_Review_and_Plan.md) §6～§14、[前端串接規劃](frontend/docs/INTEGRATION_PLAN.md) §1～§7、[歷史修正草案](Backend/docs/Defect_Fix_Plan.md)。保留原文件作為審查紀錄；相同議題的決策以 AGENTS 的 2026-10-03 採納紀錄為準。
+- 保留原始 **40 項後端／合約／測試／維運任務**，加入 **7 項前端 A 任務**，以及 **3 項規格整合／遷移／總驗收任務**，共 **50 項可追蹤任務**。後續功能另列，不混入本階段完成數。
+- 前端只連接既有介面；全系統仍涵蓋支付、爭議、Exit、恢復與安全修正。Gas 代付與跨鏈採停用／凍結分支；主網專屬工作另設門檻。
+- 本文件的路徑是預計影響範圍，不代表檔案已存在；標示「新增／提案」者於實作時建立。改動前仍須追查實際呼叫者及資料使用者。
+- 每個任務列出的「依賴」是**完成／驗收前置**。可先寫規格、搭建骨架或建立會失敗的回歸案例；不得在依賴未完成時宣稱任務完成。跨任務共用檔案需協調順序，不以階段編號取代相依關係。
+- 預設所有任務狀態為「未開始」，負責人未指派。執行時補上：負責人、狀態、commit／PR、實際修改檔案、命令與輸出、環境／chainId／合約版本、遷移結果、剩餘限制。外部環境阻塞要寫原因，不能用 mock 勾選完成。
+- 原 40 項任務的問題證據、替代方案與詳細欄位保留於來源 §10.3；本清單將已選方案、相依、執行步驟及驗收集中。若細節互斥，先依 TASK-PLAN-01 解決，不盲抄草案。
+
+## 2. 執行順序與階段門檻
+
+| 階段 | 工作 | 離開階段的條件 |
+|---|---|---|
+| 0 | 統一規格、DB baseline、部署與測試環境、跨層檢查；落實停用代付／跨鏈 | 真實 PG／Redis／本機鏈能重現缺陷；角色與資產限制可驗證 |
+| 1 | 修復重複記帳、UUID 覆寫、批次重送、出金回收、爭議狀態、Indexer 停擺；保存證據 | 對應 P0 回歸及故障注入通過；不再新增錯帳 |
+| 2 | PG 權威帳本、Redis 重建、三方對帳、reorg、完整事件、x402 與 Exit workers | 重建不加回已花款項；資料缺口可識別、回放與阻擋不安全資金操作 |
+| 3 | F16～F20、USDC 限制及後端配套，同一新版測試網部署驗證 | 逐筆授權、離線代送、爭議、pause／Exit 等跨層流程通過 |
+| 前端 A | 設定／登入／查詢 → Provider 清單 → dashboards → 同步狀態 | A1～A7 與必要 B 相依通過真實串接；新版合約切換後重驗 |
+| 4 | 排程、治理可見性、金鑰、監控、文件、切換與恢復演練 | 測試網交付證據完整；主網專屬門檻仍單獨追蹤 |
+
+前端可在相依就緒後與後端工作並行，但餘額與同步語意未修正時只能算開發中。先修資金正確性，再讓畫面顯示真實金額。所有部署與遷移步驟是未來執行清單，本次不操作環境。
+
+優先處理來源標為 P0 的 TASK-BE-01／03／04／05／07、TASK-IX-02 及其必要前置。TASK-SC-01 的未授權扣款與 TASK-SC-05 的未付款求償同樣是交付阻擋；安排在階段 3 是相依順序，不代表可以帶著缺陷上線。其餘嚴重度及原始發現 ID 依來源 §6、§10 的同名任務追溯。
+
+## 3. 決策落點
+
+完整決策文字見 [AGENTS.md](AGENTS.md)。以下每項均為已採納，無須把同一選擇再次列為等待使用者決定。
+
+| 決策 | 已選內容摘要 | 任務 |
+|---|---|---|
+| D1 | 仲裁逾時不退款、退保證金 | TASK-SC-03、TASK-BE-17 |
+| D2 | 保證金取 0.1 USDC 與 10% 爭議額較大者 | TASK-SC-03、TASK-BE-17 |
+| D3 | 上鏈後 72 小時爭議窗口 | TASK-SC-05、TASK-SC-03 |
+| D4 | 結算寬限 2 小時 | TASK-PLAN-01、TASK-SC-01、TASK-SC-04、TASK-BE-15 |
+| D5 | 仲裁 7 天 | TASK-SC-03 |
+| D6 | Gateway 曝險風控優先 | TASK-BE-15 |
+| D7 | L2／Base Sepolia | TASK-OPS-02、TASK-SC-09、TASK-SC-01 |
+| D8 | PG 權威、Redis 投影 | TASK-BE-02、TASK-BE-12 |
+| D9 | 僅 USDC | TASK-SC-07、TASK-SC-09 |
+| D10 | 停用 Gas 代付 | TASK-SC-06、TASK-SC-09 |
+| D11 | 凍結跨鏈 Solver | TASK-SC-10、TASK-SC-09 |
+| D12 | EOA，暫不支援 ERC-1271 | TASK-BE-06、TASK-BE-16、TASK-FE-A2 |
+| D13 | 鏈上逐筆結算紀錄 | TASK-SC-01、TASK-SC-05、TASK-BE-15、TASK-BE-17 |
+| D14 | 兩階段代送＋衝突雙簽罰沒 | TASK-PLAN-01、TASK-SC-01、TASK-SC-03、TASK-BE-18、TASK-BE-15 |
+| D15 | 0 元合法、鏈下釋放 | TASK-BE-04、TASK-BE-15 |
+| D16 | 新版逐筆結算不受 pause | TASK-SC-01、TASK-SC-04 |
+| D17 | 主網 timelock ≥ Exit 窗口＋寬限 | TASK-SC-08、TASK-REL-02 |
+| D18 | 既有公開查詢維持公開 | TASK-BE-03、TASK-BE-10、TASK-DOC-01 |
+| D19 | 每小時觸發、多批處理積壓 | TASK-BE-14 |
+| D20 | safe＋reorg 偵測 | TASK-IX-03、TASK-BE-09、TASK-FE-A7 |
+| D21 | 測試網重部署；主網 UUPS 升級 | TASK-SC-09、TASK-SC-08、TASK-REL-01 |
+| D22 | 永久失敗由供應商承擔、反向沖銷 | TASK-BE-04、TASK-BE-15、TASK-BE-02 |
+
+## 4. 階段 0：規格與驗證基礎
+
+### TASK-PLAN-01 — 統一時間窗、簽名與帳本不變式（新增）
+
+依賴：無。範圍：文件；應先於新版合約與帳本設計定案。
+檔案：[介面設計](Backend/docs/X402_Interface_Design.md)、[OpenAPI](Backend/docs/Gateway_interface.yaml)、後續新增的狀態機／簽名向量規格。
+
+- [x] 將 D1～D22 轉成可驗證條件；列清使用者、供應商、Gateway、治理角色的權限與失效後果。
+- [x] 統一 `expiresAt`、回報期限、2 小時寬限、供應商自行提交期限、可釋放圈存時間、Exit 挑戰／執行時間。給出時間線及邊界規則，解決舊草案「到寬限即拒絕結算／釋放」與 D14 的衝突。不得留下無限期可扣款或債務未解除先退款的情況。
+- [x] 定義每種簽名的完整 EIP-712 domain、type、欄位／單位、nonce、deadline、簽署者、重放範圍；區分圈存附署與新增結算附署。統一 UUID 與 bytes32 ID 的映射。
+- [x] 定義逐筆 SettlementRecord 足夠綁定使用者、供應商、金額、結算時間與部署 domain；定義雙簽的「衝突」及可罰沒證據，避免把合法重試當雙簽。
+- [x] 建立金額分桶／帳本分錄表，涵蓋圈存、消費、待上鏈、鏈上入帳、退款、爭議保留、出金、Exit 與永久失敗沖銷；明定權威來源、並行鎖定、唯一鍵與補償。
+- [x] 定義 `/meta` 的掃描／已套用／safe 進度及 gaps，並確認前端金額與 Provider 狀態標籤不誇大 API 語意。
+- [x] 驗收：時間窗與狀態轉移表能逐步推演正常、Gateway 失聯、重送、未知交易、Exit／結算競態；沒有互斥規則。若必須改變已採納方向，列出具體反例與最小選項再請使用者決定，不自行推翻決策。
+
+### TASK-OPS-01 — Prisma baseline 與可重現遷移
+
+依賴：無。檔案：`Backend/prisma/schema.prisma`、`Backend/prisma/migrations/`、`setup_db.bat`、`setup_db.sh`。
+
+- [x] 盤點空 DB、既有 DB、原始 SQL constraints 與 Prisma schema 的差異，保留資料與備份。
+- [x] 依已安裝 Prisma 版本建立可用的 baseline／增量 migration；整理原有 SQL，避免重複建表或遺漏 check constraints。
+- [x] 分別演練空庫建置與既有資料套用；新增欄位採相容的擴充、回填、驗證、再收緊約束。
+- [x] 驗收：兩種路徑得到一致 schema，歷史資料、索引、外鍵與金額約束保留；不使用 reset 代替遷移。
+
+### TASK-SC-09 — 部署腳本、角色與 manifest
+
+依賴：無。檔案：`foundry/script/Deploy.s.sol`、角色配置腳本、部署 manifest（均新增／提案）。
+
+- [ ] 建立本機 anvil 與 Base Sepolia 部署流程，記錄 proxy／implementation、ABI 版本、chainId、USDC decimals、部署區塊及協議參數。
+- [x] 明確設定 Vault、Registry、Dispute、ExitManager 的角色與附署者；不授權 PaymentGateway、跨鏈角色或 solver，不開第二種資產。
+- [x] 產出供 Gateway 載入的 manifest；提供角色讀回驗證及重跑檢查。部署腳本不得把停用模組接成可用路徑。
+- [x] 初版供測試 harness 使用；F16～F20 完成後更新同一流程並重新驗證。測試私鑰只來自隔離測試帳號或環境，禁止寫入版控。
+- [ ] 驗收：全新測試環境可重現，角色／參數與 D1～D22 一致，未授權帳戶被拒絕；保存部署交易與 manifest 證據。
+
+### TASK-OPS-02 — Base Sepolia 與環境隔離
+
+依賴：TASK-SC-09。檔案：`Backend/src/core/config.js`、後端環境範例、部署文件。
+
+- [x] 統一測試網 `84532`／`eip155:84532`，支援明確獨立的 anvil 設定，不把本機鏈誤標測試網。
+- [x] 啟動時比對 RPC chainId、manifest、地址與 USDC decimals；錯配時停止服務並說明原因。
+- [x] DB／Redis 資料以鏈與部署版本隔離，定義重新部署後 cursor／資料命名空間；避免新舊合約狀態混用。
+- [x] 驗收：正確環境可啟動；錯鏈、錯 manifest、缺地址與舊部署資料不能靜默被採用。
+
+### TASK-TST-01 — 真實 PostgreSQL／Redis／鏈整合環境
+
+依賴：TASK-OPS-01、TASK-SC-09。檔案：`Backend/docker-compose.test.yml`、`Backend/test/integration/`、CI 工作流程（新增／提案）、`Backend/package.json`。
+
+- [x] 建立獨立 PG 16、Redis 7（AOF）與 anvil 環境；先確認可用 Docker／WSL／CI，記錄版本與啟停方法。
+- [x] 建立 migration、部署、帳戶、USDC、Provider 與 Gateway 測試 fixture；真實執行 SQL、Lua 與鏈上交易，不以 in-memory fake 替代。
+- [x] 加入多 worker、交易／進程中斷、RPC 逾時、重放與可控制時間的 harness；隔離 fixture 命名空間。
+- [ ] 建立 B4 `Backend/scripts/demo-activity.js`，完成 prepare → 使用者簽名 → 簽發 → Provider 簽回報，供前端驗收。新版簽名完成後由 BE-15／16 更新。
+- [x] 驗收：新環境可一條已記錄命令啟動並重現指定缺陷；不存在環境即明確失敗，不自動跳過。清理只可作用於專用測試資料庫／容器，禁止對使用者服務執行 FLUSHALL。
+
+### TASK-TST-02 — PoC 轉為修復回歸
+
+依賴：TASK-TST-01。性質：隨各修正維護，最終結果於 TASK-REL-02 核對。檔案：`foundry/test/`、`Backend/test/integration/`。
+
+- [x] 從審查附錄保存 18 個合約 PoC、13 個後端隔離案例的來源與缺陷 ID，避免暫存目錄遺失。
+- [ ] 把「漏洞存在時通過」改成驗證正確行為的回歸，保留修復前失敗與修復後通過的證據；在隔離基準執行，不回退使用者工作目錄。
+- [x] 將金額、SQL 唯一性、Lua 原子性及多 worker 案例移入真實整合測試；新增競態與故障注入，避免只複製實作的單元斷言。
+- [ ] 驗收：每個修復任務能對應測試名稱與預期結果；未修項目明列，不能把「PoC 全綠」解讀成安全。
+
+### TASK-TST-03 — ABI、EIP-712、OpenAPI 與 storage 自動檢查
+
+依賴：無。檔案：`Backend/scripts/`、`foundry/storage-layout/`、跨語言向量測試與 CI（新增／提案）。
+
+此任務的前期交付是檢查工具與基準，讓後續任務能使用；當前差異保留為已知失敗。新格式的向量與最終全部檢查通過由對應修改任務及 REL-02 負責，避免形成「修復依賴檢查、檢查又等待修復」的循環。
+
+- [x] 建立合約產物與後端事件 ABI 比對，涵蓋事件名稱、型別、欄位次序及 indexed。
+- [x] 建立 Solidity／JS／前端共用簽名向量與 API 路由／OpenAPI 差異檢查；新附署格式完成後更新向量。
+- [x] 保存現有合約 storage layout，對新版新增／刪除／重排與型別變更報錯；只允許有理由、可追蹤的預期差異。
+- [ ] 驗收：故意變更事件 indexed、typehash 或 storage 順序會失敗；已知錯誤納入修復追蹤，不建立永久忽略全部差異的白名單。
+
+### TASK-SC-06 — 停用 PaymentGateway Gas 代付
+
+依賴：TASK-SC-09。檔案：`foundry/src/PaymentGateway.sol`、Vault 角色配置、部署與設定文件。
+
+- [x] 採停用分支，驗證新部署沒有 `ROLE_PAYMENT_GATEWAY` 持有人；移除可意外重新啟用的預設配置。
+- [ ] 盤點是否已有 Gas 代付義務／資料，訂明保留及對帳方式；不得因停用入口遺棄歷史義務。
+- [x] 驗收：paymaster 不能透過此路徑扣使用者款項；本階段不實作新的 Gas 授權產品。
+
+### TASK-SC-10 — 凍結跨鏈 Solver
+
+依賴：TASK-SC-09。檔案：`foundry/src/Solver.sol`、`CrossChainSettlement.sol`、部署設定與後端對應設定。
+
+- [x] 採凍結分支，不授予跨鏈角色／註冊 solver，不接受新跨鏈意圖；對外文件標明本階段單鏈。
+- [ ] 若有歷史流動性或未完成意圖，先盤點並提供可驗證的取回／結清路徑，再停用相關入口。
+- [x] 將移除 solver 後無法取款、CCTP 到帳驗證與帳務規格修正記錄於後續解凍門檻。
+- [ ] 驗收：新部署不可藉跨鏈路徑改動 Vault 餘額，既有義務沒有被配置變更鎖死；不以凍結宣稱跨鏈缺陷已修復。
+
+## 5. 階段 1：資金正確性與事件處理
+
+### TASK-BE-01 — 熱帳本只套用一次
+
+依賴：TASK-TST-01、TASK-OPS-01。檔案：`Backend/src/redis/luaScripts.js`、`redis/services/`、`indexer/handlers.js`、`workers/outboxWorker.js`、`expiryCron.js`、`reclaimCron.js`、`api/services/settlementService.js`（後列路徑均以 `Backend/src/` 為根）。
+
+- [x] 將入金、釋放圈存與出金回收統一為單一資金效果路徑，Outbox 只執行具冪等鍵的 Lua；消除直接更新與 Outbox 重複更新。
+- [x] 區分 user／provider 資金桶；Outbox 原子 claim、租約與重試可在多 worker／崩潰後恢復，過期 worker 不能重複提交效果。
+- [x] 圈存資料壽命覆蓋必要補償／結算期間；拒絕超出回報期限的 usage，正確處理 Redis hash 已過期但 PG 尚 LOCKED 的情況。
+- [ ] 驗收：入金 1 USDC 僅增加 1,000,000 最小單位；三個 worker、重複事件、重啟及 expiry／report 競態後金額守恆，不出現負 locked 或永久卡住圈存。
+
+### TASK-BE-03 — 憑證 ID 的唯一性與所有權
+
+依賴：TASK-TST-01、TASK-BE-01。檔案：`Backend/src/api/services/issuanceService.js`、`redis/services/macaroonService.js`、`redis/luaScripts.js`。
+
+- [x] 建立 server-issued ID／prepare 資料與使用者、供應商、授權參數的綁定，配合 PG 唯一性及 Redis 原子 create-if-absent。
+- [x] 補償只能操作本次成功建立且可證明持有的圈存；禁止覆寫或刪除既有 UUID 的 hash。
+- [x] 保持既有公開查詢，安全性不依賴 ID 保密；盤點歷史衝突與孤兒圈存。
+- [x] 驗收：攻擊者使用他人 ID、同一 ID 並行簽發、PG 衝突或簽發中斷，均不能改動受害者圈存；合法重試不重複扣款。
+
+### TASK-BE-04 — 結算批次、未知交易與零額回報
+
+依賴：TASK-TST-01、TASK-OPS-01、TASK-BE-01。檔案：`Backend/src/workers/settlementPoster.js`、`api/services/settlementService.js`、`chain/index.js`、`Backend/prisma/schema.prisma`。
+
+- [x] 0 元回報合法，單次全額釋放且不入鏈上批次；隔離會 revert 的項目，禁止單筆毒化後續全部批次。
+- [x] 組批 membership 及多實例鎖持久化；廣播前保存 signed transaction／hash／nonce 與狀態，明確區分 PENDING、SENDING、POSTED、REVERTED、DROPPED。
+- [x] 廣播後 RPC 逾時保留原批次並查回交易／替換交易；nonce 已使用不等於可安全重組或退款。判明未執行前不得以新批次再收款。
+- [ ] 對既有 FAILED 批次以鏈上事件、交易內容與 batch 記錄對帳，列出重複／待查項；永久失敗按 D22 反向沖銷，未知結果保持待查。
+- [ ] 驗收：0 元、餘額不足、回應遺失、worker 崩潰及兩個 poster 同時執行，都不重複付款；正常項目繼續處理。
+
+### TASK-BE-05 — 出金 nonce、簽章與回收
+
+依賴：TASK-TST-01、TASK-OPS-01、TASK-BE-01。檔案：`Backend/src/api/services/withdrawService.js`、`workers/reclaimCron.js`、`indexer/handlers.js`、`Backend/prisma/schema.prisma`。
+
+- [x] 每筆出金持久化帳戶、角色、鏈、nonce、deadline；PG 交易內配置 nonce、扣款、記錄 proof 與稽核，提交成功前不交付可用簽章。
+- [x] 以該筆 proof 的 nonce 判斷是否使用，事件以 nonce 配對；RPC 錯誤視為未知，禁止回收。
+- [x] 回收使用正確角色且單次執行；PG 已提交後不得由額外補償再退一次。
+- [ ] 歷史 nonce 從可信 Outbox／交易資料回填，無法唯一對應者標記 NEEDS_REVIEW 並停用自動退款。
+- [x] 驗收：兩筆同額出金逆序確認、proof 已用但 Indexer 落後、RPC 失敗、nonce 並行與過期未用，各自只產生正確一次效果。
+
+### TASK-BE-06 — ECDSA 簽名正規化
+
+依賴：TASK-TST-03。檔案：`Backend/src/core/eip712.js`、API 驗簽入口、`workers/exitChallenger.js`、歷史簽章轉換腳本（新增）。
+
+- [x] 所有入口統一驗證與保存 65-byte、low-s ECDSA；正確展開合法 64-byte compact signature，拒絕錯誤長度與無效 signer。
+- [x] 無損轉換歷史可轉換簽章，對 null／不合法資料保留待查，不偽造缺失證據；確認 EOA 支援邊界。
+- [x] 驗收：同一訊息 compact／標準簽名得到同一 signer，後端接受者也能在合約挑戰；錯鏈／錯 domain／高 s 或無效簽名被拒絕。
+
+### TASK-BE-07 — 爭議與結算生命週期分離
+
+依賴：TASK-OPS-01、TASK-BE-01、TASK-IX-02。檔案：`Backend/prisma/schema.prisma`、`Backend/src/indexer/handlers.js`、`workers/expiryCron.js`、`workers/settlementPoster.js`。
+
+- [x] 爭議作獨立狀態，不把 LOCKED／SETTLED 改成會失去到期／上鏈資格的狀態；遷移既有 DISPUTED 憑證。
+- [x] 退款同一交易處理使用者與供應商分錄、Outbox；重複事件不再退款，不以歸零掩蓋帳本不足。
+- [x] 驗收：有爭議的已結算項仍正確上鏈；未結算圈存仍依有效規則處理；退款、重放及崩潰後雙方帳一致。
+
+### TASK-BE-18 — 即時保存 Provider 結算證據
+
+依賴：TASK-OPS-01、TASK-BE-06。檔案：`Backend/prisma/schema.prisma`、`Backend/src/api/services/settlementService.js`、證據匯出介面（新增）。
+
+- [x] 收到回報即保存 UsageReport、signature、reportedAt、ID、provider 及 domain；建議獨立證據表保存衝突簽署，避免更新憑證時覆蓋。
+- [x] 拒絕第二次用量更新時仍依明確規則保留可驗證的衝突證據，避免交易 rollback 一併抹掉證據。
+- [x] 提供供應商正常運作時取得／保存自己證據的方法；舊資料缺簽名不得推算或偽造，列為遷移限制。
+- [x] 驗收：進程重啟、重複回報、衝突回報後證據可驗簽；Provider 保存的資料足供後續 BE-15 離線結算。
+
+### TASK-IX-01 — 由編譯產物生成事件 ABI
+
+依賴：TASK-TST-03。檔案：`Backend/src/chain/abis.js`、ABI 生成腳本、`Backend/src/indexer/index.js`。
+
+- [x] 以對應部署版本的合約產物產生 ABI，修復 ProviderSlashed 定義與 indexed 不一致。
+- [x] 區分無關 topic 與已知 topic 解碼錯誤；後者保留原 log 並告警，不靜默略過。
+- [ ] 對已漏事件按部署區塊回填或鏈上讀回質押數據，留下校正紀錄。
+- [ ] 驗收：真實罰沒交易可解碼並更新 Provider 質押；錯 ABI 造成可見失敗且能重放。
+
+### TASK-IX-02 — 事件原子處理、永久去重與死信
+
+依賴：TASK-OPS-01、TASK-BE-01、TASK-IX-01。檔案：`Backend/prisma/schema.prisma`、`Backend/src/indexer/index.js`、`indexer/handlers.js`。
+
+- [x] 建立持久 ProcessedEvent，事件、業務更新與 Outbox 同一 PG transaction；正確處理同一 log 的多實例競態及長時間後重掃。
+- [x] Provider 沒有 User 列仍可處理 Exit；依角色扣正確帳本，不因外鍵失敗阻塞所有入金。
+- [x] 區分暫時錯誤重試與永久失敗 DEAD，提供告警、修復後重放與缺口追蹤；掃描游標前進不代表業務同步完成。
+- [x] 定義 gaps 期間資金操作阻擋範圍及最小連續套用進度，供 `/meta` 與資金驗證使用。
+- [x] 驗收：永久壞事件不令掃描無限卡住，也不被宣稱已套用；修復回放後恢復完整，重放 24 小時前的事件無重複記帳。
+
+### TASK-IX-05 — 部署起始區塊與歷史回填
+
+依賴：TASK-SC-09、TASK-IX-02。檔案：`Backend/src/indexer/index.js`、`core/config.js`、cursor 初始化／回填腳本（新增）。
+
+- [x] manifest 記錄每個合約部署區塊；定義「上一已處理區塊」與 inclusive start，避免漏掉部署同區塊事件。
+- [x] 提供可重入歷史掃描；空 DB、舊 cursor、換部署各自明確初始化，不以最新區塊直接開始。
+- [x] 驗收：啟動前已有入金／註冊仍被納入；重掃不重記；區塊邊界無遺漏。
+
+### TASK-BE-09 — CORS、環境 meta 與連線設定（前端 B1～B3）
+
+依賴：TASK-OPS-02、TASK-IX-02。檔案：`Backend/src/api/server.js`、`api/routes/index.js`、`core/config.js`、環境範例與 OpenAPI。
+
+- [x] 配置明確來源 CORS、必要 request／response headers 與 OPTIONS；若有可信代理，限制 trust proxy 範圍，禁止盲信任任意 forwarded IP。
+- [x] 新增公開限流的 `GET /v1/meta`：chainId／caip2、部署版本與合約地址、USDC decimals、結算參數、safe／掃描／連續套用區塊、gaps、更新時間及服務狀態。
+- [x] 開發預設 Gateway 3001、Next.js 3000，API base 包含 `/v1`；保持實際設定與範例一致。
+- [x] IX-03 完成後補驗 safe／重組語意；只提供單一 indexedBlock 不足以代表資料完整。
+- [ ] 驗收：瀏覽器跨來源 GET／POST／OPTIONS 可用；不允許來源被拒，代理後限流不錯認所有人為同一 IP，meta 可定位實際部署且缺口可見。
+
+## 6. 階段 2：權威帳本、同步與協議介面
+
+### TASK-BE-02 — PostgreSQL 權威帳本
+
+依賴：TASK-PLAN-01、TASK-BE-01、TASK-BE-04、TASK-BE-05、TASK-BE-07、TASK-OPS-01。檔案：`Backend/prisma/schema.prisma`、API services、Indexer handlers、workers、Redis projection。
+
+- [x] 新增可稽核的 LedgerEntry／AccountBalance 或等效結構；每項分錄含唯一操作鍵、帳戶角色、來源與金額桶，與業務狀態／Outbox 同交易提交。
+- [x] 簽發改為 PG 原子檢查／保留資金後投影 Redis，避免 Redis 成功但 PG 沒留下債務；所有消費、費用、到期、退款、出金及 Exit 都有對應分錄。
+- [x] 對同一地址兼任 user／provider 分別核算且不重複計資產；結算失敗／到期競態使用已保存的實際金額反向沖銷。
+- [ ] 以固定區塊的鏈上餘額加未完成義務建立開帳差異報告；涵蓋已送未確認交易、爭議與 pending withdrawal，不直接信任舊 PG.availableBalance 或簡化減法公式。
+- [ ] 先 shadow 比對，再切換所有寫入者與重建來源；未解差異隔離，保留原資料、分錄及校正依據。
+- [x] 驗收：多次簽發／消費／到期／退款／出金／Exit 後各桶一致；PG 或 Redis 在任意步驟中斷可恢復，清除專用測試 Redis 後不增加可支出餘額。
+
+### TASK-BE-12 — Redis 恢復與鏈上／PG／Redis 三方對帳
+
+依賴：TASK-BE-02。檔案：`Backend/src/redis/recovery.js`、`workers/reconciliation.js`、`core/db.js`、`Backend/prisma/seed.js`。
+
+- [x] recovery／seed 使用正確 Prisma adapter；**不得單獨修好執行入口後仍從錯誤舊餘額重建**。測試 fixture 如需 seed，先使用最小且正確的 DB adapter。
+- [x] 由 PG 分錄／快照重建 balance、holds、pending、去重所需狀態及 Exit 凍結；使用可驗證的重建版本和切換方法。
+- [x] 固定鏈上區塊對帳，解釋尚未上鏈／未同步的合法差額；只自動修復 Redis 投影，不用它反向覆寫 PG 或鏈上事實。
+- [x] 驗收：已有歷史消費、進行中爭議／出金／Exit 的 fixture 重建前後相同；腳本可重跑，未知差異會告警並阻擋不安全操作。
+
+### TASK-IX-03 — L2 safe 與重組恢復
+
+依賴：TASK-IX-02、TASK-BE-02。檔案：`Backend/src/indexer/index.js`、`chain/index.js`、`Backend/prisma/schema.prisma`、`/meta` 回應。
+
+- [x] L2 使用 `safe` 掃描，儲存 IndexedBlock hash／parentHash 與足夠回溯資訊；RPC 不支援時報錯，不靜默改讀 latest。
+- [x] 重組時找共同祖先，以可追溯的反向分錄撤銷孤塊效果及投影，再依 canonical logs 重放；不只倒退 cursor。
+- [x] 與結算、退款及出金交易追蹤協調，避免孤塊收據被當最終完成；缺口／回放期間 meta 與資金操作反映不確定性。
+- [ ] 驗收：模擬已處理入金／結算／退款被重組，各層金額回到 canonical 狀態；本機 safe 模擬的限制和 Base Sepolia RPC 實測分開記錄。
+
+### TASK-IX-04 — 完整事件、鏈上欄位與雜湊索引
+
+依賴：TASK-IX-01、TASK-IX-02、TASK-OPS-01、TASK-BE-02。檔案：`Backend/src/indexer/handlers.js`、`chain/abis.js`、`Backend/prisma/schema.prisma`。
+
+- [x] 補齊 BalanceAdjusted、退款／罰沒、Exit 與治理事件；同一退款由多事件描述時只記一次資金效果。
+- [x] 鏡像 ExitRequest，爭議期限、凍結及 Provider 冷卻狀態取鏈上真值；冷卻／未啟用狀態不得回寫 active。
+- [x] 新增可索引且一致的 macaroonIdHash，回填歷史資料；移除只搜尋前 10,000 筆等可能漏事件的捷徑。
+- [x] 停用模組相關事件只保留必要歷史相容／測試 fixture，不藉補事件而啟用 Gas 或跨鏈。
+- [x] 驗收：大量資料仍能命中正確憑證，治理事件可查，鏈上爭議期限與 API 相同，重播多事件不重複退款。
+
+### TASK-BE-08 — x402 facade 與 PaymentRequirements 一致性
+
+依賴：TASK-BE-03、TASK-BE-06、TASK-IX-04。檔案：`Backend/src/api/routes/index.js`、`api/services/issuanceService.js`、x402 驗證邏輯與 OpenAPI。
+
+- [ ] 驗證 resource、recipient／provider、amount 上限、asset、network、時效與簽名內容，拒絕 client 用外層 payload 覆蓋已授權參數。
+- [x] 統一 UUID／bytes32 及 EIP-712 domain，使用真實部署資訊回答 supported／verify／settle。
+- [ ] 依實作時核對的正式版本與支援 scheme 定義相容範圍；專案自訂格式明確標記，不能僅因路由名相同就宣稱標準相容。
+- [ ] 驗收：跨資源、換收款人、換幣／鏈／金額及過期請求被拒；合法 prepare → issue → report → settle 能追溯同一授權。
+
+### TASK-BE-10 — 寫入重放防護、限流與 API 細節
+
+依賴：TASK-BE-05、TASK-BE-06。檔案：`Backend/src/api/middlewares/index.js`、`api/routes/index.js`、`redis/services/rateLimiter.js`、OpenAPI。
+
+- [x] 對出金簽名請求建立具期限的原子防重放，鍵使用 canonical message digest／nonce，避免 compact／標準簽名繞過；Redis 不可用時寫入 fail closed。
+- [x] 定義重試是返回同一結果還是拒絕，避免失敗請求永久耗盡合法重試；和 BE-05 的持久 nonce／交易紀錄協調。
+- [x] 以驗證後身份作限流，避免可偽造地址繞過；清除未實際驗證的 batchSignature 要求，admin key 比對改為安全固定時間方式。
+- [x] 保持既有公開讀取；證據下載、管理與寫入接口按各自授權保護，不把 D18 擴大解讀。
+- [x] 驗收：重送、換簽名編碼、偽造地址、並行請求與 cache 故障不繞過規則；429 可被前端理解且能合理重試。
+
+### TASK-BE-11 — 完整 Exit 挑戰服務
+
+依賴：TASK-IX-04、TASK-BE-04、TASK-BE-06、TASK-BE-07。檔案：`Backend/src/workers/exitChallenger.js`、`Backend/prisma/schema.prisma`、相關鏈上讀取／挑戰介面。
+
+- [x] 以持久 ExitRequest 和分頁遍歷所有進行中 Exit，不只掃前 500 筆；處理未上鏈結算義務與尚在有效期的授權。
+- [x] 每項證據先正規化、staticcall／模擬，隔離無效項目；挑戰或緊急結算須符合 PLAN-01 時間窗並優先於一般排程。
+- [ ] 保存重試狀態、deadline、tx hash 及最後失敗原因；RPC 錯誤或一筆壞證據不阻斷其他 Exit。
+- [x] 驗收：600 筆 Exit 全部被處理；compact 簽名與待上鏈欠款不能繞過；Gateway 正常情境不讓使用者帶走已授權且應付供應商的款項。
+
+## 7. 階段 3：合約與後端共同改版
+
+本階段以同一版本的 ABI、簽名向量、migration、部署 manifest 與後端驗收。禁止只部署其中一層就宣稱 F16～F20 完成。
+
+### TASK-SC-01 — F16 逐筆授權與鏈上結算紀錄
+
+依賴：TASK-PLAN-01、TASK-BE-02、TASK-BE-06、TASK-BE-18。檔案：`foundry/src/Vault.sol`、`lib/X402Types.sol`、`interface/IVault.sol`、對應測試與後端 ABI／EIP-712 定義。
+
+- [x] 每筆驗證使用者授權、Gateway 圈存附署、Provider UsageReport；前期額外驗證 Gateway 結算附署，後期按 D14 與定案時間窗允許供應商自行提交。
+- [x] 寫入以 macaroonId 為鍵的逐筆結算紀錄，保存 F20 所需 user／provider／amount／postedAt 等綁定；限制授權上限、正確收款人、鏈及部署、防重放。
+- [x] 費用由合約規則核算；0 元不上鏈；定義逐筆拒絕／跳過事件與回傳，避免一筆錯誤令整批失敗，不能對已結算項再扣款。
+- [x] 新版授權結算不受 pause 阻擋，更新 lastSettledAt 與 Exit 所需查證；不保留可繞過逐筆授權的舊角色扣款入口。
+- [x] 實測不同 batch 大小、重複／錯簽比例與 gas 上限；提供前後端共用的 SettlementAttestation 向量。
+- [x] 驗收：金額守恆且收付款對象正確；錯簽、超額、跨鏈／部署重放、惡意 Gateway、並行代送、pause 與窗口邊界都有反例測試，合法逐筆結算仍可完成。
+
+### TASK-SC-02 — F17 附署者集中管理
+
+依賴：TASK-SC-01。檔案：`foundry/src/Vault.sol`、`ExitManager.sol`、`Dispute.sol`、interfaces 與部署腳本。
+
+- [x] 將 Gateway 附署者判斷統一至設計指定的 Vault 管理來源，避免各合約信任集合分歧。
+- [x] 定義新舊 signer 輪替、撤銷、舊憑證有效期與緊急撤銷後義務處理；不能無條件接受所有歷史 key。
+- [x] 保留 storage 相容需求，與 BE-16 共用正式憑證格式及向量。
+- [ ] 驗收：輪替前後有效憑證在 Vault／Exit／Dispute 得到一致結論；未授權 signer 及不符輪替政策者被拒絕。
+
+### TASK-SC-05 — F20 爭議綁定實際結算
+
+依賴：TASK-SC-01。檔案：`foundry/src/Dispute.sol`、`Vault.sol`、interfaces、合約測試。
+
+- [x] 爭議只能針對存在的逐筆結算，檢查提交者、Provider、實付金額與 postedAt；不得憑尚未付款的憑證求償。
+- [x] 退款／爭議上限不超過實際結算額，窗口為上鏈後 72 小時；同一項目的重複爭議政策明確且防重複賠付。
+- [x] D13 已選逐筆紀錄，不建立 Merkle 證明服務或要求 Provider 取得不存在的 proof。
+- [x] 驗收：未付款、錯 user／provider、超額、超時及重複請求被拒；有效小額付款可在邊界內提出爭議。
+
+### TASK-SC-03 — F18 爭議賠付、期限、保證金與雙簽
+
+依賴：TASK-SC-01、TASK-SC-05。檔案：`foundry/src/Dispute.sol`、`Registry.sol`、`Vault.sol`、interfaces 與測試。
+
+- [x] 退款依可用 Provider 餘額再到質押的順序處理；不足部分如實記錄已付／未付與可追蹤結果，不讓爭議永久卡住。
+- [x] 保證金 `max(100000, 爭議額最小單位 × 10%)`，明確整數取整；仲裁期 7 天，逾時不退款且退保證金，駁回不得附退款，罰沒款流向可核對。
+- [x] 只保留爭議必要金額，處理多筆同時爭議的總保留；解質押期限涵蓋最後結算後的爭議窗口，冷卻中不可恢復 active 繞過限制。
+- [x] 實作 D14 衝突雙簽證據驗證／罰沒及防重複罰沒；此項已採納，不能列為可選。
+- [x] 驗收：餘額不足、質押不足、仲裁缺席、多爭議、最後一刻結算／解質押、雙簽與證據重放皆有可重現結果；使用者與 Provider 金額相符。
+
+### TASK-SC-04 — F19 Exit、pause 與結算時間窗
+
+依賴：TASK-PLAN-01、TASK-SC-01、TASK-SC-02、TASK-SC-03。檔案：`foundry/src/ExitManager.sol`、`Vault.sol`、`lib/X402Types.sol`、對應測試。
+
+- [x] 按定案時間線處理到期授權、寬限、晚期自行結算及 Exit；避免只用「超過 2 小時」就推論全部義務已解除。
+- [x] 正確查驗逐筆結算／challenge 的消耗狀態，防止同一授權重複阻擋退出或已結算仍重複扣款。
+- [x] pause 時保留新版授權結算與必要 Exit 路徑，驗證兩者競態以及使用者／供應商權益。
+- [x] 驗收：窗口前後一秒、settle／challenge／exit 各種排序、Gateway 失聯、pause／unpause，均不能帶走應付款，也不會永久鎖死無義務資金。
+
+### TASK-SC-07 — USDC 單一資產
+
+依賴：TASK-SC-09、TASK-TST-03。檔案：`foundry/src/Vault.sol`、`interface/IVault.sol`、部署腳本與測試。
+
+- [x] 階段 0 先以部署配置只接受 USDC；合約階段封住加入其他代幣及以錯誤資產入金的路徑。
+- [x] 保留必要 storage slots，不能為刪除舊多幣欄位破壞升級布局；若有歷史非 USDC 資料先盤點而非混入同帳。
+- [x] 驗收：其他 token 不能換取 USDC 帳面信用或提出 USDC；6 位 decimals 與 API、資料庫、前端一致。
+
+### TASK-BE-15 — F16／F19 後端配套、離線代送與風控
+
+依賴：TASK-PLAN-01、TASK-SC-01、TASK-SC-04、TASK-BE-02、TASK-BE-18、TASK-IX-04、TASK-BE-11。檔案：`Backend/src/workers/settlementPoster.js`、`exitChallenger.js`、API services／routes、`core/eip712.js`、schema、參考提交工具（新增）。
+
+- [x] 編碼新版逐筆結算及前期 Gateway settlement attestation；nonce／簽章持久化，按每筆鏈上紀錄與事件結案，Provider 自行送出也能被識別。
+- [x] 區分零額釋放、未回報到期、有效待結算與永久失敗；只有明確永久不能上鏈者按 D22 反向沖銷，暫時 RPC 錯誤不得扣 Provider 損失。
+- [x] Gateway 實施 Provider 曝險上限及 Exit 期間停簽／凍結，參數、例外與可重試條件公開；不把風控宣稱為完全無信任。
+- [x] 提供受適當 AuthQuery／簽名保護的 Provider 證據匯出與最小參考 CLI。Gateway 正常時下載並持久保存全部證據，再停止 Gateway，供應商按時間窗自行提交。
+- [ ] 更新 demo fixture、三方帳本投影與永久失敗恢復流程；對缺歷史 Provider 簽章的舊義務提供可行結清方案。
+- [ ] 驗收：Gateway 離線仍可用預存證據完成合法結算；前後期、雙方同時代送、零額、Exit 及永久拒絕都只產生一次正確帳本效果。
+
+### TASK-BE-16 — F17 ECDSA 支付憑證與遷移
+
+依賴：TASK-SC-02、TASK-BE-08、TASK-BE-06。檔案：`Backend/src/core/macaroon.js`、`core/eip712.js`、issuance／x402 介面、OpenAPI、Provider 參考驗證器。
+
+- [x] 實作正式 ECDSA PaymentPayload 與驗證規格，使 Provider 無须共享 Gateway 秘密即可驗證；區分 Privy 登入與協議逐次簽名。
+- [x] 對齊 scheme、欄位、bytes32 ID、domain 與 SC-02 signer 輪替政策，明示本階段 EOA 限制。
+- [x] 停止發行舊格式前盤點未完成義務；HMAC root 的移除依實際到期、結算、爭議與 Exit 證據保留需求，不僅等待一小時就刪除。
+- [x] 驗收：第三方參考程式能驗證合法憑證；竄改或跨部署重放失敗；舊格式退出／結清與新格式並行切換有測試和範例。
+
+### TASK-BE-17 — F18／F20 爭議 API 與帳本配套
+
+依賴：TASK-SC-03、TASK-SC-05、TASK-BE-07、TASK-BE-15。檔案：`Backend/src/api/routes/index.js`、爭議 service（新增）、Indexer handlers、schema、OpenAPI。
+
+- [x] 補齊結算紀錄、可爭議額、鏈上期限、證據、bond、處理結果的讀取 API，金額以字串最小單位回傳。
+- [x] 提供必要的 calldata／參數準備規格，使用者可自行送鏈；治理裁決依既有治理權限直接操作，不新增 Gateway 必經信任依賴。
+- [x] 準確鏡像 paid／unpaid、退款、罰沒及爭議保留；多個事件及多筆爭議不能重複扣除可用額。
+- [x] 驗收：API 與鏈上紀錄／時間戳一致；仲裁逾時、部分賠付、餘額不足及出金與爭議競態皆能結案並對帳。
+
+## 8. 前端 A：既有介面串接
+
+保留頁面結構、排版、視覺與元件風格；不做設計系統、動畫或行銷改版，不增加本來不存在的交易功能頁面。登入、錢包識別、真實數據與必要的失敗／等待狀態是本階段工作。每個任務以原前端計畫的對應 A 編號追蹤。
+
+| 前端相依 | 統一任務 | 範圍 |
+|---|---|---|
+| B1 CORS | TASK-BE-09 | 必要 |
+| B2 meta | TASK-BE-09、TASK-OPS-02、TASK-SC-09、TASK-IX-03 | 必要，包含真實同步語意 |
+| B3 port／環境 | TASK-BE-09、TASK-FE-A1 | 必要 |
+| B4 部署與示範活動 | TASK-SC-09、TASK-TST-01；新版由 TASK-BE-15／16 更新 | 必要，證明資料來源 |
+| B5 月份統計 | 後續清單 | 本階段不納入 |
+| B6 Provider metadata | 後續清單 | 本階段不納入 |
+
+### TASK-FE-A1 — 環境與鏈設定
+
+依賴：TASK-BE-09、TASK-OPS-02。檔案：`frontend/libs/config.ts`、`libs/chains.ts`（新增）、`config/env.example`、前端環境範例。
+對照：前端設定 → `GET /v1/meta` → 部署 manifest／Gateway chain config。
+
+- [ ] API base 設為包含 `/v1` 的實際地址；Base Sepolia 預期 chainId 84532；驗證 Privy App ID 設定，公開環境變數不放秘密。
+- [x] 地址與部署版本由 meta 取得；啟動比對鏈、USDC decimals 與部署資訊，不硬編碼合約地址。
+- [ ] 缺參數／錯鏈／meta 不可用時顯示明確狀態並暫停業務數據，避免顯示另一環境餘額；這是必要串接提示。
+- [ ] 驗收：正確設定可讀 meta；換錯 chainId、漏 URL、後端停機與重新部署均有可預期結果，修正後可重試。
+
+### TASK-FE-A2 — Wallet／Email 登入與帳戶、網路切換
+
+依賴：TASK-FE-A1。檔案：`frontend/js/components/AppProviders.tsx`、`libs/hooks/useActiveWallet.ts`（新增）、`index_html/layout.tsx`、`js/components/Navbar.tsx`、`index_html/login/page.tsx`。
+對照：既有登入／導覽列按鈕 → Privy／EOA wallet → active address／chain；本階段不新增 Gateway session 認證。
+
+- [ ] 依實際安裝 Privy 版本接 Wallet＋Email，驗證允許來源及嵌入式錢包；App ID「已有設定」仍需實測。必要時將 viem 列為直接依賴。
+- [ ] 明確取得使用者目前選用錢包；不在未驗證排序語意時假設 `wallets[0]` 永遠是當前帳戶。對 ERC-1271／不支援錢包清楚說明限制。
+- [ ] 綁定連線、中斷、切鏈；顯示地址／網路、pending 防重複觸發。取消登入留在原頁，拒絕切鏈維持可理解狀態。
+- [ ] 快取鍵包含鏈、部署與地址；切換／登出取消舊請求、清空相關資料，不以舊地址 placeholder 顯示新帳戶。
+- [ ] 驗收：Wallet、Email、取消、兩帳戶來回、錯鏈／拒絕切鏈、登出重登；刻意延遲舊回應也不能污染新帳戶畫面。
+
+### TASK-FE-A3 — API client、型別、金額與 React Query
+
+依賴：TASK-FE-A1。檔案：`frontend/libs/api/{client,types,errors}.ts`、`libs/format.ts`、`libs/hooks/`（新增）、`package.json`。
+對照：各頁 hooks → OpenAPI 中實際 GET endpoints → 後端已確認的 PG／Redis 投影／鏈上來源。
+
+- [x] 接入 React Query，定義 request／response、錯誤 `{ code, message, requestId }`、10 秒 timeout、AbortController、429 Retry-After 與有限重試。
+- [x] 金額 JSON 使用字串，計算用 BigInt；USDC 6 decimals，處理超大值、精度、0、null、秒級時間戳與 ISO。禁止浮點計算資金或把未知當 0。
+- [x] 建立 meta、user balance／credential count、providers、provider profile／balance hooks，驗證分頁結構與地址格式。
+- [x] 設定符合限流的輪詢／焦點刷新（初始可用 balance 15 秒、meta／providers 60 秒），隱藏分頁暫停非必要輪詢，估算整頁總請求數。
+- [ ] 驗收：真實 API 成功、404、429、500、斷網、超時、非預期回應都有預期結果；重試不形成請求風暴，精度與快取隔離通過。
+
+### TASK-FE-A4 — 使用者 dashboard 真實資料
+
+依賴：TASK-FE-A2、TASK-FE-A3、TASK-BE-01、TASK-IX-02、TASK-IX-05、TASK-TST-01。檔案：`frontend/index_html/dashboard/page.tsx`、對應 `lang/` 文案。
+對照：可用餘額／圈存 → `GET /v1/user/{addr}/balance`；憑證總數 → `GET /v1/user/{addr}/macaroons?pageSize=1`；進行中憑證 → balance.activeMacaroons。
+
+- [ ] 替換三張卡片靜態數字：「錢包餘額」改「可用餘額」、「本月 API 呼叫」改「憑證總數」、「有效 API Key」改「進行中憑證」。不新建 API Key 系統。
+- [ ] 必要小字呈現圈存／鏈上餘額與資料狀態；區分未登入、loading、empty、error、合法零餘額。不能由 balance=0 推論從未入金。
+- [ ] 以 B4 fixture 驗證入金、簽發、回報、到期導致的數值變化；先確認資料來源帳本已修正，再接受畫面結果。
+- [ ] 驗收：入金 1 USDC、圈存與回報後各卡片符合帳本；Indexer 尚未套用不提前增加；換帳戶、API 失敗及重試均無靜態成功數字。
+
+### TASK-FE-A5 — Provider 清單真實資料
+
+依賴：TASK-FE-A3、TASK-IX-01、TASK-IX-05、TASK-TST-01。檔案：`frontend/index_html/providers/page.tsx`、`js/data/providers.ts`、對應文案。
+對照：既有卡片 → `GET /v1/providers` → Registry／Indexer Provider 投影。
+
+- [x] 移除頁面對 mockProviders 的業務依賴；名稱顯示有效 endpoint hostname 及縮寫地址，tags 有值才顯示，不捏造名稱／分類。
+- [x] 價格欄改「質押」並按 USDC 格式顯示，鏈取實際 chainId；isActive 表示註冊／支付可用狀態，不宣稱服務端健康或人工審核。
+- [x] 保留既有卡片與版面；若僅顯示前 24 筆，正確提示總數及顯示範圍，不以新分頁頁面擴張範圍。空清單與失敗分開，錯誤不得回退 mock。
+- [ ] 驗收：鏈上註冊、罰沒、停用後，在 Indexer 同步加一個輪詢週期內反映；無錢包也能查詢，壞 URL 不致整頁崩潰。
+
+### TASK-FE-A6 — Provider dashboard 真實資料
+
+依賴：TASK-FE-A2、TASK-FE-A3、TASK-BE-01、TASK-IX-02、TASK-IX-05、TASK-TST-01。檔案：`frontend/index_html/provider-dashboard/page.tsx`、`lang/pages.ts`、相關語系。
+對照：profile → `GET /v1/providers/{addr}`；收益／餘額／憑證 → `GET /v1/provider/{addr}/balance`。
+
+- [ ] 「本月收益」改累計收益並標示含待上鏈；「活躍用戶」改進行中憑證；「註冊服務」改為鏈上資金資訊，不把單地址註冊捏造成服務數。
+- [ ] 實作時若來源只有 onChainBalance，標籤用「鏈上餘額」；只有後端已扣除圈存／爭議保留等限制並明確給出可提領值，才用原前端草案的「鏈上可提領」。這是資料語意修正，不增加功能。
+- [ ] profile 404 顯示未註冊空狀態，與 API 失敗區分；冷卻中顯示實際期限，移除描述中的 API Key。
+- [ ] 驗收：未註冊、註冊零收益、0.4 USDC 回報未上鏈／已上鏈及退款都正確；BE-17 完成後重驗收益、保留額與標籤，換帳戶不殘留。
+
+### TASK-FE-A7 — 同步、失敗與重試狀態
+
+依賴：TASK-FE-A3、TASK-BE-09、TASK-IX-03。檔案：現有 dashboard／Provider 頁與必要最小狀態元件、meta hook。
+對照：既有頁面狀態 → `GET /v1/meta`＋query 更新時間 → safe／連續套用進度及 gaps。
+
+- [x] 顯示資料所屬鏈／部署、已套用區塊、safe 進度、落後／缺口／服務不可用及最後更新時間；不同來源進度不可混成已同步。
+- [ ] 區分請求送出、交易已確認、後端已套用與畫面已更新；本階段交易由測試腳本發出，不因此新增交易 UI。
+- [ ] 斷網或 RPC 未知不能顯示 0／完成，舊資料若保留須明確標為過期；提供合理重試並防止重複請求。
+- [ ] 驗收：暫停 Indexer、注入死信缺口、Gateway 停機、RPC 出錯、重組、恢復追上後，每種狀態可識別；數值更新必須等實際資料已到達。
+
+## 9. 階段 4：營運、治理與文件
+
+### TASK-SC-08 — 治理可見性與升級門檻
+
+依賴：TASK-TST-03、TASK-IX-04。檔案：各合約 `_authorizeUpgrade`／owner／角色管理、storage 快照、治理文件與部署配置。
+
+- [x] 本階段：列清 owner、升級者、仲裁者、signer、角色管理及其對資金的影響；Index／告警能觀察升級與權限變更。
+- [x] 本階段：新版 storage layout 與基準比對，記錄因測試網重新部署可接受的差異；不可由此推論主網可安全升級。
+- [ ] 主網門檻：部署並驗證 timelock ≥ 實際 Exit 窗口＋2 小時寬限，驗證治理交接／緊急路徑無旁路；決定的多簽／兩步 owner 交接策略須演練。
+- [ ] 驗收：測試網明確揭露治理信任且變更可見；主網子項未完成就保留未完成，不以測試網豁免勾掉整項主網要求。
+
+### TASK-BE-13 — 簽名金鑰與角色分離
+
+依賴：TASK-SC-02、TASK-BE-16。檔案：`Backend/src/signer/index.js`、`core/config.js`、密鑰設定與輪替 runbook。
+
+- [x] 本階段：區分結算／出金／附署等角色，檢查環境禁用不合理共用 key，log 不含秘密，簽署內容可稽核。
+- [ ] 本階段：建立新舊 signer 輪替與應急撤銷演練，等待實際未完成憑證、爭議及 Exit 證據義務，不能只等憑證 TTL。
+- [ ] 主網門檻：獨立簽名服務／KMS 等隔離方案、最小權限、存取審計與 key 遺失／外洩處置完成並驗證；普通 env 私鑰不作最終主網方案。
+- [ ] 驗收：未授權請求不能簽名；輪替不讓舊合法義務失效或新簽章被拒；秘密不進版控與輸出。
+
+### TASK-BE-14 — 每小時多批結算與吞吐
+
+依賴：TASK-BE-04、TASK-BE-15。檔案：`Backend/src/workers/settlementPoster.js`、`workers/index.js`、排程配置與 metrics。
+
+- [x] 維持每小時觸發；一次執行用多批處理當輪可處理的積壓，batch size 由新版實測 gas 決定，不假定固定 500 筆可行。
+- [x] 以穩定排序／游標、執行時間與重試上限防止無限迴圈；壞項目不反覆擋住隊首，並行排程只能由一個有效 owner 處理。
+- [ ] 提供 backlog 數量／最老時間、處理速率、失敗原因、unknown transaction 及續跑位置。
+- [ ] 驗收：建立 1,200 筆以上積壓，當輪分批處理；中途重啟可續跑且不重扣，永久壞項有獨立狀態，緊急 Exit 不等待下一小時。
+
+### TASK-OPS-03 — 監控、備份與故障操作
+
+依賴：TASK-IX-02、TASK-IX-03、TASK-BE-12、TASK-BE-14。檔案：workers／Indexer metrics、維運配置與 runbook（新增／調整）。
+
+- [ ] 本階段：建立可被實際接收的告警，涵蓋 Indexer lag／gaps、Outbox 死信、未知交易、對帳差額、Exit／仲裁 deadline、治理變更與結算積壓。
+- [x] 本階段：提供死信查詢／安全重放工具、RPC 故障判斷、Redis AOF／備份設定、PG 備份與恢復演練；設定明確告警與恢復條件。
+- [ ] 主網門檻：HA、備援 RPC、權限隔離、容量與 RPO／RTO 指標，演練切換過程不降級 finality 或重送資金效果。
+- [ ] 驗收：刻意製造停擺／死信／差額能收到可追查告警，修復後回復正常；備份實際還原並對帳，不只確認檔案存在。
+
+### TASK-DOC-01 — 同步規格、狀態與對外說明
+
+依賴：無。性質：隨各任務維護，最終由 TASK-REL-02 驗收。檔案：`Backend/docs/`、`frontend/docs/`、README、環境與部署文件。
+
+- [ ] 更新 OpenAPI、Redis schema、EIP-712 向量、架構／介面、純支付計畫、F1～F20 狀態與 Provider 參考流程，補 F5 遺漏。
+- [ ] 區分已實作／已驗證／待做／停用，記錄 D1～D22 已採納；原審查作歷史證據，增列實作解決位置，不覆寫舊證據成「本次已驗證」。
+- [x] 說明 EOA／USDC／單 L2、公開資料隱私、治理權限、Gateway 風控／仲裁信任及 Gateway 失聯路徑的限制。
+- [ ] 對照 F1～F15 再驗證受此次修改影響的部分；F16～F20 以合約和後端共同證據更新。前端既有行銷／白皮書誇大文案另外列為後續內容工作。
+- [ ] 驗收：文件範例能在指定測試環境執行，API／ABI／簽名與程式一致；不存在把已凍結跨鏈、Gas 或未完成 UI 標成可用的交付說明。
+
+## 10. 遷移、切換與總驗收
+
+### TASK-REL-01 — 資料遷移與測試網切換 runbook（新增）
+
+依賴：TASK-BE-02、TASK-BE-05、TASK-BE-07、TASK-BE-12、TASK-BE-15、TASK-BE-16、TASK-BE-17、TASK-IX-03、TASK-SC-07、TASK-SC-09。檔案：版本化 migration／對帳／切換腳本與部署 runbook（新增）。
+
+- [x] 盤點舊鏈／部署／PG／Redis、未完成憑證、缺失簽名、pending withdrawals、unknown／FAILED batches、爭議、Exit、跨鏈或代付歷史義務；定義每一類遷移／結清／保留處理。
+- [x] 備份並生成只讀 dry-run 差異報告，固定區塊與停止寫入的邊界。不能假設資料庫可清空，也不能假設舊憑證等 TTL 就沒有後續義務。
+- [ ] 切換順序：停止新增操作的 producer → 在可驗證的 consumer 正常工作時排空／查清隊列 → 記錄剩餘未知項 → 停止舊寫入者 → 遷移／校正 → 啟動新版本驗證。不能先停所有 worker 再宣稱已排空。
+- [ ] 測試網重新部署並產出新 manifest／DB 範圍；保留舊部署供原義務結清或依既定 Exit 取回。新舊資產不自動搬移、不憑空重記入金。
+- [ ] 新版各層一起切換，重跑 demo 與前端 A 驗收；恢復方案明確區分向前修復、唯讀／停寫及可安全回退的相容部分。禁止重啟已知會重複記帳的舊 writer 作為通用 rollback。
+- [ ] 驗收：帶歷史資料及未完成交易的副本演練完整流程，逐帳戶差異能解釋且恢復後守恆；保存 dry-run、遷移輸出、部署 manifest 與測試結果。
+
+### TASK-REL-02 — 分範圍交付與驗收證據（新增）
+
+依賴：TASK-REL-01、TASK-TST-02、TASK-TST-03、TASK-SC-06、TASK-SC-10、TASK-SC-08、TASK-BE-13、TASK-BE-14、TASK-OPS-03、TASK-DOC-01、TASK-FE-A4、TASK-FE-A5、TASK-FE-A6、TASK-FE-A7。
+說明：上述含主網子項的任務，測試網 gate 只要求其「本階段」子項；其餘明列未完成。主網 gate 必須補齊全部主網子項，不可合併標為已完成。
+
+- [ ] **後端／合約 gate**：原 40 項任務的本階段內容逐項核對證據，沒有遺漏 P0／未處理高風險義務；所有簽名、生產者／使用者、事件及狀態機一致。
+- [ ] **真實流程 gate**：完成下表 E1～E12，包含 Gateway 不可用及重新啟動，不僅正常流程；結果能對照鏈／PG／Redis。
+- [ ] **前端 gate**：A1～A7＋必要 B1～B4 通過真實環境驗收；新版部署後重測 A4／A6／A7。B5／B6、新交易頁與主網條件不列為前端 A 的完成要求。
+- [ ] **切換／恢復 gate**：REL-01 演練通過，沒有以未知交易直接退款或以清庫處理帳本差異；已確認簽名、角色、私鑰與公開變數界線。
+- [ ] **證據 gate**：保存版本、環境、日期、精確命令、通過／失敗／未執行結果及限制；未驗證項不得標通過。交付說明區分「前端 A 完成」「測試網全系統完成」「主網尚未開放」。
+- [ ] **主網 gate（後續）**：SC-08 timelock／storage 升級、BE-13 隔離簽名、OPS-03 HA／恢復、治理與遷移演練全部完成，再依當次授權規劃正式上線。本次採納不授權主網操作。
+
+### 必要端到端與故障驗收矩陣
+
+| 編號 | 情境 | 預期結果／主要任務 |
+|---|---|---|
+| E1 | 註冊 → 入金 → 簽發 → 用量回報 → 上鏈 → 查詢／出金 | 款項、費用與收付款對象正確；BE-01～05、BE-15／16、SC-01、前端 A |
+| E2 | 0 元、無回報到期、期限邊界 | 圈存依定案規則單次釋放；零額不上鏈，不卡其他項；PLAN-01、BE-01／04／15 |
+| E3 | 重複 UUID、多 worker、Outbox 重放、進程中斷 | 不破壞他人 hold、不重記且可恢復；BE-01／02／03、IX-02 |
+| E4 | 已廣播但 RPC 回應遺失／交易替換 | 保留待查／追蹤原交易，不另組批重收；BE-04／15 |
+| E5 | 同額出金逆序、nonce 回收、RPC 未知 | 配對該筆 nonce，只回收確定未用者一次；BE-05／10 |
+| E6 | 無 User 列的 Provider Exit、毒化事件、大量憑證 | 不永久停擺；缺口可見、修復回放不重記；IX-01／02／04／05 |
+| E7 | Redis 遺失、PG 恢復、重建三方帳本 | 歷史已消費不加回，持續義務保留，差額可解釋；BE-02／12、REL-01 |
+| E8 | 入金／結算／退款重組，safe 不可用 | 正確撤銷重放，不靜默降低確定性；IX-03、FE-A7 |
+| E9 | 超額／未付款爭議、供應商不足、仲裁逾時、雙簽 | 不超付、不永久卡住，保證金與罰沒一致；SC-03／05、BE-17 |
+| E10 | 使用者 Exit 與待結算競態、pause、600 筆 Exit | 應付債務不可帶走、合法退出可完成；BE-11、SC-01／04 |
+| E11 | Provider 先下載證據 → Gateway 停機 → 寬限後自行送鏈 | 無在線 Gateway 仍可驗簽與完成；BE-18／15、SC-01／03／04 |
+| E12 | 錢包切換、錯鏈、斷線、Indexer 缺口、部署切換 | 無跨帳戶殘留，未知不顯示 0 或成功；FE-A1～A7 |
+
+### 實際執行時的命令與證據規則
+
+- 後端：先核對 `Backend/package.json`，執行適用的 `npm test`；新增真實整合入口後記錄確切 `npm run …` 指令及資料庫／Redis／鏈版本。現有 mock 測試結果單獨列出。
+- 合約：在 `foundry/` 執行適用的 `forge test`、gas／coverage／不變式測試，保存針對資金與競態的測試結果；歷史測試數量與覆蓋率不能代替本次結果。
+- 前端：在 `frontend/` 執行 `npm run build` 及真實瀏覽器串接案例；記錄帳戶、chainId、部署版本、交易 hash、meta／API 及畫面預期。build 通過只代表建置成功。
+- 文件任務：檢查任務覆蓋、相依、相對連結與決策一致性即可；本次不要求啟動系統或執行整套產品測試。
+
+## 11. 後續階段清單（不混入本階段前端驗收）
+
+以下是保留的產品工作，均未開始，並不因「採納推薦」自動取得實作授權。
+
+- [ ] **前端入金／使用者出金**：新增必要 approve／deposit／proof／withdraw 操作及狀態，依賴 BE-05／10、SC-07、完整帳本與 Indexer。原頁面沒有入口，另行安排。
+- [ ] **前端 Provider 註冊／更新／解質押／出金**：處理 stake、冷卻與爭議保留；依賴 SC-03、BE-17 及 Registry 真實狀態。
+- [ ] **前端憑證管理與簽發流程**：依最終 ECDSA 格式提供 prepare／簽名／簽發及憑證明細，依賴 BE-03／08／15／16。
+- [ ] **前端爭議與 Exit 流程**：新增證據、保證金、期限、challenge／execute 狀態；依賴 SC-01～05、BE-11／17，包含 Gateway 失聯時的使用路徑。
+- [ ] **B5 月份／區間統計**：產品確認需要後再設計摘要與時間篩選 API，不能拿憑證數假裝服務 API 呼叫數。
+- [ ] **B6 Provider metadata**：規格確認後實作安全抓取／快取，處理 SSRF、私網、redirect、大小與逾時；名稱／類別／定價約定另定。
+- [ ] **鏈上 Provider 收入延遲提領**：D6 後續方向，需時間分桶、曝險與提領規則測試。
+- [ ] **Gas 代付重新開放**：使用者明確授權、費用上限、防重放、退款與對帳完整後再評估授予角色。
+- [ ] **跨鏈 Solver 解凍**：先修 solver 移除與流動性取回、真實 CCTP 到帳驗證、跨鏈事件／帳本與故障補償，再做完整整合測試。
+- [ ] **ERC-1271**：另行評估後端與合約驗簽、簽名可撤銷語意及錢包相容性。
+- [ ] **內容與行銷事實校正**：檢查跨鏈數量、延遲／節省比例、免信任、PoC 示範、白皮書與審計頁宣稱；按實際能力更新，不混入 A 階段視覺改版。
+- [ ] **主網交付**：完成 REL-02 主網 gate；以真實 storage layout、治理與未完成義務演練 UUPS 升級及恢復，不沿用測試網清空重部署策略。
+
+## 12. 任務交付紀錄模板
+
+開始處理某項時，在其下方補紀錄，保留 ID 不改名；需要拆分可加子項但不可丟失原任務範圍。
+
+```text
+任務 ID／負責人：
+狀態：未開始／進行中／阻塞／完成（主網子項可另列）
+基準 commit、既有未提交變更與執行環境：
+實際修改檔案／commit／PR：
+相依任務完成證據：
+API／ABI／簽名／schema 相容性：
+歷史資料與未完成義務處理：
+測試命令、時間、結果與證據位置：
+遷移／恢復演練結果：
+剩餘限制、阻塞原因與下個動作：
+```
+
+只有相關執行步驟及驗收都完成才勾選對應項目；單次交付可以只完成部分任務，但必須如實列出未完成相依與剩餘工作。
+
+## 13. 交付紀錄：本機單鏈 USDC MVP（2026-10-04）
+
+勾選規則：只有「實作完成且已在本機真實環境（anvil＋PostgreSQL 16＋Redis 7）取得驗收證據」的項目才勾選。
+涉及公開測試網（Base Sepolia）、主網、真實錢包登入，或證據不完整的項目保持未勾選，原因列於下表。
+完整命令、結果與環境見 [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md)。
+
+**狀態代號**：本機已驗證＝實作完成並有本機真實整合測試；部分＝有未完成或未驗證的子項；未做＝本輪未實作。
+**本輪全部任務皆「待公開測試網驗證」**：沒有在 Base Sepolia 部署或執行任何交易。
+
+| 任務 | 狀態 | 證據（`Backend/test/integration/` 除非另註） | 未完成／限制 |
+|------|------|------|------|
+| PLAN-01 | 本機已驗證 | `Backend/docs/Protocol_Spec_v3.md`；各情境由 e01～e11 推演為測試 | — |
+| OPS-01 | 本機已驗證 | `schema-paths.check.js`（兩路徑 schema 相同）；`rel01-migration` | — |
+| SC-09 | 部分 | `foundry/script/Deploy.s.sol`；每個測試檔皆以它部署並讀回驗證 | 未在 Base Sepolia 執行；未保存測試網部署證據 |
+| OPS-02 | 本機已驗證 | `rev01-hardening`（錯鏈、錯簽署者、無合約、凍結角色被授權、帳本屬於另一部署 → 拒絕啟動） | — |
+| TST-01 | 部分 | `docker-compose.test.yml`、`harness.js`、`npm run test:int` | B4 以 `test/integration/dev-stack.js` 提供，未另建 `scripts/demo-activity.js` |
+| TST-02 | 部分 | 缺陷案例已改寫為真實整合回歸（e01～e11、rev01） | 未逐項保存「修復前失敗」的執行紀錄；未建立缺陷 ID → 測試名稱對照表 |
+| TST-03 | 部分 | `npm test`（ABI 檢查、路由／OpenAPI 檢查、EIP-712 向量）；`foundry/scripts/check-storage-layout.js` | 未以「故意改壞」逐一示範檢查會失敗 |
+| SC-06／SC-10 | 部分 | 部署腳本與 `verifyDeployment` 確認兩個凍結角色為 0 位址；`rev01` | 未盤點既有 Gas 代付／跨鏈歷史義務（本機無此資料） |
+| BE-01 | 部分 | e01、e02、e03、e07 | 驗收條列的「三個 worker」「expiry／report 同一張憑證競態」未以專門測試覆蓋（測了兩個行程與各自並行） |
+| BE-03 | 本機已驗證 | e03 | — |
+| BE-04 | 部分 | e02、e04、e06 | 兩個代送行程同時執行、鏈上餘額不足被拒的路徑沒有專門測試；既有 v2 FAILED 批次只盤點、未逐筆對帳 |
+| BE-05 | 部分 | e05、e07 | v2 歷史 nonce 回填不適用（新部署從 0 開始；還原後由鏈上事件前推） |
+| BE-06／BE-07／BE-18 | 本機已驗證 | `test/unit`；`foundry/test/ExitManager.t.sol`（compact 簽名）；e03、e09、e11 | — |
+| IX-01 | 部分 | `scripts/gen-abis.js --check`；e09（罰沒事件更新質押鏡像） | 錯誤 ABI 的可見失敗與重放未測；歷史漏事件回填不適用 |
+| IX-02／IX-05 | 本機已驗證 | e06、e07、rev01 | — |
+| BE-09 | 部分 | `GET /meta`、CORS 白名單；真實瀏覽器跨來源 GET | 瀏覽器 POST／OPTIONS、不允許來源、代理後限流未實測 |
+| BE-02／BE-12 | 部分 | e01～e10、e07 | 未做 shadow 比對與開帳差異報告（新部署帳本從 0 開始，無舊餘額可比） |
+| IX-03 | 部分 | e08 | Base Sepolia 的 safe 行為未驗證 |
+| IX-04 | 本機已驗證 | e06、e09、e10 | 治理事件存於 `GovernanceEvent` 表與告警日誌，沒有讀取 API |
+| BE-08 | 部分 | e03（x402 settle）；`routes/_x402Verify` | 未綁定 resource；未對照 x402 現行正式規格版本 |
+| BE-10 | 本機已驗證 | e05、e07、rev01 | — |
+| BE-11 | 部分 | e10（含 600 筆） | 挑戰交易 hash 未持久化（只存最後檢查時間與錯誤） |
+| SC-01～SC-05、SC-07 | 本機已驗證 | `cd foundry && forge test`（182 通過）；e01、e09、e10、e11 | SC-02 輪替後 Vault／Exit／Dispute 一致性沒有專門測試 |
+| BE-15 | 部分 | e02（VOID）、e09（曝險上限）、e10、e11 | 供應商與 Gateway 同時代送同一筆沒有專門測試 |
+| BE-16／BE-17 | 本機已驗證 | `test/unit/credential.test.js`、e01、e09、e11、rel01 | — |
+| FE-A1 | 部分 | `frontend`：`npm run test:gateway`（對真實 Gateway）；瀏覽器實看 Gateway 停機狀態 | 鏈不一致的畫面只在函式層以真實 meta 驗證；`frontend/.env` 需補 `/v1` 與 `NEXT_PUBLIC_CHAIN_ID` |
+| FE-A2 | 未驗證 | 程式已完成（子代理），僅 Privy 初始化煙霧測試 | **需使用者以真實錢包／Email 登入驗收**（我不能代為登入或建立帳號） |
+| FE-A3 | 部分 | `npm test`（78）、`npm run test:gateway`（11，含真實 404／429） | 500 與逾時只有 stub 驗證 |
+| FE-A4／FE-A6 | 部分 | 資料面由 `test:gateway` 對真實帳本驗證 | 卡片畫面需登入錢包才顯示，未實看 |
+| FE-A5 | 部分 | 瀏覽器實看真實鏈上註冊的供應商、質押、同步狀態；解質押後移除 | 罰沒後的畫面未實看 |
+| FE-A7 | 部分 | 瀏覽器實看：同步、Indexer 停止（落後）、事件缺口（資料不完整）、Gateway 停機 | 重組與 RPC 中斷只在 API 層驗證 |
+| SC-08／BE-13／OPS-03 | 部分（本階段子項） | 角色與信任假設見規格 §1；治理事件鏡像與告警日誌；三把金鑰不得相同；死信工具、Redis／PG 恢復演練 | 主網子項（timelock、KMS、HA）未做；signer 輪替未演練；告警只有結構化日誌，未接到實際接收端 |
+| BE-14 | 部分 | e06（120 筆、3 個批次） | 未做 1,200 筆以上積壓與中途重啟 |
+| DOC-01 | 部分 | `Gateway_interface.yaml`、`Redis_key_struct.txt`、`Protocol_Spec_v3.md`、`Runbook_v3_Cutover.md`、`Provider_Guide_v3.md` | 未逐項更新 F1～F15 狀態、純支付改版規劃與前端行銷文案 |
+| REL-01 | 部分 | `rel01-migration`、e07（備份還原） | 切換順序只有 runbook，未在帶真實 v2 資料的環境演練；未在測試網重新部署 |
+| REL-02 | 未完成 | 見下方 E 矩陣 | 測試網與主網 gate 未執行 |
+
+### E1～E12（本機）
+
+| # | 結果 | 測試 |
+|---|------|------|
+| E1 | 通過 | `e01-happy-path`（2） |
+| E2 | 通過 | `e02-zero-expiry-boundaries`（4） |
+| E3 | 通過 | `e03-idempotency-concurrency`（7） |
+| E4 | 通過 | `e04-unknown-broadcast`（4） |
+| E5 | 通過 | `e05-withdraw-reclaim`（5） |
+| E6 | 通過 | `e06-indexer-gaps-scale`（3） |
+| E7 | 通過 | `e07-redis-loss-pg-restore`（4） |
+| E8 | 通過 | `e08-reorg-finality`（4） |
+| E9 | 通過 | `e09-disputes-equivocation`（8） |
+| E10 | 通過 | `e10-exit`（3） |
+| E11 | 通過 | `e11-provider-offline-settle`（5） |
+| E12 | **部分** | 前端資料面 `frontend npm run test:gateway`（11）＋瀏覽器實看公開頁面；錢包切換、錯鏈切換、登入後的卡片畫面未驗證 |
+
+另有 `rel01-migration`（4）、`rev01-hardening`（6，獨立審查發現的回歸）。

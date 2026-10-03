@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import '../css/globals.css'
 import { site } from '@/lang/zh-TW'
+import AppProviders from '@/js/components/AppProviders'
 
 export const metadata: Metadata = {
   title: site.title,
@@ -21,7 +22,7 @@ export default function RootLayout({
   return (
     <html lang={site.locale} suppressHydrationWarning>
       <body className="antialiased font-sans">
-        {children}
+        <AppProviders>{children}</AppProviders>
       </body>
     </html>
   )

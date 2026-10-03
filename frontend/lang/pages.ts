@@ -13,11 +13,11 @@ export const pageMeta = {
   },
   dashboard: {
     title: '用戶儀表板',
-    description: '查看餘額、訂單紀錄與 API 使用狀態。',
+    description: '查看可用餘額與憑證狀態。',
   },
   providerDashboard: {
     title: '供應商儀表板',
-    description: '管理服務、收益與 API Key。',
+    description: '查看累計收益、鏈上資金與進行中憑證。',
   },
   docs: {
     title: '文件',

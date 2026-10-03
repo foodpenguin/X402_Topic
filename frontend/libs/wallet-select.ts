@@ -1,0 +1,96 @@
+/**
+ * 「目前使用哪一個錢包」的選擇規則（TASK-FE-A2）。純函式，可直接以 node 測試。
+ *
+ * 依據（@privy-io/react-auth 1.99.1，讀自安裝版本的 dist 原始碼與型別註解）：
+ * - `useWallets().wallets` 是「所有已連線的錢包」，不等於「登入者的錢包」：瀏覽器裡先前連過的注入式錢包
+ *   會自動重連，即使使用者這次是用 Email 登入。
+ * - 排序由 ConnectorManager.wallets 決定：依 `connectedAt` 由新到舊，之後把已棄用的
+ *   `setActiveWallet()` 指定的地址移到最前面。所以 `wallets[0]` 的意思是「最近連線者」，
+ *   不是「使用者選用者」。例：Email 使用者的嵌入式錢包建立後，若 MetaMask 較晚完成自動重連，
+ *   `wallets[0]` 會是 MetaMask。
+ * - 每個 connector（一個錢包來源）只會回報一個帳戶：錢包自己目前選用的帳戶（`eth_accounts[0]`）。
+ *   在 MetaMask 內切換帳戶時，該 connector 的錢包會被換成新帳戶並取得新的 `connectedAt`。
+ * - Privy 另外匯出一個未附文件的 `useActiveWallet`，它綁定 Privy 自家的 wallets-pill 對話框元件，
+ *   本專案沒有使用該元件，因此不採用。`usePrivy().setActiveWallet` 已標示棄用，同樣不採用。
+ *
+ * 因此本專案自行決定，順序如下：
+ *   1. 使用者在導覽列明確選擇的錢包「來源」（connector）。以來源而非地址記錄，
+ *      這樣使用者在該錢包內切換帳戶時，畫面會跟著換到新帳戶。
+ *   2. 沒有明確選擇時，採用 Privy 定義的主要錢包 `usePrivy().user.wallet`（型別註解：
+ *      「most recently linked wallet … the wallet that will be used for transactions and signing
+ *      if it is connected」），前提是它目前已連線且已連結到登入者。
+ *      Email 登入者會得到嵌入式錢包，Wallet 登入者會得到登入時使用的錢包；這個結果不受連線先後影響。
+ *   3. 主要錢包未連線時，採用其他「已連結到目前登入者」的錢包（`linked`）。
+ *   4. 沒有任何已連結的錢包時（例如 Wallet 登入後在錢包內切到另一個帳戶），採用最近連線的錢包。
+ *   同一層有多個候選時，取 `connectedAt` 最新者；這裡自行比較時間，不依賴陣列順序。
+ */
+
+export interface WalletCandidate {
+  address: string
+  walletClientType: string
+  connectorType: string
+  connectedAt: number
+  linked: boolean
+}
+
+/** 錢包來源的識別：同一個來源在帳戶切換前後保持不變。 */
+export function walletSourceKey(wallet: Pick<WalletCandidate, 'walletClientType' | 'connectorType'>): string {
+  return `${wallet.walletClientType}:${wallet.connectorType}`
+}
+
+function mostRecent<T extends WalletCandidate>(wallets: T[]): T | null {
+  let best: T | null = null
+  for (const wallet of wallets) {
+    if (best === null || wallet.connectedAt > best.connectedAt) best = wallet
+  }
+  return best
+}
+
+export interface WalletPreference {
+  /** 使用者明確選擇的錢包來源（walletSourceKey）；沒有選擇時為 null。 */
+  preferredSourceKey: string | null
+  /** Privy `user.wallet.address`；沒有時為 null。 */
+  primaryAddress: string | null
+}
+
+export function selectActiveWallet<T extends WalletCandidate>(candidates: T[], preference: WalletPreference): T | null {
+  if (candidates.length === 0) return null
+  const { preferredSourceKey, primaryAddress } = preference
+  if (preferredSourceKey !== null) {
+    const preferred = mostRecent(candidates.filter((wallet) => walletSourceKey(wallet) === preferredSourceKey))
+    if (preferred) return preferred
+  }
+  if (primaryAddress !== null) {
+    const target = primaryAddress.toLowerCase()
+    const primary = mostRecent(candidates.filter((wallet) => wallet.linked && wallet.address.toLowerCase() === target))
+    if (primary) return primary
+  }
+  const linked = mostRecent(candidates.filter((wallet) => wallet.linked))
+  if (linked) return linked
+  return mostRecent(candidates)
+}
+
+/** 使用者在錢包內按下拒絕（EIP-1193 code 4001，或各錢包常見的訊息）。拒絕不是錯誤。 */
+export function isUserRejection(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const record = error as Record<string, unknown>
+  if (record.code === 4001 || record.code === 'ACTION_REJECTED') return true
+  const message = typeof record.message === 'string' ? record.message : ''
+  return /user rejected|user denied|rejected the request|user cancel/i.test(message)
+}
+
+export type AccountKind = 'eoa' | 'contract' | 'unknown'
+
+/**
+ * 依 `eth_getCode` 的結果判斷帳戶型別（D12：本階段只支援 EOA，不支援 ERC-1271 合約錢包）。
+ * - `0x`：EOA。
+ * - `0xef0100` ＋ 20 bytes：EIP-7702 委派標記。帳戶仍由私鑰以 ECDSA 簽名，視為 EOA。
+ * - 其他非空程式碼：合約錢包。
+ * - 無法判讀：unknown（不做任何宣稱）。
+ */
+export function classifyAccountCode(code: unknown): AccountKind {
+  if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) return 'unknown'
+  if (code === '0x') return 'eoa'
+  if (/^0xef0100[0-9a-fA-F]{40}$/i.test(code)) return 'eoa'
+  return 'contract'
+}
