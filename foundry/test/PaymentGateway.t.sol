@@ -6,6 +6,11 @@ import {PaymentGateway} from "../src/PaymentGateway.sol";
 import {Vault} from "../src/Vault.sol";
 
 contract PaymentGatewayTest is TestSetup {
+    function setUp() public override {
+        super.setUp();
+        _wireFrozenModules();
+    }
+
     // ── Gas 代付結算 (F7 修復後) ────────────────
 
     function test_deductGasFromBalance() public {

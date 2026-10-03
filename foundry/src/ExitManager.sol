@@ -8,19 +8,21 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 import {IExitManager} from "./interface/IExitManager.sol";
 import {IVault} from "./interface/IVault.sol";
-import {IDispute} from "./interface/IDispute.sol";
 import {X402Types} from "./lib/X402Types.sol";
 
 /**
  * @title ExitManager
- * @dev 免信任出口協議實作（設計文件 §14）
- * @notice 託管熱路徑換取微支付 UX，本合約則是那份信任的**退款機制**：
- *         只要「錢隨時拿得回來」在鏈上成立，中間過程的託管就從
- *         「資金風險」降級為「服務可用性風險」。
+ * @dev 鏈上退出路徑（規格 v3 §3）
+ * @notice 使用者與供應商在 Gateway 不配合或不可用時取回資金的方式。
  *
- *         EXIT_WINDOW = MAX_MACAROON_TTL + CHALLENGE_PERIOD
- *         挑戰期涵蓋所有可能仍有效的 Macaroon，確保 Gateway 有足夠時間
- *         就任何未結算圈存提出挑戰。
+ *   EXIT_WINDOW = MAX_MACAROON_TTL + challengePeriod，且 challengePeriod > SETTLEMENT_GRACE + SELF_SETTLE_WINDOW。
+ *
+ *   發起 Exit 之前簽發的憑證，其結算期限（expiresAt + 4h）必然早於 claimableAt，
+ *   因此應付款可由 Gateway 或供應商在可領取前送鏈結算；finalizeExit 只付 min(claimable, 可用餘額)。
+ *   挑戰（出示使用者簽名＋Gateway 附署的 LockAuthorization）用於發起 Exit 之後仍有效的圈存。
+ *
+ *   Exit 與逐筆結算都不受 Vault pause 影響（D16）。
+ *   附署者集合由 Vault 統一管理（F17）。
  */
 contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
 
@@ -33,25 +35,29 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     error Exit__ChallengePeriodEnded(uint256 claimableAt);
     error Exit__ArrayLengthMismatch();
     error Exit__NotAuthUser(address authUser, address account);
+    error Exit__WrongChain(uint256 chainId);
     error Exit__AuthExpiredBeforeRequest(uint256 expiresAt, uint256 requestedAt);
+    error Exit__AlreadySettled(bytes32 macaroonId);
+    error Exit__DebtExpired(bytes32 macaroonId, uint256 settleDeadline);
     error Exit__InvalidUserSignature(bytes32 macaroonId);
     error Exit__InvalidGatewaySignature(bytes32 macaroonId);
     error Exit__NothingToClaim(address account);
-    error Exit__ProviderHasActiveDisputes(address account, uint256 count);
     error Exit__InvalidChallengePeriod(uint256 period);
-    error Exit__CannotRevokeActiveSigner();
+    error Exit__AmountExceedsBalance(uint256 amount, uint256 available);
 
     // ── Constants ──────────────────────────────
 
-    /// @notice 挑戰期下界。低於此值 Gateway 挑戰服務可用性要求過高，風險轉嫁給使用者以外的一方。
+    /// @notice 挑戰期下界
     uint256 public constant MIN_CHALLENGE_PERIOD = 12 hours;
-    /// @notice 挑戰期上界。過長則逃生梯形同虛設。
+    /// @notice 挑戰期上界。過長則退出路徑形同虛設。
     uint256 public constant MAX_CHALLENGE_PERIOD = 7 days;
 
     // ── Storage ────────────────────────────────
+    // 注意: UUPS 升級時不得刪除或重排；新增變數一律附加於最後。
+    // slot 1、2、7 為 v2 遺留欄位（爭議互鎖改為 Vault 保留額；附署者集合移至 Vault），保留佔位。
     IVault private _vault;
-    IDispute private _dispute;
-    address private _gatewayAttestationSigner;
+    address private __deprecated_dispute;
+    address private __deprecated_gatewayAttestationSigner;
     uint256 private _challengePeriod;
     uint256 private _exitIdCounter;
 
@@ -60,12 +66,11 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     ///      使同一 macaroonId 在不同輪 exit 中可各自計一次。
     mapping(uint256 => mapping(bytes32 => bool)) private _challenged;
 
-    // F13 修復：有效附署金鑰**集合**（非單一地址）
-    //
-    // 若只認當前金鑰，一旦輪換，Gateway 將無法以舊金鑰附署的 LockAuthorization
-    // 挑戰 exit —— 使用者可帶著未結算的圈存全額取回，損失轉嫁給供應商與平台。
-    // 與 Dispute 合約採同一機制與同一輪換 SOP。
-    mapping(address => bool) private _validAttestationSigners;
+    mapping(address => bool) private __deprecated_validAttestationSigners;
+
+    /// @dev exitId → 已被挑戰的圈存上限總和。領取時自「當下可用餘額」扣除，
+    ///      使挑戰保留的是實際資金，而不只是發起時申報的金額。
+    mapping(uint256 => uint256) private _challengedTotal;
 
     // ── Initializer ────────────────────────────
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -73,36 +78,25 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         _disableInitializers();
     }
 
-    function initialize(
-        address vault_,
-        address dispute_,
-        address gatewayAttestationSigner_,
-        uint256 challengePeriod_,
-        address owner_
-    ) external initializer {
-        if (vault_ == address(0) || dispute_ == address(0) || owner_ == address(0)) {
-            revert Exit__ZeroAddress();
-        }
-        if (gatewayAttestationSigner_ == address(0)) revert Exit__ZeroAddress();
-        if (challengePeriod_ < MIN_CHALLENGE_PERIOD || challengePeriod_ > MAX_CHALLENGE_PERIOD) {
-            revert Exit__InvalidChallengePeriod(challengePeriod_);
-        }
+    function initialize(address vault_, uint256 challengePeriod_, address owner_) external initializer {
+        if (vault_ == address(0) || owner_ == address(0)) revert Exit__ZeroAddress();
 
         __Ownable_init(owner_);
 
         _vault = IVault(vault_);
-        _dispute = IDispute(dispute_);
-        _gatewayAttestationSigner = gatewayAttestationSigner_;
-        _validAttestationSigners[gatewayAttestationSigner_] = true;
+        _checkChallengePeriod(challengePeriod_);
         _challengePeriod = challengePeriod_;
     }
 
     // ── Write Functions ────────────────────────
 
     /// @notice 發起 Exit
-    /// @dev 刻意不凍結餘額：等待期間正常出金照常可用，exit 只是逃生梯。
+    /// @dev 刻意不凍結餘額：等待期間正常出金照常可用。
+    ///      申報金額不得超過當下可用餘額：否則挑戰扣減的是一個任意大的數字，形同無效。
     function requestExit(uint256 amount) external {
         if (amount == 0) revert Exit__ZeroAmount();
+        uint256 available = _vault.getAvailableBalance(msg.sender);
+        if (amount > available) revert Exit__AmountExceedsBalance(amount, available);
 
         ExitRequest storage existing = _exits[msg.sender];
         if (existing.status == ExitStatus.ACTIVE) {
@@ -124,9 +118,10 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         emit ExitRequested(msg.sender, exitId, amount, claimableAt);
     }
 
-    /// @notice 挑戰 Exit — 出示未結算的圈存承諾
-    /// @dev 任何人可呼叫。挑戰的正當性完全由密碼學保證：
-    ///      必須附使用者**本人**簽名的 LockAuthorization，無法偽造。
+    /// @notice 挑戰 Exit — 出示尚未結清的圈存授權
+    /// @dev 任何人可呼叫。每筆必須：使用者本人簽名、有效附署、發起 Exit 時尚未到期、
+    ///      且仍在結算期限內；任一筆不符即 revert（挑戰者需先逐筆模擬）。
+    ///      已在鏈上結算的項目直接略過（債務已扣款）：避免模擬後才被結算的單筆讓整批挑戰失敗。
     function challenge(
         address account,
         X402Types.LockAuthorization[] calldata auths,
@@ -139,12 +134,12 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
 
         ExitRequest storage exitReq = _exits[account];
         if (exitReq.status != ExitStatus.ACTIVE) revert Exit__NoActiveExit(account);
-        // 挑戰必須在可領取前提出
         if (block.timestamp >= exitReq.claimableAt) {
             revert Exit__ChallengePeriodEnded(exitReq.claimableAt);
         }
 
         uint256 challengedAmount = _accumulateChallenges(account, exitReq, auths, userSigs, gatewaySigs);
+        _challengedTotal[exitReq.exitId] += challengedAmount;
 
         // 保守扣減，下限 0
         uint256 claimable = exitReq.claimable;
@@ -162,7 +157,11 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         emit ExitCancelled(msg.sender, exitReq.exitId);
     }
 
-    /// @notice 挑戰期滿後領取 — 繞過 Gateway 的 withdrawSigner
+    /// @notice 挑戰期滿後領取 — 不需要 Gateway 的出金簽名
+    /// @dev 付 min(claimable, Vault 可用餘額 − 已挑戰總額)。
+    ///      可用餘額已扣除爭議保留額，因此供應商有進行中爭議時只被保留爭議金額，其餘仍可退出（F18-3）。
+    ///      已挑戰總額自「當下餘額」扣除：被挑戰的圈存在領取時可能尚未結算，其上限必須留在 Vault。
+    ///      若被挑戰的圈存之後以較低金額結算，差額仍留在帳戶餘額，可再次出金或 Exit 取回。
     function finalizeExit() external nonReentrant {
         ExitRequest storage exitReq = _exits[msg.sender];
         if (exitReq.status != ExitStatus.ACTIVE) revert Exit__NoActiveExit(msg.sender);
@@ -170,15 +169,10 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
             revert Exit__ChallengePeriodNotPassed(exitReq.claimableAt);
         }
 
-        // 供應商不得帶著進行中的爭議退出（與 Registry 解質押互鎖同一原則）。
-        // 非供應商帳戶此值恆為 0，不受影響。
-        uint256 activeDisputes = _dispute.getProviderActiveDisputeCount(msg.sender);
-        if (activeDisputes != 0) {
-            revert Exit__ProviderHasActiveDisputes(msg.sender, activeDisputes);
-        }
-
-        uint256 vaultBalance = _vault.getUserBalance(msg.sender);
-        uint256 payout = exitReq.claimable < vaultBalance ? exitReq.claimable : vaultBalance;
+        uint256 available = _vault.getAvailableBalance(msg.sender);
+        uint256 challenged = _challengedTotal[exitReq.exitId];
+        uint256 free = available > challenged ? available - challenged : 0;
+        uint256 payout = exitReq.claimable < free ? exitReq.claimable : free;
         if (payout == 0) revert Exit__NothingToClaim(msg.sender);
 
         // checks-effects-interactions
@@ -193,38 +187,12 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     // ── Admin ──────────────────────────────────
 
     /// @notice 調整挑戰期
-    /// @dev 僅影響**新發起**的 exit；進行中的 exit 其 claimableAt 已固定，
-    ///      不受設定變更影響 —— 否則 owner 可藉調長挑戰期無限延後既有逃生梯。
+    /// @dev 僅影響**新發起**的 exit；進行中的 exit 其 claimableAt 已固定。
     function setChallengePeriod(uint256 periodInSeconds) external onlyOwner {
-        if (periodInSeconds < MIN_CHALLENGE_PERIOD || periodInSeconds > MAX_CHALLENGE_PERIOD) {
-            revert Exit__InvalidChallengePeriod(periodInSeconds);
-        }
+        _checkChallengePeriod(periodInSeconds);
         uint256 oldPeriod = _challengePeriod;
         _challengePeriod = periodInSeconds;
         emit ChallengePeriodUpdated(oldPeriod, periodInSeconds);
-    }
-
-    /// @notice 設定當前 Gateway 附署簽名者（需與 Dispute 合約保持一致）
-    /// @dev F13: 舊金鑰仍保持有效，否則輪換後 Gateway 無法以舊附署挑戰 exit。
-    function setGatewayAttestationSigner(address signer) external onlyOwner {
-        if (signer == address(0)) revert Exit__ZeroAddress();
-        address oldSigner = _gatewayAttestationSigner;
-        _gatewayAttestationSigner = signer;
-        _validAttestationSigners[signer] = true;
-        emit GatewayAttestationSignerUpdated(oldSigner, signer);
-    }
-
-    /// @notice 撤銷已輪換的舊附署金鑰
-    /// @dev ⚠️ 撤銷後無法再以該金鑰的附署挑戰 exit。
-    ///      務必等舊金鑰簽發的憑證全數逾 EXIT_WINDOW 後才執行。
-    function revokeAttestationSigner(address signer) external onlyOwner {
-        if (signer == _gatewayAttestationSigner) revert Exit__CannotRevokeActiveSigner();
-        _validAttestationSigners[signer] = false;
-        emit AttestationSignerRevoked(signer);
-    }
-
-    function isValidAttestationSigner(address signer) external view returns (bool) {
-        return _validAttestationSigners[signer];
     }
 
     // ── View Functions ─────────────────────────
@@ -245,24 +213,31 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         return _challengePeriod;
     }
 
+    function getChallengedTotal(uint256 exitId) external view returns (uint256) {
+        return _challengedTotal[exitId];
+    }
+
     function getVault() external view returns (address) {
         return address(_vault);
     }
 
-    function getGatewayAttestationSigner() external view returns (address) {
-        return _gatewayAttestationSigner;
-    }
-
     // ── Internal ───────────────────────────────
 
-    /// @dev EXIT_WINDOW = Macaroon 最大存續期 + 挑戰期
-    ///      前者確保發起當下仍可能有效的 Macaroon 全數涵蓋，
-    ///      後者是 Gateway 挑戰服務的作業時間。
+    /// @dev EXIT_WINDOW = 憑證最大存續期 + 挑戰期
     function _exitWindow() private view returns (uint256) {
         return _vault.MAX_MACAROON_TTL() + _challengePeriod;
     }
 
-    /// @dev 逐筆驗證挑戰並累加金額（拆出以避免 stack too deep）
+    /// @dev 挑戰期必須大於結算總期限（F19）：發起 Exit 前簽發的憑證最晚在
+    ///      requestedAt + TTL + GRACE + SELF_WINDOW 前上鏈，必須早於 claimableAt = requestedAt + TTL + challengePeriod。
+    function _checkChallengePeriod(uint256 period) private view {
+        uint256 settleSpan = _vault.SETTLEMENT_GRACE() + _vault.SELF_SETTLE_WINDOW();
+        if (period < MIN_CHALLENGE_PERIOD || period > MAX_CHALLENGE_PERIOD || period <= settleSpan) {
+            revert Exit__InvalidChallengePeriod(period);
+        }
+    }
+
+    /// @dev 逐筆驗證挑戰並累加金額
     function _accumulateChallenges(
         address account,
         ExitRequest storage exitReq,
@@ -272,31 +247,46 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     ) private returns (uint256 total) {
         uint256 exitId = exitReq.exitId;
         uint256 requestedAt = exitReq.requestedAt;
-        address vaultAddr = address(_vault);
 
         for (uint256 i; i < auths.length; ++i) {
-            X402Types.LockAuthorization calldata auth = auths[i];
+            bytes32 macaroonId = auths[i].macaroonId;
+            // 已結算者債務已扣款：略過，不 revert
+            if (_vault.isSettled(macaroonId)) continue;
 
-            if (auth.user != account) revert Exit__NotAuthUser(auth.user, account);
-            // 發起 exit 時已過期的圈存不能用來挑戰 —— 那筆資金早已退回使用者
-            if (auth.expiresAt <= requestedAt) {
-                revert Exit__AuthExpiredBeforeRequest(auth.expiresAt, requestedAt);
-            }
-
-            bytes32 digest = X402Types.lockAuthorizationDigest(auth, vaultAddr);
-            if (ECDSA.recover(digest, userSigs[i]) != account) {
-                revert Exit__InvalidUserSignature(auth.macaroonId);
-            }
-            // F13: 接受任一目前有效的附署金鑰（含已輪換但未撤銷的舊金鑰）
-            if (!_validAttestationSigners[ECDSA.recover(digest, gatewaySigs[i])]) {
-                revert Exit__InvalidGatewaySignature(auth.macaroonId);
-            }
+            _validateChallenge(account, requestedAt, auths[i], userSigs[i], gatewaySigs[i]);
 
             // 冪等：同一 macaroonId 於同一筆 exit 只計一次
-            if (_challenged[exitId][auth.macaroonId]) continue;
-            _challenged[exitId][auth.macaroonId] = true;
+            if (_challenged[exitId][macaroonId]) continue;
+            _challenged[exitId][macaroonId] = true;
 
-            total += auth.maxCap;
+            total += auths[i].maxCap;
+        }
+    }
+
+    function _validateChallenge(
+        address account,
+        uint256 requestedAt,
+        X402Types.LockAuthorization calldata auth,
+        bytes calldata userSig,
+        bytes calldata gatewaySig
+    ) private view {
+        IVault vault = _vault;
+        bytes32 macaroonId = auth.macaroonId;
+
+        if (auth.user != account) revert Exit__NotAuthUser(auth.user, account);
+        if (auth.chainId != block.chainid) revert Exit__WrongChain(auth.chainId);
+        // 發起 exit 時已到期的圈存不能用來挑戰：它的債務可在 claimableAt 前直接上鏈結算
+        if (auth.expiresAt <= requestedAt) {
+            revert Exit__AuthExpiredBeforeRequest(auth.expiresAt, requestedAt);
+        }
+        // 超過結算期限者債務已消滅（已結算者在呼叫端略過）
+        uint256 settleDeadline = auth.expiresAt + vault.SETTLEMENT_GRACE() + vault.SELF_SETTLE_WINDOW();
+        if (block.timestamp > settleDeadline) revert Exit__DebtExpired(macaroonId, settleDeadline);
+
+        bytes32 digest = X402Types.lockAuthorizationDigest(auth, address(vault));
+        if (ECDSA.recover(digest, userSig) != account) revert Exit__InvalidUserSignature(macaroonId);
+        if (!vault.isValidAttestationSigner(ECDSA.recover(digest, gatewaySig))) {
+            revert Exit__InvalidGatewaySignature(macaroonId);
         }
     }
 

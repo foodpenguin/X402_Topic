@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 import {IDispute} from "./interface/IDispute.sol";
@@ -12,41 +13,56 @@ import {X402Types} from "./lib/X402Types.sol";
 
 /**
  * @title Dispute
- * @dev 爭議解決合約
- * @notice 處理供應商服務爭議：開啟 → 證據收集 → 仲裁/自動裁決 → 退款/Slash
- *         開啟爭議必須出示 LockAuthorization 雙簽（使用者 + Gateway 附署），
- *         防止免審核架構下以虛構 Macaroon 掏空供應商餘額（F2 修復）。
+ * @dev 支付爭議（規格 v3 §6）
+ * @notice 爭議綁定 Vault 的鏈上逐筆結算紀錄（F20），賠付由餘額再到質押（F18），
+ *         每筆爭議有確定的結案期限（D1、D5），並可舉證供應商雙簽（D14）。
+ *
+ * 資金移動全部經 Vault／Registry 執行並由它們發事件；本合約的事件只描述爭議狀態。
  */
-contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
-
+contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
     // ── Custom Errors ──────────────────────────
     error Dispute__ZeroAddress();
-    error Dispute__ZeroAmount();
     error Dispute__ZeroHash();
-    error Dispute__DisputeNotFound(bytes32 disputeId);
+    error Dispute__ZeroAmount();
+    error Dispute__NotSettled(bytes32 macaroonId);
+    error Dispute__NotSettlementUser(address caller, address user);
+    error Dispute__AmountExceedsSettled(uint256 requested, uint256 maxDisputable);
+    error Dispute__DisputeWindowPassed(uint256 postedAt, uint256 deadline);
     error Dispute__MacaroonAlreadyDisputed(bytes32 macaroonId);
-    error Dispute__InvalidStatus(DisputeStatus current, DisputeStatus expected);
+    error Dispute__DisputeNotFound(bytes32 disputeId);
+    error Dispute__InvalidStatus(DisputeStatus current);
     error Dispute__EvidenceDeadlinePassed();
     error Dispute__EvidenceDeadlineNotPassed();
-    error Dispute__NotParticipant(address caller);
-    error Dispute__RefundExceedsDisputed(uint256 refund, uint256 disputed);
     error Dispute__ProviderHasResponded();
+    error Dispute__ProviderHasNotResponded();
+    error Dispute__ArbitrationPeriodNotPassed(uint256 deadline);
+    error Dispute__NotParticipant(address caller);
+    error Dispute__InvalidResolution();
     error Dispute__InvalidEvidencePeriod(uint256 period);
-    error Dispute__NotAuthUser(address caller, address authUser);
-    error Dispute__AmountExceedsCap(uint256 disputed, uint256 maxCap);
-    error Dispute__DisputeWindowPassed(uint256 expiresAt, uint256 windowEnd);
-    error Dispute__InvalidUserSignature();
-    error Dispute__InvalidGatewaySignature();
-    error Dispute__CannotRevokeActiveSigner();
+    error Dispute__ReportsNotConflicting();
+    error Dispute__SignerMismatch();
+    error Dispute__ProviderNotRegistered(address provider);
+    error Dispute__NotSettlementProvider(address signer, address provider);
+    error Dispute__AlreadyPunished(bytes32 macaroonId);
 
     // ── Constants ──────────────────────────────
     uint256 private constant MIN_EVIDENCE_PERIOD = 1 days;
     uint256 private constant MAX_EVIDENCE_PERIOD = 7 days;
 
-    /// @notice Macaroon 到期後仍可開啟爭議的窗口（防陳年舊帳）
-    uint256 public constant DISPUTE_WINDOW = 14 days;
+    /// @notice 爭議窗口：結算上鏈後 72 小時（D3）
+    uint256 public constant DISPUTE_WINDOW = 72 hours;
+    /// @notice 仲裁期限：證據期結束後 7 天（D5）
+    uint256 public constant ARBITRATION_PERIOD = 7 days;
+    /// @notice 保證金下限 0.1 USDC 與比例 10%（D2）
+    uint256 public constant MIN_BOND = 100_000;
+    uint256 public constant BOND_DIVISOR = 10;
+    /// @notice 雙簽罰沒比例（質押的 10%，另受 Registry.maxSlashBps 限制）
+    uint256 public constant EQUIVOCATION_SLASH_BPS = 1000;
+    uint256 private constant BPS_DENOMINATOR = 10_000;
 
     // ── Storage ────────────────────────────────
+    // 注意: UUPS 升級時不得刪除或重排；新增變數一律附加於最後。
+    // slot 6、7 為 v2 遺留欄位（附署者集合已移至 Vault，F17），保留佔位。
     IVault private _vault;
     IRegistry private _registry;
     uint256 private _evidencePeriod;
@@ -55,19 +71,12 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
     mapping(bytes32 => bytes32) private _macaroonToDispute;
     mapping(address => uint256) private _activeDisputeCount;
 
-    // Gateway 附署簽名者（驗證 LockAuthorization 的 gatewaySig）
-    // 注意: UUPS 升級，新增儲存必須 append 於此之後
-    address private _gatewayAttestationSigner;
+    address private __deprecated_gatewayAttestationSigner;
+    mapping(address => bool) private __deprecated_validAttestationSigners;
 
-    // F13 修復：有效附署金鑰**集合**（非單一地址）
-    //
-    // 為何需要集合: 附署是對「此 Macaroon 確由 Gateway 簽發」的歷史事實見證。
-    // 若只認當前金鑰，一旦輪換，所有既有 Macaroon 的附署立即失效 —— 使用者
-    // 將無法對這些憑證開啟爭議，等同金鑰輪換即摧毀使用者的求償權。
-    //
-    // 輪換 SOP: 加入新金鑰 → 新憑證改用新金鑰簽發 → 待舊金鑰簽發的憑證全數
-    //           超過 expiresAt + DISPUTE_WINDOW (14 天) 後，才 revoke 舊金鑰。
-    mapping(address => bool) private _validAttestationSigners;
+    // ── v3 新增 ──
+    mapping(bytes32 => uint256) private _compensated;          // macaroonId → 已因雙簽補償的金額
+    mapping(bytes32 => bool) private _equivocationPunished;    // keccak256(macaroonId, provider) → 已罰沒
 
     // ── Initializer ────────────────────────────
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -81,10 +90,12 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
         uint256 evidencePeriod_,
         address owner_
     ) external initializer {
-        if (vault_ == address(0) || registry_ == address(0) || owner_ == address(0))
+        if (vault_ == address(0) || registry_ == address(0) || owner_ == address(0)) {
             revert Dispute__ZeroAddress();
-        if (evidencePeriod_ < MIN_EVIDENCE_PERIOD || evidencePeriod_ > MAX_EVIDENCE_PERIOD)
+        }
+        if (evidencePeriod_ < MIN_EVIDENCE_PERIOD || evidencePeriod_ > MAX_EVIDENCE_PERIOD) {
             revert Dispute__InvalidEvidencePeriod(evidencePeriod_);
+        }
 
         __Ownable_init(owner_);
 
@@ -93,86 +104,73 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
         _evidencePeriod = evidencePeriod_;
     }
 
-    // ── Write Functions ────────────────────────
+    // ── 開啟與證據 ─────────────────────────────
 
-    /// @notice 開啟爭議 — 必須出示 LockAuthorization 雙簽（F2 修復）
-    /// @dev 驗證使用者簽名（證明圈存承諾真實）+ Gateway 附署（證明 Macaroon 確實簽發），
-    ///      虛構爭議不可能成立；autoResolve 最大損害被限制在真實 Macaroon 的 cap 內。
+    /// @notice 對一筆鏈上結算開啟爭議
     function openDispute(
-        X402Types.LockAuthorization calldata auth,
-        bytes calldata userSig,
-        bytes calldata gatewaySig,
+        bytes32 macaroonId,
         DisputeReason reason,
         uint256 disputedAmount,
         bytes32 evidenceHash
-    ) external returns (bytes32 disputeId) {
-        if (auth.macaroonId == bytes32(0)) revert Dispute__ZeroHash();
+    ) external nonReentrant returns (bytes32 disputeId) {
         if (evidenceHash == bytes32(0)) revert Dispute__ZeroHash();
-        if (auth.provider == address(0)) revert Dispute__ZeroAddress();
         if (disputedAmount == 0) revert Dispute__ZeroAmount();
-        if (msg.sender != auth.user) revert Dispute__NotAuthUser(msg.sender, auth.user);
-        if (disputedAmount > auth.maxCap) revert Dispute__AmountExceedsCap(disputedAmount, auth.maxCap);
-        if (block.timestamp > auth.expiresAt + DISPUTE_WINDOW) {
-            revert Dispute__DisputeWindowPassed(auth.expiresAt, auth.expiresAt + DISPUTE_WINDOW);
-        }
-        if (_macaroonToDispute[auth.macaroonId] != bytes32(0)) {
-            revert Dispute__MacaroonAlreadyDisputed(auth.macaroonId);
-        }
 
-        // 驗證雙簽（domain 以 Vault 為 verifyingContract，與 v2 ExitManager 共用）
-        bytes32 digest = X402Types.lockAuthorizationDigest(auth, address(_vault));
-        if (ECDSA.recover(digest, userSig) != auth.user) revert Dispute__InvalidUserSignature();
-        // F13: 接受任一**目前有效**的附署金鑰，使輪換不會摧毀歷史證據
-        if (!_validAttestationSigners[ECDSA.recover(digest, gatewaySig)]) {
-            revert Dispute__InvalidGatewaySignature();
+        IVault.SettlementRecord memory rec = _vault.getSettlement(macaroonId);
+        if (rec.postedAt == 0) revert Dispute__NotSettled(macaroonId);
+        if (msg.sender != rec.user) revert Dispute__NotSettlementUser(msg.sender, rec.user);
+
+        uint256 maxDisputable = uint256(rec.amount) - _compensated[macaroonId];
+        if (disputedAmount > maxDisputable) {
+            revert Dispute__AmountExceedsSettled(disputedAmount, maxDisputable);
         }
 
-        // 生成唯一 disputeId
-        disputeId = keccak256(abi.encodePacked(auth.macaroonId, msg.sender, block.timestamp, block.number));
+        uint256 windowEnd = uint256(rec.postedAt) + DISPUTE_WINDOW;
+        if (block.timestamp > windowEnd) revert Dispute__DisputeWindowPassed(rec.postedAt, windowEnd);
 
+        if (_macaroonToDispute[macaroonId] != bytes32(0)) {
+            revert Dispute__MacaroonAlreadyDisputed(macaroonId);
+        }
+
+        // 每個 macaroonId 只有一筆爭議 → disputeId 可確定性推導（重組後仍相同）
+        disputeId = keccak256(abi.encode(macaroonId, rec.user, block.chainid, address(this)));
+
+        uint256 bond = computeBond(disputedAmount);
         uint256 deadline = block.timestamp + _evidencePeriod;
 
-        _disputes[disputeId] = DisputeInfo({
-            disputeId: disputeId,
-            macaroonId: auth.macaroonId,
-            user: auth.user,
-            provider: auth.provider,
-            reason: reason,
-            status: DisputeStatus.EVIDENCE_PERIOD,
-            disputedAmount: disputedAmount,
-            refundAmount: 0,
-            slashAmount: 0,
-            openedAt: block.timestamp,
-            evidenceDeadline: deadline,
-            resolvedAt: 0,
-            userEvidenceHash: evidenceHash,
-            providerEvidenceHash: bytes32(0)
-        });
+        DisputeInfo storage d = _disputes[disputeId];
+        d.disputeId = disputeId;
+        d.macaroonId = macaroonId;
+        d.user = rec.user;
+        d.provider = rec.provider;
+        d.reason = reason;
+        d.status = DisputeStatus.EVIDENCE_PERIOD;
+        d.disputedAmount = disputedAmount;
+        d.openedAt = block.timestamp;
+        d.evidenceDeadline = deadline;
+        d.userEvidenceHash = evidenceHash;
+        d.bond = bond;
 
-        _macaroonToDispute[auth.macaroonId] = disputeId;
-        _activeDisputeCount[auth.provider] += 1;
+        _macaroonToDispute[macaroonId] = disputeId;
+        _activeDisputeCount[rec.provider] += 1;
 
-        emit DisputeOpened(disputeId, auth.macaroonId, auth.user, auth.provider, reason, disputedAmount);
+        // 保證金不足時整筆 revert（使用者需先入金）
+        _vault.reserveDisputeBond(disputeId, rec.user, bond);
+        _vault.reserveDisputeAmount(rec.provider, disputedAmount);
+
+        emit DisputeOpened(disputeId, macaroonId, rec.user, rec.provider, reason, disputedAmount, bond, deadline);
     }
 
-    /// @notice 提交額外證據
+    /// @notice 提交證據（爭議雙方，證據期內）
     function submitEvidence(bytes32 disputeId, bytes32 evidenceHash) external {
-        DisputeInfo storage dispute = _getDisputeOrRevert(disputeId);
+        DisputeInfo storage d = _getOpenDispute(disputeId);
         if (evidenceHash == bytes32(0)) revert Dispute__ZeroHash();
+        if (block.timestamp > d.evidenceDeadline) revert Dispute__EvidenceDeadlinePassed();
 
-        // 只有在證據期內可提交
-        if (dispute.status != DisputeStatus.EVIDENCE_PERIOD) {
-            revert Dispute__InvalidStatus(dispute.status, DisputeStatus.EVIDENCE_PERIOD);
-        }
-        if (block.timestamp > dispute.evidenceDeadline) {
-            revert Dispute__EvidenceDeadlinePassed();
-        }
-
-        // 只有爭議雙方可提交
-        if (msg.sender == dispute.user) {
-            dispute.userEvidenceHash = evidenceHash;
-        } else if (msg.sender == dispute.provider) {
-            dispute.providerEvidenceHash = evidenceHash;
+        if (msg.sender == d.user) {
+            d.userEvidenceHash = evidenceHash;
+        } else if (msg.sender == d.provider) {
+            d.providerEvidenceHash = evidenceHash;
         } else {
             revert Dispute__NotParticipant(msg.sender);
         }
@@ -180,79 +178,175 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
         emit EvidenceSubmitted(disputeId, msg.sender, evidenceHash);
     }
 
-    /// @notice 仲裁者裁決爭議
+    // ── 結案 ───────────────────────────────────
+
+    /// @notice 仲裁者裁決
+    /// @dev 裁決類型與金額必須一致（CR-DSP-01）：
+    ///      FULL_REFUND      → refund == disputedAmount，slash == 0
+    ///      PARTIAL_REFUND   → 0 < refund < disputedAmount，slash == 0
+    ///      NO_REFUND        → refund == 0，slash == 0（保證金歸供應商）
+    ///      REFUND_AND_SLASH → 0 < refund <= disputedAmount，slash > 0
     function resolveDispute(
         bytes32 disputeId,
         Resolution resolution,
         uint256 refundAmount,
         uint256 slashAmount
-    ) external onlyOwner {
-        DisputeInfo storage dispute = _getDisputeOrRevert(disputeId);
+    ) external onlyOwner nonReentrant {
+        DisputeInfo storage d = _getOpenDispute(disputeId);
+        uint256 disputed = d.disputedAmount;
 
-        // 裁決只能在 EVIDENCE_PERIOD 或之後（但未結案）
-        if (dispute.status != DisputeStatus.EVIDENCE_PERIOD && dispute.status != DisputeStatus.ARBITRATION) {
-            revert Dispute__InvalidStatus(dispute.status, DisputeStatus.ARBITRATION);
+        if (resolution == Resolution.FULL_REFUND) {
+            if (refundAmount != disputed || slashAmount != 0) revert Dispute__InvalidResolution();
+        } else if (resolution == Resolution.PARTIAL_REFUND) {
+            if (refundAmount == 0 || refundAmount >= disputed || slashAmount != 0) revert Dispute__InvalidResolution();
+        } else if (resolution == Resolution.NO_REFUND) {
+            if (refundAmount != 0 || slashAmount != 0) revert Dispute__InvalidResolution();
+        } else {
+            if (refundAmount == 0 || refundAmount > disputed || slashAmount == 0) revert Dispute__InvalidResolution();
         }
 
-        // 退款不可超過爭議金額
-        if (refundAmount > dispute.disputedAmount) {
-            revert Dispute__RefundExceedsDisputed(refundAmount, dispute.disputedAmount);
-        }
-
-        // 根據 resolution 設定最終狀態
-        DisputeStatus finalStatus = (resolution == Resolution.NO_REFUND)
-            ? DisputeStatus.REJECTED
-            : DisputeStatus.RESOLVED;
-
-        dispute.status = finalStatus;
-        dispute.refundAmount = refundAmount;
-        dispute.slashAmount = slashAmount;
-        dispute.resolvedAt = block.timestamp;
-
-        _activeDisputeCount[dispute.provider] -= 1;
-
-        // 執行退款（透過 Vault）
-        if (refundAmount > 0) {
-            _vault.executeDisputeRefund(disputeId, dispute.user, dispute.provider, refundAmount);
-        }
-
-        // 執行 Slash（透過 Registry）
-        if (slashAmount > 0 && (resolution == Resolution.REFUND_AND_SLASH)) {
-            _registry.slash(dispute.provider, slashAmount, dispute.userEvidenceHash, disputeId);
-        }
-
-        emit DisputeResolved(disputeId, resolution, refundAmount, slashAmount, msg.sender);
+        bool rejected = resolution == Resolution.NO_REFUND;
+        _close(
+            d,
+            rejected ? DisputeStatus.REJECTED : DisputeStatus.RESOLVED,
+            resolution,
+            refundAmount,
+            slashAmount,
+            rejected
+        );
     }
 
-    /// @notice 逾時自動裁決 — 任何人可呼叫
-    function autoResolve(bytes32 disputeId) external {
-        DisputeInfo storage dispute = _getDisputeOrRevert(disputeId);
+    /// @notice 供應商於證據期內未提交證據：任何人可觸發全額退款
+    function autoResolve(bytes32 disputeId) external nonReentrant {
+        DisputeInfo storage d = _getOpenDispute(disputeId);
+        if (block.timestamp <= d.evidenceDeadline) revert Dispute__EvidenceDeadlineNotPassed();
+        if (d.providerEvidenceHash != bytes32(0)) revert Dispute__ProviderHasResponded();
 
-        if (dispute.status != DisputeStatus.EVIDENCE_PERIOD) {
-            revert Dispute__InvalidStatus(dispute.status, DisputeStatus.EVIDENCE_PERIOD);
-        }
-        // 必須逾期
-        if (block.timestamp <= dispute.evidenceDeadline) {
-            revert Dispute__EvidenceDeadlineNotPassed();
-        }
-        // 供應商必須未回應
-        if (dispute.providerEvidenceHash != bytes32(0)) {
-            revert Dispute__ProviderHasResponded();
-        }
-
-        // 全額退款
-        dispute.status = DisputeStatus.AUTO_RESOLVED;
-        dispute.refundAmount = dispute.disputedAmount;
-        dispute.resolvedAt = block.timestamp;
-
-        _activeDisputeCount[dispute.provider] -= 1;
-
-        _vault.executeDisputeRefund(disputeId, dispute.user, dispute.provider, dispute.disputedAmount);
-
-        emit DisputeAutoResolved(disputeId, dispute.disputedAmount);
+        _close(d, DisputeStatus.AUTO_RESOLVED, Resolution.FULL_REFUND, d.disputedAmount, 0, false);
     }
 
-    /// @notice 設定證據期時長
+    /// @notice 供應商已回應但仲裁者逾期未裁決：任何人可觸發，不退款、保證金退還（D1）
+    function resolveByTimeout(bytes32 disputeId) external nonReentrant {
+        DisputeInfo storage d = _getOpenDispute(disputeId);
+        if (d.providerEvidenceHash == bytes32(0)) revert Dispute__ProviderHasNotResponded();
+        uint256 deadline = d.evidenceDeadline + ARBITRATION_PERIOD;
+        if (block.timestamp <= deadline) revert Dispute__ArbitrationPeriodNotPassed(deadline);
+
+        _close(d, DisputeStatus.TIMED_OUT, Resolution.NO_REFUND, 0, 0, false);
+    }
+
+    /// @dev 所有結案路徑共用。退款：供應商餘額 → 質押 → 記為 unpaid（不 revert）。
+    function _close(
+        DisputeInfo storage d,
+        DisputeStatus status,
+        Resolution resolution,
+        uint256 refundAmount,
+        uint256 slashAmount,
+        bool bondToProvider
+    ) private {
+        bytes32 disputeId = d.disputeId;
+        address provider = d.provider;
+
+        d.status = status;
+        d.refundAmount = refundAmount;
+        d.resolvedAt = block.timestamp;
+        _activeDisputeCount[provider] -= 1;
+
+        _vault.releaseDisputeAmount(provider, d.disputedAmount);
+        _payRefund(d, refundAmount);
+
+        if (slashAmount != 0) {
+            _registry.slash(provider, slashAmount, d.userEvidenceHash, disputeId);
+            d.slashAmount = slashAmount;
+        }
+
+        // 保證金去向由 Vault 的 DisputeBondReleased 事件描述
+        _vault.releaseDisputeBond(disputeId, bondToProvider ? provider : d.user);
+
+        emit DisputeClosed(
+            disputeId, status, resolution, refundAmount, d.paidFromBalance, d.paidFromStake, d.unpaid, slashAmount
+        );
+    }
+
+    function _payRefund(DisputeInfo storage d, uint256 refundAmount) private {
+        if (refundAmount == 0) return;
+        uint256 paidFromBalance = _vault.executeDisputeRefund(d.disputeId, d.user, d.provider, refundAmount);
+        uint256 paidFromStake;
+        if (paidFromBalance < refundAmount) {
+            paidFromStake = _registry.compensate(d.provider, d.user, refundAmount - paidFromBalance, d.disputeId);
+        }
+        d.paidFromBalance = paidFromBalance;
+        d.paidFromStake = paidFromStake;
+        d.unpaid = refundAmount - paidFromBalance - paidFromStake;
+    }
+
+    // ── 雙簽罰沒（D14）─────────────────────────
+
+    /// @notice 出示同一供應商對同一憑證的兩份不同金額 UsageReport 簽名
+    /// @dev 金額相同（僅 reportedAt 不同）是合法重試，不構成衝突。每個 macaroonId 只罰一次。
+    ///      若鏈上結算金額高於兩份中較低者，且該憑證沒有爭議，另由供應商補償使用者差額。
+    function slashEquivocation(
+        X402Types.UsageReport calldata reportA,
+        bytes calldata sigA,
+        X402Types.UsageReport calldata reportB,
+        bytes calldata sigB
+    ) external nonReentrant {
+        bytes32 macaroonId = reportA.macaroonId;
+        if (macaroonId != reportB.macaroonId || reportA.actualAmount == reportB.actualAmount) {
+            revert Dispute__ReportsNotConflicting();
+        }
+
+        address provider = ECDSA.recover(X402Types.usageReportDigest(reportA, address(_vault)), sigA);
+        if (provider != ECDSA.recover(X402Types.usageReportDigest(reportB, address(_vault)), sigB)) {
+            revert Dispute__SignerMismatch();
+        }
+        if (!_registry.isRegistered(provider)) revert Dispute__ProviderNotRegistered(provider);
+
+        // 以（憑證、簽署者）為鍵：無關的供應商對同一 macaroonId 自簽兩份回報，不會佔用真正供應商的罰沒紀錄
+        bytes32 punishKey = keccak256(abi.encode(macaroonId, provider));
+        if (_equivocationPunished[punishKey]) revert Dispute__AlreadyPunished(macaroonId);
+        _equivocationPunished[punishKey] = true;
+
+        uint256 lower = reportA.actualAmount < reportB.actualAmount ? reportA.actualAmount : reportB.actualAmount;
+        uint256 compensation = _compensateOvercharge(macaroonId, provider, lower);
+        uint256 slashAmount = _slashForEquivocation(macaroonId, provider, keccak256(abi.encode(sigA, sigB)));
+
+        emit EquivocationSlashed(macaroonId, provider, slashAmount, compensation, msg.sender);
+    }
+
+    /// @dev 鏈上結算金額高於較低的那份簽名、且該憑證尚無爭議時，由供應商（餘額 → 質押）補償差額。
+    ///      已有爭議者由爭議流程處理金額，不重複補償。
+    function _compensateOvercharge(bytes32 macaroonId, address provider, uint256 lower)
+        private
+        returns (uint256 compensation)
+    {
+        IVault.SettlementRecord memory rec = _vault.getSettlement(macaroonId);
+        if (rec.postedAt == 0) return 0;
+        if (rec.provider != provider) revert Dispute__NotSettlementProvider(provider, rec.provider);
+        if (_macaroonToDispute[macaroonId] != bytes32(0) || rec.amount <= lower) return 0;
+
+        uint256 owed = uint256(rec.amount) - lower;
+        compensation = _vault.executeDisputeRefund(macaroonId, rec.user, provider, owed);
+        if (compensation < owed) {
+            compensation += _registry.compensate(provider, rec.user, owed - compensation, macaroonId);
+        }
+        _compensated[macaroonId] = compensation;
+    }
+
+    /// @dev 罰沒質押的 10%，不超過 Registry 上限
+    function _slashForEquivocation(bytes32 macaroonId, address provider, bytes32 evidenceHash)
+        private
+        returns (uint256 slashAmount)
+    {
+        uint256 stake = _registry.getProvider(provider).stakeAmount;
+        slashAmount = (stake * EQUIVOCATION_SLASH_BPS) / BPS_DENOMINATOR;
+        uint256 maxSlash = (stake * _registry.getMaxSlashPercentage()) / BPS_DENOMINATOR;
+        if (slashAmount > maxSlash) slashAmount = maxSlash;
+        if (slashAmount != 0) _registry.slash(provider, slashAmount, evidenceHash, macaroonId);
+    }
+
+    // ── Admin ──────────────────────────────────
+
     function setEvidencePeriod(uint256 periodInSeconds) external onlyOwner {
         if (periodInSeconds < MIN_EVIDENCE_PERIOD || periodInSeconds > MAX_EVIDENCE_PERIOD) {
             revert Dispute__InvalidEvidencePeriod(periodInSeconds);
@@ -262,41 +356,13 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
         emit EvidencePeriodUpdated(oldPeriod, periodInSeconds);
     }
 
-    /// @notice 設定當前 Gateway 附署簽名者（與 Vault withdrawSigner 分離，最小權限原則）
-    /// @dev F13: 新金鑰加入有效集合，**舊金鑰仍保持有效**，
-    ///      避免輪換摧毀既有 Macaroon 的附署（使用者將無法開啟爭議）。
-    ///      舊金鑰須待其簽發的憑證全數逾 DISPUTE_WINDOW 後，再以 revokeAttestationSigner 移除。
-    function setGatewayAttestationSigner(address signer) external onlyOwner {
-        if (signer == address(0)) revert Dispute__ZeroAddress();
-        address oldSigner = _gatewayAttestationSigner;
-        _gatewayAttestationSigner = signer;
-        _validAttestationSigners[signer] = true;
-        emit GatewayAttestationSignerUpdated(oldSigner, signer);
-    }
-
-    /// @notice 撤銷已輪換的舊附署金鑰
-    /// @dev ⚠️ 撤銷後，該金鑰附署的所有 Macaroon 將無法再開啟爭議。
-    ///      務必等到舊金鑰簽發的憑證全數超過 expiresAt + DISPUTE_WINDOW 後才執行。
-    ///      不可撤銷當前使用中的金鑰（避免誤操作導致新憑證也無法爭議）。
-    function revokeAttestationSigner(address signer) external onlyOwner {
-        if (signer == _gatewayAttestationSigner) revert Dispute__CannotRevokeActiveSigner();
-        _validAttestationSigners[signer] = false;
-        emit AttestationSignerRevoked(signer);
-    }
-
-    function isValidAttestationSigner(address signer) external view returns (bool) {
-        return _validAttestationSigners[signer];
-    }
-
     // ── View Functions ─────────────────────────
 
     function getDispute(bytes32 disputeId) external view returns (DisputeInfo memory) {
         return _disputes[disputeId];
     }
 
-    function getMacaroonDispute(bytes32 macaroonId)
-        external view returns (bool hasDispute, bytes32 disputeId)
-    {
+    function getMacaroonDispute(bytes32 macaroonId) external view returns (bool hasDispute, bytes32 disputeId) {
         disputeId = _macaroonToDispute[macaroonId];
         hasDispute = disputeId != bytes32(0);
     }
@@ -309,20 +375,42 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable {
         return _evidencePeriod;
     }
 
-    function getGatewayAttestationSigner() external view returns (address) {
-        return _gatewayAttestationSigner;
-    }
-
     function getDisputeWindow() external pure returns (uint256) {
         return DISPUTE_WINDOW;
     }
 
+    function getArbitrationPeriod() external pure returns (uint256) {
+        return ARBITRATION_PERIOD;
+    }
+
+    /// @notice 保證金 = max(0.1 USDC, 爭議額 / 10)（整數除法）
+    function computeBond(uint256 disputedAmount) public pure returns (uint256) {
+        uint256 proportional = disputedAmount / BOND_DIVISOR;
+        return proportional > MIN_BOND ? proportional : MIN_BOND;
+    }
+
+    function getCompensated(bytes32 macaroonId) external view returns (uint256) {
+        return _compensated[macaroonId];
+    }
+
+    function isEquivocationPunished(bytes32 macaroonId, address provider) external view returns (bool) {
+        return _equivocationPunished[keccak256(abi.encode(macaroonId, provider))];
+    }
+
+    function getVault() external view returns (address) {
+        return address(_vault);
+    }
+
+    function getRegistry() external view returns (address) {
+        return address(_registry);
+    }
+
     // ── Internal ───────────────────────────────
 
-    function _getDisputeOrRevert(bytes32 disputeId) private view returns (DisputeInfo storage) {
-        DisputeInfo storage dispute = _disputes[disputeId];
-        if (dispute.openedAt == 0) revert Dispute__DisputeNotFound(disputeId);
-        return dispute;
+    function _getOpenDispute(bytes32 disputeId) private view returns (DisputeInfo storage d) {
+        d = _disputes[disputeId];
+        if (d.openedAt == 0) revert Dispute__DisputeNotFound(disputeId);
+        if (d.status != DisputeStatus.EVIDENCE_PERIOD) revert Dispute__InvalidStatus(d.status);
     }
 
     // ── UUPS ───────────────────────────────────

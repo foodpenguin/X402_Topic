@@ -64,9 +64,6 @@ interface IExitManager {
     event ExitFinalized(address indexed account, uint256 indexed exitId, uint256 payout);
     event ExitCancelled(address indexed account, uint256 indexed exitId);
     event ChallengePeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
-    event GatewayAttestationSignerUpdated(address indexed oldSigner, address indexed newSigner);
-    /// @notice 舊附署金鑰已撤銷（F13：撤銷後無法再以該金鑰的附署挑戰 exit）
-    event AttestationSignerRevoked(address indexed signer);
 
     // ==========================================
     // Write Functions
@@ -121,5 +118,6 @@ interface IExitManager {
     function isChallenged(uint256 exitId, bytes32 macaroonId) external view returns (bool);
     function getExitWindow() external view returns (uint256);
     function getChallengePeriod() external view returns (uint256);
+    function getChallengedTotal(uint256 exitId) external view returns (uint256);
     function getVault() external view returns (address);
 }

@@ -17,14 +17,17 @@ import {X402Types} from "../../src/lib/X402Types.sol";
 
 /**
  * @title TestSetup
- * @dev 共用測試 fixture — 使用 MockUSDC 部署所有合約，不需要 fork
+ * @dev 共用測試 fixture — 使用 MockUSDC 部署所有合約，不需要 fork。
+ *
+ * 角色佈線與正式部署一致（規格 v3）：只授予 ROLE_DISPUTE 與 ROLE_EXIT。
+ * Gas 代付與跨鏈為凍結模組，預設**不**授予角色；測試這兩個模組時另行呼叫 _wireFrozenModules()。
  */
 abstract contract TestSetup is Test {
     // ── 測試帳號 ────────────────────────────────
     address owner;
     uint256 ownerPk;
 
-    address gateway;
+    address gateway;       // 同時作為出金簽署者與附署者（測試簡化）
     uint256 gatewayPk;
 
     address user1;
@@ -37,8 +40,8 @@ abstract contract TestSetup is Test {
     uint256 solver1Pk;
 
     address paymaster;
-    address settlementPoster;        // 結算入帳角色（實際部署 = Gateway 的結算服務）
-    address reimbursementReporter;   // CCTP 報銷見證者（實際部署 = Indexer / Solver Bot）
+    address relayer;                 // 結算代送者（無任何特權）
+    address reimbursementReporter;   // CCTP 報銷見證者（凍結模組）
 
     // ── 合約實例 ────────────────────────────────
     MockUSDC usdc;
@@ -50,114 +53,99 @@ abstract contract TestSetup is Test {
     Dispute dispute;
     ExitManager exitManager;
 
+    uint256 constant MIN_STAKE = 100e6;
+    uint256 constant CHALLENGE_PERIOD = 47 hours;
+    uint256 constant EVIDENCE_PERIOD = 2 days;
+
     function setUp() public virtual {
-        // 生成測試金鑰對（EIP-712 簽名需要）
         (owner, ownerPk) = makeAddrAndKey("owner");
         (gateway, gatewayPk) = makeAddrAndKey("gateway");
         (user1, user1Pk) = makeAddrAndKey("user1");
         (provider1, provider1Pk) = makeAddrAndKey("provider1");
         (solver1, solver1Pk) = makeAddrAndKey("solver1");
         paymaster = makeAddr("paymaster");
-        settlementPoster = makeAddr("settlementPoster");
+        relayer = makeAddr("relayer");
         reimbursementReporter = makeAddr("reimbursementReporter");
 
-        // 部署 Mock USDC
+        // 避免時間戳為 1 時 expiresAt 等運算落在不自然的邊界
+        vm.warp(1_750_000_000);
+
         usdc = new MockUSDC();
 
-        // 部署所有合約（透過 UUPS proxy）
         _deployAll();
-
-        // 設定合約間的依賴
         _wireContracts();
-
-        // 為測試帳號 mint USDC
         _distributeUSDC();
     }
 
     function _deployAll() private {
         // 1. Registry
         Registry regImpl = new Registry();
-        bytes memory regData = abi.encodeCall(
-            Registry.initialize,
-            (address(usdc), 100e6, 5000, owner) // minStake=100, maxSlash=50%
-        );
-        registry = Registry(address(new ERC1967Proxy(address(regImpl), regData)));
+        registry = Registry(address(new ERC1967Proxy(
+            address(regImpl),
+            abi.encodeCall(Registry.initialize, (address(usdc), MIN_STAKE, 5000, owner)) // maxSlash=50%
+        )));
 
-        // 2. Vault (withdrawSigner = gateway)
+        // 2. Vault (withdrawSigner = attestationSigner = gateway)
         Vault vaultImpl = new Vault();
-        bytes memory vaultData = abi.encodeCall(
-            Vault.initialize,
-            (address(usdc), gateway, owner)
-        );
-        vault = Vault(address(new ERC1967Proxy(address(vaultImpl), vaultData)));
+        vault = Vault(address(new ERC1967Proxy(
+            address(vaultImpl),
+            abi.encodeCall(Vault.initialize, (address(usdc), gateway, gateway, owner))
+        )));
 
-        // 3. CrossChainSettlement (solverContract 暫時設為 address(0), 稍後設定)
+        // 3. CrossChainSettlement（凍結模組）
         CrossChainSettlement xsetImpl = new CrossChainSettlement();
-        bytes memory xsetData = abi.encodeCall(
-            CrossChainSettlement.initialize,
-            (address(vault), address(0), owner)
-        );
-        crossChain = CrossChainSettlement(address(new ERC1967Proxy(address(xsetImpl), xsetData)));
+        crossChain = CrossChainSettlement(address(new ERC1967Proxy(
+            address(xsetImpl),
+            abi.encodeCall(CrossChainSettlement.initialize, (address(vault), address(0), owner))
+        )));
 
-        // 4. PaymentGateway (v2.0: 僅 ERC-4337 Gas 代付結算)
+        // 4. PaymentGateway（凍結模組）
         PaymentGateway payImpl = new PaymentGateway();
-        bytes memory payData = abi.encodeCall(
-            PaymentGateway.initialize,
-            (address(vault), owner)
-        );
-        paymentGateway = PaymentGateway(address(new ERC1967Proxy(address(payImpl), payData)));
+        paymentGateway = PaymentGateway(address(new ERC1967Proxy(
+            address(payImpl),
+            abi.encodeCall(PaymentGateway.initialize, (address(vault), owner))
+        )));
 
-        // 5. Solver
+        // 5. Solver（凍結模組）
         Solver solverImpl = new Solver();
-        bytes memory solverData = abi.encodeCall(
-            Solver.initialize,
-            (address(usdc), address(crossChain), 50, owner) // feeRate = 0.5%
-        );
-        solverContract = Solver(address(new ERC1967Proxy(address(solverImpl), solverData)));
+        solverContract = Solver(address(new ERC1967Proxy(
+            address(solverImpl),
+            abi.encodeCall(Solver.initialize, (address(usdc), address(crossChain), 50, owner))
+        )));
 
-        // 6. Dispute (evidencePeriod = 2 days)
+        // 6. Dispute
         Dispute disputeImpl = new Dispute();
-        bytes memory disputeData = abi.encodeCall(
-            Dispute.initialize,
-            (address(vault), address(registry), 2 days, owner)
-        );
-        dispute = Dispute(address(new ERC1967Proxy(address(disputeImpl), disputeData)));
+        dispute = Dispute(address(new ERC1967Proxy(
+            address(disputeImpl),
+            abi.encodeCall(Dispute.initialize, (address(vault), address(registry), EVIDENCE_PERIOD, owner))
+        )));
 
-        // 7. ExitManager (免信任逃生梯, challengePeriod = 47hr → EXIT_WINDOW = 48hr)
+        // 7. ExitManager (challengePeriod = 47hr → EXIT_WINDOW = 48hr)
         ExitManager exitImpl = new ExitManager();
-        bytes memory exitData = abi.encodeCall(
-            ExitManager.initialize,
-            (address(vault), address(dispute), gateway, 47 hours, owner)
-        );
-        exitManager = ExitManager(address(new ERC1967Proxy(address(exitImpl), exitData)));
+        exitManager = ExitManager(address(new ERC1967Proxy(
+            address(exitImpl),
+            abi.encodeCall(ExitManager.initialize, (address(vault), CHALLENGE_PERIOD, owner))
+        )));
     }
 
     function _wireContracts() private {
         vm.startPrank(owner);
+        vault.setAuthorizedContract(vault.ROLE_DISPUTE(), address(dispute));
+        vault.setAuthorizedContract(vault.ROLE_EXIT(), address(exitManager));
+        registry.setDisputeContract(address(dispute));
+        registry.setVault(address(vault));
+        vm.stopPrank();
+    }
 
-        // Vault 授權合約
+    /// @dev 僅供凍結模組（Gas 代付、跨鏈）的測試使用；正式部署不做這些授權（D10、D11）
+    function _wireFrozenModules() internal {
+        vm.startPrank(owner);
         vault.setAuthorizedContract(vault.ROLE_CROSS_CHAIN(), address(crossChain));
         vault.setAuthorizedContract(vault.ROLE_PAYMENT_GATEWAY(), address(paymentGateway));
-        vault.setAuthorizedContract(vault.ROLE_DISPUTE(), address(dispute));
-        vault.setAuthorizedContract(vault.ROLE_SETTLEMENT(), settlementPoster);
-        vault.setAuthorizedContract(vault.ROLE_EXIT(), address(exitManager));
-
-        // Dispute 設定 Gateway 附署簽名者
-        dispute.setGatewayAttestationSigner(gateway);
-
-        // CrossChainSettlement 設定 Solver 合約
         crossChain.setSolverContract(address(solverContract));
-
-        // Registry 設定 Dispute 合約
-        registry.setDisputeContract(address(dispute));
-
-        // Solver 加入白名單 + 設定 CCTP 報銷見證者 (F9)
         solverContract.addSolver(solver1);
         solverContract.setReimbursementReporter(reimbursementReporter);
-
-        // PaymentGateway 設定 paymaster
         paymentGateway.setPaymaster(paymaster);
-
         vm.stopPrank();
     }
 
@@ -168,7 +156,42 @@ abstract contract TestSetup is Test {
         usdc.mint(owner, 1_000e6);
     }
 
-    // ── Helper: 產生 EIP-712 WithdrawProof 簽名 ──
+    // ── Helpers: 帳戶操作 ───────────────────────
+
+    function _deposit(address who, uint256 amount) internal {
+        vm.startPrank(who);
+        usdc.approve(address(vault), type(uint256).max); // 保留授權：爭議保證金由錢包轉入
+        vault.deposit(amount);
+        vm.stopPrank();
+    }
+
+    function _register(address who, uint256 stake) internal {
+        vm.startPrank(who);
+        usdc.approve(address(registry), stake);
+        registry.registerProvider("https://provider.example", "", "", stake);
+        vm.stopPrank();
+    }
+
+    // ── Helpers: 簽名 ───────────────────────────
+
+    function _sign(uint256 pk, bytes32 digest) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// @dev 65-byte 簽名轉 EIP-2098 64-byte 形式
+    function _compact(bytes memory sig65) internal pure returns (bytes memory) {
+        bytes32 r;
+        bytes32 s;
+        uint8 v;
+        assembly {
+            r := mload(add(sig65, 32))
+            s := mload(add(sig65, 64))
+            v := byte(0, mload(add(sig65, 96)))
+        }
+        return abi.encodePacked(r, bytes32(uint256(s) | (uint256(v - 27) << 255)));
+    }
+
     function _signWithdrawProof(
         uint256 signerPk,
         address account,
@@ -180,54 +203,65 @@ abstract contract TestSetup is Test {
             keccak256("WithdrawProof(address account,uint256 amount,address token,uint256 deadline,uint256 nonce)"),
             account, amount, address(usdc), deadline, nonce
         ));
-        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", vault.DOMAIN_SEPARATOR(), structHash));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
-        return abi.encodePacked(r, s, v);
+        return _sign(signerPk, keccak256(abi.encodePacked("\x19\x01", vault.DOMAIN_SEPARATOR(), structHash)));
     }
 
-    // ── Helper: 產生 EIP-712 BatchSettlementProof 簽名 ──
-    function _signBatchProof(
-        uint256 signerPk,
-        address provider,
-        uint256 totalAmount,
-        bytes32 macaroonIdsHash,
-        uint256 deadline,
-        uint256 nonce
-    ) internal view returns (bytes memory) {
-        bytes32 structHash = keccak256(abi.encode(
-            keccak256("BatchSettlementProof(address provider,uint256 totalAmount,address token,bytes32 macaroonIdsHash,uint256 deadline,uint256 nonce)"),
-            provider, totalAmount, address(usdc), macaroonIdsHash, deadline, nonce
-        ));
-        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", vault.DOMAIN_SEPARATOR(), structHash));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, digest);
-        return abi.encodePacked(r, s, v);
-    }
-
-    // ── Helper: LockAuthorization digest（手動組裝，獨立驗證 X402Types 編碼）──
-    function _lockAuthDigest(X402Types.LockAuthorization memory auth) internal view returns (bytes32) {
-        bytes32 structHash = keccak256(abi.encode(
-            keccak256("LockAuthorization(address user,address provider,bytes32 macaroonId,uint256 maxCap,uint256 chainId,uint256 expiresAt,uint256 nonce)"),
-            auth.user, auth.provider, auth.macaroonId, auth.maxCap, auth.chainId, auth.expiresAt, auth.nonce
-        ));
-        bytes32 domainSep = keccak256(abi.encode(
+    function _x402DomainSeparator() internal view returns (bytes32) {
+        return keccak256(abi.encode(
             keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
             keccak256("X402"),
             keccak256("1"),
             block.chainid,
             address(vault)
         ));
-        return keccak256(abi.encodePacked("\x19\x01", domainSep, structHash));
     }
 
-    // ── Helper: 簽署 LockAuthorization ──
+    /// @dev LockAuthorization digest（手動組裝，獨立驗證 X402Types 編碼）
+    function _lockAuthDigest(X402Types.LockAuthorization memory auth) internal view returns (bytes32) {
+        bytes32 structHash = keccak256(abi.encode(
+            keccak256("LockAuthorization(address user,address provider,bytes32 macaroonId,uint256 maxCap,uint256 chainId,uint256 expiresAt,uint256 nonce)"),
+            auth.user, auth.provider, auth.macaroonId, auth.maxCap, auth.chainId, auth.expiresAt, auth.nonce
+        ));
+        return keccak256(abi.encodePacked("\x19\x01", _x402DomainSeparator(), structHash));
+    }
+
+    function _usageReportDigest(X402Types.UsageReport memory report) internal view returns (bytes32) {
+        bytes32 structHash = keccak256(abi.encode(
+            keccak256("UsageReport(bytes32 macaroonId,uint256 actualAmount,uint256 reportedAt)"),
+            report.macaroonId, report.actualAmount, report.reportedAt
+        ));
+        return keccak256(abi.encodePacked("\x19\x01", _x402DomainSeparator(), structHash));
+    }
+
+    function _settlementAttestationDigest(bytes32 macaroonId, uint256 amount) internal view returns (bytes32) {
+        bytes32 structHash = keccak256(abi.encode(
+            keccak256("SettlementAttestation(bytes32 macaroonId,uint256 actualAmount)"),
+            macaroonId, amount
+        ));
+        return keccak256(abi.encodePacked("\x19\x01", _x402DomainSeparator(), structHash));
+    }
+
     function _signLockAuth(uint256 signerPk, X402Types.LockAuthorization memory auth)
         internal view returns (bytes memory)
     {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(signerPk, _lockAuthDigest(auth));
-        return abi.encodePacked(r, s, v);
+        return _sign(signerPk, _lockAuthDigest(auth));
     }
 
-    // ── Helper: 建立標準測試用 LockAuthorization ──
+    function _signUsageReport(uint256 signerPk, X402Types.UsageReport memory report)
+        internal view returns (bytes memory)
+    {
+        return _sign(signerPk, _usageReportDigest(report));
+    }
+
+    function _signSettlementAttestation(uint256 signerPk, bytes32 macaroonId, uint256 amount)
+        internal view returns (bytes memory)
+    {
+        return _sign(signerPk, _settlementAttestationDigest(macaroonId, amount));
+    }
+
+    // ── Helpers: 圈存與結算 ─────────────────────
+
+    /// @dev 標準測試用 LockAuthorization：user1 → provider1，1 小時後到期
     function _makeLockAuth(bytes32 macaroonId, uint256 maxCap)
         internal view returns (X402Types.LockAuthorization memory)
     {
@@ -238,8 +272,46 @@ abstract contract TestSetup is Test {
             maxCap: maxCap,
             chainId: block.chainid,
             expiresAt: block.timestamp + 3600,
-            nonce: uint256(macaroonId)  // 測試用：以 macaroonId 派生
+            nonce: uint256(macaroonId)
         });
     }
 
+    /// @dev 組出一筆完整簽名的結算項目（使用者、Gateway 圈存附署、供應商、Gateway 結算附署）
+    function _makeItem(X402Types.LockAuthorization memory auth, uint256 actual)
+        internal view returns (X402Types.SettlementItem memory item)
+    {
+        X402Types.UsageReport memory report = X402Types.UsageReport({
+            macaroonId: auth.macaroonId,
+            actualAmount: actual,
+            reportedAt: block.timestamp
+        });
+        item.auth = auth;
+        item.userSig = _signLockAuth(user1Pk, auth);
+        item.lockAttestation = _signLockAuth(gatewayPk, auth);
+        item.report = report;
+        item.providerSig = _signUsageReport(provider1Pk, report);
+        item.settlementAttestation = _signSettlementAttestation(gatewayPk, auth.macaroonId, actual);
+    }
+
+    function _one(X402Types.SettlementItem memory item)
+        internal pure returns (X402Types.SettlementItem[] memory items)
+    {
+        items = new X402Types.SettlementItem[](1);
+        items[0] = item;
+    }
+
+    /// @dev 由無特權的 relayer 送出單筆結算，回傳 (applied, skipped)
+    function _post(X402Types.SettlementItem memory item) internal returns (uint256, uint256) {
+        vm.prank(relayer);
+        return vault.postSettlement(_one(item));
+    }
+
+    /// @dev 完整走一次「圈存 → 回報 → 上鏈」，斷言入帳成功
+    function _settle(bytes32 macaroonId, uint256 maxCap, uint256 actual)
+        internal returns (X402Types.LockAuthorization memory auth)
+    {
+        auth = _makeLockAuth(macaroonId, maxCap);
+        (uint256 applied,) = _post(_makeItem(auth, actual));
+        assertEq(applied, 1, "settlement should apply");
+    }
 }

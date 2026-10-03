@@ -22,3 +22,6 @@ docs/
 # Library dependencies installed via forge without submodule
 lib/openzeppelin-contracts-upgradeable/
 
+
+# 本機鏈部署 manifest（每次重新產生）
+/deployments/31337.json

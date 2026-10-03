@@ -117,6 +117,7 @@ contract SolverInvariantTest is TestSetup {
 
     function setUp() public override {
         super.setUp();
+        _wireFrozenModules();
 
         address solver2 = makeAddr("inv-solver2");
         vm.prank(owner);

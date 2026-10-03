@@ -1,0 +1,44 @@
+[
+  {
+    "slot": "0",
+    "offset": 0,
+    "label": "_stakeToken",
+    "type": "contract IERC20"
+  },
+  {
+    "slot": "1",
+    "offset": 0,
+    "label": "_minStake",
+    "type": "uint256"
+  },
+  {
+    "slot": "2",
+    "offset": 0,
+    "label": "_maxSlashBps",
+    "type": "uint256"
+  },
+  {
+    "slot": "3",
+    "offset": 0,
+    "label": "_disputeContract",
+    "type": "address"
+  },
+  {
+    "slot": "4",
+    "offset": 0,
+    "label": "_providers",
+    "type": "mapping(address => struct IRegistry.ProviderInfo)"
+  },
+  {
+    "slot": "5",
+    "offset": 0,
+    "label": "_activeProviders",
+    "type": "struct EnumerableSet.AddressSet"
+  },
+  {
+    "slot": "7",
+    "offset": 0,
+    "label": "_vault",
+    "type": "contract IVault"
+  }
+]
