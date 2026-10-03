@@ -1,5 +1,25 @@
 # X402 跨鏈微支付協議 — 介面設計總覽文件
 
+> **v3 狀態（2026-10-04）**：本文件的 v2 內容保留作為架構背景與歷史審查紀錄。協議規則（時間窗、簽名、逐筆結算、爭議、Exit、帳本）
+> 已由 [Protocol_Spec_v3.md](./Protocol_Spec_v3.md) 取代；端點以 [Gateway_interface.yaml](./Gateway_interface.yaml)、Redis 以
+> [Redis_key_struct.txt](./Redis_key_struct.txt) 為準；切換與恢復見 [Runbook_v3_Cutover.md](./Runbook_v3_Cutover.md)，供應商整合見
+> [Provider_Guide_v3.md](./Provider_Guide_v3.md)。與本文件衝突時以上述文件為準。
+>
+> 本文件中已不適用於 v3 的部分：Redis 熱帳本與 Lua 記帳（改為 PostgreSQL 權威帳本）、HMAC Macaroon（改為 ECDSA 附署的
+> PaymentPayload）、`postSettlementBatch` 與 Merkle 批次（改為逐筆 `postSettlement`）、`ROLE_SETTLEMENT`（結算無須許可）、
+> Gateway 代理的爭議寫入端點、內部 webhook、Gas 代付與跨鏈 Solver（本階段凍結，D10／D11）。
+>
+> F16～F20 的 v3 實作與本機驗證證據（公開測試網尚未驗證）：
+>
+> | 項目 | v3 實作 | 本機證據 |
+> |------|---------|----------|
+> | F16 結算授權 | 逐筆三方簽名、階段一需 Gateway 結算附署、任何人可代送、不受 pause | `foundry/test/Settlement.t.sol`；`Backend/test/integration/e01`、`e04`、`e11` |
+> | F17 憑證 | ECDSA 附署的 x402 v2 PaymentPayload，供應商離線可驗 | `test/unit/credential.test.js`；`e01`、`e11`（`scripts/provider-verify.js`） |
+> | F18 爭議資金 | 保證金（由錢包）、對供應商保留爭議額、餘額不足由質押補足、不 revert | `foundry/test/Dispute.t.sol`；`e09` |
+> | F19 Exit | 挑戰需未結算且在結算期限內、保留額自領取當下餘額扣除、申報額不得超過餘額 | `foundry/test/ExitManager.t.sol`；`e06`、`e10` |
+> | F20 爭議綁定結算紀錄 | 只能對鏈上逐筆結算紀錄開爭議，72 小時窗口，必定可結案 | `foundry/test/Dispute.t.sol`；`e09` |
+
+
 > **版本**: v2.0  
 > **最後更新**: 2026-07-16  
 > **適用範圍**: 區塊鏈 ↔ 後端 ↔ 前端 全介面  

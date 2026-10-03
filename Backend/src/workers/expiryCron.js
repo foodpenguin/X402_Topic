@@ -1,114 +1,166 @@
 // src/workers/expiryCron.js
-// Macaroon 過期退款 — 設計文件 §13.2 流程 [C]、§12.2 約束 3
+// 憑證到期處理（規格 v3 §3、§8；TASK-BE-02／BE-10）
 //
-// ⚠️ 這是**主機制**，不是 fallback。
-//    Redis keyspace notification 是 fire-and-forget（重啟期間過期的 key 不發通知、
-//    高負載下 Pub/Sub 可能背壓丟棄），把「退錢給使用者」押在上面是不可接受的。
-//    expiryListener 只是加速通道。
+// 三種轉移，全部以 PG 列鎖與唯一 opKey 保護（多行程並行不會重複釋放）：
+//   1. PREPARED 逾時未簽發 → CANCELLED（無資金效果）。
+//   2. LOCKED 且過了 settleDeadline、鏈上確認沒有結算紀錄 → EXPIRED，全額釋放圈存。
+//   3. SETTLED（X > 0）尚未上鏈且過了 settleDeadline、鏈上確認沒有結算紀錄 → VOID，
+//      依 D22 反向沖銷：使用者取回 X，供應商承擔損失。
 //
-// 寫入順序: PG-first（錢移動）。Redis 釋放失敗由 Outbox Worker 重放。
+// 「期限已過」以 **finality 區塊的時間**判定，不用本機時鐘：只有 finality 區塊時間已超過期限，
+// 才能確定之後不會再有期限內的結算被納入。「鏈上沒有紀錄」也在同一個 finality 區塊查詢。
+// 鏈上狀態未知（RPC 錯誤、不支援 safe）時本輪不做 2、3 —— 未知不等於未結算。
+//
+// 規則 2 不在寬限期一到就釋放：供應商在 settleDeadline 前都可能合法自行送鏈（D14）。
 
 "use strict";
 
 const { config } = require("../core/config");
-const { getPrisma, enqueueOutbox } = require("../core/db");
-const redis = require("../redis");
-const { keys } = require("../redis/keyBuilder");
+const clock = require("../core/clock");
+const { getPrisma, audit } = require("../core/db");
+const ledger = require("../core/ledger");
+const chain = require("../chain");
+const { makeLoop, log } = require("./loop");
 
-let _running = false;
-let _timer = null;
+const BATCH = 200;
+const TX_OPTS = { timeout: 15000, maxWait: 5000 };
 
-/**
- * 處理單筆過期 —— 冪等：以 PG 樂觀鎖為準
- * @returns {Promise<boolean>} 是否確實處理了（false = 已被他人處理）
- */
-async function expireOne(ticket) {
-  const prisma = getPrisma();
-
-  const result = await prisma.$transaction(async (tx) => {
-    // 樂觀鎖：只有仍為 LOCKED 才處理，與結算流程互斥
-    const updated = await tx.macaroonTicket.updateMany({
-      where: { macaroonId: ticket.macaroonId, status: "LOCKED" },
-      data: { status: "EXPIRED", refundedAmount: ticket.maxCapAmount },
-    });
-    if (updated.count === 0) return { handled: false };
-
-    await enqueueOutbox(tx, {
-      aggregateType: "MacaroonTicket",
-      aggregateId: ticket.macaroonId,
-      eventType: "MACAROON_EXPIRED",
-      payload: {
-        userAddress: ticket.userAddress,
-        providerAddress: ticket.providerAddress,
-        maxCapAmount: ticket.maxCapAmount,
-      },
-    });
-
-    return { handled: true };
+async function cancelStalePrepared(prisma) {
+  const cutoff = new Date(clock.nowMs() - config.macaroon.prepareTtlSeconds * 1000);
+  const r = await prisma.macaroonTicket.updateMany({
+    where: { status: "PREPARED", createdAt: { lt: cutoff } },
+    data: { status: "CANCELLED" },
   });
+  return r.count;
+}
 
-  if (!result.handled) return false;
+/** @returns {Promise<'expired'|'skipped'>} */
+async function expireLocked(prisma, macaroonId) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe(`SELECT 1 FROM "MacaroonTicket" WHERE "macaroonId" = $1 FOR UPDATE`, macaroonId);
+    const t = await tx.macaroonTicket.findUnique({ where: { macaroonId } });
+    if (!t || t.status !== "LOCKED") return "skipped"; // 期間已回報或已由鏈上事件結算
+    await tx.macaroonTicket.update({
+      where: { macaroonId },
+      data: { status: "EXPIRED", refundedAmount: t.maxCapAmount },
+    });
+    await ledger.applyOp(tx, {
+      opKey: `expire:${macaroonId}`,
+      kind: "expire",
+      refType: "MacaroonTicket",
+      refId: macaroonId,
+      entries: [
+        { address: t.userAddress, bucket: ledger.BUCKET.LOCKED, delta: -t.maxCapAmount },
+        { address: t.userAddress, bucket: ledger.BUCKET.AVAILABLE, delta: t.maxCapAmount },
+      ],
+    });
+    await audit(tx, {
+      action: "MACAROON_EXPIRED",
+      actorRole: "system",
+      targetId: macaroonId,
+      targetType: "MacaroonTicket",
+      details: { released: t.maxCapAmount },
+    });
+    return "expired";
+  }, TX_OPTS);
+}
 
-  // Redis 釋放圈存（冪等；失敗由 Outbox 兜底）
-  try {
-    await redis.balance.releaseFromLocked(ticket.userAddress, ticket.maxCapAmount);
-    await redis.getClient().del(keys.macaroonLocked(ticket.macaroonId));
-  } catch (e) {
-    console.warn(
-      JSON.stringify({
-        level: "warn",
-        type: "expiry_redis_release_deferred",
-        macaroonId: ticket.macaroonId,
-        error: e.message,
-        hint: "PG 已標記 EXPIRED，Redis 釋放將由 Outbox Worker 重放",
-      })
-    );
-  }
-  return true;
+/** @returns {Promise<'voided'|'skipped'>} */
+async function voidUnposted(prisma, macaroonId) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe(`SELECT 1 FROM "MacaroonTicket" WHERE "macaroonId" = $1 FOR UPDATE`, macaroonId);
+    const t = await tx.macaroonTicket.findUnique({ where: { macaroonId } });
+    if (!t || t.status !== "SETTLED" || !["QUEUED", "SENDING"].includes(t.onChainStatus)) return "skipped";
+    const x = t.actualAmount ?? 0n;
+    const net = x - t.feeAmount;
+    await tx.macaroonTicket.update({ where: { macaroonId }, data: { status: "VOID", onChainStatus: "VOID" } });
+    await ledger.applyOp(tx, {
+      opKey: `void:${macaroonId}`,
+      kind: "void",
+      refType: "MacaroonTicket",
+      refId: macaroonId,
+      entries: [
+        { address: t.userAddress, bucket: ledger.BUCKET.SPENT_UNPOSTED, delta: -x },
+        { address: t.userAddress, bucket: ledger.BUCKET.AVAILABLE, delta: x },
+        { address: t.providerAddress, bucket: ledger.BUCKET.EARNED_UNPOSTED, delta: -net },
+      ],
+      earned: [{ address: t.providerAddress, delta: -net }],
+    });
+    await audit(tx, {
+      action: "SETTLEMENT_VOIDED",
+      actorRole: "system",
+      targetId: macaroonId,
+      targetType: "MacaroonTicket",
+      details: { amount: x, provider: t.providerAddress, lastRejectReason: t.lastRejectReason, rule: "D22" },
+    });
+    return "voided";
+  }, TX_OPTS);
 }
 
 async function runOnce() {
   const prisma = getPrisma();
-  const expired = await prisma.macaroonTicket.findMany({
-    where: { status: "LOCKED", expiresAt: { lt: new Date() } },
-    select: {
-      macaroonId: true,
-      userAddress: true,
-      providerAddress: true,
-      maxCapAmount: true,
-    },
-    take: 200,
+  const out = { cancelled: 0, expired: 0, voided: 0, pendingOnChain: 0, chainUnknown: false };
+
+  out.cancelled = await cancelStalePrepared(prisma);
+
+  const fin = await chain.getFinalityHeader();
+  if (!fin) {
+    out.chainUnknown = true;
+    log("error", "expiry", "finality block unavailable; skipping releases this round");
+    return out;
+  }
+  const cutoff = new Date(fin.timestamp * 1000); // settleDeadline < finality 區塊時間 → 期限確定已過
+
+  const locked = await prisma.macaroonTicket.findMany({
+    where: { status: "LOCKED", chainId: config.chain.chainId, settleDeadline: { lt: cutoff } },
+    select: { macaroonId: true, macaroonIdHash: true },
+    orderBy: { settleDeadline: "asc" },
+    take: BATCH,
   });
-
-  let handled = 0;
-  for (const t of expired) {
-    if (await expireOne(t)) handled++;
-  }
-
-  if (handled > 0) {
-    console.log(JSON.stringify({ level: "info", type: "macaroons_expired", count: handled }));
-  }
-  return handled;
-}
-
-async function start() {
-  _running = true;
-  const loop = async () => {
-    if (!_running) return;
-    try {
-      await runOnce();
-    } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "expiry_cron_error", error: e.message }));
+  for (const t of locked) {
+    const rec = await chain.getSettlement(t.macaroonIdHash, fin.number);
+    if (rec === null) {
+      out.chainUnknown = true;
+      continue;
     }
-    _timer = setTimeout(loop, config.workers.expiryCronMs);
-  };
-  loop();
-  console.log(JSON.stringify({ level: "info", msg: "expiryCron started", intervalMs: config.workers.expiryCronMs }));
+    if (rec.settled) {
+      out.pendingOnChain++; // 鏈上已結算：由 Indexer 依事件入帳
+      continue;
+    }
+    if ((await expireLocked(prisma, t.macaroonId)) === "expired") out.expired++;
+  }
+
+  const unposted = await prisma.macaroonTicket.findMany({
+    where: {
+      status: "SETTLED",
+      onChainStatus: { in: ["QUEUED", "SENDING"] },
+      chainId: config.chain.chainId,
+      settleDeadline: { lt: cutoff },
+    },
+    select: { macaroonId: true, macaroonIdHash: true },
+    orderBy: { settleDeadline: "asc" },
+    take: BATCH,
+  });
+  for (const t of unposted) {
+    const rec = await chain.getSettlement(t.macaroonIdHash, fin.number);
+    if (rec === null) {
+      out.chainUnknown = true;
+      continue;
+    }
+    if (rec.settled) {
+      out.pendingOnChain++;
+      continue;
+    }
+    if ((await voidUnposted(prisma, t.macaroonId)) === "voided") {
+      out.voided++;
+      log("alert", "expiry", "settlement voided (never posted before deadline)", { macaroonId: t.macaroonId });
+    }
+  }
+
+  if (out.cancelled || out.expired || out.voided) log("info", "expiry", "round complete", out);
+  return out;
 }
 
-function stop() {
-  _running = false;
-  if (_timer) clearTimeout(_timer);
-}
+const loop = makeLoop("expiry", () => config.workers.expiryCronMs, runOnce);
 
-module.exports = { start, stop, runOnce, expireOne };
+module.exports = { ...loop, runOnce, expireLocked, voidUnposted };

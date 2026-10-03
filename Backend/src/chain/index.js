@@ -1,143 +1,253 @@
 // src/chain/index.js
-// 鏈上讀寫封裝 — 唯一的合約互動入口
+// 鏈上讀取與部署核對（v3）
 //
-// 設計原則: 鏈上是最高權威層。凡「Redis 說可以但鏈上說不行」的情況，
-// 一律以鏈上為準（出金上限、nonce 是否已用、批次是否已入帳）。
-//
-// RPC 不可用時的策略採 **fail-open for reads / fail-closed for money**:
-//   - 純查詢（餘額顯示）可回傳 null 讓上層降級
-//   - 資金決策（出金上限、nonce）若查不到，上層必須拒絕放行
+// 約定（資金決策的 fail-closed 原則）：
+//   讀取函式在 RPC 錯誤、逾時、合約不存在時一律回傳 **null（未知）**，絕不回傳 false／0 之類
+//   看起來像「確定答案」的值。呼叫端遇到 null 必須停止資金動作，而不是當成「未使用／無餘額」。
+//   （CR-WD-01：舊版 isNonceUsed 在錯誤時回傳 false，導致已出金的款項被回收再入帳。）
 
 "use strict";
 
 const { ethers } = require("ethers");
 const { config } = require("../core/config");
-
-// 只放實際用到的 ABI 片段，避免載入完整 artifact
-const VAULT_ABI = [
-  "function getUserBalance(address) view returns (uint256)",
-  "function getTreasuryBalance() view returns (uint256)",
-  "function isNonceUsed(address,uint256) view returns (bool)",
-  "function isBatchPosted(bytes32) view returns (bool)",
-  "function getDailyWithdrawLimit() view returns (uint256)",
-  "function MAX_MACAROON_TTL() view returns (uint256)",
-  "function postSettlementBatch(address[],uint256[],address[],uint256[],uint256,bytes32)",
-  "event SettlementPosted(bytes32 indexed batchRoot, uint256 totalDebited, uint256 userCount, uint256 providerCount)",
-];
-
-const DISPUTE_ABI = [
-  "function getProviderActiveDisputeCount(address) view returns (uint256)",
-  "function isValidAttestationSigner(address) view returns (bool)",
-];
+const abis = require("./abis");
 
 let _provider = null;
+const _contracts = {};
 
 function getProvider() {
   if (!config.chain.rpcUrl) return null;
-  if (!_provider) _provider = new ethers.JsonRpcProvider(config.chain.rpcUrl, config.chain.chainId);
+  if (!_provider) {
+    // staticNetwork：chainId 已由設定與 verifyDeployment 核對，避免每次呼叫前重複偵測網路
+    _provider = new ethers.JsonRpcProvider(config.chain.rpcUrl, config.chain.chainId, {
+      staticNetwork: true,
+      cacheTimeout: config.chain.rpcCacheMs, // ethers 對相同請求的短暫快取；-1 = 停用
+    });
+  }
   return _provider;
 }
 
-function getVault(runner) {
-  const p = runner || getProvider();
-  if (!p || !config.chain.contracts.vault) return null;
-  return new ethers.Contract(config.chain.contracts.vault, VAULT_ABI, p);
+/** 測試用：更換 RPC（例如切到故障注入代理）後重建連線 */
+function resetProvider() {
+  if (_provider) _provider.destroy();
+  _provider = null;
+  for (const k of Object.keys(_contracts)) delete _contracts[k];
 }
 
-function getDispute(runner) {
+function _contract(name, address, abi, runner) {
   const p = runner || getProvider();
-  if (!p || !config.chain.contracts.dispute) return null;
-  return new ethers.Contract(config.chain.contracts.dispute, DISPUTE_ABI, p);
+  if (!p || !address) return null;
+  if (runner) return new ethers.Contract(address, abi, runner);
+  if (!_contracts[name]) _contracts[name] = new ethers.Contract(address, abi, p);
+  return _contracts[name];
 }
 
-/**
- * 查詢鏈上已入帳餘額
- *
- * @returns {Promise<bigint|null>} null = RPC 未設定或查詢失敗
- *
- * ⚠️ 呼叫端契約: 資金決策路徑（出金上限）收到 null 時**必須拒絕放行**（fail-closed）。
- *    僅供顯示用途的呼叫可將 null 降級為「未知」。
- */
-async function getVaultBalance(account) {
-  const vault = getVault();
-  if (!vault) return null;
+const getVault = (runner) => _contract("vault", config.chain.contracts.vault, abis.VAULT_ABI, runner);
+const getRegistry = (runner) => _contract("registry", config.chain.contracts.registry, abis.REGISTRY_ABI, runner);
+const getDispute = (runner) => _contract("dispute", config.chain.contracts.dispute, abis.DISPUTE_ABI, runner);
+const getExitManager = (runner) =>
+  _contract("exitManager", config.chain.contracts.exitManager, abis.EXIT_MANAGER_ABI, runner);
+const getUsdc = (runner) => _contract("usdc", config.chain.contracts.usdc, abis.ERC20_ABI, runner);
+
+function _logReadFailure(fn, e) {
+  console.error(JSON.stringify({ level: "error", type: "chain_read_failed", fn, error: e.shortMessage || e.message }));
+}
+
+/** 包裝唯讀呼叫：任何錯誤 → null */
+async function _read(fn, call) {
   try {
-    return await vault.getUserBalance(account);
+    return await call();
   } catch (e) {
-    console.error(JSON.stringify({ level: "error", type: "chain_read_failed", fn: "getUserBalance", error: e.message }));
+    _logReadFailure(fn, e);
     return null;
   }
 }
 
-/**
- * 查詢 nonce 是否已在鏈上使用（防重放的最終權威）
- * @returns {Promise<boolean>} 查詢失敗時回傳 false（上層另有 Redis 計數器把關）
- */
-async function isNonceUsed(account, nonce) {
+/** Vault 鏈上餘額；未知時為 null */
+function getVaultBalance(account, blockTag) {
   const vault = getVault();
-  if (!vault) return false;
-  try {
-    return await vault.isNonceUsed(account, nonce);
-  } catch (e) {
-    console.error(JSON.stringify({ level: "error", type: "chain_read_failed", fn: "isNonceUsed", error: e.message }));
-    return false;
-  }
+  if (!vault) return Promise.resolve(null);
+  return _read("getUserBalance", () => vault.getUserBalance(account, blockTag !== undefined ? { blockTag } : {}));
 }
 
-/** 查詢結算批次是否已上鏈（settlementPoster 啟動時的補記依據，§13.3-E） */
-async function isBatchPosted(batchRoot) {
+/** Vault 可動用餘額（已扣爭議保留）；未知時為 null */
+function getAvailableBalance(account) {
+  const vault = getVault();
+  if (!vault) return Promise.resolve(null);
+  return _read("getAvailableBalance", () => vault.getAvailableBalance(account));
+}
+
+/** 出金 nonce 是否已使用：true／false／null（未知） */
+function isNonceUsed(account, nonce, blockTag) {
+  const vault = getVault();
+  if (!vault) return Promise.resolve(null);
+  return _read("isNonceUsed", () => vault.isNonceUsed(account, nonce, blockTag !== undefined ? { blockTag } : {}));
+}
+
+/** 鏈上逐筆結算紀錄；未結算回傳 { settled: false }；未知為 null */
+async function getSettlement(macaroonIdHash, blockTag) {
   const vault = getVault();
   if (!vault) return null;
-  try {
-    return await vault.isBatchPosted(batchRoot);
-  } catch {
-    return null;
-  }
+  return _read("getSettlement", async () => {
+    const r = await vault.getSettlement(macaroonIdHash, blockTag !== undefined ? { blockTag } : {});
+    if (r.postedAt === 0n) return { settled: false };
+    return { settled: true, user: r.user, provider: r.provider, amount: r.amount, postedAt: Number(r.postedAt) };
+  });
 }
 
-/** 查詢供應商鏈上進行中爭議數 */
-async function getProviderActiveDisputeCount(provider) {
+function getSettlementFeeBps() {
+  const vault = getVault();
+  if (!vault) return Promise.resolve(null);
+  return _read("getSettlementFeeBps", () => vault.getSettlementFeeBps());
+}
+
+/**
+ * 取得依 finality 設定的「可套用」區塊（D20）。
+ * safe／finalized 由 RPC 的區塊標籤提供；RPC 不支援時**拋錯**，不降級為 latest。
+ * latest 只在明確設定 INDEXER_FINALITY=latest 時使用。
+ * @returns {Promise<{head:number, final:number}>}
+ */
+async function getFinalityBlocks() {
+  const provider = getProvider();
+  if (!provider) throw new Error("RPC 未設定");
+  const head = await provider.getBlockNumber();
+  const tag = config.indexer.finality;
+  if (tag === "latest") return { head, final: head };
+  const block = await provider.getBlock(tag);
+  if (!block) throw new Error(`RPC 不支援 "${tag}" 區塊標籤；不會自動降級為 latest（D20）`);
+  return { head, final: block.number };
+}
+
+/**
+ * finality 區塊的標頭（number、timestamp）。用於「期限是否確定已過」的判斷：
+ * 只有 finality 區塊的時間已超過期限，才能確定之後不會再有期限內的交易被納入。
+ * RPC 錯誤或不支援時回傳 null（未知）—— 呼叫端必須停止動作。
+ */
+async function getFinalityHeader() {
+  const provider = getProvider();
+  if (!provider) return null;
+  return _read("getFinalityHeader", async () => {
+    const block = await provider.getBlock(config.indexer.finality);
+    if (!block) throw new Error(`RPC 不支援 "${config.indexer.finality}" 區塊標籤`);
+    return { number: block.number, timestamp: block.timestamp, hash: block.hash };
+  });
+}
+
+/**
+ * 啟動時核對部署（TASK-OPS-02）：RPC chainId、USDC decimals、合約間的參照、簽署者與協議常數。
+ * 任何不一致即拋錯，服務不啟動 —— 避免對錯誤的鏈或舊部署簽發憑證。
+ * @param {{attestationSigner?:string|null, withdrawSigner?:string|null}} [signers]
+ */
+async function verifyDeployment(signers = {}) {
+  const provider = getProvider();
+  if (!provider) throw new Error("RPC 未設定，無法核對部署");
+
+  const rpcChainId = Number((await provider.send("eth_chainId", [])));
+  if (rpcChainId !== config.chain.chainId) {
+    throw new Error(`RPC 的 chainId (${rpcChainId}) 與設定 (${config.chain.chainId}) 不一致`);
+  }
+
+  const c = config.chain.contracts;
+  for (const [name, address] of Object.entries(c)) {
+    const code = await provider.getCode(address);
+    if (code === "0x") throw new Error(`${name} 地址 ${address} 在 chainId ${rpcChainId} 上沒有合約`);
+  }
+
+  const vault = getVault();
+  const eq = (a, b) => ethers.getAddress(a) === ethers.getAddress(b);
+  const problems = [];
+
+  const [usdcAddr, decimals, maxTtl, grace, selfWindow, roleDispute, roleExit, rolePg, roleXc] = await Promise.all([
+    vault.getUSDCAddress(),
+    getUsdc().decimals(),
+    vault.MAX_MACAROON_TTL(),
+    vault.SETTLEMENT_GRACE(),
+    vault.SELF_SETTLE_WINDOW(),
+    vault.ROLE_DISPUTE().then((r) => vault.getAuthorizedContract(r)),
+    vault.ROLE_EXIT().then((r) => vault.getAuthorizedContract(r)),
+    vault.ROLE_PAYMENT_GATEWAY().then((r) => vault.getAuthorizedContract(r)),
+    vault.ROLE_CROSS_CHAIN().then((r) => vault.getAuthorizedContract(r)),
+  ]);
+
+  if (!eq(usdcAddr, c.usdc)) problems.push(`Vault 的 USDC (${usdcAddr}) 與設定 (${c.usdc}) 不同`);
+  if (Number(decimals) !== config.chain.usdcDecimals) problems.push(`USDC decimals 為 ${decimals}，預期 6`);
+  if (BigInt(config.macaroon.maxTtlSeconds) > maxTtl) {
+    problems.push(`MACAROON_MAX_TTL (${config.macaroon.maxTtlSeconds}) 大於鏈上 MAX_MACAROON_TTL (${maxTtl})`);
+  }
+  if (BigInt(config.macaroon.reportGraceSeconds) >= grace) {
+    problems.push(`REPORT_GRACE_SECONDS (${config.macaroon.reportGraceSeconds}) 必須小於鏈上 SETTLEMENT_GRACE (${grace})`);
+  }
+  if (!eq(roleDispute, c.dispute)) problems.push(`ROLE_DISPUTE 持有者 (${roleDispute}) 不是設定的 Dispute 合約`);
+  if (!eq(roleExit, c.exitManager)) problems.push(`ROLE_EXIT 持有者 (${roleExit}) 不是設定的 ExitManager 合約`);
+  // D10／D11：凍結模組不得被授權
+  if (rolePg !== ethers.ZeroAddress) problems.push(`ROLE_PAYMENT_GATEWAY 已被授予 ${rolePg}（本階段應停用 Gas 代付）`);
+  if (roleXc !== ethers.ZeroAddress) problems.push(`ROLE_CROSS_CHAIN 已被授予 ${roleXc}（本階段應凍結跨鏈）`);
+
+  if (signers.attestationSigner && !(await vault.isValidAttestationSigner(signers.attestationSigner))) {
+    problems.push(`本服務的附署金鑰 ${signers.attestationSigner} 不在 Vault 的有效附署者集合`);
+  }
+  if (signers.withdrawSigner && !eq(await vault.getWithdrawSigner(), signers.withdrawSigner)) {
+    problems.push(`本服務的出金簽署金鑰 ${signers.withdrawSigner} 不是 Vault 的 withdrawSigner`);
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`部署核對失敗（chainId ${rpcChainId}）:\n  - ${problems.join("\n  - ")}`);
+  }
+
+  return {
+    chainId: rpcChainId,
+    maxMacaroonTtl: Number(maxTtl),
+    settlementGrace: Number(grace),
+    selfSettleWindow: Number(selfWindow),
+  };
+}
+
+/** 協議常數（啟動核對後快取）；settleSpan = GRACE + SELF_WINDOW */
+let _params = null;
+async function loadParams() {
+  if (_params) return _params;
+  const vault = getVault();
   const dispute = getDispute();
-  if (!dispute) return null;
-  try {
-    return await dispute.getProviderActiveDisputeCount(provider);
-  } catch {
-    return null;
-  }
+  const exitManager = getExitManager();
+  const [grace, selfWindow, maxTtl, disputeWindow, challengePeriod] = await Promise.all([
+    vault.SETTLEMENT_GRACE(),
+    vault.SELF_SETTLE_WINDOW(),
+    vault.MAX_MACAROON_TTL(),
+    dispute.getDisputeWindow(),
+    exitManager.getChallengePeriod(),
+  ]);
+  _params = {
+    settlementGrace: Number(grace),
+    selfSettleWindow: Number(selfWindow),
+    settleSpan: Number(grace + selfWindow),
+    maxMacaroonTtl: Number(maxTtl),
+    disputeWindow: Number(disputeWindow),
+    challengePeriod: Number(challengePeriod),
+  };
+  return _params;
 }
 
-/**
- * 啟動時核對鏈上安全常數 — MAX_MACAROON_TTL
- *
- * 為何要核對: 這個值是 v2 Exit 挑戰窗口的下界。
- * 若 Gateway 設定大於鏈上常數，簽發出的憑證存續期可能超出
- * ExitManager 的挑戰涵蓋範圍 —— 使用者可在挑戰期外仍持有有效圈存。
- */
-async function verifyOnChainConstants() {
-  const vault = getVault();
-  if (!vault) {
-    console.warn(JSON.stringify({ level: "warn", type: "chain_constants_unverified", hint: "RPC 未設定，略過鏈上常數核對" }));
-    return { verified: false };
-  }
-  const onChainTtl = Number(await vault.MAX_MACAROON_TTL());
-  if (config.macaroon.maxTtlSeconds > onChainTtl) {
-    throw new Error(
-      `MACAROON_MAX_TTL (${config.macaroon.maxTtlSeconds}) 大於鏈上 Vault.MAX_MACAROON_TTL (${onChainTtl})。\n` +
-        `這會使簽發的憑證超出 ExitManager 挑戰窗口的涵蓋範圍，屬安全設定錯誤。`
-    );
-  }
-  return { verified: true, onChainTtl };
+function getParams() {
+  if (!_params) throw new Error("協議參數尚未載入（需先呼叫 chain.loadParams）");
+  return _params;
 }
 
 module.exports = {
   getProvider,
+  resetProvider,
   getVault,
+  getRegistry,
   getDispute,
+  getExitManager,
+  getUsdc,
   getVaultBalance,
+  getAvailableBalance,
   isNonceUsed,
-  isBatchPosted,
-  getProviderActiveDisputeCount,
-  verifyOnChainConstants,
-  VAULT_ABI,
-  DISPUTE_ABI,
+  getSettlement,
+  getSettlementFeeBps,
+  getFinalityBlocks,
+  getFinalityHeader,
+  verifyDeployment,
+  loadParams,
+  getParams,
 };

@@ -1,0 +1,84 @@
+# 供應商整合指南（v3）
+
+供應商只需要做四件事：註冊、驗證憑證、回報用量並**保存證據**、領取收入。
+服務內容與資料傳輸不經過 Gateway，由你與客戶自行處理。規則細節見 [Protocol_Spec_v3.md](./Protocol_Spec_v3.md)，
+端點見 [Gateway_interface.yaml](./Gateway_interface.yaml)。
+
+## 1. 註冊（無須許可）
+
+1. 對 Registry 合約 `approve` USDC 質押額（不低於 `getMinStake()`）。
+2. 呼叫 `Registry.registerProvider(endpointUrl, pubKey, openapiURI, stakeAmount)`。
+3. Indexer 鏡像事件後，你會出現在 `GET /v1/providers`。沒有人工審核。
+
+Gateway 對每個供應商有曝險上限（風控，非鏈上保證）：尚未上鏈的應收（有效圈存上限＋已回報未上鏈）
+不超過質押 × `providerExposureMultiplier`（`GET /v1/meta`）。超過時新的簽發回 `40050`。
+
+## 2. 驗證客戶出示的憑證
+
+客戶在請求中帶 x402 v2 `PaymentPayload`（Gateway 簽發的持有者憑證）。驗證不需要任何 Gateway 秘密，也不需要 Gateway 在線：
+
+```bash
+node scripts/provider-verify.js --rpc $RPC_URL --payment payload.json --provider 0x你的地址 --min-cap 1000000
+```
+
+驗證內容：使用者簽名、Gateway 圈存附署（附署者是否在 `Vault.isValidAttestationSigner`）、收款對象是你、
+鏈與 Vault、上限不低於本次預估費用、尚未到期、尚未在鏈上結算。純函式版本在 `src/core/credential.js` 的 `verifyPaymentPayload`。
+
+憑證是持有者憑證：被截取者可在上限與有效期內使用。請以 TLS 傳輸，並對同一 `macaroonId` 只服務一次。
+
+## 3. 回報用量並保存證據
+
+服務完成後，簽 `UsageReport{macaroonId, actualAmount, reportedAt}`（EIP-712，domain `X402`／`1`／chainId／Vault）並回報：
+
+```
+POST /v1/provider/report
+{ "macaroonId": "…", "actualAmount": "450000", "reportedAt": 1790000000, "providerSignature": "0x…" }
+```
+
+- `0 ≤ actualAmount ≤ maxCap`。回報期限：憑證到期後 15 分鐘內。
+- 回應的 `evidence` 是完整的結算證據包（含 Gateway 的結算附署）。**請立刻保存到自己的儲存**。
+  也可以用 `GET /v1/provider/{address}/evidence`（`AuthQuery` 簽名，`macaroonId = "*"`）整批匯出。
+- 一張憑證只能有一個金額。相同金額重送是冪等的。**不要對同一張憑證簽兩個不同金額**：
+  兩份簽名構成雙簽，任何人都可以憑此罰沒你 10% 的質押，並補償使用者被多收的部分。
+
+Gateway 每小時把已回報的項目送上鏈；上鏈後收入進入你的 Vault 餘額（`GET /v1/provider/{address}/balance` 的 `withdrawableBalance`）。
+
+## 4. Gateway 不可用時自行結算
+
+結算是無須許可的：任何人都可以把已簽名的項目送上鏈，合約逐筆驗證簽名。
+
+```bash
+PROVIDER_KEY=0x… node scripts/provider-settle.js --rpc $RPC_URL --evidence evidence.json
+```
+
+| 時間（E = 憑證到期時間） | 需要的簽名 |
+|---|---|
+| `now ≤ E + 2h` | 使用者簽名、Gateway 圈存附署、你的用量簽名、**Gateway 結算附署**（回報回應中已提供） |
+| `E + 2h < now ≤ E + 4h` | 使用者簽名、Gateway 圈存附署、你的用量簽名（不需結算附署） |
+| `now > E + 4h` | 不能再結算，該筆收入消滅 |
+
+從未向 Gateway 回報的憑證，可用收到的 `PaymentPayload` 自簽用量後在第二階段送鏈：
+
+```bash
+PROVIDER_KEY=0x… node scripts/provider-settle.js --rpc $RPC_URL --from-payment payload.json --amount 300000
+```
+
+腳本只需要 RPC 與付 gas 的金鑰，不依賴 Gateway 的任何服務。加 `--dry-run` 只模擬。
+
+你承擔的風險（D22）：若一筆已回報的款項在 `E + 4h` 前始終無法上鏈（例如使用者鏈上餘額不足），
+Gateway 會在期限後沖銷該筆鏈下收入。Gateway 以圈存、Exit 挑戰與曝險上限降低這個情況，但不是鏈上保證。
+
+## 5. 領取收入
+
+1. 簽 `WithdrawRequest{account, amount, timestamp}`，`POST /v1/provider/{address}/withdraw` 取得 proof。
+2. 以 proof 呼叫 `Vault.providerWithdraw(amount, deadline, nonce, signature)`。
+
+Gateway 不可用時改用 `ExitManager.requestExit(amount)`，等待期滿後 `finalizeExit()`。
+有進行中的爭議時，只有被爭議的金額被保留，其餘仍可提領或退出。
+
+## 6. 爭議
+
+使用者可在結算上鏈後 72 小時內對該筆結算開爭議（金額不超過實付額，並由錢包繳保證金）。
+你必須在證據期（預設 2 天）內呼叫 `Dispute.submitEvidence(disputeId, evidenceHash)`，否則任何人可觸發全額退款。
+退款先由你的 Vault 餘額支付，不足由質押補足。你已回應而仲裁者 7 天內未裁決時，爭議以不退款結案。
+解除質押需等冷卻期滿、沒有進行中的爭議，且最後一筆結算已過爭議窗口。

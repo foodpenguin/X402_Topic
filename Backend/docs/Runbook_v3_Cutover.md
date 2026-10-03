@@ -1,0 +1,142 @@
+# v3 切換、部署與恢復 Runbook
+
+> 適用範圍：本機（anvil）與測試網（Base Sepolia）。主網另需 timelock、KMS／HSM 與治理演練（未完成，見 `TODO.md` 主網 gate）。
+> 本文件的每個程序都對應一個已在本機真實環境執行過的測試；測試檔名列在各節末。公開測試網尚未執行。
+
+## 0. 原則
+
+- 一個資料庫只對應一個 Vault 部署。Gateway、Indexer、workers 啟動時核對，不符即拒絕啟動（`src/core/deployment.js`）。
+- 重新部署合約 = 新的資料庫。舊資料庫保留為舊部署的紀錄；舊部署的資產不搬移、不在新帳本重記。
+- 鏈下帳本只由鏈上事件與已簽名的請求產生。不以清庫、手動改餘額或重跑舊 writer 來「修復」差異。
+- RPC 錯誤或交易結果未知時，程序是「等待並重查」，不是退款或重送新交易。
+
+## 1. 全新部署（測試網）
+
+1. 準備三把互不相同的金鑰：出金簽署、附署、結算送出者（後者只需少量 gas，沒有鏈上特權）。
+2. 部署合約（只部署 Registry、Vault、Dispute、ExitManager；不授予 Gas 代付與跨鏈角色）：
+   ```bash
+   cd foundry
+   WITHDRAW_SIGNER=0x… ATTESTATION_SIGNER=0x… USDC_ADDRESS=0x… \
+     forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --private-key $DEPLOYER_KEY
+   ```
+   腳本會讀回全部角色與參數並 `require`；產出 `foundry/deployments/<chainId>.json`。
+3. 建立新的資料庫並套用 migration：`cd Backend && npx prisma migrate deploy`。
+4. 設定 `.env`（見 `.env.example`）：`DEPLOYMENT_MANIFEST` 指向上一步的 manifest。
+5. 啟動順序：Indexer → workers → API。
+   ```bash
+   npm run start:indexer   # 自 manifest 的 deployBlock 開始；RPC 必須支援 safe 區塊標籤
+   npm run start:workers
+   npm run start:api
+   ```
+   三者啟動時都會核對 chainId、合約間參照、簽署者是否為鏈上設定值、凍結模組未被授權、協議常數。
+6. 檢查：`GET /v1/meta` 的 `indexer.status` 為 `synced`；`GET /v1/health` 為 `healthy`。
+
+## 2. 由 v2 資料庫升級（保留歷史資料）
+
+前提：v3 合約是重新部署（D21）。v2 的鏈下餘額不會帶入 v3。
+
+1. **盤點（唯讀，切換前）**：
+   ```bash
+   node scripts/migrate-v3.js --report > v2-obligations.json
+   ```
+   列出舊部署尚未了結的義務：有效圈存、已鏈下結算但未上鏈的款項（依供應商）、未完成或失敗的結算批次、
+   進行中的爭議、未處理的 Outbox、已簽出的出金 proof 數量、鏈下餘額快照。保存此檔。
+2. **在舊部署上了結義務**：停止 v2 的簽發入口；讓 v2 的回報、結算代送與到期流程把佇列排空；
+   無法排空的項目留在盤點報告中。v2 的代送者與 Indexer 在排空期間必須仍在運作。
+   使用者與供應商在舊 Vault 的資產以舊合約的出金或 Exit 取回；v3 不接手。
+3. **停止 v2 的所有寫入者**（API、workers、Indexer）。備份資料庫（`pg_dump -Fc`）。
+4. **升級 schema**（既有資料庫沒有 Prisma migration 歷史時，先把現有結構標記為基準）：
+   ```bash
+   npx prisma migrate resolve --applied 0000_baseline
+   npx prisma migrate resolve --applied 0001_check_constraints
+   npx prisma migrate deploy          # 套用 0002_v3_ledger
+   ```
+   `0002` 只新增資料表、欄位與 enum 值；`AuditLog.action` 由 enum 就地轉為文字。不刪除任何資料列。
+5. **資料遷移**（可重複執行）：
+   ```bash
+   node scripts/migrate-v3.js --apply --dry-run   # 先看筆數
+   node scripts/migrate-v3.js --apply
+   ```
+   標記舊憑證（`settleSource = 'LEGACY'`）、補齊 bytes32 ID、把保存的簽名正規化為 65-byte。不改動金額與狀態。
+6. 依 §1 的步驟 2、4、5 部署並啟動 v3。新帳本從 0 開始。
+7. 驗證：舊憑證在清單端點標示 `legacy: true`；對舊憑證回報或取證回 `40908`；舊的供應商紀錄不在 `/providers`，
+   需在新部署重新質押註冊。
+
+回退：步驟 4 之前可直接重啟 v2。步驟 4 之後不要重啟 v2 的寫入者（v2 以 Redis 為帳本，重啟會重建出與 v3 不相容的狀態）；
+發生問題時向前修復，或以步驟 3 的備份還原到新的資料庫再重做。
+
+演練紀錄：`test/integration/rel01-migration.test.js`。
+
+## 3. 合約重新部署（v3 → v3'）
+
+依 §1 建立**新的資料庫**。不可沿用舊資料庫：啟動檢查會因 `IndexerState` 屬於另一個部署而拒絕啟動。
+Redis 以 Vault 地址為命名空間，自動分開。舊部署的未了結義務同 §2 步驟 2：在舊部署上以結算或 Exit 了結。
+
+## 4. 恢復程序
+
+### 4.1 Redis 資料遺失或不一致
+```bash
+node scripts/rebuild-redis.js            # 由 PostgreSQL 重建並驗證
+node scripts/rebuild-redis.js --verify   # 只比對
+```
+不需停機。對帳 worker 每 10 分鐘也會自動以 PostgreSQL 修復 Redis。
+演練：`e07-redis-loss-pg-restore.test.js`。
+
+### 4.2 PostgreSQL 由備份還原
+1. 停止 API、workers、Indexer。
+2. 還原備份到資料庫（`pg_restore`）。
+3. `node scripts/rebuild-redis.js`（Redis 內的版本可能比還原後的帳本新，必須重建）。
+4. 啟動 Indexer：自備份時的掃描進度重放之後的鏈上事件。
+5. `POST /v1/admin/reconcile`，確認 `chainMismatches` 為空。
+
+備份之後才產生的鏈下資料會遺失，後果如下（差額都可由稽核紀錄解釋）：
+- 備份後簽發並已上鏈的憑證：依鏈上事件入帳，稽核紀錄 `UNKNOWN_SETTLEMENT_POSTED`。
+- 備份後簽出並已使用的出金 proof：依鏈上事件扣款，稽核紀錄 `WITHDRAWAL_WITHOUT_PENDING_PROOF`；nonce 起點自動前推。
+- 備份後簽發但尚未上鏈的憑證：Gateway 不再知道它們。供應商持有證據，仍可在期限內自行送鏈；
+  屆時依鏈上事實入帳，使用者可用餘額可能為負並被停止簽發，需人工處理。**備份頻率決定這個風險窗口。**
+
+演練：`e07` 第 4 個測試（`pg_dump`／`pg_restore` 到新資料庫後重放）。
+
+### 4.3 Indexer 死信（`/meta.indexer.status = degraded`、`gaps.count > 0`）
+```bash
+node scripts/dead-letters.js list
+node scripts/dead-letters.js retry <id>     # 排除原因後
+```
+或 `GET /v1/admin/dead-letters`、`POST /v1/admin/dead-letters/{id}/retry`。
+死信涉及的帳戶在修復前不能簽發與出金；其他帳戶不受影響。沒有「略過」：鏈上事件代表真實的資金變動。
+無法解碼的事件表示合約與 ABI 不符：`npm run abis:gen` 後重試。
+演練：`e06-indexer-gaps-scale.test.js`。
+
+### 4.4 結算交易結果未知
+`SettlementTx.status = SENDING` 代表已保存簽名交易、結果尚未判明。代送 worker 每輪以收據與送出者 nonce 判定：
+有收據 → `MINED`；同一 nonce 已被其他交易使用且無收據 → `DROPPED` 並把項目放回佇列；其餘 → 逾時後原樣重送同一筆交易。
+判明前不送新批次。不需要人工介入；不要手動把項目改回 `QUEUED`。
+演練：`e04-unknown-broadcast.test.js`。
+
+### 4.5 RPC 不支援 `safe` 或暫時不可用
+Indexer 停在原地並回報 `degraded`；到期釋放、出金回收也停止；簽發與出金回 `50302`／`50301`。
+不要把 `INDEXER_FINALITY` 改成 `latest` 來繞過（production 會拒絕啟動）。換用支援 `safe` 的 RPC。
+演練：`e08-reorg-finality.test.js`。
+
+### 4.6 鏈重組
+Indexer 自動偵測（比對已保存的區塊 hash）、回溯到共同祖先、以反向分錄撤銷其後的事件，再重放新鏈。
+重組深度超過 `INDEXER_REORG_WINDOW`（256 個區塊）時停止並告警，需人工確認。
+演練：`e08`。
+
+### 4.7 Gateway 長時間不可用
+- 供應商：以先前保存的證據自行送鏈（`scripts/provider-settle.js`）。含結算附署者可立即送；
+  其餘在憑證到期 2 小時後、4 小時內可送。演練：`e11-provider-offline-settle.test.js`。
+- 使用者與供應商：`ExitManager.requestExit` → 等待 `claimableAt` → `finalizeExit`。不需要 Gateway 簽名，也不受 pause 影響。
+- Gateway 恢復後：Indexer 依鏈上事件對齊帳本，不需額外操作。
+
+## 5. 監控要點
+
+`GET /v1/admin/metrics`：`deadLetters`、`deficitAccounts`、`conflictingTickets`、`settlementTxInFlight`、
+`awaitingSettlementTotal`、`outboxLagSeconds`、`lastReconciliation`。
+日誌中 `level: "alert"` 的事件（治理操作、雙簽、未知結算、對帳不一致、死信）應接到告警。
+
+## 6. 尚未在公開測試網驗證
+
+- Base Sepolia RPC 的 `safe` 標籤可用性與落後幅度、實際 gas 成本與批次大小（本機估計每筆約 78k gas）。
+- 真實 USDC 合約（本機使用 MockUSDC）、Privy 與前端部署環境。
+- 長時間運轉（每小時結算、積壓、RPC 限流）。

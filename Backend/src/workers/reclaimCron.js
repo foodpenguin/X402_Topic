@@ -1,165 +1,86 @@
 // src/workers/reclaimCron.js
-// 逾期未上鏈的出金回收 — 設計文件 §13.3-D
+// 回收逾期未使用的出金 proof（TASK-BE-05；CR-WD-01）
 //
-// 情境: 使用者取得 WithdrawProof 後**未上鏈**（放棄、錢包出錯、gas 不足）。
-//   此時 Redis/PG 餘額已扣，鏈上卻沒有對應交易 —— 錢被卡在帳面上消失。
-//
-// 本 worker 於 proof deadline 過後查證鏈上 isNonceUsed:
-//   false → proof 確定作廢（deadline 已過，鏈上不會再接受）→ 安全退回餘額
-//   true  → 使用者其實已上鏈，等 Indexer 確認即可，不動作
-//
-// 為何 nonce 消耗是安全的: nonce 已遞增且該筆 proof 已逾期，
-//   即使攻擊者持有舊 proof 也無法再使用（鏈上 deadline 檢查會擋下）。
+// 一張 proof 的款項只在下列條件**全部確定**時才退回可用餘額：
+//   1. finality 區塊的時間已超過 proof 的 deadline（之後不可能再有期限內的出金被納入）；
+//   2. 在同一個 finality 區塊查詢 Vault.isNonceUsed 為 false。
+// RPC 錯誤或狀態未知 → 不動作，下一輪再試。nonce 已使用 → 由 Indexer 依 Withdrawn 事件銷帳。
+// 舊版在查詢失敗時當成「未使用」而退款，造成已出金的款項再次入帳；此處一律不猜。
 
 "use strict";
 
 const { config } = require("../core/config");
-const { getPrisma, enqueueOutbox } = require("../core/db");
-const redis = require("../redis");
+const { getPrisma, audit } = require("../core/db");
+const ledger = require("../core/ledger");
 const chain = require("../chain");
+const { makeLoop, log } = require("./loop");
 
-let _running = false;
-let _timer = null;
+const BATCH = 200;
 
-/** 單筆回收 */
-async function reclaimOne(tx) {
-  const prisma = getPrisma();
-  const isProvider = tx.type === "PROVIDER_WITHDRAW";
-  const account = isProvider ? tx.providerAddress : tx.userAddress;
-  if (!account) return false;
-
-  // 查證鏈上是否其實已使用該 nonce
-  const nonceRow = isProvider
-    ? await prisma.provider.findUnique({ where: { address: account }, select: { withdrawNonce: true } })
-    : await prisma.user.findUnique({ where: { address: account }, select: { nonce: true } });
-  const nonce = isProvider ? nonceRow?.withdrawNonce : nonceRow?.nonce;
-  if (nonce === undefined || nonce === null) return false;
-
-  const used = await chain.isNonceUsed(account, nonce);
-  if (used === null) {
-    // 查不到鏈上狀態 → 不動作（fail-closed：寧可晚點退，不可誤退）
-    return false;
-  }
-  if (used) {
-    // 其實已上鏈，交由 Indexer 更新終態
-    return false;
-  }
-
-  // 樂觀鎖：只有仍為 PENDING 才回收
-  const result = await prisma.$transaction(async (t) => {
-    const updated = await t.onChainTransaction.updateMany({
-      where: { id: tx.id, status: "PENDING" },
-      data: { status: "FAILED" },
+/** @returns {Promise<'reclaimed'|'skipped'>} */
+async function reclaim(prisma, id) {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRawUnsafe(`SELECT "status"::text AS status FROM "Withdrawal" WHERE "id" = $1::uuid FOR UPDATE`, id);
+    if (rows.length === 0 || rows[0].status !== "PENDING") return "skipped";
+    const w = await tx.withdrawal.findUnique({ where: { id } });
+    await tx.withdrawal.update({ where: { id }, data: { status: "RECLAIMED", reclaimedAt: new Date() } });
+    await ledger.applyOp(tx, {
+      opKey: `reclaim:${id}`,
+      kind: "reclaim",
+      refType: "Withdrawal",
+      refId: id,
+      entries: [
+        { address: w.account, bucket: ledger.BUCKET.WITHDRAW_PENDING, delta: -w.amount },
+        { address: w.account, bucket: ledger.BUCKET.AVAILABLE, delta: w.amount },
+      ],
     });
-    if (updated.count === 0) return { handled: false };
-
-    if (isProvider) {
-      await t.provider.update({
-        where: { address: account },
-        data: { pendingBalance: { increment: tx.grossAmount } },
-      });
-    } else {
-      await t.user.update({
-        where: { address: account },
-        data: { availableBalance: { increment: tx.grossAmount } },
-      });
-    }
-
-    await enqueueOutbox(t, {
-      aggregateType: isProvider ? "Provider" : "User",
-      aggregateId: account,
-      eventType: "BALANCE_CREDITED",
-      payload: { address: account, amount: tx.grossAmount, reason: "withdraw_proof_expired" },
+    await audit(tx, {
+      action: "WITHDRAW_PROOF_RECLAIMED",
+      actorRole: "system",
+      targetId: id,
+      targetType: "Withdrawal",
+      details: { account: w.account, amount: w.amount, nonce: w.nonce },
     });
-
-    return { handled: true };
+    return "reclaimed";
   });
-
-  if (!result.handled) return false;
-
-  // Redis 退回（冪等；失敗由 Outbox 兜底）
-  try {
-    if (isProvider) {
-      await redis.provider.increasePending(account, tx.grossAmount);
-    } else {
-      await redis.balance.increaseAvailable(account, tx.grossAmount);
-    }
-  } catch (e) {
-    console.warn(
-      JSON.stringify({
-        level: "warn",
-        type: "reclaim_redis_deferred",
-        txId: tx.id,
-        error: e.message,
-        hint: "PG 已退回，Redis 將由 Outbox Worker 重放",
-      })
-    );
-  }
-
-  console.log(
-    JSON.stringify({
-      level: "info",
-      type: "withdraw_proof_reclaimed",
-      account,
-      amount: tx.grossAmount.toString(),
-      txId: tx.id,
-      hint: "proof 逾期未上鏈，餘額已安全退回（nonce 已耗損，舊 proof 不可重放）",
-    })
-  );
-  return true;
 }
 
 async function runOnce() {
   const prisma = getPrisma();
+  const out = { checked: 0, reclaimed: 0, used: 0, unknown: 0 };
 
-  // proof 有效期 + 緩衝，確保確實已逾期
-  const cutoff = new Date(Date.now() - (config.withdraw.proofTtlSeconds + 300) * 1000);
+  const fin = await chain.getFinalityHeader();
+  if (!fin) {
+    log("error", "reclaim", "finality block unavailable; nothing reclaimed this round");
+    return { ...out, chainUnknown: true };
+  }
+  // deadline + 緩衝 < finality 區塊時間
+  const cutoff = new Date((fin.timestamp - config.withdraw.reclaimMarginSeconds) * 1000);
 
-  const stale = await prisma.onChainTransaction.findMany({
-    where: {
-      status: "PENDING",
-      type: { in: ["USER_WITHDRAW", "PROVIDER_WITHDRAW"] },
-      txHash: null,
-      createdAt: { lt: cutoff },
-    },
-    take: 100,
+  const candidates = await prisma.withdrawal.findMany({
+    where: { status: "PENDING", chainId: config.chain.chainId, deadline: { lt: cutoff } },
+    orderBy: { deadline: "asc" },
+    take: BATCH,
   });
 
-  let reclaimed = 0;
-  for (const tx of stale) {
-    try {
-      if (await reclaimOne(tx)) reclaimed++;
-    } catch (e) {
-      console.error(
-        JSON.stringify({ level: "error", type: "reclaim_failed", txId: tx.id, error: e.message })
-      );
+  for (const w of candidates) {
+    out.checked++;
+    const used = await chain.isNonceUsed(w.account, w.nonce, fin.number);
+    if (used === null) {
+      out.unknown++;
+      continue;
     }
+    if (used) {
+      out.used++; // 已在鏈上使用：等待 Indexer 套用 Withdrawn 事件
+      continue;
+    }
+    if ((await reclaim(prisma, w.id)) === "reclaimed") out.reclaimed++;
   }
 
-  if (reclaimed > 0) {
-    console.log(JSON.stringify({ level: "info", type: "withdraw_proofs_reclaimed", count: reclaimed }));
-  }
-  return reclaimed;
+  if (out.reclaimed || out.unknown) log("info", "reclaim", "round complete", out);
+  return out;
 }
 
-async function start() {
-  _running = true;
-  const loop = async () => {
-    if (!_running) return;
-    try {
-      await runOnce();
-    } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "reclaim_cron_error", error: e.message }));
-    }
-    _timer = setTimeout(loop, config.workers.expiryCronMs);
-  };
-  loop();
-  console.log(JSON.stringify({ level: "info", msg: "reclaimCron started" }));
-}
+const loop = makeLoop("reclaim", () => config.workers.reclaimCronMs, runOnce);
 
-function stop() {
-  _running = false;
-  if (_timer) clearTimeout(_timer);
-}
-
-module.exports = { start, stop, runOnce, reclaimOne };
+module.exports = { ...loop, runOnce, reclaim };

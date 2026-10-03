@@ -1,0 +1,46 @@
+# X402 本機整合測試環境（TASK-TST-01）
+#
+# 專用、隔離的 PostgreSQL 與 Redis。只綁定 127.0.0.1，使用非預設 port，避免與本機其他服務衝突。
+# anvil 由測試 harness 以本機 foundry 啟動（版本與 forge 一致）。
+#
+# 啟動:  docker compose -p x402-mvp-test -f docker-compose.test.yml up -d --wait
+# 停止:  docker compose -p x402-mvp-test -f docker-compose.test.yml down
+# 清除資料（僅此專案的 volume）:  docker compose -p x402-mvp-test -f docker-compose.test.yml down -v
+#
+# 測試帳密為固定的本機測試值，不得用於任何共享或正式環境。
+name: x402-mvp-test
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_USER: x402_test
+      POSTGRES_PASSWORD: x402_test_local_only
+      POSTGRES_DB: x402_test
+    command: ["postgres", "-c", "max_connections=200", "-c", "fsync=off", "-c", "full_page_writes=off"]
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U x402_test -d x402_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:

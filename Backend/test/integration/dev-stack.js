@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+// test/integration/dev-stack.js
+// 本機完整環境：anvil＋部署 v3 合約＋Gateway API＋Indexer＋workers，並以真實交易產生示範資料。
+// 用於前端串接驗收（TASK-FE-A1～A7、E12）與手動操作。全部是本機測試資源，金鑰為 anvil 公開的預設測試金鑰。
+//
+// 前提：npm run test:env:up（測試用 PostgreSQL／Redis，只綁 127.0.0.1）
+// 啟動：node test/integration/dev-stack.js            （API 於 http://127.0.0.1:3001/v1）
+// 前端：NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1  NEXT_PUBLIC_CHAIN_ID=31337
+//
+// 控制端點（只綁 127.0.0.1:3999；驗收時用來製造狀態）：
+//   GET /state                         目前位址、區塊與帳本摘要
+//   POST /deposit?who=user&amount=N    鏈上入金
+//   POST /issue?who=user&cap=N         簽發一張憑證
+//   POST /report?id=UUID&amount=N      供應商回報
+//   POST /settle                       立即執行一輪結算代送
+//   POST /indexer?run=0|1              暫停／恢復 Indexer
+//   POST /mining?run=0|1               暫停／恢復出塊
+//   POST /gap                          製造一筆死信（入金事件套用失敗）
+//   POST /gap/resolve                  排除原因並重試全部死信
+//   POST /unstake                      供應商 provider2 發起解質押
+//   POST /rpc?down=0|1                 讓 Gateway 的 RPC 中斷／恢復
+//   POST /shutdown                     乾淨結束
+// 結束：Ctrl+C 或 POST /shutdown（會停止 anvil 並刪除本次建立的資料庫）
+
+"use strict";
+
+const http = require("http");
+const { setup, teardown, j } = require("./harness");
+
+const API_PORT = Number(process.env.DEV_STACK_PORT || 3001);
+const CTRL_PORT = Number(process.env.DEV_STACK_CTRL_PORT || 3999);
+
+async function main() {
+  const env = await setup({
+    port: API_PORT,
+    env: {
+      CORS_ORIGINS: process.env.CORS_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000",
+      // 預設與正式相同的限流；自動化檢查會密集輪詢，可用 DEV_STACK_RATE_LIMIT_MULTIPLIER 調高
+      RATE_LIMIT_MULTIPLIER: process.env.DEV_STACK_RATE_LIMIT_MULTIPLIER || "1",
+    },
+  });
+
+  // ── 示範資料（全部經由真實交易與 API）──
+  await env.registerProvider("provider", 500_000000n, "https://api.alpha-llm.example/v1");
+  await env.registerProvider("provider2", 150_000000n, "https://inference.beta.example");
+  await env.mintAndDeposit("user", 25_000000n);
+  await env.sync();
+  const t1 = await env.issue("user", "provider", 3_000000n);
+  await env.report("provider", t1.res.body.macaroonId, t1.res.body.macaroonIdHash, 1_250000n);
+  await env.workers.settlement.runOnce();
+  const t2 = await env.issue("user", "provider", 2_000000n);
+  await env.report("provider", t2.res.body.macaroonId, t2.res.body.macaroonIdHash, 800000n); // 已回報、尚未上鏈
+  await env.issue("user", "provider2", 1_500000n); // 圈存中
+  await env.sync();
+
+  // ── 背景：出塊、Indexer、workers ──
+  const flags = { indexer: true, mining: true };
+  const poison = [];
+  let busy = false;
+  const loop = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      if (flags.mining) await env.mine(1);
+      if (flags.indexer) await env.indexer.tick();
+      await env.workers.outbox.runOnce();
+    } catch (e) {
+      console.error("[dev-stack] loop:", e.message);
+    } finally {
+      busy = false;
+    }
+  }, 1500);
+  const slow = setInterval(async () => {
+    try {
+      await env.workers.expiry.runOnce();
+      await env.workers.reclaim.runOnce();
+      await env.workers.exitChallenger.runOnce();
+    } catch (e) {
+      console.error("[dev-stack] workers:", e.message);
+    }
+  }, 15000);
+
+  const actions = {
+    "GET /state": async () => ({
+      api: `http://127.0.0.1:${API_PORT}/v1`,
+      rpc: env.anvil.rpcUrl,
+      chainId: env.config.chain.chainId,
+      contracts: env.manifest.contracts,
+      accounts: Object.fromEntries(["user", "user2", "provider", "provider2", "other"].map((n) => [n, env.address(n)])),
+      head: await env.provider.getBlockNumber(),
+      flags,
+      indexer: await env.indexerStatus.getStatus(env.prisma),
+      user: await env.account("user"),
+      provider: await env.account("provider"),
+    }),
+    "POST /deposit": async (q) => {
+      const r = await env.mintAndDeposit(q.get("who") || "user", BigInt(q.get("amount") || "1000000"));
+      return { txHash: r.hash, blockNumber: r.blockNumber };
+    },
+    "POST /issue": async (q) => {
+      const t = await env.issue(q.get("who") || "user", q.get("provider") || "provider", BigInt(q.get("cap") || "1000000"), Number(q.get("ttl") || 600));
+      return t.res.body;
+    },
+    "POST /report": async (q) => {
+      const t = await env.ticket(q.get("id"));
+      const name = t.providerAddress === env.address("provider") ? "provider" : "provider2";
+      return (await env.report(name, t.macaroonId, t.macaroonIdHash, BigInt(q.get("amount") || "0"))).body;
+    },
+    "POST /settle": async () => env.workers.settlement.runOnce(),
+    "POST /indexer": async (q) => ((flags.indexer = q.get("run") !== "0"), flags),
+    "POST /mining": async (q) => ((flags.mining = q.get("run") !== "0"), flags),
+    "POST /gap": async () => {
+      const receipt = await env.mintAndDeposit("user", 1_000000n);
+      const vault = env.manifest.contracts.vault.toLowerCase();
+      const log = receipt.logs.find((l) => l.address.toLowerCase() === vault);
+      const row = await env.prisma.onChainTransaction.create({
+        data: { txHash: receipt.hash, chainId: env.config.chain.chainId, type: "DEPOSIT", status: "SUCCESS", logIndex: log.index },
+      });
+      poison.push(row.id);
+      return { poisoned: receipt.hash, note: "the Deposit event will be dead-lettered after INDEXER_MAX_ATTEMPTS ticks" };
+    },
+    "POST /gap/resolve": async () => {
+      while (poison.length) await env.prisma.onChainTransaction.deleteMany({ where: { id: poison.pop() } });
+      const dead = await env.prisma.processedEvent.findMany({ where: { status: "DEAD" } });
+      const out = [];
+      for (const d of dead) out.push(await env.indexer.retryDead(d.id));
+      return out;
+    },
+    "POST /unstake": async () => {
+      const r = await env.send(env.contracts(env.wallets.provider2).registry.initiateUnstake());
+      return { txHash: r.hash };
+    },
+    "POST /rpc": async (q) => ((env.faults.down = q.get("down") === "1"), { down: env.faults.down }),
+  };
+
+  const ctrl = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x");
+    const fn = actions[`${req.method} ${url.pathname}`];
+    res.setHeader("content-type", "application/json");
+    if (!fn) {
+      res.statusCode = 404;
+      return res.end(j({ error: "unknown", available: Object.keys(actions) }));
+    }
+    try {
+      res.end(j(await fn(url.searchParams)));
+    } catch (e) {
+      res.statusCode = 500;
+      res.end(j({ error: e.message }));
+    }
+  });
+  await new Promise((r) => ctrl.listen(CTRL_PORT, "127.0.0.1", r));
+
+  console.log(
+    j({
+      msg: "dev stack ready",
+      api: `http://127.0.0.1:${API_PORT}/v1`,
+      control: `http://127.0.0.1:${CTRL_PORT}`,
+      rpc: env.anvil.rpcUrl,
+      chainId: env.config.chain.chainId,
+      accounts: { user: env.address("user"), provider: env.address("provider"), provider2: env.address("provider2") },
+    })
+  );
+
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    clearInterval(loop);
+    clearInterval(slow);
+    ctrl.closeAllConnections?.();
+    ctrl.close();
+    await new Promise((r) => setTimeout(r, 1600));
+    await teardown(env).catch((e) => console.error("[dev-stack] teardown:", e.message));
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  // Windows 下背景行程不一定收得到訊號：POST /shutdown 可乾淨結束（停止 anvil、刪除本次的資料庫）
+  actions["POST /shutdown"] = async () => {
+    setTimeout(shutdown, 50);
+    return { stopping: true };
+  };
+}
+
+main().catch((e) => {
+  console.error("[dev-stack] fatal:", e);
+  process.exit(1);
+});

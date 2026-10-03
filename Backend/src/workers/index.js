@@ -1,8 +1,12 @@
 // src/workers/index.js
-// 背景工作進程入口 — 設計文件 §13.1 ③
+// 背景工作進程入口
 //
-// 可整批啟動，也可依 WORKERS 環境變數選擇性啟動（便於獨立擴縮）。
+// 可整批啟動，也可依 WORKERS 環境變數選擇性啟動：
 //   WORKERS=outbox,expiry node src/workers
+//
+// outbox、expiry、reclaim、reconciliation 可多行程並行（PG 列鎖與唯一 opKey 保護）。
+// settlement 與 exitChallenger 共用送出者金鑰：同一把金鑰只應由一個行程使用
+// （多行程不會造成重複扣款，但會互搶 nonce 而降低效率）。
 
 "use strict";
 
@@ -10,6 +14,9 @@ const { validate } = require("../core/config");
 const { disconnect } = require("../core/db");
 const redis = require("../redis");
 const signer = require("../signer");
+const chain = require("../chain");
+const { getPrisma } = require("../core/db");
+const { assertLedgerMatchesDeployment } = require("../core/deployment");
 
 const outboxWorker = require("./outboxWorker");
 const settlementPoster = require("./settlementPoster");
@@ -31,29 +38,29 @@ async function start() {
   validate("worker");
   signer.init();
   await redis.initialize();
+  await chain.verifyDeployment({ attestationSigner: signer.getAddresses().attestationSigner });
+  await chain.loadParams();
+  await assertLedgerMatchesDeployment(getPrisma());
 
   const selected = (process.env.WORKERS || Object.keys(ALL).join(","))
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const started = [];
-  for (const name of selected) {
-    const w = ALL[name];
-    if (!w) {
-      console.warn(JSON.stringify({ level: "warn", msg: `unknown worker: ${name}` }));
-      continue;
-    }
-    await w.start();
-    started.push(name);
-  }
+  const unknown = selected.filter((n) => !ALL[n]);
+  if (unknown.length > 0) throw new Error(`未知的 worker: ${unknown.join(", ")}`);
 
-  console.log(JSON.stringify({ level: "info", msg: "workers started", workers: started }));
+  for (const name of selected) {
+    // 不等待第一輪完成：某個 worker 的第一輪較久不應延後其他 worker 啟動
+    ALL[name].start({ immediate: false });
+  }
+  console.log(JSON.stringify({ level: "info", msg: "workers started", workers: selected, sender: signer.getAddresses().sender }));
 
   const shutdown = async (sig) => {
     console.log(JSON.stringify({ level: "info", msg: `received ${sig}, stopping workers` }));
-    for (const name of started) ALL[name].stop();
+    await Promise.all(selected.map((name) => ALL[name].stop()));
     await disconnect();
+    await redis.close();
     process.exit(0);
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));

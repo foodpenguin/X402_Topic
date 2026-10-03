@@ -17,6 +17,8 @@ const ERRORS = {
   INVALID_PROVIDER_SIG:   { code: 40014, status: 400, message: "Invalid provider signature (UsageReport)" },
   UNSUPPORTED_CHAIN:      { code: 40016, status: 400, message: "Unsupported chainId" },
   INVALID_LOCK_AUTH:      { code: 40017, status: 400, message: "Invalid LockAuthorization signature" },
+  REPLAYED_REQUEST:       { code: 40018, status: 409, message: "This signed request has already been used" },
+  PREPARE_NOT_FOUND:      { code: 40019, status: 400, message: "No matching prepared authorization (expired, already issued, or parameters differ)" },
 
   // ── 餘額 / 額度 ──
   INSUFFICIENT_BALANCE:   { code: 40012, status: 402, message: "Insufficient available balance" },
@@ -24,6 +26,9 @@ const ERRORS = {
   DAILY_LIMIT_EXCEEDED:   { code: 40043, status: 400, message: "Daily withdraw limit exceeded" },
   BELOW_MIN_WITHDRAW:     { code: 40044, status: 400, message: "Below minimum withdraw amount" },
   EXCEEDS_ONCHAIN_BALANCE:{ code: 40047, status: 402, message: "Amount exceeds on-chain settled balance. Retry after next settlement batch (hourly)." },
+  ACCOUNT_DEFICIT:        { code: 40048, status: 409, message: "Account has a negative available balance pending reconciliation" },
+  EXIT_IN_PROGRESS:       { code: 40049, status: 409, message: "Account has an exit in progress; issuance is suspended until it is finalized or cancelled" },
+  PROVIDER_EXPOSURE_LIMIT:{ code: 40050, status: 403, message: "Provider exposure limit reached (stake-based risk control)" },
 
   // ── 供應商 / 爭議 ──
   PROVIDER_INACTIVE:      { code: 40020, status: 403, message: "Provider not registered or inactive" },
@@ -44,15 +49,22 @@ const ERRORS = {
   NONCE_USED:             { code: 40902, status: 409, message: "Nonce already used" },
   DISPUTE_EXISTS:         { code: 40903, status: 409, message: "Dispute already exists for this macaroon" },
   BATCH_ALREADY_POSTED:   { code: 40904, status: 409, message: "Settlement batch already posted" },
+  MACAROON_EXPIRED:       { code: 40905, status: 409, message: "Reporting window for this credential has closed" },
+  DUPLICATE_MACAROON:     { code: 40906, status: 409, message: "A credential with this id already exists" },
+  LEGACY_CREDENTIAL:      { code: 40908, status: 409, message: "This credential belongs to a previous deployment and cannot be processed here" },
+  CONFLICTING_REPORT:     { code: 40907, status: 409, message: "A different usage amount was already reported for this credential" },
 
   // ── 認證 ──
   UNAUTHORIZED:           { code: 40100, status: 401, message: "Unauthorized" },
+  FORBIDDEN:              { code: 40300, status: 403, message: "Forbidden" },
 
   // ── 限流 / 系統 ──
   RATE_LIMITED:           { code: 42901, status: 429, message: "Rate limit exceeded. Try again later." },
   REDIS_UNAVAILABLE:      { code: 50001, status: 500, message: "Redis connection failed" },
   SIGNER_UNAVAILABLE:     { code: 50002, status: 500, message: "Signing service unavailable" },
   FEATURE_DISABLED:       { code: 50003, status: 501, message: "Feature disabled" },
+  CHAIN_UNAVAILABLE:      { code: 50301, status: 503, message: "On-chain state is temporarily unavailable; fund operations are paused" },
+  SYNC_DEGRADED:          { code: 50302, status: 503, message: "Indexer has unresolved gaps affecting this account; fund operations are paused" },
   INTERNAL:               { code: 50000, status: 500, message: "Internal server error" },
 };
 

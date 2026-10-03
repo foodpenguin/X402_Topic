@@ -1,529 +1,762 @@
 // src/indexer/handlers.js
-// 鏈上事件處理器 — 設計文件 §13.2 流程 [F]
+// 鏈上事件 → PostgreSQL（規格 v3 §7、§10；TASK-IX-01～IX-04）
 //
-// 核心原則:
-//   1. **鏈上是最高權威**。所有 handler 都以鏈上事件為真，覆寫 PG/Redis。
-//   2. **全部冪等**。同一事件重複處理必須無副作用（reorg 重掃時會發生）。
-//   3. **免審核**: 供應商建檔**只能**來自 ProviderRegistered 事件，
-//      Gateway 沒有任何人工建檔路徑（syncedFromChain = true 恆成立）。
+// 原則：
+//   - 資金效果只來自 Vault 事件。Registry／Dispute／ExitManager 事件只更新鏡像資料，不動帳本
+//     （質押補償經 Vault.depositFor 進使用者餘額，會以 Vault 的 Deposit 事件入帳，不重複記）。
+//   - 每個事件的全部效果（帳本分錄、業務狀態、ProcessedEvent 紀錄）在同一個 PG 交易提交。
+//   - 帳本 opKey 含 blockHash：重組後同一筆交易落在新區塊是另一個事件，舊事件先被撤銷。
+//   - 每個處理器記錄 undo（修改前的欄位值、建立的列），重組時原樣還原；帳本以反向分錄撤銷。
+//   - 鏈上事實與鏈下帳不符時（未知的結算、雙簽、已回收的出金被使用），**以鏈上為準入帳並告警**，
+//     不丟棄、不截斷；可用餘額因此可能為負，帳戶會被 guards 停止簽發與出金。
+//   - 無法處理的事件拋出 PermanentEventError → 記為死信（DEAD），Indexer 繼續前進但 appliedBlock 停在缺口前。
 
 "use strict";
 
 const { ethers } = require("ethers");
-const { getPrisma, enqueueOutbox } = require("../core/db");
-const redis = require("../redis");
-const { DISPUTE_REASON, DISPUTE_RESOLUTION } = require("../chain/abis");
+const { config } = require("../core/config");
+const { audit, serializeBigInt } = require("../core/db");
+const ledger = require("../core/ledger");
+const abis = require("../chain/abis");
 
-const ACTIVE_DISPUTE_STATUSES = ["OPENED", "EVIDENCE_PERIOD", "ARBITRATION"];
+class PermanentEventError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "PermanentEventError";
+    this.permanent = true;
+  }
+}
+
+const B = ledger.BUCKET;
+
+// ── 解碼 ────────────────────────────────────
+
+let _ifaces = null;
+function _interfaces() {
+  if (_ifaces) return _ifaces;
+  const c = config.chain.contracts;
+  const gov = abis.OZ_GOVERNANCE_EVENTS;
+  const mk = (abi) => new ethers.Interface([...abi, ...gov.filter((g) => !_hasEvent(abi, g))]);
+  _ifaces = new Map([
+    [c.vault.toLowerCase(), { name: "vault", iface: mk(abis.VAULT_ABI) }],
+    [c.registry.toLowerCase(), { name: "registry", iface: mk(abis.REGISTRY_ABI) }],
+    [c.dispute.toLowerCase(), { name: "dispute", iface: mk(abis.DISPUTE_ABI) }],
+    [c.exitManager.toLowerCase(), { name: "exitManager", iface: mk(abis.EXIT_MANAGER_ABI) }],
+  ]);
+  return _ifaces;
+}
+
+function _hasEvent(abi, fragment) {
+  const name = /event (\w+)/.exec(fragment)[1];
+  return abi.some((x) => x.type === "event" && x.name === name);
+}
+
+/** 測試或重新部署後清除解碼快取 */
+function resetInterfaces() {
+  _ifaces = null;
+}
+
+function watchedAddresses() {
+  const c = config.chain.contracts;
+  return [c.vault, c.registry, c.dispute, c.exitManager];
+}
+
+/**
+ * @returns {{contract:string, name:string, args:object, accounts:string[]} | null} 無法解碼時為 null
+ */
+function decode(log) {
+  const entry = _interfaces().get(log.address.toLowerCase());
+  if (!entry) return null;
+  let parsed;
+  try {
+    parsed = entry.iface.parseLog({ topics: [...log.topics], data: log.data });
+  } catch {
+    return null;
+  }
+  if (!parsed) return null;
+  // 事件參數由任何人提交的交易產生（例如供應商自填的 endpointUrl）。
+  // ethers 對無效 UTF-8 採延遲報錯：parseLog 成功，讀取該欄位時才拋出。
+  // 這裡逐欄取值；字串無法解碼時改以容錯方式解碼，絕不讓單一事件的內容使 Indexer 停住。
+  const args = {};
+  const accounts = [];
+  let lossy = null;
+  try {
+    parsed.fragment.inputs.forEach((input, i) => {
+      let v;
+      try {
+        v = parsed.args[i];
+      } catch {
+        if (input.type !== "string" || input.indexed) throw new Error("cannot decode argument " + input.name);
+        lossy = lossy || _decodeStringsLossy(parsed.fragment, log.data);
+        v = lossy[input.name];
+      }
+      if (typeof v === "bigint") v = v.toString();
+      else if (typeof v === "string" && input.type === "string") v = _cleanText(v);
+      args[input.name] = v;
+      if (input.type === "address" && v !== ethers.ZeroAddress) accounts.push(ethers.getAddress(v));
+    });
+  } catch {
+    return null;
+  }
+  return { contract: entry.name, name: parsed.name, args, accounts: [...new Set(accounts)] };
+}
+
+/** PostgreSQL 的 text／jsonb 不能保存 NUL；同時限制長度，避免鏈上任意長字串撐大資料列 */
+function _cleanText(s) {
+  return s.split(String.fromCharCode(0)).join("").slice(0, 2048);
+}
+
+/** 以 bytes 重新解碼非 indexed 的字串欄位，無效的 UTF-8 位元組以替代字元表示 */
+function _decodeStringsLossy(fragment, data) {
+  const inputs = fragment.inputs.filter((i) => !i.indexed);
+  const types = inputs.map((i) => (i.type === "string" ? "bytes" : i.type));
+  const decoded = ethers.AbiCoder.defaultAbiCoder().decode(types, data);
+  const out = {};
+  inputs.forEach((input, i) => {
+    if (input.type === "string") out[input.name] = ethers.toUtf8String(decoded[i], ethers.Utf8ErrorFuncs.replace);
+  });
+  return out;
+}
+
+/** 被監看合約的名稱（vault／registry／dispute／exitManager）；不是被監看的合約時為 null */
+function contractNameOf(address) {
+  const entry = _interfaces().get(String(address).toLowerCase());
+  return entry ? entry.name : null;
+}
+
+// ── undo 編碼 ───────────────────────────────
+
+function enc(v) {
+  if (typeof v === "bigint") return { $b: v.toString() };
+  if (v instanceof Date) return { $d: v.toISOString() };
+  return v;
+}
+function dec(v) {
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    if ("$b" in v) return BigInt(v.$b);
+    if ("$d" in v) return new Date(v.$d);
+  }
+  return v;
+}
+function encObj(o) {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) out[k] = enc(v);
+  return out;
+}
+function decObj(o) {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) out[k] = dec(v);
+  return out;
+}
+
+// ── 處理器上下文 ────────────────────────────
+
+class Ctx {
+  /**
+   * @param tx Prisma 交易 client
+   * @param ev {chainId, contract, name, args, txHash, logIndex, blockNumber, blockHash, timestamp, gen}
+   */
+  constructor(tx, ev) {
+    this.tx = tx;
+    this.ev = ev;
+    this.opKeys = [];
+    this.undo = [];
+  }
+
+  opKey(kind) {
+    const base = `${kind}:${this.ev.chainId}:${this.ev.blockHash}:${this.ev.logIndex}`;
+    return this.ev.gen > 0 ? `${base}:g${this.ev.gen}` : base;
+  }
+
+  async ledger(kind, entries, { earned = [], refType = "ChainEvent", refId = null } = {}) {
+    const opKey = this.opKey(kind);
+    const applied = await ledger.applyOp(this.tx, {
+      opKey,
+      kind,
+      refType,
+      refId: refId ?? `${this.ev.txHash}:${this.ev.logIndex}`,
+      entries,
+      earned,
+    });
+    if (!applied) throw new PermanentEventError(`ledger op already applied: ${opKey}`);
+    this.opKeys.push(opKey);
+  }
+
+  /** 更新一列並記錄修改前的值 */
+  async patch(model, where, data) {
+    const row = await this.tx[model].findUnique({ where });
+    if (!row) throw new PermanentEventError(`${model} not found: ${JSON.stringify(where)}`);
+    const prev = {};
+    for (const k of Object.keys(data)) prev[k] = row[k];
+    this.undo.push({ t: "patch", model, where, data: encObj(prev) });
+    await this.tx[model].update({ where, data });
+    return row;
+  }
+
+  /** 建立一列並記錄（撤銷時刪除） */
+  async create(model, data, idField = "id") {
+    const row = await this.tx[model].create({ data });
+    this.undo.push({ t: "delete", model, where: { [idField]: enc(row[idField]) } });
+    return row;
+  }
+
+  alert(type, extra = {}) {
+    console.error(
+      JSON.stringify(
+        serializeBigInt({
+          level: "alert",
+          type,
+          event: this.ev.name,
+          txHash: this.ev.txHash,
+          logIndex: this.ev.logIndex,
+          blockNumber: this.ev.blockNumber,
+          ...extra,
+        })
+      )
+    );
+  }
+
+  async audit(action, details, targetId = null, targetType = null) {
+    await audit(this.tx, {
+      action,
+      actorRole: "system",
+      targetId,
+      targetType,
+      details: { ...details, txHash: this.ev.txHash, logIndex: this.ev.logIndex, blockNumber: this.ev.blockNumber },
+    });
+  }
+
+  date() {
+    return new Date(this.ev.timestamp * 1000);
+  }
+}
+
+// ── 共用 ────────────────────────────────────
+
+async function ensureUser(tx, address) {
+  await tx.$executeRawUnsafe(
+    `INSERT INTO "User" ("address", "primaryChainId", "updatedAt") VALUES ($1, $2, now()) ON CONFLICT ("address") DO NOTHING`,
+    address,
+    config.chain.chainId
+  );
+}
+
+async function providerExists(tx, address) {
+  const r = await tx.provider.findUnique({ where: { address }, select: { address: true } });
+  return !!r;
+}
+
+/** 交易歷史列（讀取端點使用；不是帳本） */
+async function recordTx(c, type, { account, provider = null, gross, net = gross, fee = 0n }) {
+  await ensureUser(c.tx, account);
+  const providerAddress = provider && (await providerExists(c.tx, provider)) ? provider : null;
+  await c.create("onChainTransaction", {
+    txHash: c.ev.txHash,
+    chainId: c.ev.chainId,
+    type,
+    status: "SUCCESS",
+    userAddress: account,
+    providerAddress,
+    grossAmount: gross,
+    netAmount: net,
+    feeAmount: fee,
+    blockNumber: BigInt(c.ev.blockNumber),
+    logIndex: c.ev.logIndex,
+    tokenAddress: config.chain.contracts.usdc,
+    requiredConfirms: 0,
+  });
+}
+
+async function governance(c) {
+  await c.create("governanceEvent", {
+    chainId: c.ev.chainId,
+    contract: c.ev.address,
+    eventName: c.ev.name,
+    args: c.ev.args,
+    txHash: c.ev.txHash,
+    logIndex: c.ev.logIndex,
+    blockNumber: BigInt(c.ev.blockNumber),
+  });
+  // 測試網沒有 timelock（D17）：特權操作必須立即可見
+  c.alert("governance_event", { contract: c.ev.contract, args: c.ev.args });
+}
 
 // ── Vault ───────────────────────────────────
 
-/** 入金確認 → 熱帳本增額（這是使用者資金進入系統的唯一入口） */
-async function onDeposit(ev, ctx) {
-  const user = ethers.getAddress(ev.args.user);
-  const amount = ev.args.amount;
-  const prisma = getPrisma();
+const vault = {
+  async Deposit(c, a) {
+    if (ethers.getAddress(a.token) !== ethers.getAddress(config.chain.contracts.usdc)) {
+      throw new PermanentEventError(`Deposit of unsupported token ${a.token}`); // D9：只支援 USDC
+    }
+    const amount = BigInt(a.amount);
+    const user = ethers.getAddress(a.user);
+    await c.ledger("deposit", [{ address: user, bucket: B.AVAILABLE, delta: amount }]);
+    await recordTx(c, "DEPOSIT", { account: user, gross: amount });
+  },
 
-  await prisma.$transaction(async (tx) => {
-    await tx.user.upsert({
-      where: { address: user },
-      create: { address: user, depositedTotal: amount, availableBalance: amount, primaryChainId: ctx.chainId },
-      update: { depositedTotal: { increment: amount }, availableBalance: { increment: amount } },
-    });
+  async SettlementItemApplied(c, a) {
+    const amount = BigInt(a.amount);
+    const fee = BigInt(a.fee);
+    const net = amount - fee;
+    const user = ethers.getAddress(a.user);
+    const provider = ethers.getAddress(a.provider);
+    const hash = a.macaroonId.toLowerCase();
 
-    await _recordTx(tx, ev, ctx, { type: "DEPOSIT", userAddress: user, grossAmount: amount, netAmount: amount });
+    await c.tx.$queryRawUnsafe(`SELECT 1 FROM "MacaroonTicket" WHERE "macaroonIdHash" = $1 FOR UPDATE`, hash);
+    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash } });
 
-    await enqueueOutbox(tx, {
-      aggregateType: "User",
-      aggregateId: user,
-      eventType: "BALANCE_CREDITED",
-      payload: { address: user, amount, reason: "deposit" },
-    });
-  });
+    const posted = {
+      onChainStatus: "POSTED",
+      onChainAmount: amount,
+      onChainFee: fee,
+      onChainTxHash: c.ev.txHash,
+      onChainPostedAt: c.date(),
+      lastRejectReason: null,
+    };
+    // 鏈下沒有對應圈存：直接以鏈上事實入帳（使用者可用餘額可能為負）
+    const chainOnly = [
+      { address: user, bucket: B.AVAILABLE, delta: -amount },
+      { address: provider, bucket: B.AVAILABLE, delta: net },
+    ];
+    const opts = { refType: "MacaroonTicket", refId: t ? t.macaroonId : hash };
 
-  // 熱帳本同步（Outbox 亦會重放，此處為加速）
-  await redis.balance.increaseAvailable(user, amount);
-}
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") {
+      await c.ledger("posted", chainOnly, { ...opts, earned: [{ address: provider, delta: net }] });
+      c.alert("settlement_without_ticket", { macaroonId: hash, user, provider, amount });
+      await c.audit("UNKNOWN_SETTLEMENT_POSTED", { macaroonId: hash, user, provider, amount, fee });
+      await recordTx(c, "SETTLEMENT_ITEM", { account: user, provider, gross: amount, net, fee });
+      return;
+    }
+    if (t.userAddress !== user || t.providerAddress !== provider) {
+      throw new PermanentEventError(`settlement parties differ from ticket ${t.macaroonId}`);
+    }
+    if (t.onChainStatus === "POSTED") throw new PermanentEventError(`ticket ${t.macaroonId} already POSTED`);
 
-/** 出金確認 → 標記交易終態（餘額已於簽發 proof 時扣除） */
-async function onUserWithdrawn(ev, ctx) {
-  const user = ethers.getAddress(ev.args.user);
-  const prisma = getPrisma();
-
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { address: user },
-      data: { withdrawnTotal: { increment: ev.args.amount } },
-    });
-    await _finalizeWithdrawTx(tx, ev, ctx, { userAddress: user, type: "USER_WITHDRAW" });
-  });
-}
-
-async function onProviderWithdrawn(ev, ctx) {
-  const provider = ethers.getAddress(ev.args.provider);
-  const prisma = getPrisma();
-  await prisma.$transaction(async (tx) => {
-    await _finalizeWithdrawTx(tx, ev, ctx, { providerAddress: provider, type: "PROVIDER_WITHDRAW" });
-  });
-}
-
-/** 結算入帳上鏈確認 — §13.3-E 的補記依據 */
-async function onSettlementPosted(ev, ctx) {
-  const batchRoot = ev.args.batchRoot;
-  const prisma = getPrisma();
-
-  const batch = await prisma.settlementBatch.findUnique({ where: { batchRoot } });
-  if (!batch) {
-    // 鏈上有但 PG 沒有：異常（可能是他人送的批次，或 PG 資料遺失）
-    console.error(
-      JSON.stringify({
-        level: "alert",
-        type: "settlement_batch_unknown_onchain",
-        batchRoot,
-        txHash: ev.transactionHash,
-        hint: "鏈上出現本系統未記錄的結算批次，需人工核對",
-      })
-    );
-    return;
-  }
-
-  if (batch.status === "POSTED") return; // 冪等
-
-  await prisma.settlementBatch.update({
-    where: { batchRoot },
-    data: { status: "POSTED", txHash: ev.transactionHash, postedAt: new Date() },
-  });
-}
-
-/** Exit 放款確認 — 免信任逃生梯完成 */
-async function onExitExecuted(ev, ctx) {
-  const account = ethers.getAddress(ev.args.account);
-  const amount = ev.args.amount;
-  const prisma = getPrisma();
-
-  await prisma.$transaction(async (tx) => {
-    await _recordTx(tx, ev, ctx, {
-      type: "USER_WITHDRAW",
-      userAddress: account,
-      grossAmount: amount,
-      netAmount: amount,
-      status: "SUCCESS",
-    });
-  });
-
-  // Exit 繞過 Gateway，熱帳本未曾扣款 → 此處必須同步扣除
-  const { available } = await redis.balance.getBalance(account);
-  const deduct = available < amount ? available : amount;
-  if (deduct > 0n) await redis.balance.decreaseAvailable(account, deduct);
-
-  console.log(
-    JSON.stringify({
-      level: "info",
-      type: "exit_executed",
-      account,
-      amount: amount.toString(),
-      hint: "使用者經免信任逃生梯取回資金",
-    })
-  );
-}
-
-// ── Registry（免審核上架的機制基礎）────────
-
-/**
- * 供應商註冊 → 自動建檔
- *
- * 這是「免審核」的實作點：供應商資料**只能**由本 handler 建立，
- * Gateway 沒有任何人工新增路徑。信任來源是鏈上質押金，不是平台審核。
- */
-async function onProviderRegistered(ev, ctx) {
-  const provider = ethers.getAddress(ev.args.provider);
-  const pubKeyBytes = ev.args.pubKey;
-  // pubKey 為選填 metadata（純支付定位）：空 bytes → null
-  const pubKey =
-    pubKeyBytes && pubKeyBytes !== "0x" && ethers.dataLength(pubKeyBytes) === 32
-      ? Buffer.from(ethers.getBytes(pubKeyBytes)).toString("base64")
-      : null;
-
-  const prisma = getPrisma();
-  const data = {
-    endpointUrl: ev.args.endpointUrl,
-    pubKey,
-    openapiURI: ev.args.openapiURI || null,
-    stakeToken: ethers.getAddress(ev.args.stakeToken),
-    stakeAmount: ev.args.stakeAmount,
-    isActive: true,
-    chainId: ctx.chainId,
-    syncedFromChain: true, // 免審核原則標記
-  };
-
-  await prisma.$transaction(async (tx) => {
-    await tx.provider.upsert({
-      where: { address: provider },
-      create: { address: provider, ...data },
-      update: data,
-    });
-    await enqueueOutbox(tx, {
-      aggregateType: "Provider",
-      aggregateId: provider,
-      eventType: "PROVIDER_SYNCED",
-      payload: {
-        address: provider,
-        metadata: {
-          endpointUrl: data.endpointUrl,
-          pubKey: pubKey || "",
-          openapiURI: data.openapiURI || "",
-          stakeAmount: data.stakeAmount.toString(),
-          isActive: "true",
-          tags: [],
-          supportedChains: [ctx.chainId],
-        },
-      },
-    });
-  });
-
-  await redis.provider.addActiveProvider(provider, Number(data.stakeAmount));
-  await redis.provider.addToChainIndex(provider, ctx.chainId);
-}
-
-async function onProviderUpdated(ev, ctx) {
-  const provider = ethers.getAddress(ev.args.provider);
-  const isActive = ev.args.isActive;
-  const prisma = getPrisma();
-
-  const existing = await prisma.provider.findUnique({ where: { address: provider } });
-  if (!existing) return; // 未註冊即更新：忽略（鏈上不可能發生）
-
-  await prisma.provider.update({
-    where: { address: provider },
-    data: { endpointUrl: ev.args.endpointUrl, isActive, openapiURI: ev.args.openapiURI || null },
-  });
-
-  await redis.provider.invalidateMetadata(provider);
-  if (isActive) {
-    await redis.provider.addActiveProvider(provider, Number(existing.stakeAmount));
-  } else {
-    await redis.provider.removeActiveProvider(provider);
-  }
-}
-
-async function onProviderUnstakeInitiated(ev, ctx) {
-  const provider = ethers.getAddress(ev.args.provider);
-  await getPrisma().provider.update({
-    where: { address: provider },
-    data: {
-      isActive: false,
-      cooldownEnd: new Date(Number(ev.args.cooldownEndTimestamp) * 1000),
-    },
-  });
-  await redis.provider.removeActiveProvider(provider);
-  await redis.provider.invalidateMetadata(provider);
-}
-
-async function onProviderUnstaked(ev, ctx) {
-  const provider = ethers.getAddress(ev.args.provider);
-  await getPrisma().provider.update({
-    where: { address: provider },
-    data: { isActive: false, stakeAmount: 0n, cooldownEnd: null },
-  });
-  await redis.provider.removeActiveProvider(provider);
-}
-
-async function onProviderSlashed(ev, ctx) {
-  const provider = ethers.getAddress(ev.args.provider);
-  const amount = ev.args.slashedAmount;
-  const prisma = getPrisma();
-
-  await prisma.$transaction(async (tx) => {
-    await tx.provider.update({
-      where: { address: provider },
-      data: { stakeAmount: { decrement: amount } },
-    });
-    await tx.treasuryLedger.create({
-      data: { type: "SLASH_INCOME", amount, chainId: ctx.chainId, note: `dispute:${ev.args.disputeId}` },
-    });
-    await tx.auditLog.create({
-      data: {
-        action: "PROVIDER_SLASHED",
-        actorAddress: provider,
-        actorRole: "provider",
-        targetId: ev.args.disputeId,
-        targetType: "Dispute",
-        details: { slashedAmount: amount.toString(), txHash: ev.transactionHash },
-      },
-    });
-  });
-}
-
-// ── Dispute ─────────────────────────────────
-
-/**
- * 爭議開啟 → 凍結供應商
- *
- * 資料流原則（§9）: 鏈上為唯一權威，PG/Redis 一律由 Indexer 回寫。
- * Gateway 不在同一請求內同步寫三個系統。
- */
-async function onDisputeOpened(ev, ctx) {
-  const onChainId = ev.args.disputeId;
-  const user = ethers.getAddress(ev.args.user);
-  const provider = ethers.getAddress(ev.args.provider);
-  const reason = DISPUTE_REASON[Number(ev.args.reason)] || "SERVICE_NOT_DELIVERED";
-  const prisma = getPrisma();
-
-  // 冪等：同一鏈上 disputeId 只建一次
-  const existing = await prisma.dispute.findFirst({ where: { onChainDisputeId: onChainId } });
-  if (existing) return;
-
-  // macaroonId 為 bytes32，需回查 UUID（PG 以 UUID 為主鍵）
-  const macaroonBytes32 = ev.args.macaroonId;
-  const ticket = await _findMacaroonByBytes32(macaroonBytes32);
-  if (!ticket) {
-    console.error(
-      JSON.stringify({
-        level: "alert",
-        type: "dispute_macaroon_unknown",
-        onChainDisputeId: onChainId,
-        macaroonBytes32,
-        hint: "鏈上爭議指向本系統未知的 Macaroon（雙簽驗證應已阻擋，需人工核對）",
-      })
-    );
-    return;
-  }
-
-  const created = await prisma.$transaction(async (tx) => {
-    const d = await tx.dispute.create({
-      data: {
-        macaroonId: ticket.macaroonId,
-        userAddress: user,
-        providerAddress: provider,
-        reason,
-        status: "EVIDENCE_PERIOD",
-        disputedAmount: ev.args.amount,
-        evidenceDeadline: new Date(Date.now() + 48 * 3600 * 1000),
-        onChainDisputeId: onChainId,
-      },
-    });
-    await tx.macaroonTicket.update({
-      where: { macaroonId: ticket.macaroonId },
-      data: { status: "DISPUTED" },
-    });
-    await enqueueOutbox(tx, {
-      aggregateType: "Dispute",
-      aggregateId: d.id,
-      eventType: "DISPUTE_OPENED",
-      payload: {
-        userAddress: user,
-        providerAddress: provider,
-        macaroonId: ticket.macaroonId,
-        disputedAmount: ev.args.amount,
-        status: "EVIDENCE_PERIOD",
-        onChainDisputeId: onChainId,
-        evidenceDeadline: Math.floor(Date.now() / 1000) + 48 * 3600,
-      },
-    });
-    return d;
-  });
-
-  // 凍結（Set；多筆爭議正確累積 — F8）
-  await redis.dispute.freezeProvider(provider, created.id);
-}
-
-async function onDisputeResolved(ev, ctx) {
-  await _closeDispute(ev, ctx, {
-    resolution: DISPUTE_RESOLUTION[Number(ev.args.resolution)],
-    refundAmount: ev.args.refundAmount,
-    slashAmount: ev.args.slashAmount,
-    status: Number(ev.args.resolution) === 2 ? "REJECTED" : "RESOLVED",
-  });
-}
-
-async function onDisputeAutoResolved(ev, ctx) {
-  await _closeDispute(ev, ctx, {
-    resolution: "FULL_REFUND",
-    refundAmount: ev.args.refundAmount,
-    slashAmount: 0n,
-    status: "AUTO_RESOLVED",
-  });
-}
-
-async function _closeDispute(ev, ctx, { resolution, refundAmount, slashAmount, status }) {
-  const onChainId = ev.args.disputeId;
-  const prisma = getPrisma();
-
-  const d = await prisma.dispute.findFirst({ where: { onChainDisputeId: onChainId } });
-  if (!d) return;
-  if (["RESOLVED", "REJECTED", "AUTO_RESOLVED"].includes(d.status)) return; // 冪等
-
-  await prisma.$transaction(async (tx) => {
-    await tx.dispute.update({
-      where: { id: d.id },
-      data: { status, resolution, refundAmount, slashAmount, resolvedAt: new Date() },
-    });
-    if (refundAmount > 0n) {
-      await tx.user.update({
-        where: { address: d.userAddress },
-        data: { availableBalance: { increment: refundAmount } },
+    const cap = t.maxCapAmount;
+    if (t.status === "SETTLED" || t.status === "DISPUTED") {
+      const x = t.actualAmount ?? 0n;
+      const netX = x - t.feeAmount;
+      if (x === amount) {
+        // 與鏈下回報一致：未上鏈的消費與收益轉為已上鏈
+        await c.ledger(
+          "posted",
+          [
+            { address: user, bucket: B.SPENT_UNPOSTED, delta: -amount },
+            { address: provider, bucket: B.EARNED_UNPOSTED, delta: -netX },
+            { address: provider, bucket: B.AVAILABLE, delta: net },
+          ],
+          { ...opts, earned: [{ address: provider, delta: net - netX }] } // 鏈上實際費率與預估的差額
+        );
+        await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, posted);
+      } else {
+        // 雙簽：鏈上金額 Y 與 Gateway 接受的 X 不同。以 Y 為準沖正 X。
+        await c.ledger(
+          "posted",
+          [
+            { address: user, bucket: B.SPENT_UNPOSTED, delta: -x },
+            { address: user, bucket: B.AVAILABLE, delta: x - amount },
+            { address: provider, bucket: B.EARNED_UNPOSTED, delta: -netX },
+            { address: provider, bucket: B.AVAILABLE, delta: net },
+          ],
+          { ...opts, earned: [{ address: provider, delta: net - netX }] }
+        );
+        await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { ...posted, conflict: true });
+        c.alert("equivocation_detected", {
+          macaroonId: t.macaroonId,
+          acceptedAmount: x,
+          onChainAmount: amount,
+          hint: "兩份供應商簽名皆在 UsageReportEvidence 或鏈上交易中；可呼叫 Dispute.slashEquivocation",
+        });
+        await c.audit("EQUIVOCATION_DETECTED", { accepted: x, onChain: amount }, t.macaroonId, "MacaroonTicket");
+      }
+    } else if (t.status === "LOCKED") {
+      // 供應商未經 Gateway 回報、自行送鏈（階段二）：依鏈上金額消費，釋放其餘圈存
+      await c.ledger(
+        "posted",
+        [
+          { address: user, bucket: B.LOCKED, delta: -cap },
+          { address: user, bucket: B.AVAILABLE, delta: cap - amount },
+          { address: provider, bucket: B.AVAILABLE, delta: net },
+        ],
+        { ...opts, earned: [{ address: provider, delta: net }] }
+      );
+      await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, {
+        ...posted,
+        status: "SETTLED",
+        actualAmount: amount,
+        refundedAmount: cap - amount,
+        feeAmount: fee,
+        settledAt: c.date(),
+        settleSource: "CHAIN",
       });
+    } else {
+      // EXPIRED／VOID：鏈下已釋放或沖銷，但鏈上仍結算（理論上只在重組或時鐘異常時出現）
+      await c.ledger("posted", chainOnly, { ...opts, earned: [{ address: provider, delta: net }] });
+      await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, {
+        ...posted,
+        status: "SETTLED",
+        actualAmount: amount,
+        refundedAmount: cap - amount,
+        feeAmount: fee,
+        settledAt: c.date(),
+        settleSource: "CHAIN",
+        conflict: true,
+      });
+      c.alert("settlement_after_release", { macaroonId: t.macaroonId, previousStatus: t.status, amount });
+      await c.audit("SETTLEMENT_AFTER_RELEASE", { previousStatus: t.status, amount }, t.macaroonId, "MacaroonTicket");
     }
-    await enqueueOutbox(tx, {
-      aggregateType: "Dispute",
-      aggregateId: d.id,
-      eventType: "DISPUTE_RESOLVED",
-      payload: { providerAddress: d.providerAddress, status, refundAmount, slashAmount },
+
+    await recordTx(c, "SETTLEMENT_ITEM", { account: user, provider, gross: amount, net, fee });
+  },
+
+  // 任何人都能送出會被拒絕的項目，因此未知的 macaroonId 直接略過（不可成為死信）
+  async SettlementItemRejected(c, a) {
+    const hash = a.macaroonId.toLowerCase();
+    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true } });
+    if (!t) return;
+    await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { lastRejectReason: Number(a.reason) });
+  },
+
+  UserWithdrawn: (c, a) => withdrawn(c, ethers.getAddress(a.user), a, "USER_WITHDRAW"),
+  ProviderWithdrawn: (c, a) => withdrawn(c, ethers.getAddress(a.provider), a, "PROVIDER_WITHDRAW"),
+
+  async ExitExecuted(c, a) {
+    const account = ethers.getAddress(a.account);
+    const amount = BigInt(a.amount);
+    // Exit 繞過 Gateway：直接自可用餘額扣除；不足時保留為負值並由 guards 停止該帳戶
+    await c.ledger("exit", [{ address: account, bucket: B.AVAILABLE, delta: -amount }]);
+    await recordTx(c, "EXIT", { account, gross: amount });
+  },
+
+  async DisputeRefundExecuted(c, a) {
+    const paid = BigInt(a.paid);
+    if (paid === 0n) return;
+    const user = ethers.getAddress(a.user);
+    const provider = ethers.getAddress(a.provider);
+    await c.ledger(
+      "dispute-refund",
+      [
+        { address: provider, bucket: B.AVAILABLE, delta: -paid },
+        { address: user, bucket: B.AVAILABLE, delta: paid },
+      ],
+      { refType: "Dispute", refId: a.disputeId, earned: [{ address: provider, delta: -paid }] }
+    );
+  },
+
+  async DisputeReserveChanged(c, a) {
+    const provider = ethers.getAddress(a.provider);
+    const acct = await ledger.lockAccount(c.tx, provider);
+    c.undo.push({ t: "reserved", address: provider, value: BigInt(acct.disputeReserved).toString() });
+    await ledger.setDisputeReserved(c.tx, provider, BigInt(a.reserved));
+  },
+
+  // 保證金由付款人的錢包轉入 Vault（不動用其 Vault 餘額）：只記 BOND_HELD，不影響可用餘額
+  async DisputeBondReserved(c, a) {
+    const payer = ethers.getAddress(a.payer);
+    const amount = BigInt(a.amount);
+    await c.ledger("bond-reserve", [{ address: payer, bucket: B.BOND_HELD, delta: amount }], {
+      refType: "DisputeBond",
+      refId: a.disputeId,
     });
-  });
+  },
 
-  // 只解除該筆爭議 —— 供應商若仍有其他爭議，凍結必須維持（F8）
-  await redis.dispute.unfreezeProvider(d.providerAddress, d.id);
-  if (refundAmount > 0n) {
-    await redis.balance.increaseAvailable(d.userAddress, refundAmount);
-  }
-}
-
-async function onEvidenceSubmitted(ev, ctx) {
-  const d = await getPrisma().dispute.findFirst({ where: { onChainDisputeId: ev.args.disputeId } });
-  if (!d) return;
-
-  const submitter = ethers.getAddress(ev.args.submitter);
-  const role = submitter.toLowerCase() === d.userAddress.toLowerCase() ? "user" : "provider";
-
-  // 冪等：同一 (dispute, submitter, hash) 只記一次
-  const exists = await getPrisma().disputeEvidence.findFirst({
-    where: { disputeId: d.id, submitterAddress: submitter, evidenceHash: ev.args.evidenceHash },
-  });
-  if (exists) return;
-
-  await getPrisma().disputeEvidence.create({
-    data: {
-      disputeId: d.id,
-      submitterAddress: submitter,
-      submitterRole: role,
-      evidenceHash: ev.args.evidenceHash,
-    },
-  });
-}
-
-// ── ExitManager ─────────────────────────────
-
-async function onExitRequested(ev, ctx) {
-  const account = ethers.getAddress(ev.args.account);
-  console.log(
-    JSON.stringify({
-      level: "info",
-      type: "exit_requested",
-      account,
-      exitId: ev.args.exitId.toString(),
-      amount: ev.args.amount.toString(),
-      claimableAt: Number(ev.args.claimableAt),
-      hint: "挑戰服務應於 claimableAt 前完成挑戰",
-    })
-  );
-  // 實際挑戰由 exitChallenger worker 處理（監聽同一事件）
-}
-
-async function onExitChallenged(ev, ctx) {
-  console.log(
-    JSON.stringify({
-      level: "info",
-      type: "exit_challenged",
-      account: ethers.getAddress(ev.args.account),
-      challengedAmount: ev.args.challengedAmount.toString(),
-      remainingClaimable: ev.args.remainingClaimable.toString(),
-    })
-  );
-}
-
-// ── 內部 helpers ────────────────────────────
-
-async function _recordTx(tx, ev, ctx, fields) {
-  return tx.onChainTransaction.create({
-    data: {
-      txHash: ev.transactionHash,
-      chainId: ctx.chainId,
-      logIndex: ev.index ?? ev.logIndex,
-      blockNumber: BigInt(ev.blockNumber),
-      status: fields.status || "SUCCESS",
-      confirmations: ctx.requiredConfirmations,
-      requiredConfirms: ctx.requiredConfirmations,
-      ...fields,
-    },
-  });
-}
-
-/** 出金上鏈確認：更新既有的 PENDING 記錄，而非新增 */
-async function _finalizeWithdrawTx(tx, ev, ctx, { userAddress, providerAddress, type }) {
-  const where = {
-    status: "PENDING",
-    type,
-    txHash: null,
-    ...(userAddress ? { userAddress } : { providerAddress }),
-    grossAmount: ev.args.amount,
-  };
-  const pending = await tx.onChainTransaction.findFirst({ where, orderBy: { createdAt: "asc" } });
-
-  if (pending) {
-    await tx.onChainTransaction.update({
-      where: { id: pending.id },
-      data: {
-        txHash: ev.transactionHash,
-        logIndex: ev.index ?? ev.logIndex,
-        blockNumber: BigInt(ev.blockNumber),
-        status: "SUCCESS",
-        confirmations: ctx.requiredConfirmations,
-      },
+  async DisputeBondReleased(c, a) {
+    const recipient = ethers.getAddress(a.recipient);
+    const amount = BigInt(a.amount);
+    // 付款人：取該爭議最近一筆未被撤銷的保留分錄
+    const ops = await c.tx.ledgerOp.findMany({
+      where: { kind: "bond-reserve", refType: "DisputeBond", refId: a.disputeId },
+      include: { entries: true },
+      orderBy: { createdAt: "desc" },
     });
-  } else {
-    // 找不到對應 PENDING（可能是 Exit 路徑或災難重建後）→ 補記
-    await _recordTx(tx, ev, ctx, {
-      type,
-      userAddress,
-      providerAddress,
-      grossAmount: ev.args.amount,
-      netAmount: ev.args.amount,
-      status: "SUCCESS",
-    });
-  }
-}
-
-/** bytes32 macaroonId → PG UUID 主鍵 */
-async function _findMacaroonByBytes32(bytes32) {
-  const eip712 = require("../core/eip712");
-  // 無反向映射，只能掃描近期憑證比對雜湊
-  const candidates = await getPrisma().macaroonTicket.findMany({
-    where: { createdAt: { gt: new Date(Date.now() - 30 * 24 * 3600 * 1000) } },
-    select: { macaroonId: true },
-    take: 10000,
-  });
-  for (const c of candidates) {
-    if (eip712.macaroonIdToBytes32(c.macaroonId).toLowerCase() === bytes32.toLowerCase()) {
-      return c;
+    let payer = null;
+    for (const op of ops) {
+      const reverted = await c.tx.ledgerOp.findUnique({ where: { opKey: `revert:${op.opKey}` }, select: { opKey: true } });
+      if (!reverted) {
+        payer = op.entries.find((e) => e.bucket === B.BOND_HELD)?.address || null;
+        break;
+      }
     }
-  }
-  return null;
-}
+    if (!payer) throw new PermanentEventError(`bond reserve not found for dispute ${a.disputeId}`);
+    await c.ledger(
+      "bond-release",
+      [
+        { address: payer, bucket: B.BOND_HELD, delta: -amount },
+        { address: recipient, bucket: B.AVAILABLE, delta: amount },
+      ],
+      { refType: "DisputeBond", refId: a.disputeId }
+    );
+  },
 
-// ── 事件路由表 ──────────────────────────────
+  // 凍結模組（D10／D11）本階段不授予角色，正常不會出現；出現即代表治理啟用了它們 —— 仍依鏈上事實入帳並告警
+  async BalanceAdjusted(c, a) {
+    const amount = BigInt(a.amount);
+    const user = ethers.getAddress(a.user);
+    c.alert("frozen_module_balance_adjusted", { user, amount, isCredit: a.isCredit, caller: a.caller });
+    await c.audit("FROZEN_MODULE_BALANCE_ADJUSTED", { user, amount, isCredit: a.isCredit, caller: a.caller });
+    if (user === ethers.getAddress(config.chain.contracts.vault)) return; // creditTreasury：國庫不在帳戶帳本內
+    await c.ledger("adjust", [{ address: user, bucket: B.AVAILABLE, delta: a.isCredit ? amount : -amount }]);
+  },
 
-const HANDLERS = {
-  // Vault
-  Deposit: onDeposit,
-  UserWithdrawn: onUserWithdrawn,
-  ProviderWithdrawn: onProviderWithdrawn,
-  SettlementPosted: onSettlementPosted,
-  ExitExecuted: onExitExecuted,
-  // Registry
-  ProviderRegistered: onProviderRegistered,
-  ProviderUpdated: onProviderUpdated,
-  ProviderUnstakeInitiated: onProviderUnstakeInitiated,
-  ProviderUnstaked: onProviderUnstaked,
-  ProviderSlashed: onProviderSlashed,
-  // Dispute
-  DisputeOpened: onDisputeOpened,
-  DisputeResolved: onDisputeResolved,
-  DisputeAutoResolved: onDisputeAutoResolved,
-  EvidenceSubmitted: onEvidenceSubmitted,
-  // ExitManager
-  ExitRequested: onExitRequested,
-  ExitChallenged: onExitChallenged,
+  async TreasuryDeposited() {},
+  TreasuryWithdrawn: governance,
+  DailyWithdrawLimitUpdated: governance,
+  AuthorizedContractUpdated: governance,
+  WithdrawSignerUpdated: governance,
+  AttestationSignerUpdated: governance,
+  AttestationSignerRevoked: governance,
+  SettlementFeeUpdated: governance,
 };
 
-module.exports = { HANDLERS, ACTIVE_DISPUTE_STATUSES };
+async function withdrawn(c, account, a, type) {
+  const amount = BigInt(a.amount);
+  const nonce = Number(a.nonce);
+  const rows = await c.tx.$queryRawUnsafe(
+    `SELECT "id" FROM "Withdrawal" WHERE "chainId" = $1 AND "account" = $2 AND "nonce" = $3 FOR UPDATE`,
+    c.ev.chainId,
+    account,
+    nonce
+  );
+  const w = rows.length > 0 ? await c.tx.withdrawal.findUnique({ where: { id: rows[0].id } }) : null;
+  const used = { status: "USED", txHash: c.ev.txHash, usedAt: c.date() };
+
+  if (w && w.amount === amount && (w.status === "PENDING" || w.status === "NEEDS_REVIEW")) {
+    await c.ledger("withdrawn", [{ address: account, bucket: B.WITHDRAW_PENDING, delta: -amount }], {
+      refType: "Withdrawal",
+      refId: w.id,
+    });
+    await c.patch("withdrawal", { id: w.id }, used);
+  } else if (w && w.status === "USED") {
+    throw new PermanentEventError(`withdrawal ${w.id} already USED`);
+  } else {
+    // 已回收的 proof 仍被使用，或鏈下沒有這張 proof：鏈上已付款，直接自可用餘額扣除
+    await c.ledger("withdrawn", [{ address: account, bucket: B.AVAILABLE, delta: -amount }], {
+      refType: "Withdrawal",
+      refId: w ? w.id : null,
+    });
+    if (w) await c.patch("withdrawal", { id: w.id }, { ...used, note: `used after ${w.status}` });
+    c.alert("withdrawal_without_pending_proof", { account, amount, nonce, withdrawalStatus: w ? w.status : null });
+    await c.audit("WITHDRAWAL_WITHOUT_PENDING_PROOF", { account, amount, nonce, status: w ? w.status : null });
+  }
+  // 鏈上已使用的 nonce 高於鏈下配發紀錄時（例如資料庫由備份還原），把配發起點往前推；只會前進，重組時不需還原
+  await c.tx.$executeRawUnsafe(
+    `UPDATE "Account" SET "withdrawNonce" = GREATEST("withdrawNonce", $2) WHERE "address" = $1`,
+    account,
+    nonce
+  );
+  await recordTx(c, type, { account, provider: type === "PROVIDER_WITHDRAW" ? account : null, gross: amount });
+}
+
+// ── Registry（鏡像）─────────────────────────
+
+function _pubKey(hex) {
+  if (!hex || hex === "0x") return null;
+  return Buffer.from(hex.slice(2), "hex").toString("base64");
+}
+
+const registry = {
+  async ProviderRegistered(c, a) {
+    const address = ethers.getAddress(a.provider);
+    const data = {
+      endpointUrl: a.endpointUrl,
+      pubKey: _pubKey(a.pubKey),
+      openapiURI: a.openapiURI || null,
+      stakeToken: ethers.getAddress(a.stakeToken),
+      stakeAmount: BigInt(a.stakeAmount),
+      isActive: true,
+      syncedFromChain: true,
+      chainId: c.ev.chainId,
+      registeredAt: c.date(),
+      cooldownEnd: null,
+    };
+    const existing = await c.tx.provider.findUnique({ where: { address } });
+    if (existing) {
+      await c.patch("provider", { address }, data);
+    } else {
+      await c.tx.provider.create({ data: { address, ...data, supportedChains: [c.ev.chainId] } });
+      // 撤銷時不刪除（可能已有憑證參照），改為停用
+      c.undo.push({ t: "patch", model: "provider", where: { address }, data: { isActive: false, stakeAmount: enc(0n) } });
+    }
+  },
+
+  async ProviderUpdated(c, a) {
+    await c.patch("provider", { address: ethers.getAddress(a.provider) }, {
+      endpointUrl: a.endpointUrl,
+      isActive: a.isActive,
+      openapiURI: a.openapiURI || null,
+    });
+  },
+
+  async ProviderUnstakeInitiated(c, a) {
+    await c.patch("provider", { address: ethers.getAddress(a.provider) }, {
+      isActive: false,
+      cooldownEnd: new Date(Number(a.cooldownEndTimestamp) * 1000),
+    });
+  },
+
+  async ProviderUnstaked(c, a) {
+    await c.patch("provider", { address: ethers.getAddress(a.provider) }, {
+      isActive: false,
+      stakeAmount: 0n,
+      cooldownEnd: null,
+    });
+  },
+
+  ProviderSlashed: (c, a) => reduceStake(c, a.provider, BigInt(a.slashedAmount)),
+  ProviderCompensated: (c, a) => reduceStake(c, a.provider, BigInt(a.amount)),
+
+  MaxSlashPercentageUpdated: governance,
+  MinStakeUpdated: governance,
+  DisputeContractUpdated: governance,
+  VaultUpdated: governance,
+};
+
+async function reduceStake(c, provider, amount) {
+  const address = ethers.getAddress(provider);
+  const row = await c.tx.provider.findUnique({ where: { address } });
+  if (!row) throw new PermanentEventError(`provider not found: ${address}`);
+  if (row.stakeAmount < amount) throw new PermanentEventError(`stake mirror underflow for ${address}`);
+  await c.patch("provider", { address }, { stakeAmount: row.stakeAmount - amount });
+}
+
+// ── Dispute（鏡像；資金效果由 Vault 事件記帳）──
+
+const dispute = {
+  async DisputeOpened(c, a) {
+    const hash = a.macaroonId.toLowerCase();
+    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true } });
+    if (!t) {
+      c.alert("dispute_without_ticket", { macaroonId: hash, disputeId: a.disputeId });
+      return;
+    }
+    await c.create("dispute", {
+      macaroonId: t.macaroonId,
+      userAddress: ethers.getAddress(a.user),
+      providerAddress: ethers.getAddress(a.provider),
+      reason: abis.DISPUTE_REASON[Number(a.reason)],
+      status: "EVIDENCE_PERIOD",
+      disputedAmount: BigInt(a.amount),
+      bondAmount: BigInt(a.bond),
+      evidenceDeadline: new Date(Number(a.evidenceDeadline) * 1000),
+      onChainDisputeId: a.disputeId.toLowerCase(),
+      openedTxHash: c.ev.txHash,
+    });
+  },
+
+  async EvidenceSubmitted(c, a) {
+    const d = await c.tx.dispute.findUnique({ where: { onChainDisputeId: a.disputeId.toLowerCase() } });
+    if (!d) return;
+    const submitter = ethers.getAddress(a.submitter);
+    await c.create("disputeEvidence", {
+      disputeId: d.id,
+      submitterAddress: submitter,
+      submitterRole: submitter === d.providerAddress ? "provider" : "user",
+      evidenceHash: a.evidenceHash,
+    });
+  },
+
+  async DisputeClosed(c, a) {
+    const d = await c.tx.dispute.findUnique({ where: { onChainDisputeId: a.disputeId.toLowerCase() } });
+    if (!d) return;
+    await c.patch("dispute", { id: d.id }, {
+      status: abis.DISPUTE_STATUS[Number(a.status)],
+      resolution: abis.DISPUTE_RESOLUTION[Number(a.resolution)],
+      refundAmount: BigInt(a.refundAmount),
+      slashAmount: BigInt(a.slashAmount),
+      paidFromBalance: BigInt(a.paidFromBalance),
+      paidFromStake: BigInt(a.paidFromStake),
+      unpaid: BigInt(a.unpaid),
+      resolvedAt: c.date(),
+      closedTxHash: c.ev.txHash,
+    });
+    if (BigInt(a.unpaid) > 0n) c.alert("dispute_refund_unpaid", { disputeId: a.disputeId, unpaid: a.unpaid });
+  },
+
+  async EquivocationSlashed(c, a) {
+    const hash = a.macaroonId.toLowerCase();
+    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true } });
+    if (t) await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { conflict: true });
+    await c.audit("EQUIVOCATION_SLASHED", {
+      macaroonId: hash,
+      provider: a.provider,
+      slashAmount: a.slashAmount,
+      compensation: a.compensation,
+      reporter: a.reporter,
+    });
+  },
+
+  EvidencePeriodUpdated: governance,
+};
+
+// ── ExitManager（鏡像；放款由 Vault.ExitExecuted 記帳）──
+
+const exitId = (c, a) => `${c.ev.chainId}:${a.exitId}`;
+
+const exitManager = {
+  async ExitRequested(c, a) {
+    await c.create("exitRequest", {
+      id: exitId(c, a),
+      chainId: c.ev.chainId,
+      exitId: BigInt(a.exitId),
+      account: ethers.getAddress(a.account),
+      amount: BigInt(a.amount),
+      claimable: BigInt(a.amount),
+      requestedAt: c.date(),
+      claimableAt: new Date(Number(a.claimableAt) * 1000),
+      status: "ACTIVE",
+    });
+  },
+  async ExitChallenged(c, a) {
+    await c.patch("exitRequest", { id: exitId(c, a) }, { claimable: BigInt(a.remainingClaimable) });
+  },
+  async ExitFinalized(c, a) {
+    await c.patch("exitRequest", { id: exitId(c, a) }, { status: "FINALIZED", payout: BigInt(a.payout) });
+  },
+  async ExitCancelled(c, a) {
+    await c.patch("exitRequest", { id: exitId(c, a) }, { status: "CANCELLED" });
+  },
+  ChallengePeriodUpdated: governance,
+};
+
+const HANDLERS = { vault, registry, dispute, exitManager };
+// OpenZeppelin 基底事件：四個合約都可能發出
+const COMMON = { Paused: governance, Unpaused: governance, Upgraded: governance, OwnershipTransferred: governance };
+// 已知且不需處理的事件
+const IGNORED = new Set(["Initialized", "OwnershipTransferStarted", "EIP712DomainChanged"]);
+
+/**
+ * 套用一個已解碼的事件（必須在呼叫端的 PG 交易內）
+ * @returns {Promise<{opKeys:string[], undo:object[]}>}
+ */
+async function apply(tx, ev) {
+  const handler = HANDLERS[ev.contract]?.[ev.name] || COMMON[ev.name];
+  if (!handler) {
+    if (IGNORED.has(ev.name)) return { opKeys: [], undo: [] };
+    throw new PermanentEventError(`no handler for ${ev.contract}.${ev.name}`);
+  }
+  const c = new Ctx(tx, ev);
+  await handler(c, ev.args);
+  return { opKeys: c.opKeys, undo: c.undo };
+}
+
+/**
+ * 撤銷一個已套用的事件（重組）：帳本以反向分錄撤銷，業務狀態依 undo 紀錄逆序還原
+ * @param tx
+ * @param {{opKeys:string[], undo:object[]}} record
+ */
+async function revert(tx, record) {
+  for (const opKey of [...(record.opKeys || [])].reverse()) {
+    await ledger.revertOp(tx, opKey);
+  }
+  for (const u of [...(record.undo || [])].reverse()) {
+    if (u.t === "patch") {
+      await tx[u.model].update({ where: u.where, data: decObj(u.data) });
+    } else if (u.t === "delete") {
+      await tx[u.model].deleteMany({ where: decObj(u.where) });
+    } else if (u.t === "reserved") {
+      await ledger.setDisputeReserved(tx, u.address, BigInt(u.value));
+    }
+  }
+}
+
+module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, resetInterfaces, contractNameOf };
