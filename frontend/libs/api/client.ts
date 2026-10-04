@@ -1,10 +1,10 @@
 /**
  * Gateway 讀取 API 的 HTTP client（TASK-FE-A3）。
  *
- * - 只有 GET；本階段沒有任何寫入操作。
+ * - 以 GET 為主。唯一的 POST 是跨鏈入金的登記（只送出來源鏈的交易雜湊；不含簽名、不經手資金）。
  * - 逾時 10 秒（涵蓋連線與讀取 body）；外部 AbortSignal 取消時立刻中止。
  * - 不在這一層重試：重試次數與 429 退避由 libs/query-policy.ts 統一決定，避免兩層重試相乘成請求風暴。
- * - 只送 CORS 安全清單內的標頭（Accept），不會觸發 preflight。
+ * - GET 只送 CORS 安全清單內的標頭（Accept），不會觸發 preflight；POST 另帶 Content-Type: application/json。
  * - Gateway 的讀取端點是公開的，不帶任何認證；Privy token 不會、也不可以送給 Gateway。
  */
 import { appConfig } from '../config'
@@ -17,6 +17,8 @@ export type QueryParams = Record<string, string | number | undefined>
 export interface ApiGetOptions {
   signal?: AbortSignal
   query?: QueryParams
+  /** 設定時以 POST 送出這個 JSON 內容（見 apiPost）。 */
+  jsonBody?: unknown
   /** 測試用：覆寫 base URL、逾時與 fetch 實作。 */
   baseUrl?: string | null
   timeoutMs?: number
@@ -82,9 +84,11 @@ export async function apiGet(path: string, options: ApiGetOptions = {}): Promise
   try {
     let response: Response
     try {
+      const isPost = options.jsonBody !== undefined
       response = await fetchImpl(buildUrl(baseUrl, path, options.query), {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
+        method: isPost ? 'POST' : 'GET',
+        headers: isPost ? { Accept: 'application/json', 'Content-Type': 'application/json' } : { Accept: 'application/json' },
+        ...(isPost ? { body: JSON.stringify(options.jsonBody) } : {}),
         signal: controller.signal,
         cache: 'no-store',
       })
@@ -119,4 +123,9 @@ export async function apiGet(path: string, options: ApiGetOptions = {}): Promise
     clearTimeout(timer)
     external?.removeEventListener('abort', onExternalAbort)
   }
+}
+
+/** 以 JSON 內容送出 POST；逾時、取消與錯誤處理與 apiGet 相同。不重試（由呼叫端決定）。 */
+export function apiPost(path: string, jsonBody: unknown, options: Omit<ApiGetOptions, 'jsonBody'> = {}): Promise<ApiGetResult> {
+  return apiGet(path, { ...options, jsonBody })
 }

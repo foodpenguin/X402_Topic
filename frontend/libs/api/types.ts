@@ -130,3 +130,149 @@ export interface ProviderBalance {
   isFrozen: boolean | null
   asOf: AsOf | null
 }
+
+// ── 跨鏈入金（規格 v3 §12）────────────────────────────────────────────────────
+
+export interface CrossChainSource {
+  chainId: number
+  name: string
+  /** CCTP domain */
+  domain: number
+  usdc: Address
+  tokenMessenger: Address
+  /** Solver 墊付前要求的來源鏈確認數 */
+  confirmations: number
+  explorerUrl: string | null
+}
+
+export interface CrossChainSolverStatus {
+  available: boolean
+  reason: string | null
+  address: Address | null
+  liquidity: UsdcAmount | null
+  minAmount: UsdcAmount | null
+  maxAmount: UsdcAmount | null
+}
+
+export type CrossChainConfig =
+  | { enabled: false }
+  | {
+      enabled: true
+      destination: {
+        chainId: number
+        domain: number
+        solver: Address
+        vault: Address
+        usdc: Address
+      }
+      sources: CrossChainSource[]
+      fees: {
+        /** RPC 不可用時為 null */
+        platformFeeBps: number | null
+        solverSpreadBps: number | null
+        cctpFastFeeBps: number | null
+        cctpStandardFeeBps: number | null
+        /** circle：向 Circle 查得；fallback：查不到，使用 Gateway 設定的預設值 */
+        cctpFeeSource: string | null
+      }
+      solver: CrossChainSolverStatus
+      attestationApi: string | null
+      mockCctp: boolean
+    }
+
+export type CrossChainMode = 'solver' | 'fast'
+
+export interface CrossChainQuote {
+  amount: UsdcAmount
+  mode: CrossChainMode
+  minFinalityThreshold: number
+  maxFee: UsdcAmount
+  fronted: {
+    available: boolean
+    reason: string | null
+    userAmount: UsdcAmount | null
+    platformFee: UsdcAmount
+    solverSpread: UsdcAmount | null
+    estimatedSeconds: number | null
+  }
+  direct: {
+    userAmount: UsdcAmount
+    platformFee: UsdcAmount
+    cctpMaxFee: UsdcAmount
+    estimatedSeconds: number | null
+  }
+}
+
+export type CrossChainPhase =
+  | 'SOURCE_PENDING'
+  | 'SOURCE_CONFIRMED'
+  | 'CREDITED_ON_CHAIN'
+  | 'CREDITED'
+  | 'COMPLETED'
+  | 'REORGED'
+  | 'UNSUPPORTED'
+  | 'NEEDS_ATTENTION'
+  /** Gateway 回傳了前端不認得的值；一律當成「尚未完成」處理 */
+  | 'UNKNOWN'
+
+export interface CrossChainDeposit {
+  id: string
+  phase: CrossChainPhase
+  path: 'SOLVER' | 'DIRECT' | null
+  depositor: Address
+  beneficiary: Address
+  amount: UsdcAmount
+  maxFee: UsdcAmount
+  source: {
+    chainId: number
+    txHash: string
+    confirmations: number | null
+    requiredConfirmations: number | null
+    timestamp: UnixSeconds | null
+  }
+  fronting: {
+    eligible: boolean
+    ineligibleReason: string | null
+    skipReason: string | null
+    fronted: boolean
+    solver: Address | null
+    txHash: string | null
+    at: UnixSeconds | null
+  }
+  attestation: {
+    ready: boolean
+    /** 只在單筆查詢與登記的回應中出現 */
+    message: string | null
+    attestation: string | null
+  }
+  settlement: {
+    /** CCTP 訊息已在目標鏈被接收 */
+    received: boolean
+    outcome: 'REIMBURSED' | 'DIRECT' | 'EXTERNAL' | null
+    txHash: string | null
+    at: UnixSeconds | null
+  }
+  credit: {
+    userAmount: UsdcAmount | null
+    platformFee: UsdcAmount | null
+    solverSpread: UsdcAmount | null
+    cctpFee: UsdcAmount | null
+    txHash: string | null
+    /** Vault 已在目標鏈入帳 */
+    onChain: boolean
+    /** Gateway 帳本已反映；為 true 後這筆餘額才能用於取得憑證 */
+    ledgerApplied: boolean
+  }
+  createdAt: UnixSeconds | null
+}
+
+export interface CrossChainRegisterResult {
+  /** false：來源鏈 RPC 尚未看到這筆交易，稍後重試 */
+  found: boolean
+  deposits: CrossChainDeposit[]
+}
+
+export interface CrossChainDepositList {
+  data: CrossChainDeposit[]
+  pagination: Pagination
+}

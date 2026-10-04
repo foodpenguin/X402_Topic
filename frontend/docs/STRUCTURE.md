@@ -25,6 +25,7 @@ frontend/
 │   ├── login/
 │   ├── providers/
 │   ├── dashboard/
+│   ├── deposit/
 │   ├── provider-dashboard/
 │   ├── docs/ (+ whitepaper, audit, api)
 │   └── blog/
@@ -58,6 +59,7 @@ frontend/
 | `/login` | `index_html/login/page.tsx` |
 | `/providers` | `index_html/providers/page.tsx` |
 | `/dashboard` | `index_html/dashboard/page.tsx` |
+| `/deposit` | `index_html/deposit/page.tsx`（跨鏈入金；元件 `js/components/deposit/CrossChainDeposit.tsx`） |
 | `/provider-dashboard` | `index_html/provider-dashboard/page.tsx` |
 | `/docs` | `index_html/docs/page.tsx` |
 | `/docs/whitepaper` | `index_html/docs/whitepaper/page.tsx` |
@@ -70,3 +72,16 @@ frontend/
 1. 在 `index_html/<路由>/page.tsx` 建立頁面
 2. 在 `app/<路由>/page.tsx` 加入 `export { default } from '...'`
 3. 在 `lang/pages.ts` 補上標題與描述
+
+## 跨鏈入金（2026-10-04 新增）
+
+| 位置 | 內容 |
+|------|------|
+| `libs/crosschain/index.ts` | 純函式：金額解析、hookData 編碼、intentId、進度步驟、合約 ABI |
+| `libs/crosschain/proof.ts` | 直接向 Circle 的證明服務取得訊息與證明（Gateway 停機時的退路） |
+| `libs/api/crosschain.ts` | `/crosschain/*` 端點與回應檢查 |
+| `libs/hooks/useCrossChain.ts` | 設定、報價、單筆進度、清單的查詢 hooks |
+| `js/components/deposit/CrossChainDeposit.tsx` | 入金頁的表單、進度與自行入帳 |
+| `libs/__tests__/crosschain.test.mjs` | 上述純函式與回應檢查的單元測試 |
+
+規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。

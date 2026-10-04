@@ -43,6 +43,16 @@ export const queryKeys = {
   providers: (scope: DeploymentScope, page: number, pageSize: number) =>
     [ROOT, 'public', ...scopeParts(scope), 'providers', page, pageSize] as const,
 
+  /** 跨鏈入金（公開資料）：設定、報價、單筆進度。 */
+  crossChainConfig: (scope: DeploymentScope) => [ROOT, 'public', ...scopeParts(scope), 'crosschain-config'] as const,
+  crossChainQuote: (scope: DeploymentScope, amount: string, mode: string) =>
+    [ROOT, 'public', ...scopeParts(scope), 'crosschain-quote', amount, mode] as const,
+  crossChainDeposit: (scope: DeploymentScope, id: string) =>
+    [ROOT, 'public', ...scopeParts(scope), 'crosschain-deposit', id] as const,
+  /** 帳戶的跨鏈入金清單。 */
+  crossChainDeposits: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'crosschain-deposits'] as const,
+
   /** 錢包帳戶型別（EOA／合約）檢查；資料來自錢包自己的 RPC，不屬於 Gateway 帳戶資料。 */
   walletKind: (chainId: number, address: string) => [ROOT, 'wallet-kind', chainId, address.toLowerCase()] as const,
 }

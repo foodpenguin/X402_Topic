@@ -29,6 +29,10 @@ export const GATEWAY_UNREACHABLE_MESSAGE = '無法連線至 Gateway'
 const CODE_MESSAGES: Record<number, string> = {
   40010: '地址格式錯誤',
   40402: '此地址尚未註冊為供應商',
+  40404: '找不到這筆跨鏈入金',
+  40016: '不支援的來源鏈',
+  40011: '金額格式錯誤或不足以支付費用',
+  50003: '此部署未啟用這項功能',
   42901: '請求過於頻繁',
   50000: 'Gateway 內部錯誤',
   50301: 'Gateway 服務暫時不可用',
