@@ -129,6 +129,31 @@ Indexer 自動偵測（比對已保存的區塊 hash）、回溯到共同祖先�
 - 使用者與供應商：`ExitManager.requestExit` → 等待 `claimableAt` → `finalizeExit`。不需要 Gateway 簽名，也不受 pause 影響。
 - Gateway 恢復後：Indexer 依鏈上事件對齊帳本，不需額外操作。
 
+## 4.8 跨鏈入金（規格 §12）
+
+部署與啟用（對著既有的 Vault，不需重新部署核心合約，也不需要換資料庫）：
+
+1. `forge script script/DeploySolver.s.sol:DeploySolver`（測試網：`node scripts/testnet/deploy-solver.js`，送交易前會以鏈上讀取核對 Circle 合約的 domain 與對端）。
+   產出 `foundry/deployments/<chainId>.crosschain.json`；腳本最後讀回確認 `ROLE_CROSS_CHAIN` 仍為零地址。
+2. 設定 `CROSSCHAIN_*`（見 `.env.example`）後**再**啟動 Indexer：Indexer 只鏡像它開始監看之後掃到的 Solver 事件。
+   先讓 Indexer 掃過部署區塊才設定 `CROSSCHAIN_MANIFEST`，會漏掉那段期間的鏡像（不影響帳本，入帳仍由 Vault 的 `Deposit` 事件記錄）。
+3. 參考 Solver 存入流動性（`node scripts/testnet/deploy-solver.js --liquidity <USDC>`），啟動 workers（`cctpWatcher`、`solverBot`、`cctpRelayer`）。
+
+故障時：
+
+| 現象 | 處理 |
+|------|------|
+| Circle 證明服務不可用 | 轉送者只重查，不改狀態。已墊付的入金不受影響；未墊付的入金與 Solver 的報銷要等服務恢復 |
+| 來源鏈 RPC 不可用 | `/meta.crosschain.watcher.lastError` 有值，掃描停在原地；恢復後自動補掃。使用者可用 `POST /crosschain/deposits` 登記（同樣需要來源鏈 RPC） |
+| 轉送者或整個 Gateway 停機 | 使用者向 Circle 取得訊息與證明後自行呼叫 `Solver.settle`（前端入金頁的「自行送出入帳交易」）。Gateway 恢復後由 Indexer 入帳、轉送者依鏡像結案 |
+| 入金停在 `NEEDS_ATTENTION` | 訊息未經 Solver 合約就被接收（燒毀時沒有把 `destinationCaller` 設為 Solver 合約）。USDC 在合約內但未入帳：owner 以 `sweepUnaccounted` 取回後轉交受益人，並留存紀錄 |
+| 入金停在 `UNSUPPORTED` | `destinationCaller` 指向其他地址或燒毀的不是 USDC；本合約無法完成，需由該 `destinationCaller` 處理 |
+| 參考 Solver 流動性不足 | `GET /crosschain/config` 的 `solver.available=false`；入金改走直接入帳。補充流動性即可恢復 |
+| 需要停止某個 Solver | owner 呼叫 `removeSolver`：該 Solver 不能再墊付或存入，但仍可提款並收到已墊付項目的報銷 |
+| 日誌出現 `settle keeps failing` | 轉送者已連續十次無法送出某筆 `settle`（每三次會丟棄保存的證明並請 Circle 重新出具）。檢查該筆的 `lastError`（資料庫 `CrossChainDeposit`）：證明服務、來源 domain 是否被停用、送出者的 gas |
+| 日誌出現 `reorged out; deposit reopened` | 目標鏈重組掉了墊付或 `settle` 交易；該筆已自動退回並重做，不需人工處理。頻繁出現時檢查 RPC 與 finality 設定 |
+| 入金停在 `lastError = BELOW_RELAY_MINIMUM` | 金額低於 `CROSSCHAIN_RELAY_MIN_AMOUNT`，Gateway 不代付 gas；使用者可自行送出 `settle` |
+
 ## 5. 監控要點
 
 `GET /v1/admin/metrics`：`deadLetters`、`deficitAccounts`、`conflictingTickets`、`settlementTxInFlight`、

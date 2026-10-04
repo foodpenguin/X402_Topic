@@ -19,13 +19,24 @@
 //   POST /gap/resolve                  排除原因並重試全部死信
 //   POST /unstake                      供應商 provider2 發起解質押
 //   POST /rpc?down=0|1                 讓 Gateway 的 RPC 中斷／恢復
+// 跨鏈入金（DEV_STACK_CROSSCHAIN=1 時啟用：另起一條來源鏈的 anvil 與模擬的 Circle 證明服務）：
+//   POST /xc/burn?who=user&amount=N&mode=solver|fast   在來源鏈燒毀（使用者的動作），回傳來源鏈交易雜湊
+//   POST /xc/attest?hold=0|1           讓模擬的 Circle 證明服務暫不／恢復出證明
+//   POST /xc/attest?down=0|1           讓證明服務不可用／恢復
+//   POST /xc/workers?run=0|1           暫停／恢復跨鏈 worker（來源鏈監看、Solver 墊付、轉送）
+//   POST /xc/settle?tx=0x…             以使用者的錢包自行送出 settle（Gateway 轉送者停機時的退路）
 //   POST /shutdown                     乾淨結束
 // 結束：Ctrl+C 或 POST /shutdown（會停止 anvil 並刪除本次建立的資料庫）
 
 "use strict";
 
 const http = require("http");
-const { setup, teardown, j } = require("./harness");
+const harness = require("./harness");
+const crosschainHarness = require("./crosschain-harness");
+const { j } = harness;
+
+const CROSSCHAIN = process.env.DEV_STACK_CROSSCHAIN === "1";
+const { setup, teardown } = CROSSCHAIN ? crosschainHarness : harness;
 
 const API_PORT = Number(process.env.DEV_STACK_PORT || 3001);
 const CTRL_PORT = Number(process.env.DEV_STACK_CTRL_PORT || 3999);
@@ -53,8 +64,13 @@ async function main() {
   await env.issue("user", "provider2", 1_500000n); // 圈存中
   await env.sync();
 
+  if (CROSSCHAIN) {
+    await env.xc.fundSolver(1000_000000n);
+    await env.sync();
+  }
+
   // ── 背景：出塊、Indexer、workers ──
-  const flags = { indexer: true, mining: true };
+  const flags = { indexer: true, mining: true, crosschain: CROSSCHAIN };
   const poison = [];
   let busy = false;
   const loop = setInterval(async () => {
@@ -64,6 +80,14 @@ async function main() {
       if (flags.mining) await env.mine(1);
       if (flags.indexer) await env.indexer.tick();
       await env.workers.outbox.runOnce();
+      if (CROSSCHAIN) {
+        if (flags.mining) await env.xc.mineSource(1);
+        if (flags.crosschain) {
+          await env.xc.workers.watcher.runOnce();
+          await env.xc.workers.bot.runOnce();
+          await env.xc.workers.relayer.runOnce();
+        }
+      }
     } catch (e) {
       console.error("[dev-stack] loop:", e.message);
     } finally {
@@ -132,6 +156,41 @@ async function main() {
     },
     "POST /rpc": async (q) => ((env.faults.down = q.get("down") === "1"), { down: env.faults.down }),
   };
+
+  if (CROSSCHAIN) {
+    const xc = env.xc;
+    actions["GET /xc/state"] = async () => ({
+      sourceChainId: xc.SOURCE_CHAIN_ID,
+      sourceRpc: xc.source.rpcUrl,
+      source: xc.src,
+      solver: xc.manifest.contracts.solver,
+      referenceSolver: xc.solverAddress,
+      attestation: { url: xc.iris.url, hold: xc.iris.state.hold, down: xc.iris.state.down },
+      workers: flags.crosschain,
+      solverInfo: await xc.solver.getSolverInfo(xc.solverAddress).then((r) => ({ liquidity: r.liquidity, pending: r.pending })),
+    });
+    actions["POST /xc/burn"] = async (q) => {
+      const fast = q.get("mode") === "fast";
+      const amount = BigInt(q.get("amount") || "10000000");
+      const b = await xc.burn(q.get("who") || "user", amount, {
+        minFinalityThreshold: fast ? 1000 : 2000,
+        maxFee: fast ? (amount + 9999n) / 10000n : 0n,
+      });
+      return { txHash: b.txHash, sourceChainId: xc.SOURCE_CHAIN_ID, beneficiary: b.beneficiary, amount: amount.toString() };
+    };
+    actions["POST /xc/attest"] = async (q) => {
+      if (q.has("hold")) xc.iris.state.hold = q.get("hold") === "1";
+      if (q.has("down")) xc.iris.state.down = q.get("down") === "1";
+      return { hold: xc.iris.state.hold, down: xc.iris.state.down };
+    };
+    actions["POST /xc/workers"] = async (q) => ((flags.crosschain = q.get("run") !== "0"), flags);
+    actions["POST /xc/settle"] = async (q) => {
+      const proof = await xc.attested(q.get("tx"));
+      if (!proof || proof.status !== "complete") return { settled: false, reason: "attestation not ready" };
+      const r = await env.send(xc.solverAs(q.get("who") || "user").settle(proof.message, proof.attestation));
+      return { settled: true, txHash: r.hash };
+    };
+  }
 
   const ctrl = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");

@@ -20,7 +20,7 @@ before(async () => {
 });
 after(async () => teardown(env));
 
-test("E10 帶著未上鏈債務發起 Exit：已回報的立即上鏈，未回報的圈存被挑戰；只能領走扣除債務後的餘額", async () => {
+test("E10 帶著未上鏈債務發起 Exit：已回報的立即上鏈；一次 Exit 領走扣除債務後的全部餘額", async () => {
   const user = env.address("user");
   // A：已回報 3（未上鏈）；B：圈存 2（未回報）
   const a = await env.issue("user", "provider", 3_000000n);
@@ -45,19 +45,23 @@ test("E10 帶著未上鏈債務發起 Exit：已回報的立即上鏈，未回�
   const wd = await env.requestWithdraw("user", "user", 1_000000n);
   assert.equal(wd.status, 409);
 
-  // 挑戰服務：A 直接上鏈結算（扣 3）；B 以使用者簽名的授權挑戰（可領額扣 2）
+  // 挑戰服務：A 直接上鏈結算（扣 3）。B 是發起前簽的一般憑證，結算期限早於可領取時間：
+  // 到領取時不是已結算就是已消滅，不需要也不能挑戰。
   const r = await env.workers.exitChallenger.runOnce();
   assert.equal(r.urgentSettled, 1, j(r));
-  assert.equal(r.challenged, 1);
+  assert.equal(r.challenged, 0);
   assert.equal(r.errors, 0);
   assert.equal(await env.read.vault.isSettled(a.res.body.macaroonIdHash), true);
   assert.equal(await env.chainBalance("user"), 7_000000n);
-  const onChain = await env.read.exitManager.getExit(user);
-  assert.equal(onChain.claimable, 8_000000n);
-  // 再跑一次：不重複挑戰
-  const r2 = await env.workers.exitChallenger.runOnce();
-  assert.equal(r2.challenged, 0);
-  assert.equal((await env.read.exitManager.getExit(user)).claimable, 8_000000n);
+  assert.equal((await env.read.exitManager.getExit(user)).claimable, 10_000000n);
+  // 任何人想拿 B 來壓低使用者的可領額都會被合約拒絕
+  const evB = (await env.api("GET", "/macaroons/" + b.res.body.macaroonId + "/evidence", undefined, await env.authHeaders("provider", b.res.body.macaroonId))).body.evidence;
+  await assert.rejects(() =>
+    env.send(
+      env.contracts(env.wallets.other).exitManager.challenge(user, [env.eip712.normalizeLockAuth(evB.authorization)], [evB.userSignature], [evB.lockAttestation])
+    )
+  );
+  assert.equal((await env.read.exitManager.getExit(user)).claimable, 10_000000n);
 
   // 期限前不能領
   await assert.rejects(() => env.send(em.finalizeExit()));
@@ -69,16 +73,16 @@ test("E10 帶著未上鏈債務發起 Exit：已回報的立即上鏈，未回�
   const usdcBefore = await env.read.usdc.balanceOf(user);
   await env.send(em.finalizeExit());
   const paid = (await env.read.usdc.balanceOf(user)) - usdcBefore;
-  // 餘額 7（已扣掉付給供應商的 3），其中被挑戰的上限 2 保留在 Vault：領走 5
-  assert.equal(paid, 5_000000n, "payout = min(claimable 8, balance 7 − challenged 2)");
-  assert.equal(await env.chainBalance("user"), 2_000000n, "the challenged cap stays in the Vault");
+  // 餘額 7（已扣掉付給供應商的 3）一次領走；B 沒有回報，債務已在可領取前消滅
+  assert.equal(paid, 7_000000n, "payout = min(claimable 10, balance 7): the 3 owed to the provider stays with the provider");
+  assert.equal(await env.chainBalance("user"), 0n);
   assert.equal(await env.chainBalance("provider"), 3_000000n);
 
   await env.sync();
   await env.workers.expiry.runOnce();
-  // B 一直沒有回報：過結算期限後債務消滅、圈存釋放；保留下來的 2 回到可用餘額，可再出金或 Exit
+  // B 一直沒有回報：過結算期限後鏈下圈存釋放；帳本與鏈上一致
   const acct = await env.account("user");
-  assert.equal(acct.available, 2_000000n);
+  assert.equal(acct.available, 0n);
   assert.equal(acct.locked, 0n);
   assert.equal((await env.prisma.exitRequest.findUnique({ where: { id: exit.id } })).status, "FINALIZED");
   await env.assertReconciled(assert);
@@ -135,32 +139,43 @@ test("E10 pause 期間：入金與 Gateway 出金停止；結算與 Exit 仍可�
   await env.assertReconciled(assert);
 });
 
-test("E10 600 筆有效圈存的帳戶發起 Exit：分頁分批全部挑戰，可領額扣到 0", async () => {
+test("E10 鏡像落後時簽發的 600 筆圈存：分頁分批全部挑戰，上限保留在 Vault", async () => {
+  // 使用者在鏈上發起 Exit，但 Gateway 的鏡像一直沒有同步（模擬 Indexer 嚴重落後；
+  // 正式環境的停滯保護會在此時停止簽發，測試環境把該保護關到很寬才重現得出來）。
+  const user2 = env.address("user2");
+  const em = env.contracts(env.wallets.user2).exitManager;
+  await env.send(em.requestExit(6_000000n));
+  const onChainExit = await env.read.exitManager.getExit(user2);
+
+  // 8.5 小時後 Gateway 仍不知情，照常簽發 600 張 TTL 1 小時的憑證：
+  // 它們的結算期限（到期後 4 小時）晚於可領取時間，領取當下債務可能仍未結算。
+  await env.warp(8.5 * 3600);
   const N = 600;
   const cap = 10000n; // 0.01 USDC × 600 = 6 USDC
   for (let i = 0; i < N; i += 20) {
     const batch = await Promise.all(Array.from({ length: Math.min(20, N - i) }, () => env.issue("user2", "provider", cap, 3600)));
     for (const t of batch) assert.equal(t.res.status, 200, j(t.res.body));
   }
-  const acct = await env.account("user2");
-  assert.equal(acct.locked, BigInt(N) * cap);
-  assert.equal(acct.available, 0n);
+  assert.equal((await env.account("user2")).locked, BigInt(N) * cap);
 
-  const em = env.contracts(env.wallets.user2).exitManager;
-  await env.send(em.requestExit(6_000000n));
+  // 鏡像終於同步：看到進行中的 Exit
   await env.sync();
-
   const r = await env.workers.exitChallenger.runOnce();
   assert.equal(r.errors, 0, j(r));
   assert.equal(r.challenged, N);
-  const onChain = await env.read.exitManager.getExit(env.address("user2"));
-  assert.equal(onChain.claimable, 0n);
+  assert.equal((await env.read.exitManager.getExit(user2)).claimable, 0n);
+  assert.equal(await env.read.exitManager.getChallengedTotal(onChainExit.exitId), BigInt(N) * cap);
 
   await env.sync();
-  const mirror = await env.prisma.exitRequest.findFirst({ where: { account: env.address("user2") } });
+  const mirror = await env.prisma.exitRequest.findFirst({ where: { account: user2 } });
   assert.equal(mirror.claimable, 0n);
   assert.equal(mirror.lastError, null);
-
   const r2 = await env.workers.exitChallenger.runOnce();
   assert.equal(r2.challenged, 0, "idempotent across runs");
+
+  // 可領取時間到了：沒有可領金額（全部被保留）；使用者可取消後之後再發起
+  await env.warp(5 * 3600);
+  await assert.rejects(() => env.send(em.finalizeExit()));
+  assert.equal(await env.chainBalance("user2"), 6_000000n, "funds stay in the Vault backing the challenged credentials");
+  await env.send(em.cancelExit());
 });

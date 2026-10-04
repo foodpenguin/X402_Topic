@@ -6,6 +6,7 @@
 
 "use strict";
 
+process.env.X402_ENV_FILE = "none"; // 檢查工具不依賴本機 .env
 process.env.DATABASE_URL = process.env.DATABASE_URL || "postgresql://unused/check";
 process.env.REDIS_URL = process.env.REDIS_URL || "redis://unused";
 

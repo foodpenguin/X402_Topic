@@ -5,8 +5,9 @@
 //   WORKERS=outbox,expiry node src/workers
 //
 // outbox、expiry、reclaim、reconciliation 可多行程並行（PG 列鎖與唯一 opKey 保護）。
-// settlement 與 exitChallenger 共用送出者金鑰：同一把金鑰只應由一個行程使用
+// settlement、exitChallenger 與 cctpRelayer 共用送出者金鑰：同一把金鑰只應由一個行程使用
 // （多行程不會造成重複扣款，但會互搶 nonce 而降低效率）。
+// solverBot 使用 SOLVER_KEY（參考 Solver 自己的流動性）；未設定時不墊付，入金走標準路徑。
 
 "use strict";
 
@@ -24,6 +25,11 @@ const expiryCron = require("./expiryCron");
 const reconciliation = require("./reconciliation");
 const reclaimCron = require("./reclaimCron");
 const exitChallenger = require("./exitChallenger");
+const cctpWatcher = require("./cctpWatcher");
+const solverBot = require("./solverBot");
+const cctpRelayer = require("./cctpRelayer");
+const crosschain = require("../crosschain");
+const { config } = require("../core/config");
 
 const ALL = {
   outbox: outboxWorker,
@@ -32,7 +38,12 @@ const ALL = {
   reconciliation,
   reclaim: reclaimCron,
   exitChallenger,
+  // 跨鏈入金（規格 v3 §12）；未設定 CROSSCHAIN_MANIFEST 時不啟動
+  cctpWatcher,
+  solverBot,
+  cctpRelayer,
 };
+const CROSSCHAIN_WORKERS = ["cctpWatcher", "solverBot", "cctpRelayer"];
 
 async function start() {
   validate("worker");
@@ -41,14 +52,18 @@ async function start() {
   await chain.verifyDeployment({ attestationSigner: signer.getAddresses().attestationSigner });
   await chain.loadParams();
   await assertLedgerMatchesDeployment(getPrisma());
+  await crosschain.verifyDeployment();
 
-  const selected = (process.env.WORKERS || Object.keys(ALL).join(","))
+  const defaults = Object.keys(ALL).filter((n) => config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n));
+  const selected = (process.env.WORKERS || defaults.join(","))
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
   const unknown = selected.filter((n) => !ALL[n]);
   if (unknown.length > 0) throw new Error(`未知的 worker: ${unknown.join(", ")}`);
+  const disabled = selected.filter((n) => CROSSCHAIN_WORKERS.includes(n) && !config.crosschain.enabled);
+  if (disabled.length > 0) throw new Error(`跨鏈未啟用（CROSSCHAIN_MANIFEST），無法啟動: ${disabled.join(", ")}`);
 
   for (const name of selected) {
     // 不等待第一輪完成：某個 worker 的第一輪較久不應延後其他 worker 啟動

@@ -27,6 +27,8 @@ const LIMITS = {
   disputes: { maxRequests: 30, windowSeconds: 60 },
   settlements: { maxRequests: 60, windowSeconds: 60 },
   meta: { maxRequests: 60, windowSeconds: 60 },
+  crosschain_read: { maxRequests: 120, windowSeconds: 60 }, // 前端輪詢入金進度
+  crosschain_register: { maxRequests: 20, windowSeconds: 60 }, // 每次會向來源鏈 RPC 取一次收據
 };
 const DEFAULT = { maxRequests: 30, windowSeconds: 60 };
 

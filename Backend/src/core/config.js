@@ -7,7 +7,11 @@
 
 "use strict";
 
-require("dotenv").config({ quiet: true });
+// X402_ENV_FILE：要載入的 env 檔（預設 .env）。設為 "none" 時不載入任何檔案 ——
+// 整合測試以此確保只使用自己設定的環境變數，不受開發者本機 .env 影響。
+if (process.env.X402_ENV_FILE !== "none") {
+  require("dotenv").config({ quiet: true, path: process.env.X402_ENV_FILE || ".env" });
+}
 
 const fs = require("fs");
 const path = require("path");
@@ -46,9 +50,34 @@ function loadManifest() {
   return m;
 }
 
+/**
+ * 跨鏈入金的部署 manifest（foundry/deployments/<chainId>.crosschain.json，由 script/DeploySolver.s.sol 產生）。
+ * 未設定 CROSSCHAIN_MANIFEST 時跨鏈功能停用，回傳 null。
+ */
+function loadCrossChainManifest(core) {
+  const p = optional("CROSSCHAIN_MANIFEST", "");
+  if (!p) return null;
+  const abs = path.resolve(p);
+  if (!fs.existsSync(abs)) throw new Error(`CROSSCHAIN_MANIFEST 指向的檔案不存在: ${abs}`);
+  const m = JSON.parse(fs.readFileSync(abs, "utf8"));
+  for (const k of ["chainId", "deployBlock", "contracts", "source", "localDomain"]) {
+    if (m[k] === undefined) throw new Error(`跨鏈 manifest 缺少欄位: ${k}`);
+  }
+  if (!core) throw new Error("CROSSCHAIN_MANIFEST 需要同時設定 DEPLOYMENT_MANIFEST");
+  if (Number(m.chainId) !== Number(core.chainId)) {
+    throw new Error(`跨鏈 manifest 的 chainId (${m.chainId}) 與部署 manifest (${core.chainId}) 不一致`);
+  }
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  if (!same(m.contracts.vault, core.contracts.vault) || !same(m.contracts.usdc, core.contracts.usdc)) {
+    throw new Error("跨鏈 manifest 的 Vault／USDC 與部署 manifest 不同：Solver 合約屬於另一個部署");
+  }
+  return m;
+}
+
 const NODE_ENV = optional("NODE_ENV", "development");
 const isProduction = NODE_ENV === "production";
 const manifest = loadManifest();
+const xManifest = loadCrossChainManifest(manifest);
 
 const chainId = manifest ? Number(manifest.chainId) : int("CHAIN_ID", 84532); // 預設 Base Sepolia（D7）
 if (manifest && process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== chainId) {
@@ -168,6 +197,60 @@ const config = {
     senderKey: optional("SETTLEMENT_POSTER_KEY", ""),
   },
 
+  // 跨鏈入金（規格 v3 §12）：Circle CCTP V2 ＋ 白名單 Solver 墊付。未設定 CROSSCHAIN_MANIFEST 時停用。
+  // 本模組不需要任何 Vault 角色；入帳一律經由 Vault.depositFor，帳本仍只由 Vault 的 Deposit 事件入帳。
+  crosschain: {
+    enabled: !!xManifest,
+    solver: xManifest ? xManifest.contracts.solver : "",
+    messageTransmitter: xManifest ? xManifest.contracts.messageTransmitter : "",
+    tokenMessenger: xManifest ? xManifest.contracts.tokenMessenger : "",
+    localDomain: xManifest ? Number(xManifest.localDomain) : null,
+    deployBlock: xManifest ? Number(xManifest.deployBlock) : null,
+    mockCctp: xManifest ? !!xManifest.mockCctp : false,
+    source: {
+      chainId: int("CROSSCHAIN_SOURCE_CHAIN_ID", 11155111), // Ethereum Sepolia
+      name: optional("CROSSCHAIN_SOURCE_NAME", "Ethereum Sepolia"),
+      domain: xManifest ? Number(xManifest.source.domain) : null,
+      tokenMessenger: xManifest ? xManifest.source.tokenMessenger : "",
+      usdc: optional("CROSSCHAIN_SOURCE_USDC", ""),
+      rpcUrl: optional("CROSSCHAIN_SOURCE_RPC_URL", ""),
+      // 來源鏈的燒毀達到此確認數後 Solver 才墊付。來源鏈重組的風險由 Solver 承擔。
+      confirmations: int("CROSSCHAIN_SOURCE_CONFIRMATIONS", 2),
+      // 起始區塊必須明確指定（與 Indexer 相同的原則）；較早的入金可用 POST /crosschain/deposits 以交易雜湊登記
+      startBlock: process.env.CROSSCHAIN_SOURCE_START_BLOCK ? int("CROSSCHAIN_SOURCE_START_BLOCK", 0) : null,
+      maxRange: int("CROSSCHAIN_SOURCE_MAX_RANGE", 2000),
+      explorerUrl: optional("CROSSCHAIN_SOURCE_EXPLORER", "https://sepolia.etherscan.io"),
+    },
+    // Circle 證明服務（Iris）。測試網為 sandbox；主網為 https://iris-api.circle.com
+    attestationApi: optional("CCTP_ATTESTATION_API", "https://iris-api-sandbox.circle.com"),
+    attestationTimeoutMs: int("CCTP_ATTESTATION_TIMEOUT_MS", 10000),
+    // 快速轉帳（finality threshold 1000）的費率查不到時使用的預設值（bps）
+    fastFeeBpsFallback: int("CCTP_FAST_FEE_BPS", 1),
+    fastFinalityThreshold: 1000,
+    standardFinalityThreshold: 2000,
+    // 參考 Solver（選填）。未設定時不墊付，入金一律走標準路徑（Circle 證明後直接入帳）。
+    solverKey: optional("SOLVER_KEY", ""),
+    bot: {
+      minAmount: BigInt(optional("SOLVER_MIN_AMOUNT", "100000")), // 0.1 USDC
+      maxAmount: BigInt(optional("SOLVER_MAX_AMOUNT", "100000000")), // 單筆上限 100 USDC
+      maxPending: BigInt(optional("SOLVER_MAX_PENDING", "500000000")), // 已墊付未報銷的總額上限
+      // 超過此時間仍無法墊付（流動性不足等）就放棄，改等標準路徑
+      giveUpSeconds: int("SOLVER_GIVE_UP_SECONDS", 600),
+      // 是否也墊付快速轉帳（finality threshold <= 1000）。預設不墊付：Circle 的證明數十秒內就會出來
+      frontFastTransfers: optional("SOLVER_FRONT_FAST_TRANSFERS", "false") === "true",
+    },
+    watcherPollMs: int("CROSSCHAIN_WATCHER_POLL_MS", 4000),
+    botPollMs: int("CROSSCHAIN_BOT_POLL_MS", 3000),
+    relayerPollMs: int("CROSSCHAIN_RELAYER_POLL_MS", 5000),
+    // Gateway 代送 settle 的最低金額（未墊付的入金）。未達者由使用者自行送出；避免替灰塵金額付 gas
+    relayMinAmount: BigInt(optional("CROSSCHAIN_RELAY_MIN_AMOUNT", "10000")), // 0.01 USDC
+    // settle 無法送出時的重試間隔：次數 × base，上限 max
+    relayRetryBaseMs: int("CROSSCHAIN_RELAY_RETRY_BASE_MS", 20000),
+    relayRetryMaxMs: int("CROSSCHAIN_RELAY_RETRY_MAX_MS", 600000),
+    txTimeoutMs: int("CROSSCHAIN_TX_TIMEOUT_MS", 120000),
+    manifest: xManifest,
+  },
+
   manifest,
 };
 
@@ -203,6 +286,20 @@ function validate(role) {
     throw new Error(`[${role}] 啟動失敗，缺少設定: ${missing.join(", ")}\n請參考 .env.example 補齊後重新啟動。`);
   }
 
+  if (config.crosschain.enabled) {
+    const x = config.crosschain;
+    const xMissing = [];
+    if (!x.source.rpcUrl) xMissing.push("CROSSCHAIN_SOURCE_RPC_URL");
+    if (!x.source.usdc) xMissing.push("CROSSCHAIN_SOURCE_USDC");
+    if (role === "worker" && x.source.startBlock === null) {
+      xMissing.push("CROSSCHAIN_SOURCE_START_BLOCK（不會自動從最新區塊開始）");
+    }
+    if (xMissing.length > 0) throw new Error(`[${role}] 跨鏈已啟用（CROSSCHAIN_MANIFEST），缺少設定: ${xMissing.join(", ")}`);
+    if (x.source.chainId === config.chain.chainId) throw new Error("CROSSCHAIN_SOURCE_CHAIN_ID 不得與目標鏈相同");
+    if (x.source.domain === x.localDomain) throw new Error("跨鏈 manifest 的來源 domain 與本鏈 domain 相同");
+    if (x.source.confirmations < 1) throw new Error("CROSSCHAIN_SOURCE_CONFIRMATIONS 至少為 1");
+  }
+
   if (!["safe", "finalized", "latest"].includes(config.indexer.finality)) {
     throw new Error(`INDEXER_FINALITY 必須是 safe、finalized 或 latest: ${config.indexer.finality}`);
   }
@@ -211,9 +308,9 @@ function validate(role) {
   }
 
   // 金鑰不得共用（任何環境；單鑰洩漏不得導致全部權限失守）
-  const keys = [config.signer.withdrawKey, config.signer.attestationKey, config.signer.senderKey].filter(Boolean);
+  const keys = [config.signer.withdrawKey, config.signer.attestationKey, config.signer.senderKey, config.crosschain.solverKey].filter(Boolean);
   if (new Set(keys.map((k) => k.toLowerCase())).size !== keys.length) {
-    throw new Error("WITHDRAW_SIGNER_KEY、ATTESTATION_SIGNER_KEY、SETTLEMENT_POSTER_KEY 必須各自不同");
+    throw new Error("WITHDRAW_SIGNER_KEY、ATTESTATION_SIGNER_KEY、SETTLEMENT_POSTER_KEY、SOLVER_KEY 必須各自不同");
   }
 
   if (config.macaroon.defaultTtlSeconds > config.macaroon.maxTtlSeconds) {

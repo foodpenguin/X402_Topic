@@ -883,3 +883,111 @@ enum ExitRequestStatus {
   FINALIZED
   CANCELLED
 }
+
+// ── 跨鏈入金（規格 v3 §12）──────────────────────────────────────────────────
+// 舊版的 Solver／SolverIntent 資料表保留為歷史資料，v3 不再寫入。
+
+enum CrossChainStatus {
+  DETECTED     // 已在來源鏈看到燒毀
+  FRONTED      // Solver 已墊付（Vault 已入帳），等待 CCTP 款項報銷
+  COMPLETED    // CCTP 款項已到：已報銷 Solver，或未經墊付直接入帳
+  REORGED      // 來源鏈交易已不在主鏈上
+  UNSUPPORTED  // 無法經由本部署的 Solver 合約完成（例如 destinationCaller 指向別處）
+}
+
+/// 來源鏈上一筆指向本部署 Solver 合約的 CCTP 燒毀。
+/// 這是流程追蹤資料，**不是帳本**：入帳只來自 Vault 的 Deposit 事件（由 Indexer 套用）。
+model CrossChainDeposit {
+  id                   String   @id @default(uuid()) @db.Uuid
+  sourceChainId        Int
+  sourceDomain         Int
+  sourceTxHash         String
+  sourceLogIndex       Int
+  sourceBlockNumber    BigInt
+  sourceBlockHash      String
+  sourceTimestamp      DateTime? @db.Timestamptz(3)
+
+  depositor            String   @db.VarChar(42)   // 在來源鏈呼叫 depositForBurn 的帳戶
+  beneficiary          String   @db.VarChar(42)   // Vault 入帳對象（hookData；格式不符時為 depositor）
+  salt                 String                     // bytes32
+  amount               BigInt   @db.BigInt        // 燒毀金額
+  maxFee               BigInt   @db.BigInt
+  minFinalityThreshold Int
+  destinationCaller    String                     // bytes32
+  intentId             String                     // 與鏈上 Solver.computeIntentId 相同；內容相同的多筆入金會共用
+  eligible             Boolean                    // 可由 Solver 墊付
+  ineligibleReason     String?
+  status               CrossChainStatus @default(DETECTED)
+
+  // 墊付（由送出交易的 worker 於交易確認時寫入；鏡像見 SolverEvent）
+  frontFinal           Boolean  @default(false)   // 已由 Indexer（依 finality）的鏡像核對；之前可能因目標鏈重組而被退回
+  frontSolver          String?  @db.VarChar(42)
+  frontTxHash          String?
+  frontBlockNumber     BigInt?
+  frontedAt            DateTime? @db.Timestamptz(3)
+  frontSkipReason      String?                    // 未墊付的原因（額度、流動性、未啟用…）
+  userAmount           BigInt?  @db.BigInt        // 受益人實收
+  platformFee          BigInt?  @db.BigInt
+  solverSpread         BigInt?  @db.BigInt
+
+  // Circle 的訊息與證明
+  cctpNonce            String?
+  message              String?
+  attestation          String?
+  feeExecuted          BigInt?  @db.BigInt
+  attestedAt           DateTime? @db.Timestamptz(3)
+
+  // 完成
+  settleFinal          Boolean  @default(false)   // 同上：settle 的結果已由鏡像核對
+  outcome              String?                    // REIMBURSED｜DIRECT｜EXTERNAL（由別人完成 CCTP 接收）
+  settleTxHash         String?
+  settleBlockNumber    BigInt?
+  settledAt            DateTime? @db.Timestamptz(3)
+
+  attempts             Int      @default(0)
+  lastError            String?
+  lastCheckedAt        DateTime? @db.Timestamptz(3)
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([sourceChainId, sourceTxHash, sourceLogIndex])
+  @@index([beneficiary, createdAt])
+  @@index([depositor, createdAt])
+  @@index([intentId])
+  @@index([status, createdAt])
+}
+
+/// 來源鏈的掃描進度。與 IndexerState 分開：這裡只追蹤來源鏈的燒毀事件，不屬於帳本的同步狀態。
+model CrossChainCursor {
+  id            String   @id                       // "{來源 chainId}:{Solver 合約地址小寫}"
+  sourceChainId Int
+  startBlock    BigInt
+  scannedBlock  BigInt
+  headBlock     BigInt?
+  lastError     String?
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// Solver 合約事件的鏡像（由 Indexer 依 finality 套用；重組時撤銷）。不影響帳本。
+model SolverEvent {
+  id             BigInt   @id @default(autoincrement())
+  chainId        Int
+  kind           String                            // FULFILLED｜SETTLED｜DIRECT｜LIQUIDITY_IN｜LIQUIDITY_OUT
+  intentId       String?
+  solver         String?  @db.VarChar(42)
+  beneficiary    String?  @db.VarChar(42)
+  amount         BigInt?  @db.BigInt               // 燒毀金額／報銷額／實收額／流動性金額（依 kind）
+  userAmount     BigInt?  @db.BigInt
+  platformFee    BigInt?  @db.BigInt
+  solverSpread   BigInt?  @db.BigInt
+  cctpNonce      String?
+  txHash         String
+  logIndex       Int
+  blockNumber    BigInt
+  blockTimestamp DateTime @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([intentId])
+  @@index([solver, kind])
+}
