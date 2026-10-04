@@ -1,0 +1,67 @@
+{
+  "recordedAt": "2026-10-04T09:35:03.471Z",
+  "startedAt": "2026-10-04T09:15:46.650Z",
+  "params": {
+    "settlementGrace": 7200,
+    "selfSettleWindow": 7200,
+    "settleSpan": 14400,
+    "maxMacaroonTtl": 3600,
+    "disputeWindow": 259200,
+    "challengePeriod": 43200
+  },
+  "finalReconciliation": null,
+  "cases": {
+    "S1": {
+      "what": "withdraw proof left unused, reclaimed after expiry",
+      "amount": "1000000",
+      "nonce": 2,
+      "deadline": 1791105587,
+      "method": "userWithdraw",
+      "availableBefore": "20485000",
+      "withdrawPendingBefore": "0",
+      "dueAt": "2026-10-04T09:20:47.000Z",
+      "result": {
+        "checkedAt": "2026-10-04T09:35:02.497Z",
+        "reclaimedAtFinalityBlock": 47669096,
+        "withdrawalStatus": "RECLAIMED"
+      }
+    },
+    "M1": {
+      "what": "provider self-settles after the grace period without any Gateway process running",
+      "macaroonId": "a7534ca4-a2e4-4f09-906d-229441f12177",
+      "macaroonIdHash": "0x4f59598480313d5fde6300bcf002e8fd602a6e624a2a028d1a304aacb16b67fe",
+      "expiresAt": 1791105408,
+      "amount": "400000",
+      "phaseOneDryRun": "needs Gateway settlement attestation until 1791112608 (now 1791105350); retry after that",
+      "dueAt": "2026-10-04T11:17:18.000Z",
+      "mustRunBefore": 1791119808
+    },
+    "M2": {
+      "what": "unreported lock released after the settlement deadline",
+      "macaroonId": "1236428a-5279-450a-9d96-c8578b6b218d",
+      "macaroonIdHash": "0x67a615097a0f326b262cd1fa1f4891013b9e3fe2b5e914fe3b6b424796789f8c",
+      "expiresAt": 1791105410,
+      "dueAt": "2026-10-04T13:17:20.000Z"
+    },
+    "L1": {
+      "what": "exit finalized after the challenge period",
+      "account": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "amount": "9194500",
+      "exitId": "1",
+      "requestTx": "0xb43a334dfe4a56057bb9d91decfac9fca7912e4e8c3c5b097dd82e5cc3488c07",
+      "claimableAt": 1791152154,
+      "dueAt": "2026-10-04T22:16:24.000Z"
+    },
+    "L2": {
+      "what": "dispute auto-resolved after the provider did not respond within the evidence period",
+      "macaroonId": "2da68293-b26d-446c-a772-94bfc98c28c7",
+      "macaroonIdHash": "0x365ed5b7c8f282ffbc00db8280e12091598a8cccc7899bf78de72cfd58772bc6",
+      "disputeId": "0xb8d6b36f67b3378dabdf309ba7e55952e56ef32afc1b7265ab166ed8d8966312",
+      "openTx": "0x8c44891c97af31ff66bb78eeddf791e55d72cc54c2f01f2de07cd37e77460696",
+      "claim": "500000",
+      "bond": "100000",
+      "evidenceDeadline": 1791191766,
+      "dueAt": "2026-10-05T09:16:36.000Z"
+    }
+  }
+}
