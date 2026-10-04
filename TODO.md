@@ -46,7 +46,7 @@
 | D8 | PG 權威、Redis 投影 | TASK-BE-02、TASK-BE-12 |
 | D9 | 僅 USDC | TASK-SC-07、TASK-SC-09 |
 | D10 | 停用 Gas 代付 | TASK-SC-06、TASK-SC-09 |
-| D11 | 凍結跨鏈 Solver | TASK-SC-10、TASK-SC-09 |
+| D11 | （2026-10-04 修訂）跨鏈入金以 CCTP V2 加白名單 Solver 重啟，不授予 Vault 跨鏈角色 | §14 的 TASK-XC-01～05；TASK-SC-10 為修訂前的凍結紀錄 |
 | D12 | EOA，暫不支援 ERC-1271 | TASK-BE-06、TASK-BE-16、TASK-FE-A2 |
 | D13 | 鏈上逐筆結算紀錄 | TASK-SC-01、TASK-SC-05、TASK-BE-15、TASK-BE-17 |
 | D14 | 兩階段代送＋衝突雙簽罰沒 | TASK-PLAN-01、TASK-SC-01、TASK-SC-03、TASK-BE-18、TASK-BE-15 |
@@ -141,6 +141,9 @@
 - [x] 驗收：paymaster 不能透過此路徑扣使用者款項；本階段不實作新的 Gas 授權產品。
 
 ### TASK-SC-10 — 凍結跨鏈 Solver
+
+> 2026-10-04：D11 已修訂。舊的 `Solver`／`CrossChainSettlement` 已移除，跨鏈改以不需要 Vault 角色的新設計實作（§14）。
+> 以下為修訂前的紀錄；「不可藉跨鏈路徑改動 Vault 餘額」在新設計下仍成立：`ROLE_CROSS_CHAIN` 在 Base Sepolia 的部署上為零地址（部署腳本與 `t02` 皆讀回確認）。
 
 依賴：TASK-SC-09。檔案：`foundry/src/Solver.sol`、`CrossChainSettlement.sol`、部署設定與後端對應設定。
 
@@ -595,7 +598,7 @@
 
 以下是保留的產品工作，均未開始，並不因「採納推薦」自動取得實作授權。
 
-- [ ] **前端入金／使用者出金**：新增必要 approve／deposit／proof／withdraw 操作及狀態，依賴 BE-05／10、SC-07、完整帳本與 Indexer。原頁面沒有入口，另行安排。
+- [ ] **前端入金／使用者出金**（2026-10-04：跨鏈入金頁 `/deposit` 已實作，見 §14；同鏈入金與出金頁仍未做）：新增必要 approve／deposit／proof／withdraw 操作及狀態，依賴 BE-05／10、SC-07、完整帳本與 Indexer。原頁面沒有入口，另行安排。
 - [ ] **前端 Provider 註冊／更新／解質押／出金**：處理 stake、冷卻與爭議保留；依賴 SC-03、BE-17 及 Registry 真實狀態。
 - [ ] **前端憑證管理與簽發流程**：依最終 ECDSA 格式提供 prepare／簽名／簽發及憑證明細，依賴 BE-03／08／15／16。
 - [ ] **前端爭議與 Exit 流程**：新增證據、保證金、期限、challenge／execute 狀態；依賴 SC-01～05、BE-11／17，包含 Gateway 失聯時的使用路徑。
@@ -603,7 +606,7 @@
 - [ ] **B6 Provider metadata**：規格確認後實作安全抓取／快取，處理 SSRF、私網、redirect、大小與逾時；名稱／類別／定價約定另定。
 - [ ] **鏈上 Provider 收入延遲提領**：D6 後續方向，需時間分桶、曝險與提領規則測試。
 - [ ] **Gas 代付重新開放**：使用者明確授權、費用上限、防重放、退款與對帳完整後再評估授予角色。
-- [ ] **跨鏈 Solver 解凍**：先修 solver 移除與流動性取回、真實 CCTP 到帳驗證、跨鏈事件／帳本與故障補償，再做完整整合測試。
+- [x] **跨鏈 Solver 解凍**（2026-10-04 完成，見 §14；以新設計重寫而非解凍舊合約）：先修 solver 移除與流動性取回、真實 CCTP 到帳驗證、跨鏈事件／帳本與故障補償，再做完整整合測試。
 - [ ] **ERC-1271**：另行評估後端與合約驗簽、簽名可撤銷語意及錢包相容性。
 - [ ] **內容與行銷事實校正**：檢查跨鏈數量、延遲／節省比例、免信任、PoC 示範、白皮書與審計頁宣稱；按實際能力更新，不混入 A 階段視覺改版。
 - [ ] **主網交付**：完成 REL-02 主網 gate；以真實 storage layout、治理與未完成義務演練 UUPS 升級及恢復，不沿用測試網清空重部署策略。
@@ -693,3 +696,35 @@ API／ABI／簽名／schema 相容性：
 | E12 | **部分** | 前端資料面 `frontend npm run test:gateway`（11）＋瀏覽器實看公開頁面；錢包切換、錯鏈切換、登入後的卡片畫面未驗證 |
 
 另有 `rel01-migration`（4）、`rev01-hardening`（6，獨立審查發現的回歸）。
+
+## 14. 交付紀錄：Base Sepolia 核心驗收與跨鏈入金（2026-10-04）
+
+範圍：使用者核准的計畫——Base Sepolia 核心驗收、跨鏈入金（Circle CCTP V2＋白名單 Solver 墊付，Ethereum Sepolia → Base Sepolia）、入金頁。
+完整命令、交易雜湊、審查結論與限制見 [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md) 的「第二階段」。規則見 [協議規格 §12](Backend/docs/Protocol_Spec_v3.md)。
+
+```text
+任務 ID／負責人：TASK-XC-01～05、TASK-TN-01～02（本節新增）／Claude
+狀態：見下表。未提交、未 push。
+基準 commit、既有未提交變更與執行環境：分支 FP，基準 af0faf2；本機 Docker 測試容器（PostgreSQL 16、Redis 7）、anvil；Base Sepolia 與 Ethereum Sepolia（Infura RPC）
+相依任務完成證據：§13（本機 MVP）
+API／ABI／簽名／schema 相容性：既有端點與簽名不變；新增 /crosschain/* 與 /meta.crosschain；ABI 新增 Solver；migration 0003、0004 只新增資料表與欄位
+歷史資料與未完成義務處理：舊的 Solver／SolverIntent 資料表保留不動；舊跨鏈合約從未在本專案的測試網部署上啟用
+遷移／恢復演練結果：測試網資料庫曾整個重建一次，帳本由鏈上事件重新掃出後與鏈上一致（t01）
+```
+
+| 任務 | 內容 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|------|
+| TN-01 | Base Sepolia 部署與核心驗收（當下可驗） | 測試網已驗證 | `Backend/test/testnet/t01-core.js`、`evidence/t01-core.json`；`foundry/deployments/84532.json` | Gateway 未長時間連續運轉；重組與仲裁逾時只有本機證據 |
+| TN-02 | 需要真實等待的情境（出金 proof 回收、供應商自行送鏈、圈存釋放、Exit、爭議自動結案） | 部分 | `t03-timed.js`、`evidence/t03-timed.json`：S1（出金 proof 回收）已驗證 | M1、M2、L1、L2 已建立起點，到期後需執行 `node test/testnet/t03-timed.js check`（到期時間見證據檔） |
+| XC-01 | Solver 合約（重寫）、CCTP 訊息解析、部署腳本 | 測試網已驗證 | `cd foundry && forge test`（235）；`foundry/deployments/84532.crosschain.json`；真實 Circle 訊息向量 | 把「接受新墊付」與「接受 settle」分開、最低實收保護需改合約，未做 |
+| XC-02 | 後端：來源鏈監看、參考 Solver、轉送、Indexer 鏡像、API | 測試網已驗證 | `npm run test:int`（79，含 x01 的 19 項、x02）；`t02-crosschain.js`、`evidence/t02-crosschain.json` | 只有一個來源鏈；同一交易多筆相同燒毀的證明分配沒有專門測試 |
+| XC-03 | 前端入金頁 `/deposit` | 部分 | `frontend`：`npm run build`、`npm test`（90）、`npm run test:gateway`（14）；未登入狀態瀏覽器實看 | **錢包流程未驗收**（需使用者操作，清單見 `frontend/docs/INTEGRATION_STATUS.md` §8.4） |
+| XC-04 | 跨鏈在測試網實跑（墊付、直接入帳、使用者自行 settle） | 測試網已驗證 | `evidence/t02-crosschain.json`（三個情境的交易雜湊、金額與耗時；最後三方對帳無差異） | 經由程式送交易，不經前端頁面 |
+| XC-05 | 獨立審查、修正、文件 | 完成 | 無 Critical／High；Medium 7 項、Low 8 項的處理見 IMPLEMENTATION_PROGRESS；規格 §12、Runbook §4.8、`AGENTS.md` D11 | M3 的合約層改動、L1、L5 記為限制 |
+
+對 §13 的更新（測試網證據補上後的狀態變化）：
+
+- SC-09：已在 Base Sepolia 以 `Deploy.s.sol` 部署並保存 manifest 與廣播紀錄。
+- IX-03：Base Sepolia 的 `safe` 行為已實測（落後 head 約 10～250 個區塊；`safe` 不可用時不降級，t01 的 E8）。
+- BE-14：結算實測每筆約 92k gas（8 筆一批）；1,200 筆以上的積壓仍未測。
+- E1～E4、E6～E8：已在 Base Sepolia 重現（t01）。E5：出金 proof 回收已在 Base Sepolia 驗證（t03 的 S1）。E9～E11 的測試網驗證等 t03 到期。E12 仍為部分。
