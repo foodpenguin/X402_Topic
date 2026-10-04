@@ -2,51 +2,96 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {TestSetup} from "./helpers/TestSetup.sol";
+import {SolverFixture} from "./helpers/SolverFixture.sol";
 import {Solver} from "../src/Solver.sol";
 import {ISolver} from "../src/interface/ISolver.sol";
+import {Vault} from "../src/Vault.sol";
 import {MockUSDC} from "./helpers/MockUSDC.sol";
 
 /**
- * @title SolverInvariantTest
- * @dev Solver 合約持有真實 USDC 流動性，卻長期缺少償付不變式檢驗 —
- *      F9（報銷無授權/無冪等/金額不設限）與 F10（墊付記帳與實際轉出額不符）
- *      都是在這個檢驗空白中存活下來的。
+ * @dev Solver 的償付不變式。
  *
- *      核心不變式：Σ 所有 Solver 的 availableLiquidity <= Solver 合約實際持有的 USDC
+ * 動作：存入／提領流動性、墊付、以（模擬的）Circle 證明報銷、未墊付的直接入帳、
+ *       墊錯受益人、有人直接把 USDC 轉進合約、owner 取回帳外餘額、移除／加回 Solver。
  *
- *      為何是 <= 而非 ==：
- *        墊付後至 CCTP 報銷到帳前，資金在途（pendingReimbursement），
- *        此時帳上可用流動性低於實際持有屬正常。
- *        但**可用流動性一旦超過實際持有，Solver 就能提走不屬於自己的錢**。
+ * 不變式：
+ *   S1  Σ 各 Solver 的 liquidity == getTotalLiquidity() <= 合約持有的 USDC
+ *       （流動性一旦超過實際持有，Solver 就能提走不屬於自己的錢）
+ *   S2  Σ 各 Solver 的 pending == 狀態為 FRONTED 的墊付額總和
+ *   S3  Vault 償付：受益人餘額 + 國庫 == Vault 持有的 USDC（跨鏈入帳都是真實的 USDC）
  */
 contract SolverHandler is Test {
     Solver public solverContract;
+    Vault public vault;
     MockUSDC public usdc;
-    address public reporter;
+    address public owner;
+    uint256 public attesterPk;
+    bytes32 public remoteTokenMessenger;
+    bytes32 public localTokenMessenger;
+    uint32 public sourceDomain;
+    uint32 public localDomain;
 
     address[] public solvers;
-    bytes32[] public liveIntents;
+    address[] public beneficiaries;
 
-    uint256 private _intentCounter;
+    struct Pending {
+        bytes message;
+        bytes32 intentId;
+        uint256 outlay;
+        bool fronted;
+    }
 
-    constructor(Solver solverContract_, MockUSDC usdc_, address reporter_, address[] memory solvers_) {
+    Pending[] private _pending;
+    uint256 private _counter;
+
+    uint256 public toggles; // 成功切換白名單的次數（確認這個動作確實有執行）
+    uint256 public ghostFrontedOutstanding; // 尚未報銷的墊付額（含墊錯而永遠不會報銷者）
+    uint256 public ghostSwept;
+
+    constructor(
+        Solver solverContract_,
+        Vault vault_,
+        MockUSDC usdc_,
+        address owner_,
+        uint256 attesterPk_,
+        bytes32 remoteTokenMessenger_,
+        bytes32 localTokenMessenger_,
+        uint32 sourceDomain_,
+        uint32 localDomain_,
+        address[] memory solvers_,
+        address[] memory beneficiaries_
+    ) {
         solverContract = solverContract_;
+        vault = vault_;
         usdc = usdc_;
-        reporter = reporter_;
+        owner = owner_;
+        attesterPk = attesterPk_;
+        remoteTokenMessenger = remoteTokenMessenger_;
+        localTokenMessenger = localTokenMessenger_;
+        sourceDomain = sourceDomain_;
+        localDomain = localDomain_;
         solvers = solvers_;
+        beneficiaries = beneficiaries_;
     }
 
     function allSolvers() external view returns (address[] memory) {
         return solvers;
     }
 
+    function allBeneficiaries() external view returns (address[] memory) {
+        return beneficiaries;
+    }
+
+    function pendingCount() external view returns (uint256) {
+        return _pending.length;
+    }
+
     // ── Actions ─────────────────────────────────
 
     function depositLiquidity(uint256 solverSeed, uint256 amount) external {
         address s = solvers[solverSeed % solvers.length];
+        if (!solverContract.isAuthorizedSolver(s)) return;
         amount = bound(amount, 1e6, 100_000e6);
-
         usdc.mint(s, amount);
         vm.startPrank(s);
         usdc.approve(address(solverContract), amount);
@@ -56,92 +101,177 @@ contract SolverHandler is Test {
 
     function withdrawLiquidity(uint256 solverSeed, uint256 amount) external {
         address s = solvers[solverSeed % solvers.length];
-        uint256 avail = solverContract.getSolverInfo(s).availableLiquidity;
+        uint256 avail = solverContract.getSolverInfo(s).liquidity;
         if (avail == 0) return;
         amount = bound(amount, 1, avail);
-
         vm.prank(s);
         solverContract.withdrawLiquidity(amount);
     }
 
-    function fulfillIntent(uint256 solverSeed, uint256 gross, uint256 feeSeed) external {
-        address s = solvers[solverSeed % solvers.length];
-        uint256 avail = solverContract.getSolverInfo(s).availableLiquidity;
-        if (avail < 10) return;
+    /// @dev 一筆來源鏈燒毀；可能被墊付（受益人正確或墊錯），也可能沒人墊付
+    function burn(uint256 solverSeed, uint256 benSeed, uint256 amount, uint256 maxFee, uint256 feeExecuted, uint8 mode) external {
+        amount = bound(amount, 1e6, 5_000e6);
+        maxFee = bound(maxFee, 0, amount / 20);
+        feeExecuted = bound(feeExecuted, 0, maxFee);
+        address beneficiary = beneficiaries[benSeed % beneficiaries.length];
+        bytes32 salt = bytes32(++_counter);
+        bytes32 messageSender = bytes32(uint256(uint160(beneficiary)));
 
-        // outlay = gross - solverSpread，必須 <= availableLiquidity
-        gross = bound(gross, 10, avail);
-        uint256 platformFee = bound(feeSeed, 0, gross / 100);
-        uint256 solverSpread = bound(feeSeed >> 8, 0, gross / 100);
-        if (platformFee + solverSpread >= gross) return;
-        if (gross - solverSpread > avail) return;
+        bytes memory message = _message(amount, maxFee, feeExecuted, messageSender, abi.encode(beneficiary, salt));
+        Pending memory item;
+        item.message = message;
 
-        bytes32 intentId = keccak256(abi.encodePacked("inv-intent", _intentCounter++));
-
-        vm.prank(s);
-        solverContract.fulfillIntent(ISolver.FulfillIntent({
-            intentId: intentId,
-            sourceDomain: 0,
-            destinationDomain: 6,
-            user: address(uint160(0x1000 + (solverSeed % 5))),
-            grossAmount: gross,
-            platformFee: platformFee,
-            solverSpread: solverSpread,
-            cctpNonce: uint64(_intentCounter),
-            sourceBlockNumber: block.number,
-            sourceBlockTimestamp: block.timestamp
-        }));
-
-        liveIntents.push(intentId);
+        if (mode % 3 != 0) {
+            address s = solvers[solverSeed % solvers.length];
+            // mode % 3 == 2：墊錯受益人（永遠不會被報銷）
+            address frontedTo = mode % 3 == 2 ? beneficiaries[(benSeed + 1) % beneficiaries.length] : beneficiary;
+            ISolver.Intent memory intent = ISolver.Intent(sourceDomain, messageSender, frontedTo, amount, maxFee, salt);
+            (uint256 userAmount, uint256 platformFee,) = solverContract.quote(amount, maxFee);
+            uint256 outlay = userAmount + platformFee;
+            if (solverContract.isAuthorizedSolver(s) && solverContract.getSolverInfo(s).liquidity >= outlay) {
+                vm.prank(s);
+                bytes32 id = solverContract.fulfillIntent(intent);
+                ghostFrontedOutstanding += outlay;
+                if (frontedTo == beneficiary) {
+                    item.fronted = true;
+                    item.intentId = id;
+                    item.outlay = outlay;
+                }
+            }
+        }
+        _pending.push(item);
     }
 
-    /// @dev 模擬 CCTP 於目標鏈 mint USDC 至本合約後，見證者確認報銷
-    function confirmReimbursement(uint256 intentSeed) external {
-        if (liveIntents.length == 0) return;
-        bytes32 intentId = liveIntents[intentSeed % liveIntents.length];
-        if (solverContract.isIntentReimbursed(intentId)) return;
+    /// @dev Circle 證明出來：任何人送出 settle
+    function settle(uint256 seed) external {
+        if (_pending.length == 0) return;
+        uint256 i = seed % _pending.length;
+        Pending memory item = _pending[i];
+        _pending[i] = _pending[_pending.length - 1];
+        _pending.pop();
 
-        uint256 due = solverContract.getIntentReimbursementDue(intentId);
-        if (due == 0) return;
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(attesterPk, keccak256(item.message));
+        solverContract.settle(item.message, abi.encodePacked(r, s, v));
+        if (item.fronted) ghostFrontedOutstanding -= item.outlay;
+    }
 
-        // CCTP 實際到帳
-        usdc.mint(address(solverContract), due);
+    function donate(uint256 amount) external {
+        amount = bound(amount, 1, 1_000e6);
+        usdc.mint(address(solverContract), amount);
+    }
 
-        vm.prank(reporter);
-        solverContract.confirmReimbursement(intentId, uint64(intentSeed), due);
+    function sweep() external {
+        if (solverContract.getUnaccounted() == 0) return;
+        vm.prank(owner);
+        ghostSwept += solverContract.sweepUnaccounted(owner);
+    }
+
+    function toggleSolver(uint256 solverSeed) external {
+        address s = solvers[solverSeed % solvers.length];
+        // 先讀狀態再 prank：vm.prank 只作用於下一個呼叫（包含 view 呼叫）
+        bool authorized = solverContract.isAuthorizedSolver(s);
+        vm.prank(owner);
+        if (authorized) solverContract.removeSolver(s);
+        else solverContract.addSolver(s);
+        toggles++;
+    }
+
+    function _message(uint256 amount, uint256 maxFee, uint256 feeExecuted, bytes32 messageSender, bytes memory hookData)
+        private
+        returns (bytes memory)
+    {
+        bytes32 me = bytes32(uint256(uint160(address(solverContract))));
+        bytes memory header = abi.encodePacked(
+            uint32(1),
+            sourceDomain,
+            localDomain,
+            keccak256(abi.encode("nonce", ++_counter)),
+            remoteTokenMessenger,
+            localTokenMessenger,
+            me,
+            uint32(1000),
+            uint32(1000)
+        );
+        bytes memory body =
+            abi.encodePacked(uint32(1), bytes32(uint256(0xB0B)), me, amount, messageSender, maxFee, feeExecuted, uint256(0), hookData);
+        return bytes.concat(header, body);
     }
 }
 
-contract SolverInvariantTest is TestSetup {
+contract SolverInvariantTest is SolverFixture {
+    /// @dev 處理器的白名單切換確實會執行（曾因 vm.prank 被 view 呼叫消耗而全部 revert）
+    function test_handler_toggleSolver_executes() public {
+        assertTrue(solverContract.isAuthorizedSolver(solver1));
+        handler.toggleSolver(0);
+        assertFalse(solverContract.isAuthorizedSolver(solver1));
+        handler.toggleSolver(0);
+        assertTrue(solverContract.isAuthorizedSolver(solver1));
+        assertEq(handler.toggles(), 2);
+    }
+
     SolverHandler handler;
 
     function setUp() public override {
         super.setUp();
-        _wireFrozenModules();
 
-        address solver2 = makeAddr("inv-solver2");
-        vm.prank(owner);
-        solverContract.addSolver(solver2);
+        address[] memory solvers = new address[](3);
+        solvers[0] = solver1;
+        solvers[1] = makeAddr("solver2");
+        solvers[2] = makeAddr("solver3");
+        vm.startPrank(owner);
+        solverContract.addSolver(solvers[1]);
+        solverContract.addSolver(solvers[2]);
+        vm.stopPrank();
 
-        address[] memory list = new address[](2);
-        list[0] = solver1;
-        list[1] = solver2;
+        address[] memory beneficiaries = new address[](3);
+        beneficiaries[0] = makeAddr("ben1");
+        beneficiaries[1] = makeAddr("ben2");
+        beneficiaries[2] = makeAddr("ben3");
 
-        handler = new SolverHandler(solverContract, usdc, reimbursementReporter, list);
+        handler = new SolverHandler(
+            solverContract,
+            vault,
+            usdc,
+            owner,
+            cctpAttesterPk,
+            _b32(address(srcTokenMessenger)),
+            _b32(address(tokenMessenger)),
+            SOURCE_DOMAIN,
+            LOCAL_DOMAIN,
+            solvers,
+            beneficiaries
+        );
         targetContract(address(handler));
     }
 
-    /// @dev 帳上可用流動性總額不得超過合約實際持有的 USDC
-    function invariant_solverLiquidityBacked() public view {
-        address[] memory list = handler.allSolvers();
-        uint256 totalAvailable;
-        for (uint256 i; i < list.length; ++i) {
-            totalAvailable += solverContract.getSolverInfo(list[i]).availableLiquidity;
+    /// @dev S1
+    function invariant_liquidityNeverExceedsHeldUSDC() public view {
+        uint256 sum;
+        address[] memory solvers = handler.allSolvers();
+        for (uint256 i; i < solvers.length; ++i) {
+            sum += solverContract.getSolverInfo(solvers[i]).liquidity;
         }
-        assertLe(
-            totalAvailable,
-            usdc.balanceOf(address(solverContract)),
-            "solver liquidity not backed by held USDC"
-        );
+        assertEq(sum, solverContract.getTotalLiquidity(), "total liquidity out of sync");
+        assertLe(sum, usdc.balanceOf(address(solverContract)), "liquidity exceeds held USDC");
+    }
+
+    /// @dev S2
+    function invariant_pendingMatchesOutstandingFronting() public view {
+        uint256 pending;
+        address[] memory solvers = handler.allSolvers();
+        for (uint256 i; i < solvers.length; ++i) {
+            pending += solverContract.getSolverInfo(solvers[i]).pending;
+        }
+        assertEq(pending, handler.ghostFrontedOutstanding(), "pending != outstanding fronted outlay");
+    }
+
+    /// @dev S3
+    function invariant_vaultSolvency() public view {
+        uint256 tracked = vault.getTreasuryBalance() + vault.getTotalBondHeld();
+        address[] memory bens = handler.allBeneficiaries();
+        for (uint256 i; i < bens.length; ++i) {
+            tracked += vault.getUserBalance(bens[i]);
+        }
+        assertEq(usdc.balanceOf(address(vault)), tracked, "vault solvency violated");
     }
 }

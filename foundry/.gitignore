@@ -9,6 +9,7 @@ out/
 # Ignores development broadcast logs
 !/broadcast
 /broadcast/*/31337/
+/broadcast/*/31338/
 /broadcast/**/dry-run/
 
 # Docs
@@ -25,3 +26,5 @@ lib/openzeppelin-contracts-upgradeable/
 
 # 本機鏈部署 manifest（每次重新產生）
 /deployments/31337.json
+/deployments/31337.crosschain.json
+/deployments/31338.cctp-source.json

@@ -8,7 +8,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MockUSDC} from "./MockUSDC.sol";
 import {Registry} from "../../src/Registry.sol";
 import {Vault} from "../../src/Vault.sol";
-import {CrossChainSettlement} from "../../src/CrossChainSettlement.sol";
+import {MockMessageTransmitterV2} from "../mocks/MockMessageTransmitterV2.sol";
+import {MockTokenMessengerV2} from "../mocks/MockTokenMessengerV2.sol";
 import {PaymentGateway} from "../../src/PaymentGateway.sol";
 import {Solver} from "../../src/Solver.sol";
 import {Dispute} from "../../src/Dispute.sol";
@@ -20,7 +21,9 @@ import {X402Types} from "../../src/lib/X402Types.sol";
  * @dev 共用測試 fixture — 使用 MockUSDC 部署所有合約，不需要 fork。
  *
  * 角色佈線與正式部署一致（規格 v3）：只授予 ROLE_DISPUTE 與 ROLE_EXIT。
- * Gas 代付與跨鏈為凍結模組，預設**不**授予角色；測試這兩個模組時另行呼叫 _wireFrozenModules()。
+ * Gas 代付為凍結模組，預設**不**授予角色；測試該模組時另行呼叫 _wireFrozenModules()。
+ * 跨鏈（Solver）對 Vault 沒有任何角色；測試時以 _wireSolver() 啟用來源 domain 與白名單。
+ * Circle CCTP V2 以 test/mocks 的模擬合約代替：本鏈 domain 6（Base Sepolia），來源 domain 0（Ethereum Sepolia）。
  */
 abstract contract TestSetup is Test {
     // ── 測試帳號 ────────────────────────────────
@@ -41,13 +44,19 @@ abstract contract TestSetup is Test {
 
     address paymaster;
     address relayer;                 // 結算代送者（無任何特權）
-    address reimbursementReporter;   // CCTP 報銷見證者（凍結模組）
+
+    address cctpAttester;            // 模擬的 Circle 證明簽署者
+    uint256 cctpAttesterPk;
+    address cctpFeeRecipient;
 
     // ── 合約實例 ────────────────────────────────
     MockUSDC usdc;
     Registry registry;
     Vault vault;
-    CrossChainSettlement crossChain;
+    MockMessageTransmitterV2 messageTransmitter;   // 本鏈（目標鏈）
+    MockTokenMessengerV2 tokenMessenger;           // 本鏈（目標鏈）
+    MockMessageTransmitterV2 srcMessageTransmitter; // 來源鏈（同一個 EVM 內模擬）
+    MockTokenMessengerV2 srcTokenMessenger;         // 來源鏈
     PaymentGateway paymentGateway;
     Solver solverContract;
     Dispute dispute;
@@ -57,6 +66,11 @@ abstract contract TestSetup is Test {
     uint256 constant CHALLENGE_PERIOD = 47 hours;
     uint256 constant EVIDENCE_PERIOD = 2 days;
 
+    uint32 constant LOCAL_DOMAIN = 6;
+    uint32 constant SOURCE_DOMAIN = 0;
+    uint256 constant PLATFORM_FEE_BPS = 10;   // 0.1%
+    uint256 constant SOLVER_SPREAD_BPS = 20;  // 0.2%
+
     function setUp() public virtual {
         (owner, ownerPk) = makeAddrAndKey("owner");
         (gateway, gatewayPk) = makeAddrAndKey("gateway");
@@ -65,7 +79,8 @@ abstract contract TestSetup is Test {
         (solver1, solver1Pk) = makeAddrAndKey("solver1");
         paymaster = makeAddr("paymaster");
         relayer = makeAddr("relayer");
-        reimbursementReporter = makeAddr("reimbursementReporter");
+        (cctpAttester, cctpAttesterPk) = makeAddrAndKey("cctpAttester");
+        cctpFeeRecipient = makeAddr("cctpFeeRecipient");
 
         // 避免時間戳為 1 時 expiresAt 等運算落在不自然的邊界
         vm.warp(1_750_000_000);
@@ -92,12 +107,13 @@ abstract contract TestSetup is Test {
             abi.encodeCall(Vault.initialize, (address(usdc), gateway, gateway, owner))
         )));
 
-        // 3. CrossChainSettlement（凍結模組）
-        CrossChainSettlement xsetImpl = new CrossChainSettlement();
-        crossChain = CrossChainSettlement(address(new ERC1967Proxy(
-            address(xsetImpl),
-            abi.encodeCall(CrossChainSettlement.initialize, (address(vault), address(0), owner))
-        )));
+        // 3. 模擬的 Circle CCTP V2（目標鏈與來源鏈各一組，共用同一個 MockUSDC）
+        messageTransmitter = new MockMessageTransmitterV2(LOCAL_DOMAIN, cctpAttester);
+        tokenMessenger = new MockTokenMessengerV2(address(usdc), address(messageTransmitter), cctpFeeRecipient);
+        srcMessageTransmitter = new MockMessageTransmitterV2(SOURCE_DOMAIN, cctpAttester);
+        srcTokenMessenger = new MockTokenMessengerV2(address(usdc), address(srcMessageTransmitter), cctpFeeRecipient);
+        tokenMessenger.setRemoteTokenMessenger(SOURCE_DOMAIN, bytes32(uint256(uint160(address(srcTokenMessenger)))));
+        srcTokenMessenger.setRemoteTokenMessenger(LOCAL_DOMAIN, bytes32(uint256(uint160(address(tokenMessenger)))));
 
         // 4. PaymentGateway（凍結模組）
         PaymentGateway payImpl = new PaymentGateway();
@@ -106,11 +122,14 @@ abstract contract TestSetup is Test {
             abi.encodeCall(PaymentGateway.initialize, (address(vault), owner))
         )));
 
-        // 5. Solver（凍結模組）
+        // 5. Solver（跨鏈入金；對 Vault 沒有任何角色）
         Solver solverImpl = new Solver();
         solverContract = Solver(address(new ERC1967Proxy(
             address(solverImpl),
-            abi.encodeCall(Solver.initialize, (address(usdc), address(crossChain), 50, owner))
+            abi.encodeCall(Solver.initialize, (
+                address(usdc), address(vault), address(messageTransmitter), address(tokenMessenger),
+                PLATFORM_FEE_BPS, SOLVER_SPREAD_BPS, owner
+            ))
         )));
 
         // 6. Dispute
@@ -137,15 +156,19 @@ abstract contract TestSetup is Test {
         vm.stopPrank();
     }
 
-    /// @dev 僅供凍結模組（Gas 代付、跨鏈）的測試使用；正式部署不做這些授權（D10、D11）
+    /// @dev 僅供凍結模組（Gas 代付）的測試使用；正式部署不做這些授權（D10）
     function _wireFrozenModules() internal {
         vm.startPrank(owner);
-        vault.setAuthorizedContract(vault.ROLE_CROSS_CHAIN(), address(crossChain));
         vault.setAuthorizedContract(vault.ROLE_PAYMENT_GATEWAY(), address(paymentGateway));
-        crossChain.setSolverContract(address(solverContract));
-        solverContract.addSolver(solver1);
-        solverContract.setReimbursementReporter(reimbursementReporter);
         paymentGateway.setPaymaster(paymaster);
+        vm.stopPrank();
+    }
+
+    /// @dev 啟用來源 domain 並把 solver1 加入白名單（不涉及任何 Vault 角色）
+    function _wireSolver() internal {
+        vm.startPrank(owner);
+        solverContract.setSourceDomain(SOURCE_DOMAIN, bytes32(uint256(uint160(address(srcTokenMessenger)))));
+        solverContract.addSolver(solver1);
         vm.stopPrank();
     }
 

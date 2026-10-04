@@ -73,7 +73,7 @@ interface IExitManager {
      * @notice 發起 Exit（逃生梯）
      * @dev 不凍結餘額 —— 等待期間正常出金照常可用。
      *      每帳戶同時只能有一筆進行中的 exit。
-     * @param amount 申報要取回的金額（實際放款另受挑戰扣減與 Vault 餘額限制）
+     * @param amount 申報要取回的金額；不得超過當下可用餘額（實際放款另受挑戰扣減與 Vault 餘額限制）
      */
     function requestExit(uint256 amount) external;
 
@@ -83,9 +83,10 @@ interface IExitManager {
      *      逐筆驗證:
      *        1. 使用者簽名與 Gateway 附署皆有效
      *        2. auth.user == account
-     *        3. auth.expiresAt > exit.requestedAt（發起時仍有效的圈存才算數）
-     *        4. 同一 macaroonId 於同一筆 exit 只計一次（冪等）
-     *      扣減採保守策略（扣 maxCap 而非實際用量）；多扣部分由正常結算入帳歸還。
+     *        3. 該圈存的結算期限（expiresAt + SETTLEMENT_GRACE + SELF_SETTLE_WINDOW）不早於 exit.claimableAt：
+     *           領取當下債務仍可能未結算者才需要保留。結算期限較早者到領取時必然已扣款或已消滅，不可用來挑戰
+     *        4. 同一 macaroonId 於同一筆 exit 只計一次（冪等）；已在鏈上結算者略過
+     *      保留的是 maxCap（而非實際用量），並自領取當下的餘額扣除；留在 Vault 的部分之後可再出金或 Exit 取回。
      * @param account 被挑戰的帳戶
      * @param auths 圈存授權陣列
      * @param userSigs 對應的使用者簽名
@@ -105,8 +106,8 @@ interface IExitManager {
 
     /**
      * @notice 挑戰期滿後領取
-     * @dev 放款額 = min(claimable, Vault 餘額)。
-     *      供應商帳戶額外要求無進行中爭議（與 Registry 解質押互鎖同一原則）。
+     * @dev 放款額 = min(claimable, Vault 可用餘額 − 已挑戰總額)。可用餘額已扣除爭議保留額：
+     *      供應商有進行中爭議時只保留爭議金額，其餘仍可退出。
      */
     function finalizeExit() external;
 

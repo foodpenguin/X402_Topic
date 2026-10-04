@@ -1,0 +1,74 @@
+[
+  {
+    "slot": "0",
+    "offset": 0,
+    "label": "_usdc",
+    "type": "contract IERC20"
+  },
+  {
+    "slot": "1",
+    "offset": 0,
+    "label": "_vault",
+    "type": "contract IVault"
+  },
+  {
+    "slot": "2",
+    "offset": 0,
+    "label": "_messageTransmitter",
+    "type": "contract IMessageTransmitterV2"
+  },
+  {
+    "slot": "3",
+    "offset": 0,
+    "label": "_tokenMessenger",
+    "type": "address"
+  },
+  {
+    "slot": "3",
+    "offset": 20,
+    "label": "_localDomain",
+    "type": "uint32"
+  },
+  {
+    "slot": "4",
+    "offset": 0,
+    "label": "_platformFeeBps",
+    "type": "uint256"
+  },
+  {
+    "slot": "5",
+    "offset": 0,
+    "label": "_solverSpreadBps",
+    "type": "uint256"
+  },
+  {
+    "slot": "6",
+    "offset": 0,
+    "label": "_totalLiquidity",
+    "type": "uint256"
+  },
+  {
+    "slot": "7",
+    "offset": 0,
+    "label": "_solvers",
+    "type": "mapping(address => struct ISolver.SolverInfo)"
+  },
+  {
+    "slot": "8",
+    "offset": 0,
+    "label": "_authorizedSolverSet",
+    "type": "struct EnumerableSet.AddressSet"
+  },
+  {
+    "slot": "10",
+    "offset": 0,
+    "label": "_intents",
+    "type": "mapping(bytes32 => struct ISolver.IntentRecord)"
+  },
+  {
+    "slot": "11",
+    "offset": 0,
+    "label": "_remoteTokenMessenger",
+    "type": "mapping(uint32 => bytes32)"
+  }
+]
