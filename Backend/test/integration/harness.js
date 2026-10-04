@@ -70,10 +70,10 @@ async function waitFor(fn, { timeoutMs = 20000, intervalMs = 100, what = "condit
 
 // ── anvil ───────────────────────────────────
 
-async function startAnvil() {
+async function startAnvil(chainId = 31337) {
   const port = await freePort();
   // --slots-in-an-epoch 1：讓 anvil 提供 safe／finalized 區塊標籤（safe = head − 1）
-  const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--chain-id", "31337", "--slots-in-an-epoch", "1", "--silent"], {
+  const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--chain-id", String(chainId), "--slots-in-an-epoch", "1", "--silent"], {
     stdio: ["ignore", "ignore", "pipe"],
     shell: process.platform === "win32",
   });
@@ -91,7 +91,7 @@ async function startAnvil() {
     }
   });
   const rpcUrl = `http://127.0.0.1:${port}`;
-  const provider = new ethers.JsonRpcProvider(rpcUrl, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  const provider = new ethers.JsonRpcProvider(rpcUrl, chainId, { staticNetwork: true, cacheTimeout: -1 });
   await waitFor(() => provider.getBlockNumber().then(() => true), { what: `anvil on ${port} (${stderr})` });
   return { proc, port, rpcUrl, provider };
 }
@@ -277,11 +277,14 @@ async function dropDatabase(name) {
 async function setup(opts = {}) {
   const anvil = await startAnvil();
   const { manifest, file } = deployContracts(anvil.rpcUrl, opts.deploy);
+  // 核心合約部署後、Gateway 載入設定前的掛鉤（例如部署跨鏈模組並寫出其 manifest）
+  if (opts.afterDeploy) await opts.afterDeploy({ anvil, manifest });
   const db = opts.database || (await createDatabase());
   const proxy = await startRpcProxy(anvil.rpcUrl);
   const redisDb = 1 + (process.pid % 14);
 
   Object.assign(process.env, {
+    X402_ENV_FILE: "none", // 不載入本機 .env（那是測試網／開發用設定）
     NODE_ENV: "test",
     DATABASE_URL: db.url,
     REDIS_URL: `${REDIS_URL_BASE}/${redisDb}`,
@@ -398,10 +401,11 @@ async function teardown(env, { keepDb = false } = {}) {
 
 function helpers(env) {
   const { provider, eip712 } = env;
-  const rawWallet = (name) => new ethers.Wallet(KEYS[ROLE[name]]);
+  // env.keyOf：測試網模式由外部提供各角色的金鑰；本機模式使用 anvil 預設金鑰
+  const rawWallet = (name) => new ethers.Wallet(env.keyOf ? env.keyOf(name) : KEYS[ROLE[name]]);
   const send = async (txPromise) => {
     const tx = await txPromise;
-    const r = await tx.wait();
+    const r = await tx.wait(env.confirmations || 1);
     if (r.status !== 1) throw new Error(`tx failed: ${tx.hash}`);
     return r;
   };
@@ -572,4 +576,4 @@ function j(o) {
   return JSON.stringify(o, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 }
 
-module.exports = { createDatabaseFromSql, PG_ADMIN_URL, withAdmin, j, setup, teardown, waitFor, KEYS, ROLE, startAnvil, stopProc, createDatabase, dropDatabase, dbUrl, BACKEND, FOUNDRY };
+module.exports = { helpers, startRpcProxy, migrationsFingerprint, createDatabaseFromSql, PG_ADMIN_URL, withAdmin, j, setup, teardown, waitFor, KEYS, ROLE, startAnvil, stopProc, createDatabase, dropDatabase, dbUrl, BACKEND, FOUNDRY };

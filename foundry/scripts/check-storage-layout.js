@@ -17,7 +17,7 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 const SNAP_DIR = path.join(ROOT, "storage-layout");
-const CONTRACTS = ["Vault", "Registry", "Dispute", "ExitManager"];
+const CONTRACTS = ["Vault", "Registry", "Dispute", "ExitManager", "Solver"];
 const update = process.argv.includes("--update");
 
 function currentLayout(name) {

@@ -179,9 +179,9 @@ async function verifyDeployment(signers = {}) {
   }
   if (!eq(roleDispute, c.dispute)) problems.push(`ROLE_DISPUTE 持有者 (${roleDispute}) 不是設定的 Dispute 合約`);
   if (!eq(roleExit, c.exitManager)) problems.push(`ROLE_EXIT 持有者 (${roleExit}) 不是設定的 ExitManager 合約`);
-  // D10／D11：凍結模組不得被授權
+  // D10／D11：這兩個角色不得被授權。跨鏈入金（規格 §12）不使用 ROLE_CROSS_CHAIN，入帳只經 Vault.depositFor
   if (rolePg !== ethers.ZeroAddress) problems.push(`ROLE_PAYMENT_GATEWAY 已被授予 ${rolePg}（本階段應停用 Gas 代付）`);
-  if (roleXc !== ethers.ZeroAddress) problems.push(`ROLE_CROSS_CHAIN 已被授予 ${roleXc}（本階段應凍結跨鏈）`);
+  if (roleXc !== ethers.ZeroAddress) problems.push(`ROLE_CROSS_CHAIN 已被授予 ${roleXc}（此角色可直接改動 Vault 餘額；跨鏈入金不需要它，必須維持未授予）`);
 
   if (signers.attestationSigner && !(await vault.isValidAttestationSigner(signers.attestationSigner))) {
     problems.push(`本服務的附署金鑰 ${signers.attestationSigner} 不在 Vault 的有效附署者集合`);

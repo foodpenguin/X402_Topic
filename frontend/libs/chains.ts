@@ -5,18 +5,79 @@
  * 這裡只是「已知鏈」的對照表，用於顯示名稱以及提供 Privy 切鏈所需的鏈參數。
  * D7：部署目標限定 L2；31337 僅供本機 anvil 整合測試。
  */
-import type { Chain } from 'viem'
-import { base, baseSepolia, foundry } from 'viem/chains'
+import { defineChain, type Chain } from 'viem'
+import { base, baseSepolia, foundry, sepolia } from 'viem/chains'
 
 interface KnownChain {
   chain: Chain
   label: string
 }
 
+/** 本機整合測試的來源鏈（第二個 anvil；見 Backend/test/integration/crosschain-harness.js）。 */
+const localSource = defineChain({
+  id: 31338,
+  name: 'Anvil (source)',
+  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: ['http://127.0.0.1:8546'] } },
+})
+
 const KNOWN_CHAINS: Record<number, KnownChain> = {
   [baseSepolia.id]: { chain: baseSepolia, label: 'Base Sepolia' },
   [base.id]: { chain: base, label: 'Base' },
   [foundry.id]: { chain: foundry, label: '本機 Anvil' },
+  // 跨鏈入金的來源鏈：只用於在來源鏈送出燒毀交易，帳戶資料仍以預期鏈為準
+  [sepolia.id]: { chain: sepolia, label: 'Ethereum Sepolia' },
+  [localSource.id]: { chain: localSource, label: '本機 Anvil（來源鏈）' },
+}
+
+/**
+ * 預期鏈對應的跨鏈入金來源鏈。錢包只能切換到登入元件已知的鏈，所以這份清單在建置時固定；
+ * 實際可用的來源鏈、合約位址與費率仍以 `GET /crosschain/config` 為準。
+ */
+const SOURCE_CHAINS: Record<number, number[]> = {
+  [baseSepolia.id]: [sepolia.id],
+  [foundry.id]: [localSource.id],
+}
+
+/**
+ * Circle CCTP V2 在各鏈的合約與 USDC 位址（取自 Circle 文件；兩條測試網的 TokenMessengerV2 位址相同）。
+ * 入金頁送出交易的對象（approve 的 spender、燒毀的合約與代幣）必須與這裡一致，
+ * 不單憑 Gateway 的回應：Gateway 或其回應被竄改時，不能讓使用者對陌生的合約授權。
+ * 本機測試鏈使用每次重新部署的模擬合約，沒有固定位址。
+ */
+export interface CctpPin {
+  domain: number
+  tokenMessenger: string
+  usdc: string
+}
+
+const CCTP_PINS: Record<number, CctpPin> = {
+  [sepolia.id]: {
+    domain: 0,
+    tokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
+    usdc: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
+  },
+  [baseSepolia.id]: {
+    domain: 6,
+    tokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
+    usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+  },
+}
+
+const LOCAL_CHAIN_IDS: readonly number[] = [foundry.id, localSource.id]
+
+export function cctpPin(chainId: number): CctpPin | null {
+  return CCTP_PINS[chainId] ?? null
+}
+
+/** 本機測試鏈（anvil）：合約每次重新部署，無法也不需要與固定位址比對。 */
+export function isLocalChain(chainId: number): boolean {
+  return LOCAL_CHAIN_IDS.includes(chainId)
+}
+
+export function crossChainSourceChains(expectedChainId: number | null | undefined): Chain[] {
+  if (typeof expectedChainId !== 'number') return []
+  return (SOURCE_CHAINS[expectedChainId] ?? []).map((id) => KNOWN_CHAINS[id].chain)
 }
 
 export function getKnownChain(chainId: number | null | undefined): Chain | null {

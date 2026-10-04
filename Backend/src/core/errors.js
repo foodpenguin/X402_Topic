@@ -43,6 +43,7 @@ const ERRORS = {
   MACAROON_NOT_FOUND:     { code: 40401, status: 404, message: "Macaroon not found" },
   PROVIDER_NOT_FOUND:     { code: 40402, status: 404, message: "Provider not found" },
   USER_NOT_FOUND:         { code: 40403, status: 404, message: "User not found" },
+  DEPOSIT_NOT_FOUND:      { code: 40404, status: 404, message: "Cross-chain deposit not found" },
 
   // ── 衝突 / 冪等 ──
   ALREADY_SETTLED:        { code: 40901, status: 409, message: "Macaroon already settled (replay rejected)" },

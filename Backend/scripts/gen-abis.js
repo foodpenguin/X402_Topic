@@ -15,7 +15,7 @@ const path = require("path");
 
 const OUT_DIR = path.resolve(__dirname, "../../foundry/out");
 const TARGET = path.resolve(__dirname, "../src/chain/abis.generated.json");
-const CONTRACTS = ["Vault", "Registry", "Dispute", "ExitManager"];
+const CONTRACTS = ["Vault", "Registry", "Dispute", "ExitManager", "Solver"];
 
 function load(name) {
   const p = path.join(OUT_DIR, `${name}.sol`, `${name}.json`);

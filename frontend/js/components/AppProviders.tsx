@@ -8,7 +8,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { PrivyProvider, type PrivyClientConfig } from '@privy-io/react-auth'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { walletText } from '@/lang/app'
-import { getKnownChain } from '@/libs/chains'
+import { crossChainSourceChains, getKnownChain } from '@/libs/chains'
 import { appConfig } from '@/libs/config'
 import {
   ActiveWalletContext,
@@ -42,8 +42,11 @@ function buildPrivyConfig(): PrivyClientConfig {
     // D12：只支援 EOA。Coinbase Wallet 預設可能開啟智慧合約錢包，這裡限定為 EOA。
     externalWallets: { coinbaseWallet: { connectionOptions: 'eoaOnly' } },
     appearance: { walletChainType: 'ethereum-only' },
-    // 只放預期鏈。前端未內建該 chainId 的鏈參數時不指定，改由導覽列提示使用者手動切換。
-    ...(chain ? { defaultChain: chain, supportedChains: [chain] } : {}),
+    // 預期鏈，加上跨鏈入金的來源鏈（只用於在來源鏈送出燒毀交易；錢包停在來源鏈時仍視為「網路不符」）。
+    // 前端未內建該 chainId 的鏈參數時不指定，改由導覽列提示使用者手動切換。
+    ...(chain
+      ? { defaultChain: chain, supportedChains: [chain, ...crossChainSourceChains(appConfig.expectedChainId)] }
+      : {}),
   }
 }
 

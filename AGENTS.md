@@ -40,7 +40,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 | D8 | PostgreSQL 是鏈下帳本的權威來源；Redis 是可重建的投影。鏈上資產與已確認合約狀態仍以鏈上為準。 |
 | D9 | 只支援 USDC，金額使用 6 位小數的整數最小單位。 |
 | D10 | 本階段停用 PaymentGateway Gas 代付，不授予 `ROLE_PAYMENT_GATEWAY`。 |
-| D11 | 本階段凍結跨鏈 Solver，不啟用跨鏈角色或 solver；跨鏈仍是長期產品方向。 |
+| D11 | （2026-10-04 修訂）跨鏈入金以 Circle CCTP V2 加白名單 Solver 墊付重啟：Solver 合約不持有任何 Vault 角色，`ROLE_CROSS_CHAIN` 維持不授予，入帳一律經 `Vault.depositFor`。舊版 `CrossChainSettlement` 與見證者回報的報銷流程已移除。當前測試網路徑為 Ethereum Sepolia 到 Base Sepolia。規則見[協議規格 §12](Backend/docs/Protocol_Spec_v3.md)。 |
 | D12 | 本階段只支援 EOA，不支援 ERC-1271 智慧合約錢包。 |
 | D13 | 以 `macaroonId` 為鍵保存鏈上逐筆結算紀錄，支援防重放、Exit 與爭議查證，不採每批 Merkle 證明方案。 |
 | D14 | 兩階段結算：寬限期前須額外 Gateway 結算附署，之後允許供應商自行送出；供應商衝突雙簽可作為罰沒證據。自行送出仍須原使用者授權、Gateway 圈存附署及供應商簽名。 |
@@ -55,7 +55,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 
 前端沿用已採納的方向：Wallet 與 Email 登入、Privy、React Query、Base Sepolia、六項業務卡片標籤調整、Provider 價格欄改顯示質押。B5 月份統計、B6 Provider metadata 及新增交易功能頁面留待後續。Privy 與部署環境是否可用仍須實測，文件記錄不能代替驗證。
 
-前端本階段完成範圍是既有介面串接 A1～A7 及其必要後端相依；後端、合約、資料一致性與安全性工作仍依完整清單執行。未存在的入出金、註冊、爭議、Exit 頁面不因全系統 review 自動納入前端。允許為真實資料語意、輸入驗證、loading／empty／error、帳戶／網路及同步狀態作必要的最小介面調整，須說明必要性。
+前端本階段完成範圍是既有介面串接 A1～A7 及其必要後端相依；後端、合約、資料一致性與安全性工作仍依完整清單執行。未存在的入出金、註冊、爭議、Exit 頁面不因全系統 review 自動納入前端。使用者於 2026-10-04 另行要求並核准跨鏈入金頁（`/deposit`），屬於新增頁面的明確需求；其餘新增頁面仍依當次需求安排。允許為真實資料語意、輸入驗證、loading／empty／error、帳戶／網路及同步狀態作必要的最小介面調整，須說明必要性。
 
 ### 實作前與完成時的約束
 
@@ -74,6 +74,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 
 依任務需要讀取相關文件，不要求每次小幅修改都重讀全部設計：
 
+- [協議規格 v3](Backend/docs/Protocol_Spec_v3.md)：時間窗、簽名、帳本、狀態轉移與跨鏈入金（§12）的規則；與較早的設計文件衝突時以此為準。
 - [介面設計總覽](Backend/docs/X402_Interface_Design.md)：架構、跨層介面、信任假設與歷史審查紀錄。
 - [純支付改版規劃](Backend/docs/Refactor_Plan_Pure_Payment.md)：產品定位與改版背景；其中歷史現況須對照目前程式。
 - [缺陷修正規劃](Backend/docs/Defect_Fix_Plan.md)：修正提案與待決策事項；以文件當前狀態及使用者決策判斷是否已採納。

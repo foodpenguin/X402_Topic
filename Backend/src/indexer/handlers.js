@@ -2,8 +2,8 @@
 // 鏈上事件 → PostgreSQL（規格 v3 §7、§10；TASK-IX-01～IX-04）
 //
 // 原則：
-//   - 資金效果只來自 Vault 事件。Registry／Dispute／ExitManager 事件只更新鏡像資料，不動帳本
-//     （質押補償經 Vault.depositFor 進使用者餘額，會以 Vault 的 Deposit 事件入帳，不重複記）。
+//   - 資金效果只來自 Vault 事件。Registry／Dispute／ExitManager／Solver 事件只更新鏡像資料，不動帳本
+//     （質押補償與跨鏈入金都經 Vault.depositFor 進使用者餘額，會以 Vault 的 Deposit 事件入帳，不重複記）。
 //   - 每個事件的全部效果（帳本分錄、業務狀態、ProcessedEvent 紀錄）在同一個 PG 交易提交。
 //   - 帳本 opKey 含 blockHash：重組後同一筆交易落在新區塊是另一個事件，舊事件先被撤銷。
 //   - 每個處理器記錄 undo（修改前的欄位值、建立的列），重組時原樣還原；帳本以反向分錄撤銷。
@@ -43,6 +43,10 @@ function _interfaces() {
     [c.dispute.toLowerCase(), { name: "dispute", iface: mk(abis.DISPUTE_ABI) }],
     [c.exitManager.toLowerCase(), { name: "exitManager", iface: mk(abis.EXIT_MANAGER_ABI) }],
   ]);
+  // 跨鏈入金啟用時才監看 Solver 合約（規格 v3 §12）
+  if (config.crosschain.enabled) {
+    _ifaces.set(config.crosschain.solver.toLowerCase(), { name: "solver", iface: mk(abis.SOLVER_ABI) });
+  }
   return _ifaces;
 }
 
@@ -58,7 +62,9 @@ function resetInterfaces() {
 
 function watchedAddresses() {
   const c = config.chain.contracts;
-  return [c.vault, c.registry, c.dispute, c.exitManager];
+  const list = [c.vault, c.registry, c.dispute, c.exitManager];
+  if (config.crosschain.enabled) list.push(config.crosschain.solver);
+  return list;
 }
 
 /**
@@ -118,7 +124,7 @@ function _decodeStringsLossy(fragment, data) {
   return out;
 }
 
-/** 被監看合約的名稱（vault／registry／dispute／exitManager）；不是被監看的合約時為 null */
+/** 被監看合約的名稱（vault／registry／dispute／exitManager／solver）；不是被監看的合約時為 null */
 function contractNameOf(address) {
   const entry = _interfaces().get(String(address).toLowerCase());
   return entry ? entry.name : null;
@@ -718,8 +724,69 @@ const exitManager = {
   ChallengePeriodUpdated: governance,
 };
 
-const HANDLERS = { vault, registry, dispute, exitManager };
-// OpenZeppelin 基底事件：四個合約都可能發出
+// ── Solver（鏡像；入帳由 Vault 的 Deposit／TreasuryDeposited 記帳）──
+
+const PG_BIGINT_MAX = 2n ** 63n - 1n;
+
+async function solverEvent(c, kind, data) {
+  // 事件中的金額由送出交易的人決定，可能超出 BIGINT。鏡像不是帳本：超出範圍的欄位留空並告警，
+  // 不截斷成別的數字，也不讓整個事件變成死信。
+  for (const k of ["amount", "userAmount", "platformFee", "solverSpread"]) {
+    if (typeof data[k] === "bigint" && data[k] > PG_BIGINT_MAX) {
+      c.alert("solver_event_amount_out_of_range", { kind, field: k, value: data[k].toString() });
+      data[k] = null;
+    }
+  }
+  await c.create("solverEvent", {
+    chainId: c.ev.chainId,
+    kind,
+    txHash: c.ev.txHash,
+    logIndex: c.ev.logIndex,
+    blockNumber: BigInt(c.ev.blockNumber),
+    blockTimestamp: c.date(),
+    ...data,
+  });
+}
+
+const solver = {
+  IntentFulfilled: (c, a) =>
+    solverEvent(c, "FULFILLED", {
+      intentId: a.intentId.toLowerCase(),
+      solver: ethers.getAddress(a.solver),
+      beneficiary: ethers.getAddress(a.beneficiary),
+      amount: BigInt(a.amount),
+      userAmount: BigInt(a.userAmount),
+      platformFee: BigInt(a.platformFee),
+      solverSpread: BigInt(a.solverSpread),
+    }),
+  IntentSettled: (c, a) =>
+    solverEvent(c, "SETTLED", {
+      intentId: a.intentId.toLowerCase(),
+      solver: ethers.getAddress(a.solver),
+      amount: BigInt(a.reimbursed),
+      cctpNonce: a.cctpNonce.toLowerCase(),
+    }),
+  DirectDeposited: (c, a) =>
+    solverEvent(c, "DIRECT", {
+      intentId: a.intentId.toLowerCase(),
+      beneficiary: ethers.getAddress(a.beneficiary),
+      amount: BigInt(a.received),
+      userAmount: BigInt(a.userAmount),
+      platformFee: BigInt(a.platformFee),
+      cctpNonce: a.cctpNonce.toLowerCase(),
+    }),
+  LiquidityDeposited: (c, a) => solverEvent(c, "LIQUIDITY_IN", { solver: ethers.getAddress(a.solver), amount: BigInt(a.amount) }),
+  LiquidityWithdrawn: (c, a) => solverEvent(c, "LIQUIDITY_OUT", { solver: ethers.getAddress(a.solver), amount: BigInt(a.amount) }),
+  // 白名單、來源 domain、費率與帳外餘額的取回都是 owner 的特權操作
+  SolverAdded: governance,
+  SolverRemoved: governance,
+  SourceDomainUpdated: governance,
+  FeesUpdated: governance,
+  UnaccountedSwept: governance,
+};
+
+const HANDLERS = { vault, registry, dispute, exitManager, solver };
+// OpenZeppelin 基底事件：各合約都可能發出
 const COMMON = { Paused: governance, Unpaused: governance, Upgraded: governance, OwnershipTransferred: governance };
 // 已知且不需處理的事件
 const IGNORED = new Set(["Initialized", "OwnershipTransferStarted", "EIP712DomainChanged"]);

@@ -36,9 +36,8 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     error Exit__ArrayLengthMismatch();
     error Exit__NotAuthUser(address authUser, address account);
     error Exit__WrongChain(uint256 chainId);
-    error Exit__AuthExpiredBeforeRequest(uint256 expiresAt, uint256 requestedAt);
-    error Exit__AlreadySettled(bytes32 macaroonId);
-    error Exit__DebtExpired(bytes32 macaroonId, uint256 settleDeadline);
+    /// @dev 該圈存的結算期限早於可領取時間：到時必然已結算（已自餘額扣款）或已消滅，不需要也不得用來挑戰
+    error Exit__DebtResolvesBeforeClaim(bytes32 macaroonId, uint256 settleDeadline, uint256 claimableAt);
     error Exit__InvalidUserSignature(bytes32 macaroonId);
     error Exit__InvalidGatewaySignature(bytes32 macaroonId);
     error Exit__NothingToClaim(address account);
@@ -119,8 +118,9 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     }
 
     /// @notice 挑戰 Exit — 出示尚未結清的圈存授權
-    /// @dev 任何人可呼叫。每筆必須：使用者本人簽名、有效附署、發起 Exit 時尚未到期、
-    ///      且仍在結算期限內；任一筆不符即 revert（挑戰者需先逐筆模擬）。
+    /// @dev 任何人可呼叫。每筆必須：使用者本人簽名、有效附署，且其結算期限不早於本次 Exit 的可領取時間
+    ///      （也就是領取當下這筆債務仍可能未結算）；任一筆不符即 revert（挑戰者需先逐筆模擬）。
+    ///      結算期限早於可領取時間的圈存不需要挑戰：到領取時它不是已上鏈扣款，就是債務已消滅。
     ///      已在鏈上結算的項目直接略過（債務已扣款）：避免模擬後才被結算的單筆讓整批挑戰失敗。
     function challenge(
         address account,
@@ -160,8 +160,8 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     /// @notice 挑戰期滿後領取 — 不需要 Gateway 的出金簽名
     /// @dev 付 min(claimable, Vault 可用餘額 − 已挑戰總額)。
     ///      可用餘額已扣除爭議保留額，因此供應商有進行中爭議時只被保留爭議金額，其餘仍可退出（F18-3）。
-    ///      已挑戰總額自「當下餘額」扣除：被挑戰的圈存在領取時可能尚未結算，其上限必須留在 Vault。
-    ///      若被挑戰的圈存之後以較低金額結算，差額仍留在帳戶餘額，可再次出金或 Exit 取回。
+    ///      已挑戰總額自「當下餘額」扣除：能被挑戰的圈存，其結算期限都不早於可領取時間，
+    ///      領取當下債務仍可能未結算，上限必須留在 Vault。留下的部分之後可再次出金或 Exit 取回。
     function finalizeExit() external nonReentrant {
         ExitRequest storage exitReq = _exits[msg.sender];
         if (exitReq.status != ExitStatus.ACTIVE) revert Exit__NoActiveExit(msg.sender);
@@ -246,14 +246,14 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         bytes[] calldata gatewaySigs
     ) private returns (uint256 total) {
         uint256 exitId = exitReq.exitId;
-        uint256 requestedAt = exitReq.requestedAt;
+        uint256 claimableAt = exitReq.claimableAt;
 
         for (uint256 i; i < auths.length; ++i) {
             bytes32 macaroonId = auths[i].macaroonId;
             // 已結算者債務已扣款：略過，不 revert
             if (_vault.isSettled(macaroonId)) continue;
 
-            _validateChallenge(account, requestedAt, auths[i], userSigs[i], gatewaySigs[i]);
+            _validateChallenge(account, claimableAt, auths[i], userSigs[i], gatewaySigs[i]);
 
             // 冪等：同一 macaroonId 於同一筆 exit 只計一次
             if (_challenged[exitId][macaroonId]) continue;
@@ -265,7 +265,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
 
     function _validateChallenge(
         address account,
-        uint256 requestedAt,
+        uint256 claimableAt,
         X402Types.LockAuthorization calldata auth,
         bytes calldata userSig,
         bytes calldata gatewaySig
@@ -275,13 +275,12 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
 
         if (auth.user != account) revert Exit__NotAuthUser(auth.user, account);
         if (auth.chainId != block.chainid) revert Exit__WrongChain(auth.chainId);
-        // 發起 exit 時已到期的圈存不能用來挑戰：它的債務可在 claimableAt 前直接上鏈結算
-        if (auth.expiresAt <= requestedAt) {
-            revert Exit__AuthExpiredBeforeRequest(auth.expiresAt, requestedAt);
-        }
-        // 超過結算期限者債務已消滅（已結算者在呼叫端略過）
+        // 只有「到可領取時仍可能未結算」的圈存才構成需要保留的債務。
+        // 結算期限早於 claimableAt 者，領取時不是已上鏈扣款就是已消滅；用它挑戰只會多扣使用者。
+        // （expiresAt 超過 uint64 的授權在 Vault 永遠無法結算，不構成債務。）
+        if (auth.expiresAt > type(uint64).max) revert Exit__DebtResolvesBeforeClaim(macaroonId, 0, claimableAt);
         uint256 settleDeadline = auth.expiresAt + vault.SETTLEMENT_GRACE() + vault.SELF_SETTLE_WINDOW();
-        if (block.timestamp > settleDeadline) revert Exit__DebtExpired(macaroonId, settleDeadline);
+        if (settleDeadline < claimableAt) revert Exit__DebtResolvesBeforeClaim(macaroonId, settleDeadline, claimableAt);
 
         bytes32 digest = X402Types.lockAuthorizationDigest(auth, address(vault));
         if (ECDSA.recover(digest, userSig) != account) revert Exit__InvalidUserSignature(macaroonId);

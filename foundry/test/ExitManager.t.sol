@@ -42,6 +42,21 @@ contract ExitManagerTest is TestSetup {
         _challengeOne(auth, _signLockAuth(user1Pk, auth), _signLockAuth(gatewayPk, auth));
     }
 
+    /// @dev 可用於挑戰的圈存：到期時間等於 Exit 的可領取時間，因此領取當下債務仍可能未結算。
+    ///      （正常 TTL ≤ 1 小時的憑證只有在發起 Exit 很久之後才簽發時才會如此。）
+    function _liveAuth(bytes32 id, uint256 cap, uint256 claimableAt)
+        internal
+        view
+        returns (X402Types.LockAuthorization memory auth)
+    {
+        auth = _makeLockAuth(id, cap);
+        auth.expiresAt = claimableAt;
+    }
+
+    function _liveAuth(bytes32 id, uint256 cap) internal view returns (X402Types.LockAuthorization memory) {
+        return _liveAuth(id, cap, exitManager.getExit(user1).claimableAt);
+    }
+
     // ── 基本流程 ────────────────────────────────
 
     function test_requestExit() public {
@@ -110,18 +125,18 @@ contract ExitManagerTest is TestSetup {
     function test_challenge_reducesClaimable() public {
         vm.prank(user1);
         exitManager.requestExit(100e6);
-        _challenge(_makeLockAuth(keccak256("m1"), 40e6));
+        _challenge(_liveAuth(keccak256("m1"), 40e6));
         assertEq(exitManager.getExit(user1).claimable, 60e6);
     }
 
     function test_challenge_clampsToZero_andIdempotentPerMacaroon() public {
         vm.prank(user1);
         exitManager.requestExit(30e6);
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6);
         _challenge(auth);
         assertEq(exitManager.getExit(user1).claimable, 0);
 
-        // 重複挑戰同一憑證不再扣
+        // 重複挑戰同一憑證不再扣（同一時間重新發起，claimableAt 相同）
         vm.prank(user1);
         exitManager.cancelExit();
         vm.prank(user1);
@@ -134,7 +149,7 @@ contract ExitManagerTest is TestSetup {
     function test_challenge_revert_forgedUserSignature() public {
         vm.prank(user1);
         exitManager.requestExit(100e6);
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6);
         vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__InvalidUserSignature.selector, auth.macaroonId));
         _challengeOne(auth, _signLockAuth(gatewayPk, auth), _signLockAuth(gatewayPk, auth));
     }
@@ -142,7 +157,7 @@ contract ExitManagerTest is TestSetup {
     function test_challenge_revert_missingAttestation() public {
         vm.prank(user1);
         exitManager.requestExit(100e6);
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6);
         vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__InvalidGatewaySignature.selector, auth.macaroonId));
         _challengeOne(auth, _signLockAuth(user1Pk, auth), _signLockAuth(user1Pk, auth));
     }
@@ -150,21 +165,58 @@ contract ExitManagerTest is TestSetup {
     function test_challenge_revert_otherUsersAuth() public {
         vm.prank(user1);
         exitManager.requestExit(100e6);
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6);
         auth.user = provider1;
         vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__NotAuthUser.selector, provider1, user1));
         _challenge(auth);
     }
 
-    function test_challenge_revert_expiredBeforeRequest() public {
+    /// @dev 回歸（第二輪審查）：發起 Exit 前簽發的一般憑證（TTL ≤ 1 小時）不能用來挑戰。
+    ///      它的結算期限早於可領取時間：領取時不是已扣款就是已消滅，挑戰只會多扣使用者。
+    function test_challenge_revert_debtResolvesBeforeClaim() public {
         X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
-        vm.warp(auth.expiresAt);
         vm.prank(user1);
         exitManager.requestExit(100e6);
+        uint256 claimableAt = exitManager.getExit(user1).claimableAt;
+        uint256 settleDeadline = auth.expiresAt + 4 hours;
+        assertLt(settleDeadline, claimableAt);
         vm.expectRevert(abi.encodeWithSelector(
-            ExitManager.Exit__AuthExpiredBeforeRequest.selector, auth.expiresAt, block.timestamp
+            ExitManager.Exit__DebtResolvesBeforeClaim.selector, auth.macaroonId, settleDeadline, claimableAt
         ));
         _challenge(auth);
+
+        // 邊界：結算期限恰等於可領取時間 → 可挑戰；早一秒 → 不可
+        X402Types.LockAuthorization memory edge = _makeLockAuth(keccak256("edge"), 10e6);
+        edge.expiresAt = claimableAt - 4 hours;
+        _challenge(edge);
+        assertEq(exitManager.getExit(user1).claimable, 90e6);
+        X402Types.LockAuthorization memory early = _makeLockAuth(keccak256("early"), 10e6);
+        early.expiresAt = claimableAt - 4 hours - 1;
+        vm.expectRevert(abi.encodeWithSelector(
+            ExitManager.Exit__DebtResolvesBeforeClaim.selector, early.macaroonId, claimableAt - 1, claimableAt
+        ));
+        _challenge(early);
+    }
+
+    /// @dev 一般情況：使用者有未回報的圈存時發起 Exit，不需要任何挑戰；
+    ///      債務在可領取前上鏈結算，使用者一次領走扣除債務後的全部餘額。
+    function test_exit_withPreRequestLock_paysBalanceMinusSettledDebt() public {
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        // 供應商於階段二自行結算 30
+        vm.warp(auth.expiresAt + vault.SETTLEMENT_GRACE() + 1);
+        X402Types.SettlementItem memory item = _makeItem(auth, 30e6);
+        item.settlementAttestation = "";
+        (uint256 applied,) = _post(item);
+        assertEq(applied, 1);
+
+        vm.warp(exitManager.getExit(user1).claimableAt);
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        exitManager.finalizeExit();
+        assertEq(usdc.balanceOf(user1) - before, 70e6, "one exit pays everything except the settled debt");
+        assertEq(vault.getUserBalance(user1), 0);
     }
 
     function test_challenge_revert_afterWindow() public {
@@ -205,8 +257,8 @@ contract ExitManagerTest is TestSetup {
         vm.prank(user1);
         exitManager.requestExit(bal);
 
-        // 一張仍未結算的憑證被挑戰（上限 20）
-        _challenge(_makeLockAuth(keccak256("unsettled"), 20e6));
+        // 一張到領取時仍可能未結算的憑證被挑戰（上限 20）
+        _challenge(_liveAuth(keccak256("unsettled"), 20e6));
         // 另一張發起前簽的憑證在等待期間上鏈結算 30
         _settle(keccak256("settled"), 30e6, 30e6);
 
@@ -221,23 +273,10 @@ contract ExitManagerTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 20e6, "challenged cap stays in the Vault");
     }
 
-    /// @dev 超過結算期限的憑證，債務已消滅，不能再阻擋 Exit
-    function test_F19_challenge_revert_debtExpired() public {
-        vm.prank(user1);
-        exitManager.requestExit(100e6);
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
-        uint256 settleDeadline = auth.expiresAt + 4 hours;
-        vm.warp(settleDeadline + 1);
-        vm.expectRevert(abi.encodeWithSelector(
-            ExitManager.Exit__DebtExpired.selector, auth.macaroonId, settleDeadline
-        ));
-        _challenge(auth);
-    }
-
     function test_CR_SIG_01_compactSignature_revertsOnChain_expandedWorks() public {
         vm.prank(user1);
         exitManager.requestExit(100e6);
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6);
         bytes memory full = _signLockAuth(user1Pk, auth);
         bytes memory gSig = _signLockAuth(gatewayPk, auth);
 
@@ -251,7 +290,7 @@ contract ExitManagerTest is TestSetup {
     // ── F17：附署者由 Vault 統一管理 ─────────────
 
     function test_F17_rotatedSigner_oldAttestationStillChallengeable() public {
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6, block.timestamp + EXIT_WINDOW);
         bytes memory oldGw = _signLockAuth(gatewayPk, auth);
 
         (address newSigner,) = makeAddrAndKey("newAttester");
@@ -265,7 +304,7 @@ contract ExitManagerTest is TestSetup {
     }
 
     function test_F17_revokedSigner_attestationRejected() public {
-        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("m1"), 40e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6, block.timestamp + EXIT_WINDOW);
         (address newSigner,) = makeAddrAndKey("newAttester");
         vm.startPrank(owner);
         vault.setAttestationSigner(newSigner);
@@ -386,7 +425,7 @@ contract ExitManagerTest is TestSetup {
     function test_finalizeExit_revert_nothingToClaim() public {
         vm.prank(user1);
         exitManager.requestExit(100e6);
-        _challenge(_makeLockAuth(keccak256("m1"), 100e6));
+        _challenge(_liveAuth(keccak256("m1"), 100e6));
         vm.warp(block.timestamp + EXIT_WINDOW);
         vm.prank(user1);
         vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__NothingToClaim.selector, user1));

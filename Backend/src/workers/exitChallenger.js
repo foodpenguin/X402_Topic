@@ -2,9 +2,13 @@
 // Exit 挑戰服務（規格 v3 §3；F19；TASK-BE-11）
 //
 // 帳戶發起 Exit 後，在可領取前把它尚未上鏈的債務反映到鏈上：
-//   1. 已回報金額的憑證：優先直接送鏈結算（扣的是實際金額 X）。
-//   2. 尚未回報的有效圈存：以使用者簽名的 LockAuthorization 挑戰（扣減 maxCap）。
-//   3. 已回報但結算一直無法上鏈、且接近可領取時間：同樣以挑戰保護。
+//   1. 已回報金額的憑證：立即送鏈結算（扣的是實際金額 X）。
+//   2. 結算期限不早於可領取時間的憑證（領取當下債務仍可能未結算）：以使用者簽名的
+//      LockAuthorization 挑戰，在 Vault 保留 maxCap。合約只接受這類憑證。
+//
+// 發起 Exit 前簽發的一般憑證（TTL ≤ 1 小時）結算期限必然早於可領取時間：到領取時不是已上鏈扣款
+// 就是已消滅，不需要也不能挑戰。因此正常情況下本服務只做第 1 項；第 2 項只會在 Gateway 於
+// Exit 發起很久之後仍簽發了憑證時出現（例如當時 Indexer 鏡像嚴重落後）。
 //
 // 資料來源是 Indexer 鏡像的 ExitRequest（由 ExitRequested／Challenged／Finalized／Cancelled 事件維護），
 // 不逐一查詢所有使用者。每個帳戶的憑證分頁處理；送出前逐筆 eth_call 模擬，
@@ -25,8 +29,6 @@ const { makeLoop, withSender, log } = require("./loop");
 
 const CHUNK = 20;
 const PAGE = 200;
-// 距可領取時間少於此秒數時，已回報但仍未上鏈的憑證也改以挑戰保護
-const LATE_MARGIN_SECONDS = 3600;
 
 function evidenceOf(t) {
   return credential.buildEvidence({ chainId: config.chain.chainId, vault: config.chain.contracts.vault, ticket: t });
@@ -38,10 +40,8 @@ async function challengeAccount(prisma, exit, nowSec) {
   const exitManager = chain.getExitManager(sender);
   const out = { account: exit.account, challenged: 0, invalid: 0 };
 
-  const late = Math.floor(exit.claimableAt.getTime() / 1000) - nowSec < LATE_MARGIN_SECONDS;
-  const statuses = late
-    ? [{ status: "LOCKED" }, { status: "SETTLED", onChainStatus: { in: ["QUEUED", "SENDING"] } }]
-    : [{ status: "LOCKED" }];
+  if (Math.floor(exit.claimableAt.getTime() / 1000) <= nowSec) return out; // 挑戰期已過
+  const statuses = [{ status: "LOCKED" }, { status: "SETTLED", onChainStatus: { in: ["QUEUED", "SENDING"] } }];
 
   let cursor = null;
   for (;;) {
@@ -49,8 +49,8 @@ async function challengeAccount(prisma, exit, nowSec) {
       where: {
         userAddress: exit.account,
         chainId: config.chain.chainId,
-        expiresAt: { gt: exit.requestedAt }, // 發起 Exit 時已到期的圈存不能用於挑戰（合約規則）
-        settleDeadline: { gt: new Date(nowSec * 1000) },
+        // 合約規則：只有結算期限不早於可領取時間的圈存可用於挑戰
+        settleDeadline: { gte: exit.claimableAt },
         OR: statuses,
       },
       orderBy: { macaroonId: "asc" },

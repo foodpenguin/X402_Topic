@@ -8,6 +8,9 @@
  * 使用前端實際的 client、驗證器與格式化函式，對真實的鏈上狀態、PostgreSQL 帳本與 Indexer 讀取；
  * 並以 dev-stack 的控制端點製造 Indexer 停止、事件缺口、RPC 中斷等狀態。
  * 這裡驗證的是「前端程式碼讀到並正確解讀真實回應」；不涵蓋 Privy 登入與瀏覽器畫面。
+ *
+ * 跨鏈入金的檢查需要以 DEV_STACK_CROSSCHAIN=1 啟動 dev-stack（另起來源鏈與模擬的 Circle 證明服務）；
+ * 未啟用時只驗證「未啟用」的回應，其餘跨鏈檢查略過。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -19,7 +22,17 @@ import {
   fetchUserBalance,
   fetchUserMacaroonCount,
 } from '../api/endpoints.ts'
+import {
+  fetchCrossChainConfig,
+  fetchCrossChainDeposit,
+  fetchCrossChainDeposits,
+  fetchCrossChainQuote,
+  registerCrossChainDeposit,
+} from '../api/crosschain.ts'
 import { isProviderNotRegistered, isRateLimited, toApiError } from '../api/errors.ts'
+import { bpsOf, canSelfSettle, depositSteps, isTerminalPhase } from '../crosschain/index.ts'
+import { fetchCircleProof } from '../crosschain/proof.ts'
+import { addressToBytes32 } from '../crosschain/index.ts'
 import { parseAppConfig } from '../config.ts'
 import { deriveEnvironment } from '../environment.ts'
 import { formatUsdc, hostnameFromEndpoint } from '../format.ts'
@@ -259,4 +272,138 @@ test('A3 限流：真實的 429 帶 Retry-After，前端判定為可退避的限
   assert.ok(limited.retryAfterSec > 0 && limited.retryAfterSec <= 60)
   // 限流以地址為鍵：其他地址不受影響
   assert.equal((await fetchUserBalance(provider, opts)).address, provider)
+})
+
+// ── 跨鏈入金（規格 v3 §12）──────────────────────────────────────────────────
+
+const xcConfig = await fetchCrossChainConfig(opts)
+const xcSkip = xcConfig.enabled ? false : 'dev-stack 未以 DEV_STACK_CROSSCHAIN=1 啟動'
+const stepsOf = (d) => depositSteps(d).map((s) => `${s.key}:${s.state}`)
+
+test('跨鏈未啟用時：設定回報 enabled=false，報價端點回 501', { skip: xcConfig.enabled && '此環境已啟用跨鏈' }, async () => {
+  assert.deepEqual(xcConfig, { enabled: false })
+  const e = await rejected(fetchCrossChainQuote('1000000', 'solver', opts))
+  assert.equal(e.status, 501)
+  assert.equal(e.code, 50003)
+})
+
+test('跨鏈設定與報價：合約位址、費率與 Solver 流動性取自真實部署', { skip: xcSkip }, async () => {
+  const xs = await control('GET', '/xc/state')
+  assert.equal(xcConfig.destination.chainId, 31337)
+  assert.equal(xcConfig.destination.solver.toLowerCase(), xs.solver.toLowerCase())
+  assert.equal(xcConfig.sources[0].chainId, xs.sourceChainId)
+  assert.equal(xcConfig.sources[0].tokenMessenger.toLowerCase(), xs.source.tokenMessenger.toLowerCase())
+  assert.equal(xcConfig.solver.available, true)
+  assert.equal(xcConfig.solver.address, xs.referenceSolver)
+  assert.equal(typeof xcConfig.solver.liquidity, 'string')
+
+  const amount = 20_000000n
+  const q = await fetchCrossChainQuote(amount.toString(), 'solver', opts)
+  const platformFee = bpsOf(amount, xcConfig.fees.platformFeeBps)
+  const spread = bpsOf(amount, xcConfig.fees.solverSpreadBps)
+  assert.equal(q.maxFee, '0')
+  assert.equal(q.minFinalityThreshold, 2000)
+  assert.equal(q.fronted.available, true)
+  assert.equal(BigInt(q.fronted.userAmount), amount - platformFee - spread)
+  assert.equal(BigInt(q.direct.userAmount), amount - platformFee)
+
+  const fast = await fetchCrossChainQuote(amount.toString(), 'fast', opts)
+  assert.equal(fast.minFinalityThreshold, 1000)
+  assert.equal(fast.fronted.available, false)
+  assert.ok(BigInt(fast.maxFee) > 0n)
+  const tiny = await rejected(fetchCrossChainQuote('1', 'fast', opts))
+  assert.equal(tiny.status, 400)
+})
+
+test('Solver 墊付：鏈上入帳 → 帳本同步 → Solver 取回資金，各階段分開呈現', { skip: xcSkip }, async () => {
+  await control('POST', '/xc/attest?hold=1') // 標準 finality：Circle 的證明還沒出來
+  const before = await fetchUserBalance(user, opts)
+  const amount = 20_000000n
+  const expected = amount - bpsOf(amount, xcConfig.fees.platformFeeBps) - bpsOf(amount, xcConfig.fees.solverSpreadBps)
+  const burn = await control('POST', `/xc/burn?who=user&amount=${amount}`)
+
+  const reg = await until(async () => {
+    const r = await registerCrossChainDeposit(burn.sourceChainId, burn.txHash, opts)
+    return r.found && r.deposits.length === 1 ? r : null
+  }, 'deposit registered')
+  const id = reg.deposits[0].id
+  assert.equal(reg.deposits[0].beneficiary, user)
+  assert.equal(reg.deposits[0].amount, amount.toString())
+
+  // 帳本已反映（Indexer 套用 Vault 的 Deposit 事件）；Solver 尚未取回資金
+  const credited = await until(async () => {
+    const d = await fetchCrossChainDeposit(id, opts)
+    return d.credit.ledgerApplied ? d : null
+  }, 'ledger applied')
+  assert.equal(credited.phase, 'CREDITED')
+  assert.equal(credited.path, 'SOLVER')
+  assert.equal(credited.credit.userAmount, expected.toString())
+  assert.deepEqual(stepsOf(credited), ['source:done', 'vault:done', 'ledger:done', 'reimburse:active'])
+  assert.equal(isTerminalPhase(credited.phase), false)
+  assert.equal(canSelfSettle(credited), true)
+  const after = await fetchUserBalance(user, opts)
+  assert.equal(BigInt(after.availableBalance) - BigInt(before.availableBalance), expected)
+
+  await control('POST', '/xc/attest?hold=0')
+  const done = await until(async () => {
+    const d = await fetchCrossChainDeposit(id, opts)
+    return d.phase === 'COMPLETED' ? d : null
+  }, 'completed')
+  assert.equal(done.settlement.outcome, 'REIMBURSED')
+  assert.deepEqual(stepsOf(done), ['source:done', 'vault:done', 'ledger:done', 'reimburse:done'])
+  assert.equal(canSelfSettle(done), false)
+  // 報銷不會讓受益人再入帳一次
+  assert.equal((await fetchUserBalance(user, opts)).availableBalance, after.availableBalance)
+
+  const list = await fetchCrossChainDeposits(user, 1, 10, opts)
+  assert.ok(list.data.some((d) => d.id === id && d.phase === 'COMPLETED'))
+  assert.equal(list.data[0].attestation.message, null, 'list responses omit the proof')
+})
+
+test('Gateway 的跨鏈 worker 停止：以 Circle 的證明自行完成入帳；恢復後 Gateway 只結案', { skip: xcSkip }, async () => {
+  await control('POST', '/xc/workers?run=0')
+  let id
+  try {
+    const before = await fetchUserBalance(user, opts)
+    const amount = 12_000000n
+    const burn = await control('POST', `/xc/burn?who=user&amount=${amount}`)
+    const reg = await until(async () => {
+      const r = await registerCrossChainDeposit(burn.sourceChainId, burn.txHash, opts)
+      return r.deposits.length === 1 ? r : null
+    }, 'deposit registered without workers')
+    id = reg.deposits[0].id
+    assert.equal(canSelfSettle(reg.deposits[0]), true)
+
+    // 前端直接向證明服務取得訊息與證明（不經 Gateway）
+    const xs = await control('GET', '/xc/state')
+    const proof = await until(
+      () =>
+        fetchCircleProof({
+          attestationApi: xs.attestation.url,
+          sourceDomain: xcConfig.sources[0].domain,
+          txHash: burn.txHash,
+          mintRecipient: addressToBytes32(xcConfig.destination.solver),
+        }),
+      'circle proof'
+    )
+    assert.match(proof.message, /^0x[0-9a-f]+$/i)
+    const settled = await control('POST', `/xc/settle?tx=${burn.txHash}&who=user`)
+    assert.equal(settled.settled, true)
+
+    // 沒有 worker，帳本仍由 Indexer 套用 Vault 的 Deposit 事件而增加
+    const expected = amount - bpsOf(amount, xcConfig.fees.platformFeeBps)
+    await until(async () => {
+      const b = await fetchUserBalance(user, opts)
+      return BigInt(b.availableBalance) - BigInt(before.availableBalance) === expected
+    }, 'ledger credited by the user-submitted settle')
+  } finally {
+    await control('POST', '/xc/workers?run=1')
+  }
+  const done = await until(async () => {
+    const d = await fetchCrossChainDeposit(id, opts)
+    return d.phase === 'COMPLETED' ? d : null
+  }, 'gateway closes the deposit after resuming')
+  assert.equal(done.path, 'DIRECT')
+  assert.equal(done.settlement.outcome, 'DIRECT')
+  assert.deepEqual(stepsOf(done), ['source:done', 'vault:done', 'ledger:done'])
 })

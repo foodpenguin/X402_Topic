@@ -16,7 +16,8 @@ import {MockUSDC} from "../test/helpers/MockUSDC.sol";
  * @dev X402 v3 部署腳本（TASK-SC-09）
  *
  * 只部署本階段啟用的四個合約：Registry、Vault、Dispute、ExitManager。
- * Gas 代付（PaymentGateway）與跨鏈（Solver／CrossChainSettlement）為凍結模組，**不部署、不授予角色**（D10、D11）。
+ * Gas 代付（PaymentGateway）為凍結模組，**不部署、不授予角色**（D10）。
+ * 跨鏈入金（Solver）由 script/DeploySolver.s.sol 另行部署，不需要任何 Vault 角色；ROLE_CROSS_CHAIN 維持未授予。
  * Vault 只接受 USDC（D9）。
  *
  * 環境變數：

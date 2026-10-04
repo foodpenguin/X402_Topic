@@ -16,6 +16,7 @@
 | owner（治理） | 升級、設定附署者／出金簽署者／費率／期限、暫停入出金、仲裁 | 暫停逐筆結算或 Exit | 測試網為單一 EOA、無 timelock：**可即時取走資金，屬已揭露的信任假設**（D17） |
 
 停用模組：`ROLE_PAYMENT_GATEWAY`、`ROLE_CROSS_CHAIN` 不授予（D10、D11）；只支援 USDC（D9）；只支援 EOA 簽名（D12）。
+跨鏈入金（§12）不使用 `ROLE_CROSS_CHAIN`：Solver 合約對 Vault 沒有任何角色。
 
 ## 2. 參數
 
@@ -69,9 +70,12 @@ Gateway 正常運作時在階段一內（每小時批次）就會把 `X` 上鏈�
 
 **Exit 與結算**：`claimableAt = requestedAt + MAX_MACAROON_TTL + challengePeriod`，且 `challengePeriod > 4h`。
 發起 Exit 前簽發的憑證，其 `settleDeadline ≤ requestedAt + 1h + 4h < claimableAt`，因此全部債務都能在可領取前由 Gateway 或供應商送鏈，
-`requestExit(amount)` 的 `amount` 不得超過當下可用餘額。`finalizeExit` 支付 `min(claimable, 鏈上可用餘額 − 已挑戰總額)`：
-被挑戰的圈存上限自領取當下的餘額保留，留在 Vault（之後可再出金或 Exit 取回未被結算的部分）。
-發起 Exit 後 Gateway 停止為該帳戶簽發；若仍有（例如 Indexer 落後時簽發的）憑證，以挑戰保留。
+不需要挑戰：到領取時它們不是已上鏈扣款，就是債務已消滅。使用者一次 Exit 即可領走扣除已結算債務後的全部餘額。
+`requestExit(amount)` 的 `amount` 不得超過當下可用餘額。
+**挑戰**只適用於結算期限不早於 `claimableAt` 的圈存（`expiresAt + 4h ≥ claimableAt`），也就是領取當下債務仍可能未結算者；
+正常情況下只會出現在 Gateway 於使用者發起 Exit 很久之後仍簽發憑證時（Gateway 在 Exit 進行中與 Indexer 停滯時都停止簽發）。
+結算期限較早的圈存不可用來挑戰（否則只會多扣使用者）。`finalizeExit` 支付 `min(claimable, 鏈上可用餘額 − 已挑戰總額)`：
+被挑戰的圈存上限自領取當下的餘額保留，留在 Vault（之後可再出金或 Exit 取回）。
 Indexer 停滯（進度超過 `INDEXER_STALE_MS` 未更新或最近一輪失敗）時，Gateway 停止所有簽發與出金。
 結算與 Exit 都不受 pause 影響（D16）。
 
@@ -145,6 +149,10 @@ mapping(bytes32 macaroonId => SettlementRecord)
 
 退款先由供應商 Vault 餘額支付，不足由 Registry 質押補足（經 `Vault.depositFor` 記給使用者），仍不足記為 `unpaid`，不 revert。
 罰沒款經 `Vault.depositToTreasury` 進國庫。事件 `DisputeClosed` 帶 `paidFromBalance`、`paidFromStake`、`unpaid`。
+
+**殘餘風險（爭議保留額）**：結算以帳戶餘額判斷、不扣保留額（已附署的圈存優先）。被爭議的供應商若事先對自己控制的地址維持一張已附署的圈存，
+可在被爭議後以結算把保留的餘額移走；退款改由質押補足，超過質押的部分記為 `unpaid`。這與供應商在被爭議前先行出金屬同一類風險，
+由質押與曝險上限（D6）界定；收入延遲提領列為後續工作。
 
 ### 6.4 雙簽（D14）
 
@@ -240,6 +248,131 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
 | Gateway 失聯 | 供應商持回報時取得的證據包；階段一可自行代送（有結算附署）；無附署者等階段二 |
 | 重送 | 同一 `macaroonId` 第二次為 `ALREADY_SETTLED`，無資金效果 |
 | 交易結果未知 | 批次保持 `SENDING`；對帳查鏈上紀錄；不另組新批次收款 |
-| Exit 與結算競態 | 債務在 `claimableAt` 前可上鏈；`finalizeExit` 付 `min(claimable, 可用餘額)` |
+| Exit 與結算競態 | 債務在 `claimableAt` 前可上鏈；`finalizeExit` 付 `min(claimable, 可用餘額 − 已挑戰總額)`，一般情況沒有挑戰 |
 | 0 元 | 鏈下全額釋放、不上鏈 |
 | 無回報 | 圈存保留到 `settleDeadline` 後釋放 |
+
+## 12. 跨鏈入金（Circle CCTP V2 ＋ 白名單 Solver 墊付）
+
+> 2026-10-04 新增。取代 D11「凍結跨鏈 Solver」：跨鏈以本節的設計重啟，**仍不授予 `ROLE_CROSS_CHAIN`**。
+> 舊版的 `CrossChainSettlement` 合約與「由見證者回報報銷」的流程已移除。
+
+### 12.1 原則
+
+- Vault 不變。跨鏈模組（`Solver` 合約）對 Vault 沒有任何角色：所有入帳都經無須許可的 `Vault.depositFor`／`depositToTreasury`，
+  轉入的是真實的 USDC。Vault 的償付不變式不受影響；`chain.verifyDeployment` 仍要求 `ROLE_CROSS_CHAIN` 為零地址。
+- 鏈下帳本的入帳來源不變：只有 Indexer 套用 Vault 的 `Deposit` 事件才會增加使用者餘額（§7）。
+  跨鏈相關的資料表（`CrossChainDeposit`、`CrossChainCursor`、`SolverEvent`）只追蹤流程，不是帳本。
+- 受益人與金額只來自 Circle 已證明的訊息。Gateway、Solver、代送交易的人都不能更改。
+
+### 12.2 角色
+
+| 角色 | 可做的事 | 不能做的事 | 失效／作惡時的後果與退路 |
+|------|---------|-----------|------------------------|
+| 使用者 | 在來源鏈燒毀 USDC；自行送出 `settle` | — | — |
+| Solver（owner 白名單） | 存入流動性；以自己的流動性墊付；提走流動性 | 自填金額或費用；為不存在的燒毀取得報銷 | 墊錯（來源鏈重組、欄位不符、訊息始終未到）只損失自己的流動性；被移出白名單後仍可提款並收到已墊付項目的報銷 |
+| 轉送者（任何人；Gateway 以送出者金鑰執行） | 以 Circle 的證明送出 `settle` | 決定款項去向 | 停機：使用者自行向 Circle 取得證明並送出 `settle` |
+| Circle（CCTP 與證明服務） | 證明來源鏈的燒毀、在目標鏈鑄幣 | — | 停止出證明：尚未報銷的 Solver 流動性與未墊付的入金停在途中，直到恢復。**這是外部信任依賴** |
+| owner | 白名單、啟用／停用來源 domain、費率（各上限 3%）、UUPS 升級、取回帳外餘額 | 以合約現有的函式動用 Solver 的流動性（`sweepUnaccounted` 以合約餘額減去流動性總和為上限） | 測試網為單一 EOA、無 timelock（D17）。owner 可以：(1) 停用來源 domain，使該鏈所有在途訊息的 `settle` revert 直到重新啟用——因 `destinationCaller` 是本合約，這段期間沒有其他人能完成接收，未墊付的入金與 Solver 的報銷都會停住；(2) 調整費率，影響之後才執行的墊付與直接入帳；(3) 經升級改寫任何規則。**皆屬已揭露的信任假設** |
+
+### 12.3 流程
+
+1. 使用者在來源鏈呼叫 Circle `TokenMessengerV2.depositForBurnWithHook(amount, 目標 domain, mintRecipient, USDC, destinationCaller, maxFee, minFinalityThreshold, hookData)`。
+   `mintRecipient` 與 `destinationCaller` 都是目標鏈的 `Solver` 合約；`hookData = abi.encode(address beneficiary, bytes32 salt)`。
+2. **墊付**（快速入帳）：白名單 Solver 確認燒毀達到設定的來源鏈確認數後呼叫 `fulfillIntent(Intent)`，
+   合約自 Solver 的流動性把 `userAmount` 經 `Vault.depositFor` 記給受益人、`platformFee` 經 `depositToTreasury` 記入國庫。
+3. **報銷／直接入帳**：Circle 出具證明後，任何人呼叫 `settle(message, attestation)`。合約在同一筆交易內呼叫
+   `MessageTransmitterV2.receiveMessage`（由 Circle 的合約驗證證明、防重放並鑄幣），以實際收到的 USDC：
+   - 該 intent 已墊付（`FRONTED`）→ 補回墊付 Solver 的流動性（`SETTLED`）。
+   - 其餘（未墊付，或內容相同的另一筆入金）→ 扣除平台費後直接存入受益人的 Vault 餘額（`DIRECT`）。
+
+### 12.4 規則
+
+- `intentId = keccak256(abi.encode(chainid, Solver 合約, sourceDomain, messageSender, beneficiary, amount, maxFee, salt))`。
+  墊付時由 Solver 提供欄位，`settle` 時由已證明的訊息重算；兩者不完全相同就不會報銷（該筆入金改為直接入帳）。
+  不使用 CCTP nonce：V2 的 nonce 由 Circle 在證明時指定，墊付當下未知。
+- 金額由合約依費率計算：`platformFee = amount × platformFeeBps / 10000`、`spread = amount × solverSpreadBps / 10000`（皆捨去）。
+  - 墊付：`userAmount = amount − maxFee − platformFee − spread`；Solver 墊出 `userAmount + platformFee`，之後收到 `amount − feeExecuted`。
+    因 `feeExecuted ≤ maxFee`，報銷額不低於墊出額加價差。
+  - 直接入帳：`userAmount = (amount − feeExecuted) − platformFee`，不收價差。
+- 一筆燒毀只入帳一次：CCTP 以 nonce 防重放；墊付以 `intentId` 去重。墊付與 `settle` 誰先上鏈都不會雙付——
+  `settle` 先到則之後的 `fulfillIntent` revert；墊付先到則 `settle` 走報銷。
+- `hookData` 不是恰好 64 bytes、或受益人為零地址／非 EVM 地址時，受益人為來源鏈的呼叫者（`messageSender`）、`salt = 0`，款項不會因此卡住。
+- `settle` 只接受：目標 domain 為本鏈、來源 domain 已啟用、訊息的 `sender` 是該來源鏈已登記的 TokenMessenger、`recipient` 是本鏈的 TokenMessenger、
+  `mintRecipient` 是本合約；且本筆交易實際收到的 USDC 必須等於 `amount − feeExecuted`。
+
+### 12.5 參數
+
+| 參數 | 值 | 位置 |
+|------|----|------|
+| `platformFeeBps`／`solverSpreadBps` | 測試網 10／20；上限各 300 | Solver 合約（owner） |
+| 來源鏈確認數 | 預設 2 | Gateway 設定 `CROSSCHAIN_SOURCE_CONFIRMATIONS`（參考 Solver 的風控，不是鏈上保證） |
+| 參考 Solver 的單筆上下限、未報銷總額上限 | `SOLVER_MIN_AMOUNT`／`SOLVER_MAX_AMOUNT`／`SOLVER_MAX_PENDING` | Gateway 設定 |
+| `minFinalityThreshold` | 2000（標準，Circle 不收費，證明需等來源鏈 finality）／1000（快速，Circle 收費） | 使用者於燒毀時指定 |
+
+### 12.6 Gateway 的三個 worker
+
+| worker | 工作 | 結果未知時 |
+|--------|------|-----------|
+| `cctpWatcher` | 掃來源鏈 TokenMessenger 的 `DepositForBurn`（只到 `head − 確認數`），把指向本部署的燒毀寫入 `CrossChainDeposit` | 進度停在原地，下一輪重試 |
+| `solverBot`（參考 Solver；`SOLVER_KEY`） | 墊付前自行確認：燒毀指向本合約且 `destinationCaller` 是本合約、燒毀的是 USDC、已達確認數且區塊仍在主鏈、金額與曝險在上限內、鏈上該 intent 尚未處理、不是快速轉帳、Circle 的證明還沒出來 | 不改狀態；下一輪讀鏈上 intent 狀態，`FRONTED` 則補記，`NONE` 才再送 |
+| `cctpRelayer`（送出者金鑰） | 向 Circle 查證明並送出 `settle`；只代送達到 `CROSSCHAIN_RELAY_MIN_AMOUNT`（預設 0.01 USDC）的未墊付入金，未達者由使用者自行送出 | 不改狀態；下一輪以 `usedNonces` 判斷。訊息已被別人接收時，以 Indexer 鏡像的事件結案。`settle` 連續無法送出（例如快速轉帳的證明過期）時，每三次丟棄保存的證明、請 Circle 重新出具並重查；重試間隔逐次拉長，第十次告警 |
+
+**最終性核對**：墊付與 `settle` 的結果先依交易收據（1 個確認）記下，讓使用者儘快看到進度；等 Indexer 依 finality 掃過該區塊後，
+轉送者以鏡像的事件核對（`frontFinal`／`settleFinal`）。鏡像不存在且鏈上也查不到（目標鏈重組掉該交易）時，該列退回前一個狀態，
+由 bot 重新墊付或由轉送者重新 `settle`。使用者餘額不受這段影響：帳本只在 Indexer 套用 Vault 的 `Deposit` 事件時才增加。
+
+`POST /crosschain/deposits` 只接受來源鏈交易雜湊，內容一律由 Gateway 向來源鏈 RPC 取得。
+Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不產生帳本分錄。
+
+### 12.7 進度語意（`GET /crosschain/deposits/{id}` 的 `phase`）
+
+| phase | 意義 |
+|-------|------|
+| `SOURCE_PENDING` | 已看到燒毀，來源鏈確認數不足 |
+| `SOURCE_CONFIRMED` | 等待 Solver 墊付或 Circle 的證明 |
+| `CREDITED_ON_CHAIN` | Vault 已在鏈上入帳；Gateway 帳本尚未反映（等該區塊達到 finality） |
+| `CREDITED` | 帳本已反映，餘額可用於簽發；墊付的 Solver 尚未報銷 |
+| `COMPLETED` | 帳本已反映且 CCTP 款項已到 |
+| `REORGED`／`UNSUPPORTED`／`NEEDS_ATTENTION` | 來源鏈交易被重組／燒毀無法經本合約完成／訊息未經本合約被接收 |
+
+### 12.8 已知限制與殘餘風險
+
+- **外部信任**：Circle 的 CCTP 合約與證明服務。Circle 停止服務時，在途的入金與 Solver 的未報銷款項無法完成；已入帳的 Vault 餘額不受影響。
+- **Solver 承擔的風險**：來源鏈在墊付後重組、或訊息始終未被證明。損失的是該 Solver 自己的流動性；協議不補償。
+- **`destinationCaller` 未設為本合約的燒毀**：任何人可直接對 Circle 的合約完成接收，USDC 進入 Solver 合約但不入帳（`NEEDS_ATTENTION`）。
+  需 owner 以 `sweepUnaccounted` 取回後人工轉交受益人——**這一段依賴 owner**。前端一律把 `destinationCaller` 設為本合約；參考 Solver 不墊付這類燒毀。
+- **`destinationCaller` 指向其他地址、或燒毀的不是 USDC**：無法經本合約完成（`UNSUPPORTED`）。
+- **Gateway 帳本的延遲**：Vault 鏈上入帳後，帳本要等該區塊達到 `safe`（D20）。Base Sepolia 實測 `safe` 落後 head 約數十秒至 8 分鐘。
+- **費率變更**：owner 調整費率只影響之後的墊付與直接入帳；已墊付項目的報銷額只取決於實際鑄幣。
+- **來源鏈手續費**：使用者需要來源鏈的原生代幣支付 gas（Email 嵌入式錢包亦同）。Gas 代付仍停用（D10）。
+- **使用者不能拒絕墊付，也沒有最低實收的保護**：任何白名單 Solver 都可以在 `settle` 之前墊付（即使 Circle 的證明已經出來），
+  使用者因此少收一筆價差。保證的下限是 `amount − maxFee − 平台費 − 價差`（以執行當下的費率計）。參考 Solver 的政策是不墊付快速轉帳、
+  也不墊付證明已出的入金；白名單由 owner 管理。要由合約保證，需在 `hookData` 加入最低實收或不墊付的旗標——留待後續版本。
+- **實收金額的嚴格核對**：`settle` 要求實際鑄幣等於訊息的 `amount − feeExecuted`，不符即 revert。這是刻意的 fail-closed：
+  兩者不符代表合約對訊息版面的理解與 Circle 的合約不一致，此時受益人與金額的解析同樣不可信。訊息不會被消耗，合約升級後可再次 `settle`；
+  代價是在那之前該筆款項停住。兩條路徑（標準、快速）都已用 Circle 的真實訊息在測試網驗證相等成立。
+- **依 1 個確認補記的墊付**：bot 在交易結果未知後由鏈上狀態補記的墊付沒有區塊高度，不經最終性核對；
+  之後若該交易被重組掉，要等 `settle` 走直接入帳才自行修正，其間 API 會顯示為已墊付。
+- **前端對 Gateway 回應的信任**：入金頁把 TokenMessenger、USDC 與 domain 與前端固定的 Circle 位址比對，並在目標鏈上讀取 Solver 合約的
+  Vault／USDC／TokenMessenger／domain 加以核對。它無法分辨一個參照都正確、但邏輯被改過的仿冒 Solver 合約；
+  要排除這種情況需在前端固定 Solver 位址。
+- **後來才啟用跨鏈的部署**：Indexer 只鏡像它開始監看之後掃到的 Solver 事件；啟用前已掃過的區塊不回補（不影響帳本）。
+
+### 12.9 推演檢查
+
+| 情境 | 結果 |
+|------|------|
+| Solver 墊付後 Circle 出證明 | 受益人只入帳一次（墊付時）；Solver 收到 `amount − feeExecuted` |
+| 沒有 Solver、或超過其上限 | Circle 證明後直接入帳，不收價差 |
+| Gateway 全部停機 | 使用者向 Circle 取得證明後自行送 `settle`；Vault 入帳不需要 Gateway。Gateway 恢復後由 Indexer 入帳、轉送者依鏡像結案 |
+| 重複送出同一則訊息 | Circle 的合約以 nonce 拒絕 |
+| 偽造證明或竄改訊息 | Circle 的合約拒絕；沒有實際鑄幣就不會有任何入帳或報銷 |
+| Solver 墊錯受益人或金額 | `intentId` 對不上：真正的受益人仍在 `settle` 時全額入帳，墊錯的款項由該 Solver 自負 |
+| 墊付交易的回應遺失 | 不改狀態；下一輪由鏈上 intent 狀態補記，不會墊付第二次 |
+| Solver 被移出白名單 | 不能再墊付或存入；仍可提走流動性，已墊付項目照常報銷 |
+| 來源鏈重組掉尚未墊付的燒毀 | 標為 `REORGED`，不墊付；交易重新被納入後沿用同一列恢復（即使 log 序號改變） |
+| 目標鏈重組掉墊付或 `settle` 交易 | Indexer 掃過該區塊後沒有鏡像：退回前一個狀態，重新墊付或重新 `settle`；受益人只入帳一次 |
+| 保存的證明已失效 | 轉送者丟棄並請 Circle 重新出具；期間沒有交易上鏈 |
+| Solver 事件的鏡像寫入失敗 | 成為死信、`/meta` 為 degraded，但不阻擋任何帳戶的簽發與出金（入帳由 Vault 事件決定） |
+| owner 停用來源 domain | 該鏈在途訊息的 `settle` revert、訊息不被消耗；重新啟用後照常完成 |

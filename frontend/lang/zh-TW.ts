@@ -13,6 +13,7 @@ export const navLinks = [
   { href: '/providers', label: '供應商列表' },
   { href: '/docs', label: '文件' },
   { href: '/dashboard', label: '儀表板' },
+  { href: '/deposit', label: '入金' },
 ]
 
 export const footerLinks = {

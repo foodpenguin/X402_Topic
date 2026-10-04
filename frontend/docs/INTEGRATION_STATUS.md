@@ -278,3 +278,68 @@ cd frontend && NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1 NEXT_PUBLIC_CHA
 
 本機 `frontend/.env` 目前的 `NEXT_PUBLIC_API_BASE_URL` 沒有 `/v1`、也沒有 `NEXT_PUBLIC_CHAIN_ID`（使用者的本機檔，未修改）；
 上面的驗收是以啟動時的環境變數覆寫。日常開發請依 `.env.example` 補上。
+
+## 8. 跨鏈入金頁（2026-10-04 新增）
+
+範圍：使用者明確要求的新頁面 `/deposit`（不屬於 A1～A7 的「既有介面串接」）。規則見 `Backend/docs/Protocol_Spec_v3.md` §12。
+這是本前端第一個會送出交易的頁面：`approve` 與 `depositForBurnWithHook`（來源鏈），以及退路用的 `Solver.settle`（目標鏈）。
+
+### 8.1 新增與修改
+
+| 檔案 | 內容 |
+|------|------|
+| `app/deposit/page.tsx`、`index_html/deposit/page.tsx` | 路由 |
+| `js/components/deposit/CrossChainDeposit.tsx` | 表單（金額、入帳方式、報價）、送出流程、進度、自行送出入帳交易、最近的入金 |
+| `libs/crosschain/index.ts`、`proof.ts` | 純函式（金額、hookData、intentId、步驟）、向 Circle 取得證明 |
+| `libs/api/crosschain.ts`、`libs/hooks/useCrossChain.ts` | `/crosschain/*` 端點、回應檢查與查詢 hooks |
+| `libs/api/client.ts` | 新增 `apiPost`（唯一的 POST：登記來源鏈交易雜湊） |
+| `libs/chains.ts`、`js/components/AppProviders.tsx` | 加入來源鏈（Ethereum Sepolia；本機為 31338），並列入 Privy 的 `supportedChains` |
+| `libs/hooks/useActiveWallet.ts` | 新增 `getProvider()`、`switchToChain(chainId)` |
+| `lang/app.ts`、`lang/pages.ts`、`lang/zh-TW.ts` | 文案、頁面標題、導覽列「入金」 |
+
+樣式：本頁使用 `css/globals.css` 目前有定義的 `porcelain-card` 與 `btn-warm-primary`。
+既有頁面（dashboard、provider-dashboard、login、導覽列的錢包按鈕）仍使用樣式表已不再定義的類別（`glow-card`、`glass-card`、`btn-primary` 等），
+卡片與按鈕目前沒有底色與邊框；這是樣式表改版後的既有問題，本次未處理。
+
+### 8.2 行為
+
+- 受益人固定為目前連線的地址，寫入燒毀交易的 `hookData`；`mintRecipient` 與 `destinationCaller` 都是 Gateway 回報的 Solver 合約。
+- `maxFee` 與 `minFinalityThreshold` 取自 `GET /crosschain/quote`。報價與輸入金額不一致時（輸入剛改變）不送出。
+- 送交易的對象不單憑 Gateway 的回應（獨立審查後加入）：
+  - 來源鏈的 TokenMessenger、USDC 與 CCTP domain 必須與 `libs/chains.ts` 固定的 Circle 位址一致；目標鏈與 Vault 必須就是 `GET /meta` 的部署。不一致時顯示錯誤並停用送出。
+  - 送出前以公開 RPC 在目標鏈上讀取 Solver 合約的 `getVault`／`getUSDC`／`getTokenMessenger`／`localDomain` 加以核對；讀不到就不送出（本機測試鏈略過）。
+  - 無法分辨參照都正確、但邏輯被改過的仿冒 Solver 合約；要排除需在前端固定 Solver 位址（規格 §12.8）。
+- 送出前確認錢包實際所在的鏈是來源鏈、USDC 餘額足夠；授權額度不足才送 `approve`。
+- 燒毀交易一送出就把雜湊寫入 `sessionStorage`；重新整理後憑雜湊向 Gateway 登記並接續進度。之後的任何失敗都不會重送燒毀。
+  在錢包加速交易時以實際上鏈的雜湊接續；取消或被另一筆交易取代時回報「沒有完成入金」。
+- 進度分四步，各自獨立：來源鏈確認、Vault 鏈上入帳、Gateway 帳本同步、Solver 取回資金（只有墊付的入金才有）。
+  「鏈上已入帳」不顯示為「可用」；帳本同步後才顯示「可用於取得憑證」。
+- Gateway 無法登記或沒有代送入帳交易時，可按「自行送出入帳交易」：頁面優先直接向 Circle 的證明服務取得最新的訊息與證明（Circle 的 API 允許跨來源讀取；Gateway 保存的那一份可能已過期，只作為備援），切到目標鏈後由使用者的錢包送出 `Solver.settle`。
+- `REORGED`（來源鏈交易被重組）不視為終態：交易重新被納入後進度會恢復，頁面持續輪詢。
+- 合約錢包不能送出（D12）。使用者在錢包取消時顯示「已取消」，不視為錯誤。
+
+### 8.3 驗證
+
+| 項目 | 結果 |
+|------|------|
+| `npm run build` | 通過；`/deposit` 為靜態路由 |
+| `npm test` | 90／90（新增 12 項：金額解析、hookData、intentId、步驟、回應檢查、端點參數、Circle 證明的取用、Gateway 設定與固定位址的比對） |
+| `npm run test:gateway`（`DEV_STACK_CROSSCHAIN=1` 的 dev-stack：兩條 anvil＋模擬的 Circle 合約與證明服務） | 14／14，另 1 項依設計略過（「未啟用」的情況，改由後端 `x02` 測試涵蓋）。跨鏈 3 項：設定與報價；Solver 墊付各階段與帳本；worker 停止時自行完成入帳 |
+| intentId 三方一致 | 前端測試的期望值由後端實作算出；後端實作在整合測試中與鏈上 `Solver.computeIntentId` 比對 |
+| 目標鏈核對所用的公開 RPC（`https://sepolia.base.org`） | 以相同的 viem 呼叫讀取已部署的 Solver 合約，四個值與固定位址及部署一致；該 RPC 允許瀏覽器跨來源請求 |
+| 瀏覽器實看（`next dev`，未登入，對著上述 dev-stack） | 頁面載入 Gateway 的真實設定（來源鏈、同步狀態）；輸入 25.5 顯示墊付實收 25.4235、直接入帳 25.4745；輸入 150 顯示「超過 Solver 單筆上限」並只列直接入帳；未連接錢包時送出鈕停用 |
+
+### 8.4 尚未驗收（需要真實錢包）
+
+我不能代為登入 Privy 或操作錢包，以下由使用者在測試網操作驗收。合約、後端與 API 層已用腳本在 Ethereum Sepolia → Base Sepolia 實跑（`Backend/test/testnet/t02-crosschain.js`），
+但那是以程式直接送交易，不經過這個頁面。
+
+1. Wallet 登入後，從 Sepolia 入金小額 USDC：錢包切鏈、`approve`、燒毀、進度依序前進，最後 dashboard 的可用餘額增加。
+2. Email 嵌入式錢包（需先轉入 Sepolia ETH）走同一流程。
+3. 在錢包取消切鏈、取消 `approve`、取消燒毀時的畫面。
+4. 燒毀後重新整理頁面，進度接續。
+5. 「Circle 快速轉帳」模式，以及「自行送出入帳交易」（可在 Gateway 的 workers 未啟動時測試）。
+   送出前的「在目標鏈核對 Solver 合約」步驟會出現在畫面上；這一步在瀏覽器內的實際行為（含公開 RPC 連不上時的訊息）也尚未實看。
+6. 入金後錢包停在 Sepolia：導覽列與提示顯示網路不符，並可切回 Base Sepolia。
+
+前端啟動設定：`NEXT_PUBLIC_API_BASE_URL` 指向 Gateway（含 `/v1`）、`NEXT_PUBLIC_CHAIN_ID=84532`；Privy 後台需允許 Sepolia 與 Base Sepolia。

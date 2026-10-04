@@ -75,8 +75,13 @@ async function processLog(prisma, rawLog, header) {
   let genUsed = 0;
   const markDead = async (error) => {
     // 只有 Vault 事件會改變帳本。無法解碼的 Vault 事件不知道涉及誰："*" 使所有帳戶的資金操作停止
-    // （guards.assertAccountOperable）。其他合約的事件只影響鏡像資料，不阻擋任何帳戶。
-    const unknownAccounts = handlers.contractNameOf(rawLog.address) === "vault" ? ["*"] : [];
+    // （guards.assertAccountOperable）。無法解碼的其他合約事件不阻擋任何帳戶。
+    // 可解碼的事件以其中出現的地址為受影響帳戶（例如 Exit 的鏡像缺漏時，該帳戶不得繼續簽發）。
+    // Solver 合約例外：它的事件只是跨鏈流程的鏡像，入帳與否完全由 Vault 的事件決定；
+    // 而且事件中的受益人由送出交易的人任意指定，不能讓它成為阻擋他人資金操作的手段。
+    const contractName = handlers.contractNameOf(rawLog.address);
+    const unknownAccounts = contractName === "vault" ? ["*"] : [];
+    const deadAccounts = (d) => (contractName === "solver" ? [] : d.accounts);
     const data = {
       ...base,
       eventName: decoded ? decoded.name : "UNKNOWN",
@@ -84,7 +89,7 @@ async function processLog(prisma, rawLog, header) {
       args: decoded ? { decoded: decoded.args, gen: genUsed } : {},
       topics: [...rawLog.topics],
       data: rawLog.data,
-      accounts: decoded ? decoded.accounts : unknownAccounts,
+      accounts: decoded ? deadAccounts(decoded) : unknownAccounts,
       error: String(error).split(String.fromCharCode(0)).join("").slice(0, 2000),
     };
     await prisma.processedEvent.upsert({

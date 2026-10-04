@@ -47,6 +47,7 @@ module.exports = {
   REGISTRY_ABI: generated.Registry,
   DISPUTE_ABI: generated.Dispute,
   EXIT_MANAGER_ABI: generated.ExitManager,
+  SOLVER_ABI: generated.Solver,
   OZ_GOVERNANCE_EVENTS,
   ERC20_ABI,
   DISPUTE_STATUS,

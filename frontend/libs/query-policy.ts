@@ -19,6 +19,10 @@ export const POLL_INTERVAL_MS = {
   providerProfile: 60_000,
   providers: 60_000,
   meta: 60_000,
+  crossChainConfig: 30_000,
+  // 入金進行中才輪詢；完成後停止（見 useCrossChainDeposit）。Gateway 對 crosschain_read 的上限是 120 次/分
+  crossChainDeposit: 4_000,
+  crossChainDeposits: 20_000,
 } as const
 
 /** 同一份資料在這段時間內被多個元件要求時不重複送出請求。 */

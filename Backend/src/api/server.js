@@ -53,6 +53,7 @@ async function init() {
   });
   await chain.loadParams();
   await assertLedgerMatchesDeployment(getPrisma());
+  verified.crosschain = await require("../crosschain").verifyDeployment();
   return verified;
 }
 

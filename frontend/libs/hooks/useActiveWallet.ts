@@ -49,6 +49,10 @@ export type SwitchState =
   | { state: 'unsupported' }
   | { state: 'error'; message: string }
 
+export interface Eip1193Provider {
+  request: (args: { method: string; params?: unknown[] | Record<string, unknown> }) => Promise<unknown>
+}
+
 export interface WalletOption {
   sourceKey: string
   address: string
@@ -78,6 +82,13 @@ export interface ActiveWalletState {
   connectWallet: () => void
   switchChain: () => Promise<void>
   switchState: SwitchState
+  /**
+   * 目前錢包的 EIP-1193 provider；沒有可用錢包時為 null。
+   * 只給需要送交易的元件使用（跨鏈入金）。送出前由呼叫端確認帳戶與鏈。
+   */
+  getProvider: () => Promise<Eip1193Provider | null>
+  /** 把錢包切到指定的鏈（必須是登入元件已知的鏈）。失敗時拋出，使用者拒絕時拋出的錯誤可用 isUserRejection 判斷。 */
+  switchToChain: (chainId: number) => Promise<void>
   disconnect: () => Promise<void>
   isDisconnecting: boolean
 }
@@ -104,6 +115,10 @@ export function unavailableWalletState(reason: string): ActiveWalletState {
     connectWallet: noop,
     switchChain: asyncNoop,
     switchState: { state: 'idle' },
+    getProvider: async () => null,
+    switchToChain: async () => {
+      throw new Error(walletText.unavailable)
+    },
     disconnect: asyncNoop,
     isDisconnecting: false,
   }
@@ -278,6 +293,20 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
     }
   }, [activeWallet, expectedChainId])
 
+  const getProvider = useCallback(async (): Promise<Eip1193Provider | null> => {
+    if (!activeWallet) return null
+    return (await activeWallet.getEthereumProvider()) as Eip1193Provider
+  }, [activeWallet])
+
+  const switchToChain = useCallback(
+    async (targetChainId: number) => {
+      if (!activeWallet) throw new Error(walletText.needsWallet)
+      if (!getKnownChain(targetChainId)) throw new Error(walletText.switchUnsupported(targetChainId))
+      await activeWallet.switchChain(targetChainId)
+    },
+    [activeWallet]
+  )
+
   // ── 中斷連線 ─────────────────────────────────────────────────────────────
   const [isDisconnecting, setDisconnecting] = useState(false)
   const disconnectPending = useRef(false)
@@ -348,6 +377,8 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
     connectWallet,
     switchChain,
     switchState,
+    getProvider,
+    switchToChain,
     disconnect,
     isDisconnecting,
   }

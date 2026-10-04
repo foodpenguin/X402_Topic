@@ -22,7 +22,10 @@ info:
     **x402**：`batch-settlement` scheme 的 capital-backed 綁定。`/x402/settle` 不廣播交易，而是由 Gateway
     圈存並附署；價值在之後的逐筆結算上鏈時移轉。不支援 `exact` scheme。
 
-    **已停用**（本階段不提供，D10／D11）：Gas 代付、跨鏈 Solver、v2 的 `/settlement/batches`、
+    **跨鏈入金**（`/crosschain/*`，規格 §12）：Circle CCTP V2 ＋ 白名單 Solver 墊付。這些端點不經手資金、不要求簽名；
+    入帳只來自 Vault 的 `Deposit` 事件。部署未設定跨鏈時 `/crosschain/config` 回 `{ enabled: false }`，其餘回 501。
+
+    **已停用**（本階段不提供，D10）：Gas 代付、v2 的 `/settlement/batches`、
     `/internal/webhook/*`、`/admin/solvers*`、經 Gateway 代理的爭議寫入端點（爭議直接在鏈上操作）。
 
     **信任假設（測試網）**：合約 owner 為單一 EOA、沒有 timelock（D17），可即時升級與變更設定；
@@ -39,6 +42,7 @@ tags:
   - name: user
   - name: provider
   - name: x402
+  - name: crosschain
   - name: system
   - name: admin
 
@@ -605,6 +609,107 @@ paths:
       responses:
         "501": { description: FEATURE_DISABLED（50003） }
 
+  /crosschain/config:
+    get:
+      tags: [crosschain]
+      summary: 跨鏈入金設定（合約位址、來源鏈、費率、參考 Solver 的可用流動性）
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CrossChainConfig" }
+
+  /crosschain/quote:
+    get:
+      tags: [crosschain]
+      summary: 入金報價
+      description: |
+        `mode=solver`（預設）：以標準 finality 燒毀，由 Solver 墊付；`fronted` 是墊付時的入帳，
+        `direct` 是沒有 Solver 墊付時、Circle 證明後直接入帳的金額（不收 Solver 價差）。
+        `mode=fast`：Circle 快速轉帳，參考 Solver 預設不墊付。
+        回傳的 `maxFee` 與 `minFinalityThreshold` 用於來源鏈的 `depositForBurnWithHook`。
+        金額為依目前費率計算的結果，實際入帳以鏈上為準；預估秒數僅供參考。
+      parameters:
+        - { name: amount, in: query, required: true, schema: { $ref: "#/components/schemas/Amount" } }
+        - { name: mode, in: query, schema: { type: string, enum: [solver, fast], default: solver } }
+        - { name: sourceChainId, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CrossChainQuote" }
+        "400": { $ref: "#/components/responses/Error" }
+        "501": { description: FEATURE_DISABLED（50003）：此部署未啟用跨鏈 }
+        "503": { description: CHAIN_UNAVAILABLE（50301）：費率暫時無法讀取 }
+
+  /crosschain/deposits:
+    post:
+      tags: [crosschain]
+      summary: 以來源鏈交易雜湊登記入金
+      description: |
+        選用。Gateway 本來就會掃描來源鏈；登記只是讓剛送出的交易更早被追蹤。
+        入金的內容一律由 Gateway 向來源鏈 RPC 取得，不採信請求中的其他欄位。可重複呼叫。
+        `found=false` 表示來源鏈 RPC 尚未看到這筆交易，稍後重試。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceChainId, txHash]
+              properties:
+                sourceChainId: { type: integer }
+                txHash: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  found: { type: boolean }
+                  data: { type: array, items: { $ref: "#/components/schemas/CrossChainDeposit" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { description: FEATURE_DISABLED（50003） }
+        "503": { description: CHAIN_UNAVAILABLE（50301）：來源鏈 RPC 不可用 }
+
+  /crosschain/deposits/{id}:
+    get:
+      tags: [crosschain]
+      summary: 單筆入金的進度（含 Circle 的訊息與證明，供自行送出 settle）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CrossChainDeposit" }
+        "404": { description: DEPOSIT_NOT_FOUND（40404） }
+
+  /user/{address}/crosschain/deposits:
+    get:
+      tags: [crosschain]
+      summary: 帳戶的跨鏈入金（受益人或來源鏈送出者為此地址）
+      parameters:
+        - { $ref: "#/components/parameters/AddressPath" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CrossChainDeposit" } }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+
   /health:
     get:
       tags: [system]
@@ -915,6 +1020,16 @@ components:
         params: { type: object, description: 協議參數（秒或 bps）；settlementFeeBps 在 RPC 不可用時為 null }
         signers: { type: object }
         governance: { type: object, properties: { timelock: { type: boolean } } }
+        crosschain:
+          type: object
+          description: 跨鏈入金摘要；未啟用時只有 enabled=false
+          properties:
+            enabled: { type: boolean }
+            solver: { $ref: "#/components/schemas/Address" }
+            localDomain: { type: integer }
+            source: { type: object, properties: { chainId: { type: integer }, name: { type: string }, domain: { type: integer } } }
+            referenceSolver: { type: string, nullable: true }
+            watcher: { type: object, nullable: true, description: "來源鏈掃描進度（scannedBlock、headBlock、lastError、updatedAt）" }
         indexer:
           type: object
           properties:
@@ -929,3 +1044,145 @@ components:
             gaps: { type: object, properties: { count: { type: integer }, lowestBlock: { type: integer, nullable: true } } }
             updatedAt: { type: string, nullable: true }
         serverTime: { type: integer }
+    CrossChainConfig:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        destination:
+          type: object
+          properties:
+            chainId: { type: integer }
+            domain: { type: integer, description: CCTP domain }
+            solver: { $ref: "#/components/schemas/Address" }
+            vault: { $ref: "#/components/schemas/Address" }
+            usdc: { $ref: "#/components/schemas/Address" }
+            messageTransmitter: { $ref: "#/components/schemas/Address" }
+            tokenMessenger: { $ref: "#/components/schemas/Address" }
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              chainId: { type: integer }
+              name: { type: string }
+              domain: { type: integer }
+              usdc: { $ref: "#/components/schemas/Address" }
+              tokenMessenger: { $ref: "#/components/schemas/Address" }
+              confirmations: { type: integer, description: Solver 墊付前要求的來源鏈確認數 }
+              explorerUrl: { type: string }
+        fees:
+          type: object
+          description: bps；鏈上費率在 RPC 不可用時為 null。cctpFeeSource 為 circle 或 fallback（查不到時使用設定的預設值）
+          properties:
+            platformFeeBps: { type: integer, nullable: true }
+            solverSpreadBps: { type: integer, nullable: true }
+            cctpFastFeeBps: { type: number }
+            cctpStandardFeeBps: { type: number }
+            cctpFeeSource: { type: string, enum: [circle, fallback] }
+        finality: { type: object, properties: { fast: { type: integer }, standard: { type: integer } } }
+        solver:
+          type: object
+          description: 參考 Solver 的鏈上狀態。available=false 時入金仍會在 Circle 證明後直接入帳
+          properties:
+            available: { type: boolean }
+            reason: { type: string, nullable: true }
+            address: { type: string, nullable: true }
+            liquidity: { type: string, nullable: true }
+            pending: { type: string, nullable: true }
+            maxOutlay: { type: string }
+            minAmount: { $ref: "#/components/schemas/Amount" }
+            maxAmount: { $ref: "#/components/schemas/Amount" }
+            frontsFastTransfers: { type: boolean }
+        attestationApi: { type: string, description: Circle 證明服務的位址；Gateway 停機時可直接查詢 }
+        mockCctp: { type: boolean, description: 本機測試使用模擬的 Circle 合約 }
+    CrossChainQuote:
+      type: object
+      properties:
+        amount: { $ref: "#/components/schemas/Amount" }
+        mode: { type: string, enum: [solver, fast] }
+        sourceChainId: { type: integer }
+        minFinalityThreshold: { type: integer }
+        maxFee: { $ref: "#/components/schemas/Amount" }
+        fees: { type: object }
+        fronted:
+          type: object
+          properties:
+            available: { type: boolean }
+            reason: { type: string, nullable: true }
+            userAmount: { type: string, nullable: true }
+            platformFee: { $ref: "#/components/schemas/Amount" }
+            solverSpread: { type: string, nullable: true }
+            estimatedSeconds: { type: integer }
+        direct:
+          type: object
+          properties:
+            userAmount: { $ref: "#/components/schemas/Amount" }
+            platformFee: { $ref: "#/components/schemas/Amount" }
+            cctpMaxFee: { $ref: "#/components/schemas/Amount" }
+            estimatedSeconds: { type: integer }
+        estimatesAreIndicative: { type: boolean }
+    CrossChainDeposit:
+      type: object
+      description: |
+        一筆來源鏈燒毀的進度。phase：
+        SOURCE_PENDING（來源鏈確認數不足）→ SOURCE_CONFIRMED（等待 Solver 墊付或 Circle 證明）→
+        CREDITED_ON_CHAIN（Vault 已在鏈上入帳，Gateway 帳本尚未反映）→ CREDITED（帳本已反映，可用於簽發；Solver 尚待報銷）→
+        COMPLETED（帳本已反映且 CCTP 款項已到）。另有 REORGED、UNSUPPORTED、NEEDS_ATTENTION。
+      properties:
+        id: { type: string, format: uuid }
+        phase: { type: string, enum: [SOURCE_PENDING, SOURCE_CONFIRMED, CREDITED_ON_CHAIN, CREDITED, COMPLETED, REORGED, UNSUPPORTED, NEEDS_ATTENTION] }
+        path: { type: string, nullable: true, enum: [SOLVER, DIRECT, null] }
+        depositor: { $ref: "#/components/schemas/Address" }
+        beneficiary: { $ref: "#/components/schemas/Address" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        maxFee: { $ref: "#/components/schemas/Amount" }
+        minFinalityThreshold: { type: integer }
+        intentId: { type: string }
+        source:
+          type: object
+          properties:
+            chainId: { type: integer }
+            domain: { type: integer }
+            txHash: { type: string }
+            logIndex: { type: integer }
+            blockNumber: { type: integer }
+            timestamp: { type: integer, nullable: true }
+            confirmations: { type: integer, nullable: true }
+            requiredConfirmations: { type: integer }
+        fronting:
+          type: object
+          properties:
+            eligible: { type: boolean }
+            ineligibleReason: { type: string, nullable: true }
+            skipReason: { type: string, nullable: true }
+            fronted: { type: boolean }
+            solver: { type: string, nullable: true }
+            txHash: { type: string, nullable: true }
+            at: { type: integer, nullable: true }
+        attestation:
+          type: object
+          properties:
+            ready: { type: boolean }
+            at: { type: integer, nullable: true }
+            cctpNonce: { type: string, nullable: true }
+            message: { type: string, nullable: true, description: 只在單筆查詢與登記的回應中出現 }
+            attestation: { type: string, nullable: true, description: 只在單筆查詢與登記的回應中出現 }
+        settlement:
+          type: object
+          properties:
+            received: { type: boolean, description: CCTP 訊息已在目標鏈被接收 }
+            outcome: { type: string, nullable: true, enum: [REIMBURSED, DIRECT, EXTERNAL, null] }
+            txHash: { type: string, nullable: true }
+            at: { type: integer, nullable: true }
+        credit:
+          type: object
+          properties:
+            userAmount: { type: string, nullable: true }
+            platformFee: { type: string, nullable: true }
+            solverSpread: { type: string, nullable: true }
+            cctpFee: { type: string, nullable: true }
+            txHash: { type: string, nullable: true, description: 讓 Vault 入帳的交易（墊付交易，或未經墊付時的 settle 交易） }
+            onChain: { type: boolean }
+            ledgerApplied: { type: boolean, description: Gateway 帳本已反映；為 true 後這筆餘額才能用於簽發憑證 }
+        createdAt: { type: integer }
+        updatedAt: { type: integer }

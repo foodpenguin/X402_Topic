@@ -29,6 +29,7 @@ const reconciliation = require("../../workers/reconciliation");
 const issuance = require("../services/issuanceService");
 const settlement = require("../services/settlementService");
 const withdraw = require("../services/withdrawService");
+const crosschainService = require("../../crosschain/service");
 
 const mw = require("../middlewares");
 const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
@@ -175,7 +176,11 @@ router.get(
   rateLimit("meta", byIp),
   asyncRoute(async (req, res) => {
     const params = chain.getParams();
-    const [idx, feeBps] = await Promise.all([indexerStatus.getStatus(getPrisma()), chain.getSettlementFeeBps()]);
+    const [idx, feeBps, xc] = await Promise.all([
+      indexerStatus.getStatus(getPrisma()),
+      chain.getSettlementFeeBps(),
+      crosschainService.metaSection(),
+    ]);
     res.json({
       protocolVersion: config.chain.protocolVersion,
       chainId: config.chain.chainId,
@@ -203,6 +208,8 @@ router.get(
       },
       // 已揭露的信任假設（D17）：測試網沒有 timelock，owner 可即時升級與變更設定
       governance: { timelock: false },
+      // 跨鏈入金（規格 v3 §12）；完整設定見 GET /crosschain/config
+      crosschain: xc,
       indexer: idx,
       serverTime: clock.nowSec(),
     });
@@ -826,6 +833,62 @@ router.post("/x402/external-pay", (req, res, next) => {
     )
   );
 });
+
+// ============================================================
+// 跨鏈入金（規格 v3 §12）：CCTP V2 ＋ 白名單 Solver 墊付
+// 這些端點不經手資金。入帳只來自 Vault 的 Deposit 事件；這裡只回報流程進度。
+// ============================================================
+
+router.get(
+  "/crosschain/config",
+  rateLimit("crosschain_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await crosschainService.getConfig());
+  })
+);
+
+router.get(
+  "/crosschain/quote",
+  rateLimit("crosschain_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(
+      await crosschainService.getQuote({
+        amount: req.query.amount,
+        mode: req.query.mode === undefined ? "solver" : String(req.query.mode),
+        sourceChainId: req.query.sourceChainId,
+      })
+    );
+  })
+);
+
+/** 以來源鏈交易雜湊登記入金；內容由 Gateway 自行向來源鏈取得，不採信請求中的其他欄位 */
+router.post(
+  "/crosschain/deposits",
+  rateLimit("crosschain_register", byIp),
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    res.json(await crosschainService.registerDeposit({ sourceChainId: body.sourceChainId, txHash: body.txHash }));
+  })
+);
+
+router.get(
+  "/crosschain/deposits/:id",
+  rateLimit("crosschain_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await crosschainService.getDeposit(req.params.id));
+  })
+);
+
+router.get(
+  "/user/:address/crosschain/deposits",
+  validateAddressParam,
+  rateLimit("crosschain_read"),
+  asyncRoute(async (req, res) => {
+    const { page, pageSize, skip, take } = _pagination(req);
+    const r = await crosschainService.listDeposits(req.params.address, { skip, take });
+    res.json({ data: r.data, pagination: _pageMeta(page, pageSize, r.total) });
+  })
+);
 
 // ============================================================
 // System

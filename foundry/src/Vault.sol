@@ -103,7 +103,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     mapping(address => bool) private _validAttestationSigners;       // Gateway 附署者集合（F17）
     address private _attestationSigner;                              // 目前用於簽發的附署者
     uint256 private _settlementFeeBps;
-    mapping(address => uint256) private _reserved;                   // 爭議保留額（不可出金／Exit／被結算扣款）
+    mapping(address => uint256) private _reserved;                   // 爭議保留額（不可出金／Exit；已附署的結算仍可扣款，見 _trySettle）
     mapping(bytes32 => Bond) private _bonds;                         // disputeId → 保證金
     uint256 private _totalBondHeld;
 

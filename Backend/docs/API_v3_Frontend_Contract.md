@@ -148,3 +148,25 @@
 - `onChainBalance`：Vault 鏈上餘額，RPC 不可用時為 `null`。
 - `isFrozen`：`disputeReserved > 0`（僅保留爭議金額，不是全額凍結）。
 - 未註冊的地址也回 200 與全 0；是否註冊以 `GET /providers/{address}` 的 404 判斷。
+
+## 跨鏈入金（`/crosschain/*`，規格 §12）
+
+這組端點不經手資金、不要求簽名；完整欄位見 `Gateway_interface.yaml` 的 `CrossChainConfig`、`CrossChainQuote`、`CrossChainDeposit`。
+
+| 端點 | 用途 |
+|------|------|
+| `GET /crosschain/config` | 是否啟用、來源鏈與合約位址、費率、參考 Solver 的可用流動性、Circle 證明服務位址。未啟用時為 `{ "enabled": false }` |
+| `GET /crosschain/quote?amount=&mode=solver|fast` | 報價與來源鏈交易要用的 `maxFee`、`minFinalityThreshold`。`fronted` 為 Solver 墊付時的入帳，`direct` 為未墊付時的入帳 |
+| `POST /crosschain/deposits` `{ sourceChainId, txHash }` | 登記剛送出的來源鏈交易。內容由 Gateway 向來源鏈取得；`found=false` 表示 RPC 尚未看到，稍後重試 |
+| `GET /crosschain/deposits/{id}` | 單筆進度，含 Circle 的訊息與證明（供自行送出 `settle`） |
+| `GET /user/{address}/crosschain/deposits` | 帳戶的入金清單（不含證明） |
+
+前端必須分開呈現的四件事（`phase` 與 `credit` 欄位）：
+
+1. 來源鏈交易達確認數：`phase` 離開 `SOURCE_PENDING`。
+2. Vault 在目標鏈入帳：`credit.onChain = true`（`path` 為 `SOLVER` 或 `DIRECT`）。
+3. Gateway 帳本已反映：`credit.ledgerApplied = true`。此後餘額才能用於取得憑證；在此之前 `/user/{address}/balance` 的可用餘額不含這筆入金。
+4. Solver 取回資金：`settlement.outcome = "REIMBURSED"`。只與墊付的 Solver 有關，不影響使用者餘額。
+
+不認得的 `phase` 值一律當成尚未完成。金額皆為最小單位的十進位字串；`null` 代表未知。
+未啟用時其餘端點回 501（`code` 50003）。來源鏈 RPC 不可用時登記回 503（`code` 50301）。

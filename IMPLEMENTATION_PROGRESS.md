@@ -1,7 +1,8 @@
-# 實作進度（本機單鏈 USDC MVP）
+# 實作進度（本機單鏈 USDC MVP；第二階段：Base Sepolia 與跨鏈入金）
 
 本檔是長任務的續接與證據紀錄。恢復 session 時先讀本檔，再核對 `git status`／`git diff`。
-逐任務的勾選與未完成原因見 [TODO.md](TODO.md) §13。
+逐任務的勾選與未完成原因見 [TODO.md](TODO.md) §13（第一階段）與 §14（第二階段）。
+**第二階段（測試網部署、跨鏈入金、入金頁）的紀錄在本檔後半**；前半各節是第一階段當時的紀錄，保留原文。
 
 ## 基準
 
@@ -37,7 +38,7 @@ harness 只會刪除自己建立、名稱符合 `x402_it_*` 的資料庫。目�
 | M5 | 前端 A1～A7 | 程式完成；資料面與未登入畫面已對真實後端驗證；登入相關未驗收 |
 | M6 | 獨立審查、文件、TODO | 完成（審查發現已修正並補回歸測試） |
 
-公開測試網（Base Sepolia）與主網：**未執行任何部署或交易**，相關驗收全部未完成。
+公開測試網（Base Sepolia）與主網：第一階段**未執行任何部署或交易**。測試網的部署與驗收在第二階段進行，見本檔後半。主網未執行。
 
 ## 主要變更
 
@@ -156,3 +157,169 @@ harness 只會刪除自己建立、名稱符合 `x402_it_*` 的資料庫。目�
 
 - 沒有進行中的背景行程；測試容器仍在執行（`npm run test:env:down` 可停止）。
 - 待使用者決定：是否提交本輪變更；是否進行 Base Sepolia 部署；前端登入驗收。
+
+---
+
+# 第二階段：Base Sepolia 核心驗收與跨鏈入金（2026-10-04）
+
+本節是第二階段（核准的計畫：Base Sepolia 核心驗收、跨鏈入金與 Solver 墊付、入金頁）的續接與證據紀錄。
+逐任務狀態見 [TODO.md](TODO.md) §14。上方各節是第一階段（本機 MVP）的紀錄，保留原文。
+
+## 基準與授權
+
+- 分支 `FP`，基準 `af0faf2`（PR #13、#14 已合併）。本階段所有變更都未提交、未 push（等使用者指示）。
+- 使用者決定：USDC 用 Base Sepolia 的 `0x036CbD53842c5426634e7929541eC2318f3dCF7e`；先測核心再做跨鏈；來源鏈先做 Ethereum Sepolia；
+  Solver 必做、採官方白名單；要有前端頁面；授權我在 Base Sepolia（84532）與 Ethereum Sepolia（11155111）部署與送交易；舊的 v2 `Backend/.env` 可覆寫；Gas 代付這一期不做。
+- 界線：主網 RPC 不使用；不讀出、不輸出、不提交私鑰與完整 RPC 網址；Vault 與核心合約邏輯不動（例外見下一段，經使用者同意）。
+- 金鑰：`foundry/.env` 的三把（owner 兼部署者、出金簽署、附署）＋ `Backend/.env.testnet-keys` 內本機產生的五把一次性金鑰（結算送出者、Solver、兩個使用者、供應商）。兩個檔案都被 git 忽略。
+
+## 部署前的第二輪審查與 Exit 規則修正
+
+部署前對三項後來才改的合約規則做唯讀審查。結論與處理：
+
+- **Exit 領取額過度扣減**（使用者選擇「先改再部署」）：挑戰原本可指向在領取前就會結清的圈存。改為只有 `settleDeadline ≥ claimableAt` 的圈存可挑戰，
+  已上鏈結算者略過。`ExitManager.sol`（新錯誤 `Exit__DebtResolvesBeforeClaim`）、`exitChallenger.js`、`e10-exit.test.js`、規格 Exit 段落同步更新。
+- **爭議保留額可經預先附署的自我圈存移出**：記為殘餘風險（規格 §6），合約不改。
+
+## 測試網部署
+
+| 項目 | 值 |
+|------|----|
+| 核心合約（Base Sepolia，部署區塊 47659833） | Vault `0x91d08EDafCA09bE0a970eFa2de3F3BED71cf6500`、Registry `0xf03B914CbF8f31b71e8f7d94B32a076734f18060`、Dispute `0x4ca4e412078858AA0f63EC104A87B226e53e0e5d`、ExitManager `0x8E548F8c7d520E4ea161baC70ee709FC27671FD9` |
+| 參數 | 最低質押 10 USDC、證據期 1 天、挑戰期 12 小時、結算費 0；`ROLE_CROSS_CHAIN` 與 `ROLE_PAYMENT_GATEWAY` 皆為零地址 |
+| Solver（Base Sepolia，部署區塊 47661431） | `0x3e67910607f5c5318565C5f3359e2d5a9A0d30D3`（實作 `0x9B8093ECaAA6f32294B3c1F6d2D0Ac08138E8B44`）；平台費 10 bps、價差 20 bps；來源 domain 0（Ethereum Sepolia） |
+| Circle CCTP V2 | TokenMessengerV2 `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`、MessageTransmitterV2 `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275`（兩條測試網相同；部署前以鏈上讀取核對 domain 與互為對端） |
+| owner | `0x111cF245355BDe9633C530f701B6B64D71a22BCA`（單一 EOA，無 timelock，D17） |
+| manifest 與廣播紀錄 | `foundry/deployments/84532.json`、`84532.crosschain.json`；`foundry/broadcast/*/84532/`（已掃描，不含金鑰或 RPC 網址） |
+| Gateway 資料 | 本機測試 PG 容器內的資料庫 `x402_base_sepolia`、Redis DB 15。Gateway 行程只在執行驗收腳本時存在 |
+
+Solver 合約部署後，`Solver.sol` 只再改過註解（治理權限的說明更精確），邏輯與已部署的版本相同；註解變更會改變 bytecode 的 metadata 雜湊，
+要在區塊瀏覽器驗證原始碼需使用部署當時的檔案，或重新部署（D21：測試網變更採重新部署）。
+
+預檢結果：Base Sepolia 的 RPC 支援 `safe`，落後 head 約 10～250 個區塊（數十秒到 8 分鐘，隨 L1 批次跳動）；`eth_getLogs` 一次 10000 個區塊可用。
+
+## 測試網驗收
+
+腳本在 `Backend/test/testnet/`，證據在 `Backend/test/testnet/evidence/`（只含公開資料）。Gateway（API、Indexer、workers）在本機行程內執行，
+連到真實的測試網 RPC（經故障注入代理）；資料庫與 Redis 是本機測試容器。
+
+### T01 核心（`t01-core.js`，通過）
+
+涵蓋 E1（註冊、入金、簽發、離線驗證憑證、回報、上鏈、出金）、E2（0 元）、E3（重送冪等、並行簽發不超過餘額）、
+E4（廣播回應遺失後以收據結案、只扣款一次）、E6（死信可見、修復後只入帳一次）、E7（Redis 清空後由 PG 重建）、E8（`safe` 不可用時不前進、不降級）；最後三方對帳無差異。
+
+實測：結算 8 筆共 738,915 gas（每筆約 92k；50 筆約 4.6M）；供應商註冊 334,991；入金 67,822～121,922；出金約 108,500。
+
+過程中的兩次重跑都不是系統缺陷：一次是測試在供應商註冊達到 `safe` 前就檢查簽發被擋的原因（改為入帳後再測 E8）；一次是公開 RPC 的節點讀取落後
+（剛確認的交易，另一個節點估算 gas 時還看不到）——測試改為等 2 個確認並在估算失敗時重試。
+
+### T02 跨鏈（`t02-crosschain.js`，通過；Ethereum Sepolia → Base Sepolia，Circle 的真實合約與 sandbox 證明服務）
+
+| 情境 | 結果 | 交易 |
+|------|------|------|
+| A　Solver 墊付（5 USDC，標準 finality） | 開始操作後 89 秒（含 approve 與燒毀各等 2 個確認）Vault 入帳 4.985；約 10 分鐘後 Gateway 帳本反映；約 17.6 分鐘後 Circle 出證明、Solver 收到 5.000000（淨賺價差 0.01） | 燒毀 `0x6dc78b49…a4d9`、墊付 `0x645fec49…ea1b`、報銷 `0x1c4fa531…3a6c` |
+| B　Circle 快速轉帳（3 USDC，不墊付） | Circle 收 0.0003；Gateway 的轉送者送出 `settle`，入帳 2.9967 | 燒毀 `0xaa0c116d…7798`、`settle` `0x653e1225…59b1` |
+| C　轉送者停止（2 USDC） | 證明數秒內可取得；使用者以自己的錢包送出 `settle`（279,402 gas），入帳 1.9978；Gateway 恢復後依鏡像結案，送出者金鑰沒有送任何交易 | 燒毀 `0xfd020a76…9ecb`、`settle` `0xeefb9254…d7b2` |
+
+結束時：Solver 合約持有的 USDC 等於流動性總和、沒有帳外餘額；Vault 的 `ROLE_CROSS_CHAIN` 為零地址；三方對帳無差異（區塊 47662259）。
+
+第一輪在 B 之後停下：鏈上已入帳，但測試在 `settle` 確認後立刻讀到另一個節點的舊餘額。測試改為可續跑（`.state/t02.json`）並以輪詢讀取鏈上餘額；
+A、B 兩筆燒毀沿用第一輪的交易，沒有重送。
+
+A、B 兩則 Circle 的真實訊息已收為測試向量（`Backend/test/fixtures/cctp-v2-messages.json`），後端與 Solidity 的解析測試都以它驗證。
+
+### T03 需要真實等待的情境（`t03-timed.js start`／`check`）
+
+已建立五個情境的起點（2026-10-04 09:15 UTC），到期後以 `check` 驗證。start 與 check 之間沒有任何 Gateway 行程在執行。
+
+| 情境 | 到期（UTC） | 狀態 |
+|------|-------------|------|
+| S1　出金 proof 逾期未使用 → 回收（E5） | 10-04 09:20 | **已驗證**：finality 區塊 47669096 時回收，鏈上 nonce 未使用，逾期的 proof 在鏈上無法執行 |
+| M1　供應商在寬限期後憑收到的憑證自行送鏈（E11 階段二） | 10-04 11:17，須在 13:16 前執行 | 待到期（已排背景等待） |
+| M2　從未回報的圈存在結算期限後釋放（E2） | 10-04 13:17 | 待到期 |
+| L1　Exit：挑戰期後 `finalizeExit`（E10） | 10-04 22:16 | 待到期（已送出 `requestExit`，9.1945 USDC） |
+| L2　爭議：供應商未回應 → 自動結案全額退款（E9） | 10-05 09:16 | 待到期（已開啟爭議，保證金 0.1 USDC 由錢包支付） |
+
+M1 若在 13:16 之後才檢查會錯過自行送鏈的期限（屆時該圈存依 M2 的規則釋放），腳本會如實記為 missed。
+
+## 第二階段的主要變更
+
+### 合約（`foundry/`）
+
+- `src/Solver.sol`、`src/interface/ISolver.sol` 重寫；新增 `src/lib/CctpMessageV2.sol`、`src/interface/ICctpV2.sol`。
+  移除 `CrossChainSettlement.sol`、其介面與測試。Vault 不變。
+- `script/DeploySolver.s.sol`（對既有 Vault 部署 Solver；本機鏈另部署模擬的 Circle 合約）；`test/mocks/`；`test/helpers/SolverFixture.sol`。
+- `ExitManager.sol` 的挑戰規則（見上）。storage layout 快照新增 Solver。
+
+### 後端（`Backend/`）
+
+- `src/crosschain/`（`cctp.js`、`index.js`、`service.js`）；workers `cctpWatcher`、`solverBot`、`cctpRelayer`；Indexer 的 Solver 鏡像處理器。
+- migration `0003_crosschain`（`CrossChainDeposit`、`CrossChainCursor`、`SolverEvent`）、`0004_crosschain_finality`。
+  與計畫的差異：沒有沿用舊的 `Solver`／`SolverIntent` 資料表（非空外鍵、整數 nonce、唯一的 intentId 都與新設計不合），舊表保留為歷史資料。
+- API：`/crosschain/config`、`/quote`、`/deposits`（POST、GET）、`/user/{address}/crosschain/deposits`；`/meta.crosschain`。OpenAPI 同步。
+- 設定：`CROSSCHAIN_*`、`CCTP_*`、`SOLVER_*`（`.env.example`）；`X402_ENV_FILE`（測試不受本機 `.env` 影響）。
+- 測試網工具：`scripts/testnet/`、`test/testnet/`。
+
+### 前端（`frontend/`）
+
+- `/deposit` 入金頁與其函式庫、測試（`frontend/docs/INTEGRATION_STATUS.md` §8）。
+
+## 跨鏈部分的獨立審查（唯讀子代理）與處理
+
+結論：沒有 Critical 或 High。七項 Medium、數項 Low 與測試缺口：
+
+| # | 發現 | 處理 |
+|---|------|------|
+| M1 | 目標鏈重組掉 `settle`／墊付交易後，列停在已完成而實際沒入帳 | 已修：最終性核對（`frontFinal`／`settleFinal`），以 Indexer 的鏡像為準，查不到時退回重做。回歸測試兩項（x01） |
+| M2 | 快速轉帳的證明過期後持續用舊證明重試 | 已修：連續失敗時丟棄並請 Circle 重新出具、重試間隔遞增、第十次告警；前端優先向 Circle 取最新的證明。回歸測試（x01） |
+| M3 | owner 可凍結在途款項，超出註解的說法 | 註解與規格修正為實際權限並列為已揭露的信任假設；補測試（停用 domain 後訊息不被消耗、重新啟用後完成）。把「接受新墊付」與「接受 settle」分開需要改合約，留待後續 |
+| M4 | 實收金額的嚴格相等可能使訊息無法 settle | **不採納放寬**：不符代表合約對訊息版面的理解與 Circle 不一致，此時受益人的解析同樣不可信，維持 fail-closed（訊息不被消耗，可升級後再 settle）。理由寫入合約註解與規格；兩條路徑已用真實訊息驗證相等成立；補測試 |
+| M5 | Solver 鏡像事件的死信會阻擋帳戶；費率為 0 時白名單 Solver 可主動觸發 | 已修：Solver 事件的死信不指名任何帳戶；鏡像金額超出欄位範圍時留空並告警。回歸測試（x01） |
+| M6 | 前端送交易的位址全部來自 Gateway | 已修：固定 Circle 的 TokenMessenger／USDC／domain 並比對；送出前在目標鏈上核對 Solver 合約的參照。殘餘風險（仿冒但參照正確的合約）寫入規格 |
+| M7 | 啟動核對沒有驗證來源鏈的 CCTP domain | 已修：讀來源鏈自己回報的 domain。回歸測試（x01） |
+| L1 | 使用者不能拒絕墊付、沒有最低實收 | 記為限制（規格 §12.8）；需改 hookData 格式與合約 |
+| L2 | 來源鏈重組後重新納入產生重複列 | 已修：沿用原本的列；前端把 `REORGED` 視為可恢復。回歸測試（x01） |
+| L3 | 轉送者替任意金額代付 gas | 已修：最低代送金額（`CROSSCHAIN_RELAY_MIN_AMOUNT`） |
+| L4 | bot 不處理的列被重組後永遠 pending | 已修：轉送者對久未取得證明的列檢查是否仍在主鏈 |
+| L5 | 重複 salt 時 bot 的補記可能標錯 | 未修（只影響自行組交易且重複使用 salt 的人；前端每筆用隨機 salt）。記為限制 |
+| L6 | 錢包加速或取消交易後沿用舊雜湊 | 已修：以實際上鏈的雜湊接續；被取消或取代時回報未完成 |
+| L7 | 預設 2 個確認就墊付 | 維持（測試網）；風險由 Solver 承擔並受 `SOLVER_MAX_PENDING` 限制，主網前應提高 |
+| L8 | 內部錯誤字串經公開端點回傳等 | 已修：API 不再回傳 `lastError`；其餘寫入文件 |
+| 測試 | invariant 的白名單切換從未執行（`vm.prank` 被 view 呼叫消耗） | 已修，並加測試確認該動作會執行；其餘缺口補了合約測試 8 項、真實訊息向量、後端回歸 6 項 |
+
+未補的測試缺口：前端送交易流程（切鏈、approve、燒毀、登記、自行入帳）沒有自動化測試，需以真實錢包驗收；同一交易內多筆相同燒毀的證明分配。
+
+## 測試證據（第二階段最終程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd foundry && forge test` | 235 通過（Solver 34、SolverSecurity 35、SolverInvariant 4、CctpMessageV2 5，其餘為核心合約） |
+| `node foundry/scripts/check-storage-layout.js` | 五個合約與快照一致 |
+| `cd Backend && npm test` | ABI 與編譯產物一致；路由與 OpenAPI 一致（35 個端點）；單元測試 22 |
+| `cd Backend && npm run test:int` | 79 通過（第一階段 59＋跨鏈 x01 19、x02 1） |
+| `cd frontend && npm run build`／`npm test` | 建置通過；90 通過 |
+| `cd frontend && npm run test:gateway`（`DEV_STACK_CROSSCHAIN=1` 的 dev-stack） | 14 通過，1 項依設計略過 |
+| `node Backend/test/testnet/t01-core.js`（Base Sepolia） | 通過 |
+| `node Backend/test/testnet/t02-crosschain.js`（Ethereum Sepolia → Base Sepolia） | 通過 |
+| `node Backend/test/testnet/t03-timed.js check` | S1 通過；其餘待到期 |
+
+一次未重現的失敗：新增 migration 後第一次執行 x01 時，第 2、3 項各有一個計數斷言不符（期望 1，實際 0／2），當時沒有保留完整輸出。
+之後同一份程式連續四次（含一次完整的 `test:int`）全部通過。原因未查明，不能排除與時序有關；再次出現時 `/tmp` 下的輸出會有該輪 worker 的回傳值可供判讀。
+
+## 已知限制與未驗證項目（第二階段）
+
+1. **前端的錢包流程未驗收**：我不能代為登入 Privy 或操作錢包。清單在 `frontend/docs/INTEGRATION_STATUS.md` §8.4。
+2. **既有頁面的樣式**：dashboard、provider-dashboard、login 與導覽列的錢包按鈕使用樣式表已不再定義的類別，卡片與按鈕沒有底色與邊框。不是本階段造成，未處理。
+3. **Gateway 帳本的延遲**：Base Sepolia 上 Vault 入帳後，帳本要等 `safe`（實測數十秒到 8 分鐘）。「一分鐘內 dashboard 餘額增加」不成立；入金頁分開顯示鏈上入帳與帳本同步。
+4. **測試網的長等待情境**：見 T03。未在公開鏈驗證：鏈重組、仲裁逾時（7 天）；維持本機證據。
+5. 跨鏈的設計限制見規格 §12.8（Circle 為外部信任依賴、Solver 承擔來源鏈重組風險、owner 權限、沒有最低實收保護、`destinationCaller` 未設定的燒毀需 owner 處理）。
+6. Gateway 行程沒有在測試網上長時間連續運轉過（只在驗收腳本執行期間存在）；告警仍只有結構化日誌。
+7. 測試網只有一個參考 Solver、流動性 25 USDC、單筆上限 10 USDC。
+
+## 續接（第二階段）
+
+- 背景：一個等待中的行程會在 11:20 UTC 執行 `t03-timed.js check`（M1）。測試容器仍在執行。
+- 到期後需執行的指令（可重複執行；同一時間只能跑一支測試網腳本）：`cd Backend && node test/testnet/t03-timed.js check`。
+  M2 在 10-04 13:17、L1 在 22:16、L2 在 10-05 09:16（UTC）之後。全部完成後腳本會做最後的三方對帳並更新證據檔。
+- 待使用者：以真實錢包驗收入金頁；是否提交與開 PR；既有頁面的樣式問題是否處理。
+- 測試網資金（一次性帳戶）：Solver 的流動性 25.01 USDC 在 Solver 合約內；user2 的 Vault 餘額正在 Exit。

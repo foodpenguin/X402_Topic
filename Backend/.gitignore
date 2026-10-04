@@ -19,3 +19,5 @@ Thumbs.db
 dist/
 build/
 test/integration/.tmp/
+# 測試網驗收腳本的續跑狀態（含已簽名的支付憑證）
+test/testnet/.state/

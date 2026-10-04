@@ -14,4 +14,9 @@ contract MockUSDC is ERC20 {
     function mint(address to, uint256 amount) external {
         _mint(to, amount);
     }
+
+    /// @dev 燒毀呼叫者自己的餘額（模擬 CCTP 來源鏈的燒毀）
+    function burn(uint256 amount) external {
+        _burn(msg.sender, amount);
+    }
 }

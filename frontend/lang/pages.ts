@@ -15,6 +15,10 @@ export const pageMeta = {
     title: '用戶儀表板',
     description: '查看可用餘額與憑證狀態。',
   },
+  deposit: {
+    title: '跨鏈入金',
+    description: '從其他鏈把 USDC 存入 Vault；由 Solver 先行墊付，或在 Circle 證明後直接入帳。',
+  },
   providerDashboard: {
     title: '供應商儀表板',
     description: '查看累計收益、鏈上資金與進行中憑證。',
