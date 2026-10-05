@@ -715,7 +715,7 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變；新增 /cr
 | 任務 | 內容 | 狀態 | 證據 | 未完成／限制 |
 |------|------|------|------|------|
 | TN-01 | Base Sepolia 部署與核心驗收（當下可驗） | 測試網已驗證 | `Backend/test/testnet/t01-core.js`、`evidence/t01-core.json`；`foundry/deployments/84532.json` | Gateway 未長時間連續運轉；重組與仲裁逾時只有本機證據 |
-| TN-02 | 需要真實等待的情境（出金 proof 回收、供應商自行送鏈、圈存釋放、Exit、爭議自動結案） | 部分 | `t03-timed.js`、`evidence/t03-timed.json`：S1（出金 proof 回收）已驗證 | M1、M2、L1、L2 已建立起點，到期後需執行 `node test/testnet/t03-timed.js check`（到期時間見證據檔） |
+| TN-02 | 需要真實等待的情境（出金 proof 回收、供應商自行送鏈、圈存釋放、Exit、爭議自動結案） | 測試網已驗證 | `t03-timed.js`、`evidence/t03-timed.json`：五個情境全部通過，最後三方對帳無差異（區塊 47713515） | Exit 期間需要 Gateway 送出挑戰的情況、仲裁逾時只有本機證據 |
 | XC-01 | Solver 合約（重寫）、CCTP 訊息解析、部署腳本 | 測試網已驗證 | `cd foundry && forge test`（235）；`foundry/deployments/84532.crosschain.json`；真實 Circle 訊息向量 | 把「接受新墊付」與「接受 settle」分開、最低實收保護需改合約，未做 |
 | XC-02 | 後端：來源鏈監看、參考 Solver、轉送、Indexer 鏡像、API | 測試網已驗證 | `npm run test:int`（79，含 x01 的 19 項、x02）；`t02-crosschain.js`、`evidence/t02-crosschain.json` | 只有一個來源鏈；同一交易多筆相同燒毀的證明分配沒有專門測試 |
 | XC-03 | 前端入金頁 `/deposit` | 部分 | `frontend`：`npm run build`、`npm test`（90）、`npm run test:gateway`（14）；未登入狀態瀏覽器實看 | **錢包流程未驗收**（需使用者操作，清單見 `frontend/docs/INTEGRATION_STATUS.md` §8.4） |
@@ -727,4 +727,4 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變；新增 /cr
 - SC-09：已在 Base Sepolia 以 `Deploy.s.sol` 部署並保存 manifest 與廣播紀錄。
 - IX-03：Base Sepolia 的 `safe` 行為已實測（落後 head 約 10～250 個區塊；`safe` 不可用時不降級，t01 的 E8）。
 - BE-14：結算實測每筆約 92k gas（8 筆一批）；1,200 筆以上的積壓仍未測。
-- E1～E4、E6～E8：已在 Base Sepolia 重現（t01）。E5：出金 proof 回收已在 Base Sepolia 驗證（t03 的 S1）。E9～E11 的測試網驗證等 t03 到期。E12 仍為部分。
+- E1～E4、E6～E8：已在 Base Sepolia 重現（t01）。E5、E9（自動結案）、E10（無挑戰的 Exit）、E11（階段二自行送鏈）與 E2 的圈存釋放：已在 Base Sepolia 驗證（t03）。E12 仍為部分。

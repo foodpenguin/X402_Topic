@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-10-04T09:35:03.471Z",
+  "recordedAt": "2026-10-05T10:16:13.431Z",
   "startedAt": "2026-10-04T09:15:46.650Z",
   "params": {
     "settlementGrace": 7200,
@@ -9,7 +9,11 @@
     "disputeWindow": 259200,
     "challengePeriod": 43200
   },
-  "finalReconciliation": null,
+  "finalReconciliation": {
+    "block": 47713515,
+    "accounts": 3,
+    "at": "2026-10-05T10:16:13.430Z"
+  },
   "cases": {
     "S1": {
       "what": "withdraw proof left unused, reclaimed after expiry",
@@ -34,14 +38,25 @@
       "amount": "400000",
       "phaseOneDryRun": "needs Gateway settlement attestation until 1791112608 (now 1791105350); retry after that",
       "dueAt": "2026-10-04T11:17:18.000Z",
-      "mustRunBefore": 1791119808
+      "mustRunBefore": 1791119808,
+      "result": {
+        "checkedAt": "2026-10-04T11:23:09.346Z",
+        "tx": "0xd53d93b53751892079be801f8815401a872c788bd0daabdccbd1120179fe99fe",
+        "providerCredited": "400000",
+        "ticketOnChainStatus": "POSTED"
+      }
     },
     "M2": {
       "what": "unreported lock released after the settlement deadline",
       "macaroonId": "1236428a-5279-450a-9d96-c8578b6b218d",
       "macaroonIdHash": "0x67a615097a0f326b262cd1fa1f4891013b9e3fe2b5e914fe3b6b424796789f8c",
       "expiresAt": 1791105410,
-      "dueAt": "2026-10-04T13:17:20.000Z"
+      "dueAt": "2026-10-04T13:17:20.000Z",
+      "result": {
+        "checkedAt": "2026-10-04T15:09:41.732Z",
+        "ticketStatus": "EXPIRED",
+        "released": "1000000"
+      }
     },
     "L1": {
       "what": "exit finalized after the challenge period",
@@ -50,7 +65,13 @@
       "exitId": "1",
       "requestTx": "0xb43a334dfe4a56057bb9d91decfac9fca7912e4e8c3c5b097dd82e5cc3488c07",
       "claimableAt": 1791152154,
-      "dueAt": "2026-10-04T22:16:24.000Z"
+      "dueAt": "2026-10-04T22:16:24.000Z",
+      "result": {
+        "checkedAt": "2026-10-05T02:11:27.757Z",
+        "tx": "0x9f8245cd4e40292c6540fdfb0709fa9edbed23f59fada194a5f4250c7a42b598",
+        "payout": "9194500",
+        "challenged": "0"
+      }
     },
     "L2": {
       "what": "dispute auto-resolved after the provider did not respond within the evidence period",
@@ -61,7 +82,14 @@
       "claim": "500000",
       "bond": "100000",
       "evidenceDeadline": 1791191766,
-      "dueAt": "2026-10-05T09:16:36.000Z"
+      "dueAt": "2026-10-05T09:16:36.000Z",
+      "result": {
+        "checkedAt": "2026-10-05T10:13:24.062Z",
+        "tx": "0x4b15646b5219258e3e0a36e48f90a2422730eca4539918dd7b8e22215ab421e4",
+        "refunded": "500000",
+        "bondReturned": "100000",
+        "status": "AUTO_RESOLVED"
+      }
     }
   }
 }
