@@ -165,3 +165,35 @@ Indexer 自動偵測（比對已保存的區塊 hash）、回溯到共同祖先�
 - Base Sepolia RPC 的 `safe` 標籤可用性與落後幅度、實際 gas 成本與批次大小（本機估計每筆約 78k gas）。
 - 真實 USDC 合約（本機使用 MockUSDC）、Privy 與前端部署環境。
 - 長時間運轉（每小時結算、積壓、RPC 限流）。
+
+## 7. 入金周邊合約、Gasless 代送與 Zap（規格 §13、§14）
+
+部署（測試網）：
+
+```bash
+node scripts/testnet/deploy-routers.js --check    # 唯讀：核對 Uniswap v3 的合約與 WETH/USDC 池
+node scripts/testnet/deploy-routers.js            # Base Sepolia 的 DepositRouter、Ethereum Sepolia 的 SourceRouter
+node scripts/testnet/fund.js --chain ethereumSepolia   # 來源鏈的代送者需要 gas
+node scripts/testnet/setup-env.js                 # 寫入 manifest 與 GASLESS_ENABLED=true
+```
+
+Router 不可升級、沒有 owner、不持有任何 Vault 角色。核心合約或 Solver 重新部署後，舊的 Router 仍在鏈上且指向舊的 Vault／Solver：
+必須重新部署 Router，並確認前端與代理端設定的 Router 位址已更新（`deploy.js --force` 會把舊的 manifest 搬到 `deployments/archive/`）。
+
+啟動時的核對（不符即拒絕啟動）：Router 的 Vault、USDC、TokenMessenger、目標 Solver 與 manifest 相同；本服務計算的 nonce 與合約的 view 相同；
+USDC 的 `DOMAIN_SEPARATOR` 可由 name／version／chainId 重建；啟用出金代送時 Vault 的實作含有 `*WithdrawFor`（含帳戶同意的版本）。
+
+監控：
+
+| 項目 | 處置 |
+|---|---|
+| 代送者錢包的原生代幣（兩條鏈） | 不足時請求停在 `QUEUED`／`SENT` 並出現 `relayer cannot pay gas` 告警；補充後自動繼續 |
+| `RelayRequest` 長時間停在 `SENT` | 交易在途或被丟棄；代送者會原樣重播。持續不上鏈時檢查 gas 價格與該金鑰的 nonce 是否被其他交易卡住 |
+| `confirmed relay transaction was reorged out` 告警 | 已自動退回重送；確認之後有新的交易上鏈 |
+| `FAILED` 比例升高 | 多半是使用者在送件後把錢轉走或自行使用授權；持續升高時調高手續費下限或暫停受理 |
+| 免費出金代送的用量 | 受 `GASLESS_WITHDRAW_DAILY_LIMIT`（每帳戶）與 `GASLESS_WITHDRAW_GLOBAL_DAILY_LIMIT`（全體）限制 |
+
+停用：把 `GASLESS_ENABLED` 設為 false 並重啟。已受理而未送出的請求不會再處理（授權逾期失效，資金沒有變動）；已簽出的出金 proof 仍可由帳戶自行送出。
+代送者金鑰外洩時的影響僅限該錢包內的原生代幣與已收到的手續費；它沒有任何鏈上特權。
+
+公開 RPC 有流量限制時設定 `RPC_BATCH_MAX_COUNT=1`：合併的 JSON-RPC 請求在節流時會整批失敗，逐筆送出才能依 429 退避重試。

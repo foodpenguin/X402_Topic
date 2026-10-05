@@ -321,3 +321,94 @@ M1 若在 13:16 之後才檢查會錯過自行送鏈的期限（屆時該圈存�
 - 沒有進行中的背景行程；測試容器仍在執行。測試網的驗收腳本全部跑完，沒有待到期的情境。
 - 待使用者：以真實錢包驗收入金頁；是否提交與開 PR；既有頁面的樣式問題是否處理。
 - 測試網資金（一次性帳戶）：Solver 的流動性 25.01 USDC 在 Solver 合約內；user2 的 Vault 餘額正在 Exit。
+
+---
+
+# 第三階段：Gasless、Zap、無頭代理與 Provider middleware、會話協議、E2EE 示範、評估實驗（2026-10-05）
+
+分支 `phase3`（由 `FP` 的 `68402ce` 分出），全部未提交。計畫：補齊國科會計畫書的五個項目；前端介面不在範圍內。
+
+## 主要變更
+
+### 合約（`foundry/`）
+
+- `Vault.sol`：`userWithdrawFor`／`providerWithdrawFor`（代送既有的 WithdrawProof；另驗證帳戶對 `WithdrawRequest` 的簽名，`RELAY_CONSENT_WINDOW` = 2 小時）。storage layout 不變。
+- 新增 `RouterBase.sol`、`DepositRouter.sol`、`SourceRouter.sol`、`interface/IRouterDeps.sol`、`script/DeployRouters.s.sol`。
+- 測試：`DepositRouter.t.sol`、`SourceRouter.t.sol`、`fork/RoutersFork.t.sol`、`GasBenchmark.t.sol`、`Vault.t.sol` 的代送出金；`MockUSDC` 實作 EIP-3009。
+
+### 後端（`Backend/`）
+
+- `src/gasless/`、`src/zap/`、worker `gaslessRelayer`；`withdrawService` 的 `relay`；`cctp.attachPayers`（經 Router 的燒毀的付款人）。
+- migration `0005_gasless_relay`（`RelayRequest`、`CrossChainDeposit.payer`）、`0006_relay_finality`。
+- 設定：`DEPOSIT_ROUTER_MANIFEST`、`SOURCE_ROUTER_MANIFEST`、`GASLESS_*`、`ZAP_*`、`RPC_BATCH_MAX_COUNT`（`.env.example`）。
+- `sdk/`（common、provider、agent）、`examples/`、`experiments/`。`scripts/provider-verify.js`、`provider-settle.js` 改用 `sdk/`（CLI 行為不變）。
+- 測試網工具：`scripts/testnet/deploy-routers.js`；`deploy.js --force` 會留存舊的 manifest；`setup-env.js` 依部署區塊決定資料庫名稱。
+
+## 獨立審查（唯讀子代理）與處理
+
+鏈上的 nonce 綁定、代送出金的款項去向、代送者不寫帳本、E2EE 的構造經審查確認無誤。指出並已修正的問題：
+
+| 編號 | 問題 | 處理 |
+|---|---|---|
+| C1 | Uniswap 部分成交時，沒用掉的輸入會留在 Router（沒有人能取回），報價也不會標示 | 輸入必須被完全用掉，否則整筆失敗（`Router__PartialFill`） |
+| B1 | 手續費付給送出交易的人：可被抄走交易的人搶走，Gateway 白付 gas | 手續費付給簽名指定的收款人（綁進 nonce） |
+| C2 | 代送出金拿掉了「帳戶本人送出交易」這個同意；出金簽署金鑰外洩時可把任何帳戶的餘額推出 Vault | `*WithdrawFor` 另驗證帳戶對出金請求的簽名（2 小時內有效） |
+| B2 | 廣播回應遺失且交易仍在途時，代送者每一輪都會再送一筆 | 先簽名並保存再廣播；之後只原樣重播，nonce 被別的交易用掉才重建 |
+| B3 | 終態由不一致的讀取決定且不再檢查；一個確認就視為完成 | 以同一個區塊高度讀狀態；FAILED 前再確認鏈上未使用；CONFIRMED 之後在 finality 再核對，重組則退回重送；終態不會被覆寫 |
+| B4、B5 | 佇列被未知狀態的請求卡住；排隊上限可被並行請求繞過；免費出金沒有全體上限 | 各種請求各取一批並輪轉；受理在帳戶層級串行化；新增全體每日上限與 gas 價格上限 |
+| S1 | 供應商端在多行程或 store 遺失時，可能對同一張憑證簽出兩份不同金額的回報（可被罰沒） | store 改為比較後寫入、回報只保存一份；必須明確指定持久的 store |
+| S2～S4 | 代理端以 Gateway 提供的位址、domain、型別組出要簽的授權與要送的交易 | 合約位址來自代理自己的設定與鏈上資料；型別與 nonce 的算法固定；補充金額與手續費受政策上限約束；Zap 交易由代理自己組 |
+| S5～S8 | 已回報但 Gateway 沒送上鏈的憑證不會被自行結算；回應處理的邊界情況；綁定會話後仍可當持有者憑證；402 的價格可被轉送者改高 | 已回報的也納入自行結算；修正 writeHead 與逾時的處理；綁定後一律要求 Voucher；累計金額必須恰好增加這次的價格 |
+
+沒有處理、列為已知限制的：手續費下限不隨 gas 價格調整；多個代送行程同時執行會多付 revert 的 gas；鏈上不驗證 Voucher。
+
+## 測試網部署（重新部署，Base Sepolia deployBlock 47719129）
+
+| 合約 | 位址 |
+|---|---|
+| Vault | `0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5` |
+| Registry | `0x1dbd73643d4F0874F8Bca92c89e133583b0CB5F6` |
+| Dispute | `0x5cE7d5D4d939096D96A6f7Cbc2AbE25d7fD3706D` |
+| ExitManager | `0x36317f633D2c500c1cD0F2be7C3Cc3dD6c2916A3` |
+| Solver | `0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23` |
+| DepositRouter | `0x1a906F440041be6FeD7e388470cBe1A279B7a5Df` |
+| SourceRouter（Ethereum Sepolia） | `0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1` |
+
+舊部署（Vault `0x91d08EDa…6500`）的收尾：Solver 提回流動性 25.01 USDC（`0x3ce9c889…d93b`）、user 出金 20.685（`0x8b95967c…2ed2`）、provider 出金 2.2（`0xe69aa417…5ef8`），最後對帳無差異。
+
+## 測試網驗收（新部署）
+
+| 腳本 | 結果 | 重點 |
+|---|---|---|
+| `t01-core.js` | 通過 | 核心流程；結算 3 張憑證 332,628 gas；最後對帳無差異 |
+| `t02-crosschain.js` | 通過 | Solver 墊付 44 秒入帳、報銷 825 秒；快速轉帳 46 秒；使用者自行 settle 後 Gateway 只結案不重送 |
+| `t04-gasless.js` | 通過 | 代送入金 8 秒確認；代送跨鏈燒毀 41 秒後 Vault 入帳；代送出金 9 秒確認；使用者帳戶在兩條鏈都沒有送出交易 |
+| `t05-zap.js` | 通過 | 跨鏈 Zap 單筆交易 245,397 gas，43 秒後入帳；同鏈 Zap 單筆交易 212,536 gas |
+| `t06-agent.js` | 通過 | 沒有 ETH 的代理帳戶：Gasless 入金、憑證、三次 E2EE 呼叫（轉送代理只看到密文）、結算上鏈、對帳無差異 |
+
+證據：`Backend/test/testnet/evidence/`。定時情境（t03）沒有在新部署重跑，證據在 `evidence/deploy-47659833/`。
+
+## 測試證據（第三階段最終程式）
+
+| 命令 | 結果 |
+|---|---|
+| `cd foundry && forge test` | 295 通過，4 略過（fork 測試未設定 RPC 時略過；設定後 4 項通過） |
+| `node scripts/check-storage-layout.js` | 與快照一致 |
+| `cd Backend && npm test` | ABI 與 OpenAPI 檢查通過；單元 40 通過 |
+| `npm run test:int` | 118 通過（含 x03 19、x04 9、x05 11） |
+
+評估實驗的資料與結論見 `Backend/docs/Evaluation_Report.md`。
+
+## 已知限制與未驗證項目（第三階段）
+
+- 前端沒有串接 Gasless、Zap 與代理相關的功能；只有 API 契約文件。
+- EXP-6（抖動與故障注入下的延遲量測）未執行。
+- 跨鏈入金沒有達到計畫書的 10 秒；gas 節省 90% 只在一張憑證涵蓋多次呼叫時成立。
+- 代理的跨鏈自動補充（gasless-burn）沒有端對端測試。
+- 公開 RPC 節流時的行為只以 `RPC_BATCH_MAX_COUNT=1` 因應，沒有備援 RPC。
+
+## 續接（第三階段）
+
+- 沒有進行中的背景行程；測試容器仍在執行。
+- 待使用者：是否執行 EXP-6；是否提交與開 PR；前端串接的時程。
+- 測試網資金：Solver 的流動性約 25 USDC 在新的 Solver 合約內；各測試帳戶的餘額見最後一次對帳。

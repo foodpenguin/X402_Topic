@@ -728,3 +728,43 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變；新增 /cr
 - IX-03：Base Sepolia 的 `safe` 行為已實測（落後 head 約 10～250 個區塊；`safe` 不可用時不降級，t01 的 E8）。
 - BE-14：結算實測每筆約 92k gas（8 筆一批）；1,200 筆以上的積壓仍未測。
 - E1～E4、E6～E8：已在 Base Sepolia 重現（t01）。E5、E9（自動結案）、E10（無挑戰的 Exit）、E11（階段二自行送鏈）與 E2 的圈存釋放：已在 Base Sepolia 驗證（t03）。E12 仍為部分。
+
+## 15. 交付紀錄：Gasless、Zap、無頭代理與 Provider middleware、會話協議、E2EE 示範、評估實驗（2026-10-05）
+
+範圍：使用者核准的計畫——補齊國科會計畫書的五個項目（前端介面不在其中）。
+完整命令、交易雜湊、審查結論與限制見 [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md) 的「第三階段」。
+規則見[協議規格 §13～§16](Backend/docs/Protocol_Spec_v3.md)；量測結果見[評估報告](Backend/docs/Evaluation_Report.md)。
+
+```text
+任務 ID／負責人：TASK-GL-01～03、TASK-ZAP-01、TASK-SDK-01～03、TASK-EXP-01、TASK-TN-03（本節新增）／Claude
+狀態：見下表。未提交、未 push（分支 phase3）。
+基準 commit、既有未提交變更與執行環境：分支 phase3，基準 68402ce；本機 Docker 測試容器、anvil；Base Sepolia 與 Ethereum Sepolia（Infura RPC）
+相依任務完成證據：§13、§14
+API／ABI／簽名／schema 相容性：既有端點與簽名不變。新增 /gasless/*、/zap/*、/user/{address}/gasless/requests、/meta.gasless、/meta.zap；
+  withdraw 端點新增選填的 relay 欄位（回應多一個 relay 欄位）；/crosschain 的入金資料多一個 payer 欄位。
+  ABI：Vault 新增 userWithdrawFor／providerWithdrawFor 與 RELAY_CONSENT_WINDOW（storage layout 不變）；新增 DepositRouter、SourceRouter。
+  新的鏈上驗證型別：WithdrawRequest（與既有的鏈下出金請求是同一個型別）。migration 0005、0006 只新增資料表與可空欄位。
+歷史資料與未完成義務處理：測試網核心合約重新部署（D21）。舊部署已收尾：Solver 流動性與測試帳戶的 Vault 餘額經正常流程提回，對帳無差異；
+  舊的 manifest 在 foundry/deployments/archive/，舊的驗收證據在 Backend/test/testnet/evidence/deploy-47659833/，舊資料庫保留。
+遷移／恢復演練結果：新部署使用新的資料庫（名稱帶部署區塊），帳本由鏈上事件掃出後與鏈上一致（t01、t02、t04～t06 結束時的三方對帳）
+```
+
+| 任務 | 內容 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|------|
+| GL-01 | 合約：`Vault.*WithdrawFor`（含帳戶同意）、`RouterBase`／`DepositRouter`／`SourceRouter`、部署腳本 | 測試網已驗證 | `cd foundry && forge test`（295）；fork 測試 4 項（真實的 Uniswap、USDC、CCTP）；`foundry/deployments/84532.deposit-router.json`、`11155111.source-router.json` | Router 沒有 owner，也沒有取回誤轉資金的函式（設計如此） |
+| GL-02 | 後端：受理、代送者、出金 `relay`、設定與啟動核對 | 測試網已驗證 | `npm run test:int` 的 x03（19 項）；`test/testnet/t04-gasless.js`、`evidence/t04-gasless.json` | 手續費下限為固定金額，不隨 gas 價格調整；代送者未長時間連續運轉 |
+| GL-03 | 審查後的修正：手續費收款人綁定、先簽後播、finality 核對、終態保護 | 完成 | x03 的「在途的交易不會被重複送出」「重組」等測試；合約測試的 `feeGoesToSignedRecipient`、`revert_withoutAccountConsent` | 多個代送行程同時執行仍會多付 revert 的 gas（不影響資金） |
+| ZAP-01 | 原子化 Zap（同鏈與跨鏈）與報價 | 測試網已驗證 | x04（9 項）；`t05-zap.js`、`evidence/t05-zap.json`（兩條鏈各一筆真實的 Uniswap 交易） | 測試網池子的價格任意；只實跑 ETH 輸入（ERC-20 與多跳在本機與 fork 驗證） |
+| SDK-01 | `sdk/common`（型別、憑證、會話、E2EE）、`sdk/provider`（middleware、store、自行結算） | 測試網已驗證 | `npm test` 的 sdk（18 項）；x05（11 項）；`t06-agent.js` | 不支援串流回應；所有行程必須共用同一個持久的 store |
+| SDK-02 | `sdk/agent`（無頭代理）與範例 | 測試網已驗證 | x05；`evidence/t06-agent.json`（沒有 ETH 的帳戶完成入金、憑證、三次加密呼叫、結算） | 跨鏈的自動補充（gasless-burn）只有程式，沒有端對端測試 |
+| SDK-03 | 會話協議與 E2EE 最小示範 | 測試網已驗證 | x05 的會話與 E2EE 測試；t06（轉送代理只看到密文） | 鏈上不驗證 Voucher；E2EE 不隱藏後設資料；Registry 的公鑰更換需重新註冊 |
+| EXP-01 | 評估實驗 EXP-1～5 與報告 | 完成 | `Backend/experiments/`（腳本、原始資料、圖）；`Backend/docs/Evaluation_Report.md` | EXP-6 未執行；樣本數小；沒有主網費用與多機擴展 |
+| TN-03 | 測試網重新部署與重跑 | 測試網已驗證 | `evidence/t01-core.json`、`t02-crosschain.json`（新部署） | 定時情境（t03）未在新部署重跑，證據為前一個部署 |
+
+與計畫的差異：
+
+- 代送手續費改付給使用者簽名指定的收款人（原計畫為送出交易的人）；代送出金在鏈上另驗證帳戶對出金請求的簽名。兩者都是獨立審查後的修正。
+- 實驗腳本放在 `Backend/experiments/`（需要後端的相依套件），不是 repo 根目錄。
+- 計畫書的兩項預期沒有照原樣成立：跨鏈入金 10 秒內可用（實測 22～33 秒到 Vault 入帳）、批次結算節省 90%（要一張憑證涵蓋約 14～22 次以上的呼叫）。見評估報告 §1。
+
+待使用者決定：是否執行 EXP-6；前端何時串接 Gasless 與 Zap（契約見 `API_v3_Frontend_Contract.md`）；是否提交與開 PR。

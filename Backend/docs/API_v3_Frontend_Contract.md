@@ -170,3 +170,77 @@
 
 不認得的 `phase` 值一律當成尚未完成。金額皆為最小單位的十進位字串；`null` 代表未知。
 未啟用時其餘端點回 501（`code` 50003）。來源鏈 RPC 不可用時登記回 503（`code` 50301）。
+
+## Gasless 代送（`/gasless/*`，規格 §13）
+
+使用者只簽名，交易由 Gateway 的代送者送出。未啟用的部署 `GET /gasless/config` 的各區塊只有 `{ enabled: false }`，送件端點回 501。
+這些端點目前沒有對應的前端頁面；以下是之後串接時的契約。
+
+### 設定：`GET /gasless/config`
+
+```jsonc
+{
+  "enabled": true,
+  "deposit": {
+    "enabled": true, "chainId": 84532,
+    "router": "0x…",            // 簽名中的收款人（EIP-3009 的 to）
+    "usdc": "0x…", "vault": "0x…",
+    "minFee": "10000",          // 手續費下限
+    "minAmount": "100000",      // 扣除手續費後的最低金額
+    "maxAmount": "100000000000",
+    "minValiditySeconds": 120,  // validBefore 至少要比該鏈的最新區塊時間晚這麼久
+    "usdcDomain": { "name": "USDC", "version": "2", "chainId": 84532, "verifyingContract": "0x…" },
+    "feeRecipient": "0x…",      // 手續費的收款人；必須算進 nonce
+    "nonce": { "tag": "0x…", "fields": ["tag","chainId","router","beneficiary","fee","feeRecipient","salt"], "types": ["bytes32","uint256","address","address","uint256","address","bytes32"] }
+  },
+  "burn": { /* 同上，另有 destinationChainId、destinationDomain、solver、finality；nonce 多了 maxFee、minFinalityThreshold */ },
+  "withdraw": { "enabled": true, "fee": "0", "dailyLimit": 5 },
+  "authorization": { "primaryType": "ReceiveWithAuthorization", "types": { /* EIP-3009 */ } }
+}
+```
+
+前端應把 Router 與 USDC 的位址寫在自己的設定裡並與這裡回報的值比對（與 `/deposit` 頁對 CCTP 位址的做法相同）；不要直接拿 API 回傳的位址讓使用者簽名。
+
+### 送件
+
+1. 選一個隨機的 32 bytes `salt`。
+2. `nonce = keccak256(abi.encode(types, [tag, chainId, router, beneficiary, fee, feeRecipient, (maxFee, minFinalityThreshold,) salt]))`。
+3. 請錢包簽 USDC 的 `ReceiveWithAuthorization{ from, to: router, value: amount, validAfter: 0, validBefore, nonce }`（domain 為 `usdcDomain`）。
+4. `POST /gasless/deposit`（或 `/gasless/burn`）：`{ from, beneficiary, amount, fee, validAfter, validBefore, salt, signature }`，跨鏈另有 `maxFee`、`minFinalityThreshold`。
+
+回應是一筆代送請求（`RelayRequest`）。同一份簽名重送回傳同一筆（`replay: true`）。常見錯誤：40013 簽名與條件不符、40051 手續費低於下限、
+40052 授權期限不符、40053 錢包 USDC 不足（402）、40018 授權已被使用或取消、42902 排隊中的請求已達上限（429）。
+
+### 進度：`GET /gasless/requests/{id}`、`GET /user/{address}/gasless/requests`
+
+| 欄位 | 說明 |
+|---|---|
+| `status` | `QUEUED` → `SENT` → `CONFIRMED`；`FAILED`（鏈上不接受，授權未被使用，可用同一份簽名重新送件）、`EXPIRED`、`CANCELLED` |
+| `finalized` | `CONFIRMED` 是 1 個確認；為 true 才是已達 finality。之前若被重組掉，Gateway 會以同一份授權重送，**不要請使用者重新簽名** |
+| `credit.ledgerApplied`（入金） | Gateway 帳本已反映，這筆餘額才能用於簽發憑證 |
+| `burn.crossChainDepositId`（跨鏈） | 出現後改以 `GET /crosschain/deposits/{id}` 追蹤（同 §12 的 phase） |
+| `withdrawal.status`（出金） | `USED` 表示帳本已銷帳 |
+| `external` | 鏈上生效的交易不是 Gateway 送出的（任何人都能以同一份簽名送出） |
+
+介面上必須分開呈現「已受理」「交易已確認」「帳本已更新」三件事，不得把前一個當成後一個。
+
+### 出金代送
+
+既有的 `POST /user/{address}/withdraw`（與 provider 的對應端點）加上 `relay: true`。回應仍是完整的 proof，另有
+`relay: { requestId, status, txHash }`。代送失敗或逾時不影響 proof：使用者仍可在期限內自行呼叫 `Vault.userWithdraw`。
+超過每日免費次數時回 429（42902）且**不會**簽出 proof；這時改為不帶 `relay` 重新申請。
+
+## 原子化 Zap（`/zap/*`，規格 §14）
+
+Zap 交易由使用者的錢包送出，Gateway 只提供報價。
+
+- `GET /zap/config`：`destination`（同鏈，`DepositRouter.zapAndDeposit`）與 `source`（跨鏈，`SourceRouter.zapAndBurn`）兩側的 Router、WETH、常用代幣。
+- `GET /zap/quote?chainId=&tokenIn=&amountIn=&slippageBps=&mode=`：回傳 `swaps`、`minUsdcOut`、`deadline`、`value`、`approval`（ERC-20 輸入時需要先授權）、
+  跨鏈時另有 `burn: { minFinalityThreshold, maxFee }`。找不到路徑為 40054。
+
+送出交易時：
+
+- 交易的 `to` 用前端設定中的 Router（與 `quote.router` 比對，不一致就停止）；`value` 等於使用者輸入的 ETH 數量。
+- `minUsdcOut` 應由前端依使用者接受的滑價自行計算下限，不低於使用者看到的數字；不要直接採用可被壓低的值。
+- 池子的流動性不足時整筆交易會失敗（`Router__PartialFill`），請使用者改用較小的金額。
+- 交易確認後的入帳與一般入金相同：同鏈看 Vault 的 `Deposit` 事件與帳本同步；跨鏈以交易雜湊呼叫 `POST /crosschain/deposits` 後依 §12 的 phase 追蹤。

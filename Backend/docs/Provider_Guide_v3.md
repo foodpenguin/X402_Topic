@@ -82,3 +82,35 @@ Gateway 不可用時改用 `ExitManager.requestExit(amount)`，等待期滿後 `
 你必須在證據期（預設 2 天）內呼叫 `Dispute.submitEvidence(disputeId, evidenceHash)`，否則任何人可觸發全額退款。
 退款先由你的 Vault 餘額支付，不足由質押補足。你已回應而仲裁者 7 天內未裁決時，爭議以不退款結案。
 解除質押需等冷卻期滿、沒有進行中的爭議，且最後一筆結算已過爭議窗口。
+
+## 7. 參考實作：付款中介層（`Backend/sdk/provider`）
+
+`sdk/` 是獨立的參考實作：只依賴 ethers 與 Node 內建模組，不使用 Gateway 的任何程式或秘密。`examples/provider-server.js` 是一個完整的示範服務。
+
+```js
+const { createProvider, FileStore } = require("./sdk/provider");
+const provider = createProvider({
+  wallet,                       // 供應商金鑰：簽票根與用量回報
+  chainId, vault, usdc, rpc,    // Vault 與 USDC 的位址用自己的設定；rpc 用來讀鏈上的 Vault
+  gatewayUrl,                   // 用量回報的對象
+  price: 50000n,                // 每次呼叫的價格（USDC 最小單位）
+  store: new FileStore("./provider-store"),
+});
+app.post("/v1/images/generate", provider.middleware, handler);   // 掛在 body parser 之前
+provider.reporter.start();      // 憑證到期前自動回報用量
+```
+
+中介層做的事：沒有憑證時回 402 與付款條件；有憑證時離線驗證（附署者是否有效直接讀鏈上的 Vault），驗證會話金鑰與 Voucher（規格 §15），
+成功的呼叫才計費並回簽票根；到期前簽一份用量回報送給 Gateway，並保存結算證據。
+
+必須遵守的事項：
+
+- **所有處理同一個供應商地址的行程共用同一個持久的 store。** 同一張憑證只能簽一份用量回報；對它簽出兩個不同金額是可被罰沒的雙簽（規格 §6.4）。
+  store 以「比較後寫入」與「回報只保存一份」防止多個行程互相覆寫；store 遺失或各用各的時這個保護不存在。
+- 用量與票根在回應送出之前寫入 store。備份這個目錄：Gateway 停機時，它是自行結算的唯一依據。
+- Gateway 接受回報後若一直沒有把結算送上鏈，供應商必須在結算期限前自己送：`provider.settleOnChain(gasWallet)` 會處理沒送成回報的與已回報但尚未上鏈的憑證
+  （鏈上已結算的會被略過）。寬限期（2 小時）內需要 Gateway 的結算附署，之後不需要；結算視窗結束（再 2 小時）後就不能再結算。
+- 回應會先緩衝再送出（票根要簽完整的內容），不支援串流回應。
+- 中介層不檢查服務內容；4xx／5xx 的回應不計費。
+
+端對端加密（選用，規格 §16）：註冊時在 Registry 登記 X25519 公鑰，把私鑰交給 `e2eePrivateKey`。目前的 Registry 只在註冊時設定公鑰，更換需要重新註冊。
