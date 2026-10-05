@@ -92,7 +92,8 @@ function rpcUrl(chain) {
 }
 
 function provider(chain) {
-  return new ethers.JsonRpcProvider(rpcUrl(chain), CHAINS[chain].chainId, { staticNetwork: true });
+  // batchMaxCount: 1 —— 公開 RPC 節流時，合併的請求會整批失敗；逐筆送出才能由 ethers 依 429 退避重試
+  return new ethers.JsonRpcProvider(rpcUrl(chain), CHAINS[chain].chainId, { staticNetwork: true, batchMaxCount: 1 });
 }
 
 function manifestPath(chainId) {

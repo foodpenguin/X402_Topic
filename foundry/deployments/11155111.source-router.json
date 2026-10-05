@@ -1,0 +1,14 @@
+{
+  "chainId": 11155111,
+  "deployBlock": 11849077,
+  "destinationDomain": 6,
+  "destinationSolver": "0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23",
+  "mockDex": false,
+  "quoter": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3",
+  "sourceRouter": "0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1",
+  "swapRouter": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+  "testToken": "0x0000000000000000000000000000000000000000",
+  "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA",
+  "usdc": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+  "weth": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14"
+}

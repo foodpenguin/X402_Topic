@@ -230,6 +230,7 @@ async function setup(opts = {}) {
         bot: require("../../src/workers/solverBot"),
         relayer: require("../../src/workers/cctpRelayer"),
       },
+      srcWallet,
       sourceBalance: (name) => new ethers.Contract(x.source.usdc, SRC_ERC20, sourceProvider).balanceOf(wallets[name].address),
       /** 在來源鏈（Ethereum Sepolia）燒毀：使用者自己的錢包送出，受益人預設為自己 */
       async burn(name, amount, o = {}) {
@@ -283,6 +284,18 @@ async function setup(opts = {}) {
     };
   }
 
+  // ── 周邊合約（已部署 Router 並在 .env 設定 manifest 時）──
+  if (config.routers.deposit || config.routers.source) {
+    const r = config.routers;
+    env.routers = {
+      deposit: r.deposit,
+      source: r.source,
+      depositRouter: (runner) => new ethers.Contract(r.deposit.address, abis.DEPOSIT_ROUTER_ABI, runner || provider),
+      sourceRouter: (runner) => new ethers.Contract(r.source.address, abis.SOURCE_ROUTER_ABI, runner || env.xc.sourceProvider),
+    };
+    env.gaslessWorker = require("../../src/workers/gaslessRelayer");
+  }
+
   /** approve + deposit（使用帳戶錢包內既有的 USDC） */
   env.deposit = async (name, amount) => {
     const cc = env.contracts(env.wallets[name]);
@@ -332,6 +345,7 @@ async function teardown(env) {
     require("../../src/crosschain").reset();
     env.xc.sourceProvider.destroy();
   }
+  require("../../src/gasless").reset();
   env.proxy.server.closeAllConnections?.();
   await new Promise((r) => env.proxy.server.close(r));
   env.provider.destroy();

@@ -1,0 +1,134 @@
+{
+  "recordedAt": "2026-10-05T14:16:59.650Z",
+  "chainId": 84532,
+  "steps": [
+    {
+      "name": "A provider registered on-chain with endpoint and X25519 key",
+      "at": "2026-10-05T14:08:39.163Z",
+      "provider": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "endpoint": "http://127.0.0.1:4021",
+      "pubKey": "0xdd29bae61988fde1f1c6624a475a6ef759d58768da0e7c0430104f542cd69856",
+      "tx": "0x126413160d1a701f37a33b8a38361d1ee9315fbe137627a032038d7db93ea6ec",
+      "block": 47720514,
+      "stake": "10000000"
+    },
+    {
+      "name": "agent account funded with USDC only (no ETH)",
+      "at": "2026-10-05T14:10:42.843Z",
+      "agent": "0x145cDb13f4CdA5d286b59D0d3d518B884a977fdb",
+      "tx": "0xd3c7aa675e7e8efb80148d2bf466b24141dd51facf80bdde50a4f915517dc44c"
+    },
+    {
+      "name": "A agent discovered the provider from the on-chain Registry",
+      "at": "2026-10-05T14:10:44.505Z",
+      "active": 2,
+      "provider": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "stake": "10000000"
+    },
+    {
+      "name": "B first call: quote → (top-up) → credential → session → encrypted call",
+      "at": "2026-10-05T14:13:45.621Z",
+      "toppedUp": true,
+      "timeline": [
+        {
+          "ms": 931,
+          "step": "init"
+        },
+        {
+          "ms": 1660,
+          "step": "discover"
+        },
+        {
+          "ms": 2407,
+          "step": "quote"
+        },
+        {
+          "ms": 2648,
+          "step": "balance_low"
+        },
+        {
+          "ms": 4120,
+          "step": "topup_submitted"
+        },
+        {
+          "ms": 12338,
+          "step": "topup_confirmed"
+        },
+        {
+          "ms": 181961,
+          "step": "balance_ready"
+        },
+        {
+          "ms": 182023,
+          "step": "credential"
+        },
+        {
+          "ms": 182777,
+          "step": "call"
+        }
+      ],
+      "macaroonId": "366b22d0-be81-4289-b64e-a8ca876828d2",
+      "maxCap": "250000"
+    },
+    {
+      "name": "C session reused for encrypted calls through a logging relay",
+      "at": "2026-10-05T14:13:46.154Z",
+      "calls": [
+        {
+          "n": 1,
+          "elapsedMs": 747,
+          "totalMsIncludingSetup": 180378,
+          "newSession": true
+        },
+        {
+          "n": 2,
+          "elapsedMs": 13,
+          "newSession": false
+        },
+        {
+          "n": 3,
+          "elapsedMs": 15,
+          "newSession": false
+        }
+      ],
+      "relaySawPlaintext": false,
+      "relayRequests": 4
+    },
+    {
+      "name": "D provider reported usage and stored the settlement evidence",
+      "at": "2026-10-05T14:13:46.441Z",
+      "actualAmount": "150000",
+      "onChainStatus": "QUEUED"
+    },
+    {
+      "name": "D settled on-chain by the gateway's batch poster",
+      "at": "2026-10-05T14:13:55.086Z",
+      "tx": "0xa46632c5e6f46ee45abc791068412bb97df98db8d7a79ddaa4bfdbd61282c978"
+    },
+    {
+      "name": "reconciled",
+      "at": "2026-10-05T14:16:59.640Z",
+      "chainMismatches": 0,
+      "userAvailable": "840000",
+      "providerEarned": "150000"
+    }
+  ],
+  "contracts": {
+    "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+    "registry": "0x1dbd73643d4F0874F8Bca92c89e133583b0CB5F6",
+    "depositRouter": "0x1a906F440041be6FeD7e388470cBe1A279B7a5Df"
+  },
+  "summary": [
+    {
+      "provider": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "macaroonId": "366b22d0-be81-4289-b64e-a8ca876828d2",
+      "macaroonIdHash": "0x31e29cee5ceb85fc9d0dcd9effbcc227b9779d62ed884cf136a8ef7f64694e72",
+      "calls": 3,
+      "cumulativeAmount": "150000",
+      "maxCap": "250000",
+      "expiresAt": 1791211424,
+      "lastReceipt": true,
+      "broken": null
+    }
+  ]
+}

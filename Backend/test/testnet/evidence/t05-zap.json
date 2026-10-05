@@ -1,0 +1,109 @@
+{
+  "recordedAt": "2026-10-05T14:07:51.457Z",
+  "destinationChainId": 84532,
+  "sourceChainId": 11155111,
+  "steps": [
+    {
+      "name": "config",
+      "at": "2026-10-05T13:50:16.467Z",
+      "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+      "depositRouter": "0x1a906F440041be6FeD7e388470cBe1A279B7a5Df",
+      "sourceRouter": "0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1",
+      "uniswap": {
+        "baseSepolia": {
+          "swapRouter": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
+          "quoter": "0xC5290058841028F1614F3A6F0F5816cAd0df5E27"
+        },
+        "ethereumSepolia": {
+          "swapRouter": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+          "quoter": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3"
+        }
+      }
+    },
+    {
+      "name": "A zapAndBurn on Ethereum Sepolia (ETH → USDC → CCTP burn, one transaction)",
+      "at": "2026-10-05T13:53:15.848Z",
+      "tx": "0xaf855c7dec910eb5319d1e0a61291c7edbf0c7374e1efa2226a3125d76a5020b",
+      "block": 11849212,
+      "gasUsed": "245397",
+      "ethIn": "40033147446085",
+      "quotedUsdc": "2000002",
+      "minUsdcOut": "1980001",
+      "route": {
+        "path": "0xfff9976782d46cc05630d1f6ebab18b2324d6b140001f41c7d4b196cb0c7b01d743fbc6116a902379c7238",
+        "tokens": [
+          "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+          "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
+        ],
+        "fees": [
+          500
+        ],
+        "hops": 1
+      }
+    },
+    {
+      "name": "A credited in the Vault",
+      "at": "2026-10-05T13:53:31.576Z",
+      "depositId": "3b7cc7bf-7827-4153-b6f8-612774ea2d3e",
+      "burnedUsdc": "2000002",
+      "path": "SOLVER",
+      "creditTx": "0x54923ff8ee23b11f82cc2f8a6d612e9701fa39df94d5afe1c8e390c6de886ef8",
+      "userAmount": "1994002",
+      "secondsFromStart": 43
+    },
+    {
+      "name": "B zapAndDeposit on Base Sepolia (ETH → USDC → Vault, one transaction)",
+      "at": "2026-10-05T13:53:44.434Z",
+      "tx": "0x7c563b4f2833657b61fa017a2b9c2756755dd20811f6ae05ad1428870cfd887a",
+      "block": 47720066,
+      "gasUsed": "212536",
+      "ethIn": "3000000000000000",
+      "quotedUsdc": "685101",
+      "minUsdcOut": "678249",
+      "creditedUsdc": "685101",
+      "route": {
+        "path": "0x42000000000000000000000000000000000000060001f4036cbd53842c5426634e7929541ec2318f3dcf7e",
+        "tokens": [
+          "0x4200000000000000000000000000000000000006",
+          "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+        ],
+        "fees": [
+          500
+        ],
+        "hops": 1
+      }
+    },
+    {
+      "name": "ledger synced",
+      "at": "2026-10-05T13:55:40.542Z",
+      "available": "22110253"
+    },
+    {
+      "name": "A settled by CCTP",
+      "at": "2026-10-05T14:06:51.802Z",
+      "outcome": "REIMBURSED",
+      "settleTx": "0x7844609ecf7358ddfcd8db3c2e27cc2d96a8325315e4f9fd45b7044a34496ef4",
+      "secondsFromStart": 843
+    },
+    {
+      "name": "reconciled",
+      "at": "2026-10-05T14:07:51.456Z",
+      "chainMismatches": 0
+    }
+  ],
+  "contracts": {
+    "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+    "depositRouter": "0x1a906F440041be6FeD7e388470cBe1A279B7a5Df",
+    "sourceRouter": "0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1",
+    "uniswap": {
+      "baseSepolia": {
+        "swapRouter": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
+        "quoter": "0xC5290058841028F1614F3A6F0F5816cAd0df5E27"
+      },
+      "ethereumSepolia": {
+        "swapRouter": "0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E",
+        "quoter": "0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3"
+      }
+    }
+  }
+}

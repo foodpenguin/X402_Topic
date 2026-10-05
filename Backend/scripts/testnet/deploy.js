@@ -4,7 +4,8 @@
 // **會送出鏈上交易**。只允許 chainId 84532；輸出會濾掉私鑰與 RPC 網址。
 //
 //   node scripts/testnet/deploy.js            已有 manifest 時拒絕重複部署
-//   node scripts/testnet/deploy.js --force    重新部署（之後必須換新的資料庫，見 Runbook §3）
+//   node scripts/testnet/deploy.js --force    重新部署（之後必須換新的資料庫，見 Runbook §3）。
+//                                             舊部署的 manifest（核心、跨鏈、周邊合約）會先搬到 deployments/archive/ 留存
 //
 // 參數（可用環境變數覆寫）：MIN_STAKE 預設 10 USDC、EVIDENCE_PERIOD 預設 1 天（合約下限）、
 // CHALLENGE_PERIOD 預設 12 小時（合約下限）、SETTLEMENT_FEE_BPS 預設 0。
@@ -12,6 +13,7 @@
 "use strict";
 
 const fs = require("fs");
+const path = require("path");
 const { spawnSync } = require("child_process");
 const { FOUNDRY, CHAINS, loadRoleKeys, addressesOf, rpcUrl, provider, manifestPath } = require("./lib");
 
@@ -26,6 +28,25 @@ async function main() {
   const keys = loadRoleKeys();
   const addrs = addressesOf(keys);
   const url = rpcUrl("baseSepolia");
+
+  // 舊部署的紀錄仍是歷史證據（定時情境的驗收以它為準）：以部署區塊為名留存，並把依附它的 manifest 一起搬走，
+  // 避免之後把舊的 Solver／Router 配到新的 Vault
+  const archived = [];
+  if (fs.existsSync(file)) {
+    const old = JSON.parse(fs.readFileSync(file, "utf8"));
+    const dir = path.join(FOUNDRY, "deployments", "archive");
+    fs.mkdirSync(dir, { recursive: true });
+    const tag = String(old.deployBlock);
+    fs.copyFileSync(file, path.join(dir, `${chain.chainId}.${tag}.json`));
+    archived.push(`archive/${chain.chainId}.${tag}.json`);
+    for (const name of [`${chain.chainId}.crosschain.json`, `${chain.chainId}.deposit-router.json`, `${CHAINS.ethereumSepolia.chainId}.source-router.json`]) {
+      const src = path.join(FOUNDRY, "deployments", name);
+      if (!fs.existsSync(src)) continue;
+      const dst = name.replace(/\.json$/, `.${tag}.json`);
+      fs.renameSync(src, path.join(dir, dst));
+      archived.push(`archive/${dst}`);
+    }
+  }
 
   // 送交易前再確認一次鏈
   const p = provider("baseSepolia");
@@ -76,6 +97,7 @@ async function main() {
         roles: manifest.roles,
         owner: addrs.owner,
         manifest: `foundry/deployments/${chain.chainId}.json`,
+        archivedPreviousDeployment: archived,
         forgeSummary: out.split(/\r?\n/).filter((l) => /ONCHAIN EXECUTION COMPLETE|Paid:|Total Paid|Transactions saved/.test(l)).slice(-6),
       },
       null,
