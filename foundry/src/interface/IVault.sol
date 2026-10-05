@@ -80,6 +80,25 @@ interface IVault {
 
     function providerWithdraw(uint256 amount, uint256 deadline, uint256 nonce, bytes calldata signature) external;
     function userWithdraw(uint256 amount, uint256 deadline, uint256 nonce, bytes calldata signature) external;
+    /// @notice 代送的出金：任何人可送出，款項只付給指定帳戶本人；proof 與上面兩個函式相同
+    function providerWithdrawFor(
+        address provider,
+        uint256 amount,
+        uint256 deadline,
+        uint256 nonce,
+        bytes calldata signature,
+        uint256 requestTimestamp,
+        bytes calldata accountSignature
+    ) external;
+    function userWithdrawFor(
+        address user,
+        uint256 amount,
+        uint256 deadline,
+        uint256 nonce,
+        bytes calldata signature,
+        uint256 requestTimestamp,
+        bytes calldata accountSignature
+    ) external;
     function withdrawTreasury(uint256 amount, address to) external;
 
     // ==========================================

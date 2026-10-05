@@ -36,6 +36,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     error Vault__NonceAlreadyUsed(address account, uint256 nonce);
     error Vault__SignatureExpired(uint256 deadline);
     error Vault__InvalidSignature();
+    error Vault__RelayConsentInvalid();
+    error Vault__RelayConsentExpired(uint256 requestTimestamp);
     error Vault__DailyLimitExceeded(uint256 dailyUsed, uint256 limit);
     error Vault__Unauthorized(address caller, bytes32 requiredRole);
     error Vault__EmptyBatch();
@@ -57,6 +59,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     uint256 public constant SETTLEMENT_GRACE = 2 hours;
     /// @notice 階段二：寬限期後供應商可不經 Gateway 自行送鏈的期間（D14）
     uint256 public constant SELF_SETTLE_WINDOW = 2 hours;
+    /// @dev 代送出金時，帳戶的出金請求簽名在這段時間內有效（涵蓋 proof 的有效期）
+    uint256 public constant RELAY_CONSENT_WINDOW = 2 hours;
     /// @notice 平台手續費上限（basis points）
     uint256 public constant MAX_SETTLEMENT_FEE_BPS = 1000;
 
@@ -198,6 +202,51 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     ) external whenNotPaused nonReentrant {
         _validateAndExecuteWithdraw(msg.sender, amount, deadline, nonce, signature);
         emit UserWithdrawn(msg.sender, amount, nonce);
+    }
+
+    /// @notice 代送的供應商出金：任何人可送出，款項仍只付給 `provider` 本人（Gasless 出金）
+    /// @dev proof 的型別、nonce 與檢查都與 providerWithdraw 相同，只是帳戶由參數指定而不是 msg.sender。
+    ///      自行出金時「帳戶本人送出交易」就是同意；代送時改以帳戶對 WithdrawRequest{account, amount, timestamp} 的簽名為同意
+    ///      （與帳戶向 Gateway 申請出金時簽的是同一份），且只在 RELAY_CONSENT_WINDOW 內有效。
+    ///      因此單有出金簽署金鑰不足以把任何帳戶的餘額推出 Vault：還需要該帳戶近期對同一金額簽過出金請求。
+    function providerWithdrawFor(
+        address provider,
+        uint256 amount,
+        uint256 deadline,
+        uint256 nonce,
+        bytes calldata signature,
+        uint256 requestTimestamp,
+        bytes calldata accountSignature
+    ) external whenNotPaused nonReentrant {
+        _checkRelayConsent(provider, amount, requestTimestamp, accountSignature);
+        _validateAndExecuteWithdraw(provider, amount, deadline, nonce, signature);
+        emit ProviderWithdrawn(provider, amount, nonce);
+    }
+
+    /// @notice 代送的使用者出金：任何人可送出，款項仍只付給 `user` 本人（Gasless 出金）
+    /// @dev 同 providerWithdrawFor。
+    function userWithdrawFor(
+        address user,
+        uint256 amount,
+        uint256 deadline,
+        uint256 nonce,
+        bytes calldata signature,
+        uint256 requestTimestamp,
+        bytes calldata accountSignature
+    ) external whenNotPaused nonReentrant {
+        _checkRelayConsent(user, amount, requestTimestamp, accountSignature);
+        _validateAndExecuteWithdraw(user, amount, deadline, nonce, signature);
+        emit UserWithdrawn(user, amount, nonce);
+    }
+
+    /// @dev 代送出金的同意：帳戶本人對 WithdrawRequest 的簽名（EOA；D12），且簽名時間在視窗內
+    function _checkRelayConsent(address account, uint256 amount, uint256 requestTimestamp, bytes calldata accountSignature)
+        private
+        view
+    {
+        if (block.timestamp > requestTimestamp + RELAY_CONSENT_WINDOW) revert Vault__RelayConsentExpired(requestTimestamp);
+        bytes32 digest = X402Types.withdrawRequestDigest(account, amount, requestTimestamp, address(this));
+        if (account == address(0) || _recover(digest, accountSignature) != account) revert Vault__RelayConsentInvalid();
     }
 
     /// @notice 國庫出金（僅 owner）

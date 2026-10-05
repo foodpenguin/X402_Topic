@@ -28,3 +28,5 @@ lib/openzeppelin-contracts-upgradeable/
 /deployments/31337.json
 /deployments/31337.crosschain.json
 /deployments/31338.cctp-source.json
+/deployments/31337.deposit-router.json
+/deployments/31338.source-router.json

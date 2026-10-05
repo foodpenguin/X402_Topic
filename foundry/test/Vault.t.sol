@@ -139,6 +139,190 @@ contract VaultTest is TestSetup {
         assertEq(vault.getUserBalance(provider1), 0);
     }
 
+    // ── 代送的出金（Gasless）──────────────────
+
+    /// @dev 帳戶對 WithdrawRequest{account, amount, timestamp} 的簽名（domain A；不呼叫合約，不會消耗 vm.prank）
+    function _consentAt(uint256 pk, address account, uint256 amount, uint256 timestamp) internal view returns (bytes memory) {
+        bytes32 digest = keccak256(
+            abi.encodePacked(
+                "\x19\x01",
+                X402Types.domainSeparator(address(vault)),
+                keccak256(abi.encode(X402Types.WITHDRAW_REQUEST_TYPEHASH, account, amount, timestamp))
+            )
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// @dev 以帳戶自己的金鑰在當下簽出同意；沒有金鑰的位址（例如 relayer）只能得到別人的簽名
+    function _consent(address account, uint256 amount) internal view returns (bytes memory) {
+        return _consentAt(account == provider1 ? provider1Pk : user1Pk, account, amount, block.timestamp);
+    }
+
+    /// @dev 只有出金簽署金鑰（例如金鑰外洩）不足以把別人的餘額推出 Vault：沒有帳戶本人的同意就不能代送
+    function test_withdrawFor_revert_withoutAccountConsent() public {
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        uint256 ts = block.timestamp;
+
+        vm.startPrank(relayer);
+        // 沒有簽名、別人的簽名、出金簽署者自己的簽名
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts, "");
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts, _consentAt(provider1Pk, user1, 10e6, ts));
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts, _consentAt(gatewayPk, user1, 10e6, ts));
+        // 帳戶同意的是別的金額，或簽名的時間與送出的不同
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts, _consentAt(user1Pk, user1, 9e6, ts));
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts + 1, _consentAt(user1Pk, user1, 10e6, ts));
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.providerWithdrawFor(user1, 10e6, deadline, 1, sig, ts, _consentAt(provider1Pk, user1, 10e6, ts));
+        vm.stopPrank();
+        assertEq(vault.getUserBalance(user1), 100e6);
+        assertFalse(vault.isNonceUsed(user1, 1));
+    }
+
+    /// @dev 同意有時效：舊的出金請求簽名不能在之後被拿來配上新的 proof
+    function test_withdrawFor_revert_consentExpired() public {
+        _deposit(user1, 100e6);
+        uint256 ts = block.timestamp;
+        bytes memory consent = _consentAt(user1Pk, user1, 10e6, ts);
+        vm.warp(ts + vault.RELAY_CONSENT_WINDOW() + 1);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__RelayConsentExpired.selector, ts));
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts, consent);
+
+        // 視窗內則可以
+        vm.warp(ts + vault.RELAY_CONSENT_WINDOW());
+        deadline = block.timestamp + 1 hours;
+        sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        vm.prank(relayer);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, ts, consent);
+        assertEq(vault.getUserBalance(user1), 90e6);
+    }
+
+    /// @dev 任何人可送出，款項只到帳戶本人；送出者一毛都拿不到
+    function test_userWithdrawFor_paysOnlyTheAccount() public {
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 40e6, deadline, 1);
+
+        uint256 userBefore = usdc.balanceOf(user1);
+        uint256 relayerBefore = usdc.balanceOf(relayer);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit IVault.UserWithdrawn(user1, 40e6, 1);
+        vm.prank(relayer);
+        vault.userWithdrawFor(user1, 40e6, deadline, 1, sig, block.timestamp, _consent(user1, 40e6));
+
+        assertEq(usdc.balanceOf(user1), userBefore + 40e6);
+        assertEq(usdc.balanceOf(relayer), relayerBefore);
+        assertEq(vault.getUserBalance(user1), 60e6);
+        assertTrue(vault.isNonceUsed(user1, 1));
+    }
+
+    /// @dev 代送與本人自行出金共用同一個 nonce：同一份 proof 只能用一次，不論由誰送出
+    function test_userWithdrawFor_sharesNonceWithSelfWithdraw() public {
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+
+        vm.prank(relayer);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, block.timestamp, _consent(user1, 10e6));
+        vm.prank(user1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
+        vault.userWithdraw(10e6, deadline, 1, sig);
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, block.timestamp, _consent(user1, 10e6));
+        assertEq(vault.getUserBalance(user1), 90e6);
+    }
+
+    /// @dev 送出者不能把款項導向別的帳戶，也不能更改金額：proof 綁定帳戶與金額
+    function test_userWithdrawFor_revert_cannotRedirectOrChangeAmount() public {
+        _deposit(user1, 100e6);
+        _deposit(provider1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+
+        vm.startPrank(relayer);
+        vm.expectRevert(Vault.Vault__InvalidSignature.selector);
+        vault.userWithdrawFor(provider1, 10e6, deadline, 1, sig, block.timestamp, _consent(provider1, 10e6));
+        vm.expectRevert(Vault.Vault__RelayConsentInvalid.selector);
+        vault.userWithdrawFor(relayer, 10e6, deadline, 1, sig, block.timestamp, _consent(relayer, 10e6));
+        vm.expectRevert(Vault.Vault__InvalidSignature.selector);
+        vault.userWithdrawFor(user1, 11e6, deadline, 1, sig, block.timestamp, _consent(user1, 11e6));
+        vm.stopPrank();
+        assertEq(vault.getUserBalance(user1), 100e6);
+    }
+
+    function test_userWithdrawFor_revert_expired() public {
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        vm.warp(deadline + 1);
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__SignatureExpired.selector, deadline));
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, block.timestamp, _consent(user1, 10e6));
+    }
+
+    /// @dev 與本人出金相同的限制：暫停時不可代送；爭議保留額不可提領
+    function test_withdrawFor_respectsPauseAndAvailableBalance() public {
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory tooMuch = _signWithdrawProof(gatewayPk, user1, 101e6, deadline, 1);
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__InsufficientBalance.selector, 100e6, 101e6));
+        vault.userWithdrawFor(user1, 101e6, deadline, 1, tooMuch, block.timestamp, _consent(user1, 101e6));
+
+        vm.prank(owner);
+        vault.pause();
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 2);
+        vm.prank(relayer);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        vault.userWithdrawFor(user1, 10e6, deadline, 2, sig, block.timestamp, _consent(user1, 10e6));
+        vm.prank(relayer);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        vault.providerWithdrawFor(user1, 10e6, deadline, 2, sig, block.timestamp, _consent(user1, 10e6));
+    }
+
+    function test_providerWithdrawFor_afterSettlement() public {
+        _deposit(user1, 100e6);
+        _settle(keccak256("m1"), 50e6, 40e6);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, provider1, 40e6, deadline, 1);
+        uint256 before = usdc.balanceOf(provider1);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit IVault.ProviderWithdrawn(provider1, 40e6, 1);
+        vm.prank(relayer);
+        vault.providerWithdrawFor(provider1, 40e6, deadline, 1, sig, block.timestamp, _consent(provider1, 40e6));
+        assertEq(usdc.balanceOf(provider1), before + 40e6);
+        assertEq(vault.getUserBalance(provider1), 0);
+    }
+
+    /// @dev 每日限額以帳戶計，不因為由別人代送而繞過
+    function test_userWithdrawFor_countsTowardDailyLimit() public {
+        _deposit(user1, 1000e6);
+        vm.prank(owner);
+        vault.setDailyWithdrawLimit(100e6);
+        uint256 deadline = block.timestamp + 2 days;
+
+        // 先簽好再 prank：_signWithdrawProof 會呼叫 vault 的 view 函式，會消耗掉 vm.prank
+        bytes memory sig1 = _signWithdrawProof(gatewayPk, user1, 60e6, deadline, 1);
+        bytes memory sig2 = _signWithdrawProof(gatewayPk, user1, 60e6, deadline, 2);
+        vm.prank(user1);
+        vault.userWithdraw(60e6, deadline, 1, sig1);
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__DailyLimitExceeded.selector, 60e6, 100e6));
+        vault.userWithdrawFor(user1, 60e6, deadline, 2, sig2, block.timestamp, _consent(user1, 60e6));
+    }
+
     function test_dailyLimit() public {
         _deposit(user1, 1000e6);
         vm.prank(owner);

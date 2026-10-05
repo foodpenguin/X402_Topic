@@ -93,6 +93,11 @@ library X402Types {
         "SettlementAttestation(bytes32 macaroonId,uint256 actualAmount)"
     );
 
+    /// @dev 帳戶對一筆出金的同意（鏈下向 Gateway 申請出金時簽的就是這個型別；代送出金時 Vault 也驗證它）
+    bytes32 internal constant WITHDRAW_REQUEST_TYPEHASH = keccak256(
+        "WithdrawRequest(address account,uint256 amount,uint256 timestamp)"
+    );
+
     bytes32 private constant EIP712_DOMAIN_TYPEHASH = keccak256(
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
     );
@@ -147,6 +152,17 @@ library X402Types {
     {
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator(vault), hashUsageReport(report)));
     }
+    /// @dev WithdrawRequest 的最終簽名 digest
+    function withdrawRequestDigest(address account, uint256 amount, uint256 timestamp, address vault)
+        internal view returns (bytes32)
+    {
+        return keccak256(abi.encodePacked(
+            "\x19\x01",
+            domainSeparator(vault),
+            keccak256(abi.encode(WITHDRAW_REQUEST_TYPEHASH, account, amount, timestamp))
+        ));
+    }
+
     /// @dev SettlementAttestation 的最終簽名 digest
     function settlementAttestationDigest(bytes32 macaroonId, uint256 actualAmount, address vault)
         internal view returns (bytes32)
