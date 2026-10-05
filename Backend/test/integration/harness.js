@@ -70,10 +70,11 @@ async function waitFor(fn, { timeoutMs = 20000, intervalMs = 100, what = "condit
 
 // ── anvil ───────────────────────────────────
 
-async function startAnvil(chainId = 31337) {
+/** @param {string[]} [extraArgs] 額外的 anvil 參數（例如實驗用的 --block-time） */
+async function startAnvil(chainId = 31337, extraArgs = []) {
   const port = await freePort();
   // --slots-in-an-epoch 1：讓 anvil 提供 safe／finalized 區塊標籤（safe = head − 1）
-  const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--chain-id", String(chainId), "--slots-in-an-epoch", "1", "--silent"], {
+  const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--chain-id", String(chainId), "--slots-in-an-epoch", "1", "--silent", ...extraArgs], {
     stdio: ["ignore", "ignore", "pipe"],
     shell: process.platform === "win32",
   });
@@ -148,8 +149,11 @@ function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {
 //          "null"               不轉送，回傳 result: null（例如節點不支援某區塊標籤）
 async function startRpcProxy(targetUrl) {
   const faults = { down: false, rules: [], log: [] };
+  // 上游回應非 200（公開 RPC 節流時的 429 等）時拋出，由外層把同樣的狀態碼回給用戶端：
+  // ethers 依 HTTP 狀態碼退避重試；若包成 200 的 JSON-RPC 回應，用戶端只會看到格式不符而直接失敗。
   const forward = async (payload) => {
     const r = await fetch(targetUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    if (r.status !== 200) throw Object.assign(new Error("upstream status " + r.status), { upstreamStatus: r.status, upstreamBody: await r.text() });
     return r.json();
   };
   const server = http.createServer((req, res) => {
@@ -181,6 +185,10 @@ async function startRpcProxy(targetUrl) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(Array.isArray(body) ? out : out[0]));
       } catch (e) {
+        if (e.upstreamStatus) {
+          res.writeHead(e.upstreamStatus, { "content-type": "application/json" });
+          return res.end(e.upstreamBody);
+        }
         req.socket.destroy();
       }
     });

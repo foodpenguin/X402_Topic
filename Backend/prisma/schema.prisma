@@ -907,7 +907,8 @@ model CrossChainDeposit {
   sourceBlockHash      String
   sourceTimestamp      DateTime? @db.Timestamptz(3)
 
-  depositor            String   @db.VarChar(42)   // 在來源鏈呼叫 depositForBurn 的帳戶
+  depositor            String   @db.VarChar(42)   // 在來源鏈呼叫 depositForBurn 的帳戶（經 SourceRouter 時為該合約）
+  payer                String?  @db.VarChar(42)   // 經 SourceRouter 的燒毀：實際付款人（取自 Router 的 Burned 事件）
   beneficiary          String   @db.VarChar(42)   // Vault 入帳對象（hookData；格式不符時為 depositor）
   salt                 String                     // bytes32
   amount               BigInt   @db.BigInt        // 燒毀金額
@@ -953,6 +954,7 @@ model CrossChainDeposit {
   @@unique([sourceChainId, sourceTxHash, sourceLogIndex])
   @@index([beneficiary, createdAt])
   @@index([depositor, createdAt])
+  @@index([payer, createdAt])
   @@index([intentId])
   @@index([status, createdAt])
 }
@@ -990,4 +992,55 @@ model SolverEvent {
   @@unique([chainId, txHash, logIndex])
   @@index([intentId])
   @@index([solver, kind])
+}
+
+// ── Gasless 代送（規格 v3 §13）──────────────────────────────────────────────
+
+enum RelayStatus {
+  QUEUED     // 已受理，等待送出
+  SENT       // 交易已廣播，等待確認
+  CONFIRMED  // 鏈上已生效（1 個確認；由本服務送出，或由其他人以同一份授權送出）。是否已達 finality 見 finalized
+  FAILED     // 鏈上不接受（模擬或執行 revert）；授權未被使用，使用者的資金沒有變動
+  EXPIRED    // 授權或 proof 的期限已過而未使用
+  CANCELLED  // 授權已被使用者在代幣合約上取消
+}
+
+/// 代送請求。這是流程追蹤資料，**不是帳本**：入帳只來自 Vault 的 Deposit 事件，出金由 Withdrawn 事件銷帳。
+/// 以（鏈、種類、帳戶、授權 nonce）唯一：同一份簽名重送只會有一列。
+model RelayRequest {
+  id            String      @id @default(uuid()) @db.Uuid
+  kind          String                              // DEPOSIT｜BURN｜WITHDRAW
+  chainId       Int                                 // 交易送出的鏈
+  account       String      @db.VarChar(42)         // 付款人（EIP-3009 的 from）或出金帳戶
+  beneficiary   String?     @db.VarChar(42)         // Vault 的入帳對象（DEPOSIT、BURN）
+  amount        BigInt      @db.BigInt              // 授權金額（含手續費）或出金金額
+  fee           BigInt      @default(0) @db.BigInt  // 付給代送者的手續費；出金為 0
+  authNonce     String                              // EIP-3009 nonce（bytes32）；出金為 WithdrawProof 的 nonce（十進位字串）
+  validAfter    BigInt      @default(0)
+  validBefore   BigInt                              // 授權或 proof 的期限（Unix 秒）
+  params        Json                                // 送出交易所需的其餘參數（salt、簽名、跨鏈參數）
+  withdrawalId  String?     @unique @db.Uuid        // WITHDRAW：對應的 Withdrawal
+  fromBlock     BigInt                              // 受理時該鏈的區塊高度；之後以此為起點查詢事件
+  status        RelayStatus @default(QUEUED)
+  external      Boolean     @default(false)         // 鏈上生效的交易不是本服務送出的
+  finalized     Boolean     @default(false)         // CONFIRMED 是 1 個確認；達到 finality 並再次核對收據後才為 true（之前可能因重組而退回）
+  txNonce       Int?                                // 已簽交易使用的代送者帳戶 nonce
+  rawTx         String?                             // 已簽交易：先保存再廣播，結果未知時原樣重播，不另建新交易
+  lastBroadcastAt DateTime? @db.Timestamptz(3)
+  relayer       String?     @db.VarChar(42)
+  txHash        String?
+  blockNumber   BigInt?
+  attempts      Int         @default(0)
+  lastError     String?
+  lastCheckedAt DateTime?   @db.Timestamptz(3)
+  sentAt        DateTime?   @db.Timestamptz(3)
+  confirmedAt   DateTime?   @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @db.Timestamptz(3)
+
+  @@unique([chainId, kind, account, authNonce])
+  @@index([status, lastCheckedAt])
+  @@index([status, finalized])
+  @@index([account, createdAt])
+  @@index([txHash])
 }

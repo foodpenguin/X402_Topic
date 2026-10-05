@@ -30,6 +30,8 @@ const issuance = require("../services/issuanceService");
 const settlement = require("../services/settlementService");
 const withdraw = require("../services/withdrawService");
 const crosschainService = require("../../crosschain/service");
+const gaslessService = require("../../gasless/service");
+const zapService = require("../../zap/service");
 
 const mw = require("../middlewares");
 const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
@@ -210,6 +212,9 @@ router.get(
       governance: { timelock: false },
       // 跨鏈入金（規格 v3 §12）；完整設定見 GET /crosschain/config
       crosschain: xc,
+      // Gasless 代送（§13）與原子化 Zap（§14）；完整設定見 GET /gasless/config、GET /zap/config
+      gasless: gaslessService.metaSection(),
+      zap: zapService.metaSection(),
       indexer: idx,
       serverTime: clock.nowSec(),
     });
@@ -378,12 +383,20 @@ router.post(
   validateAddressParam,
   rateLimit("user_withdraw"),
   asyncRoute(async (req, res) => {
-    const { amount, timestamp, signature } = req.body || {};
+    const { amount, timestamp, signature, relay } = req.body || {};
     if (amount === undefined || timestamp === undefined || !signature) {
       throw new ApiError("BAD_REQUEST", "amount, timestamp, signature are required");
     }
     res.json(
-      await withdraw.requestWithdraw({ role: "user", account: req.params.address, amount: String(amount), timestamp, signature, requestId: req.id })
+      await withdraw.requestWithdraw({
+        role: "user",
+        account: req.params.address,
+        amount: String(amount),
+        timestamp,
+        signature,
+        relay: relay === undefined ? false : relay,
+        requestId: req.id,
+      })
     );
   })
 );
@@ -535,12 +548,20 @@ router.post(
   validateAddressParam,
   rateLimit("provider_withdraw"),
   asyncRoute(async (req, res) => {
-    const { amount, timestamp, signature } = req.body || {};
+    const { amount, timestamp, signature, relay } = req.body || {};
     if (amount === undefined || timestamp === undefined || !signature) {
       throw new ApiError("BAD_REQUEST", "amount, timestamp, signature are required");
     }
     res.json(
-      await withdraw.requestWithdraw({ role: "provider", account: req.params.address, amount: String(amount), timestamp, signature, requestId: req.id })
+      await withdraw.requestWithdraw({
+        role: "provider",
+        account: req.params.address,
+        amount: String(amount),
+        timestamp,
+        signature,
+        relay: relay === undefined ? false : relay,
+        requestId: req.id,
+      })
     );
   })
 );
@@ -887,6 +908,86 @@ router.get(
     const { page, pageSize, skip, take } = _pagination(req);
     const r = await crosschainService.listDeposits(req.params.address, { skip, take });
     res.json({ data: r.data, pagination: _pageMeta(page, pageSize, r.total) });
+  })
+);
+
+// ============================================================
+// Gasless 代送（規格 v3 §13）
+// 使用者只簽名；代送者付 gas 送出交易，沒有任何鏈上特權，也不能更改簽名涵蓋的條件。
+// 這些端點不改帳本：入帳只來自 Vault 的 Deposit 事件，出金由 Withdrawn 事件銷帳。
+// 出金的代送由既有的 withdraw 端點以 relay: true 要求。
+// ============================================================
+
+router.get(
+  "/gasless/config",
+  rateLimit("gasless_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await gaslessService.getConfig());
+  })
+);
+
+const byFrom = { keyExtractor: (req) => req.body?.from || null };
+
+router.post(
+  "/gasless/deposit",
+  rateLimit("gasless_submit", byFrom),
+  asyncRoute(async (req, res) => {
+    res.json(await gaslessService.submitDeposit(req.body, req.id));
+  })
+);
+
+router.post(
+  "/gasless/burn",
+  rateLimit("gasless_submit", byFrom),
+  asyncRoute(async (req, res) => {
+    res.json(await gaslessService.submitBurn(req.body, req.id));
+  })
+);
+
+router.get(
+  "/gasless/requests/:id",
+  rateLimit("gasless_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await gaslessService.getRequest(req.params.id));
+  })
+);
+
+router.get(
+  "/user/:address/gasless/requests",
+  validateAddressParam,
+  rateLimit("gasless_read"),
+  asyncRoute(async (req, res) => {
+    const { page, pageSize, skip, take } = _pagination(req);
+    const r = await gaslessService.listRequests(req.params.address, { skip, take });
+    res.json({ data: r.data, pagination: _pageMeta(page, pageSize, r.total) });
+  })
+);
+
+// ============================================================
+// 原子化 Zap（規格 v3 §14）：唯讀的設定與報價。交易由使用者自己送出。
+// ============================================================
+
+router.get(
+  "/zap/config",
+  rateLimit("zap_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(zapService.getConfig());
+  })
+);
+
+router.get(
+  "/zap/quote",
+  rateLimit("zap_quote", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(
+      await zapService.getQuote({
+        chainId: req.query.chainId === undefined ? config.chain.chainId : req.query.chainId,
+        tokenIn: req.query.tokenIn === undefined ? "ETH" : String(req.query.tokenIn),
+        amountIn: req.query.amountIn,
+        slippageBps: req.query.slippageBps,
+        mode: req.query.mode === undefined ? "solver" : String(req.query.mode),
+      })
+    );
   })
 );
 

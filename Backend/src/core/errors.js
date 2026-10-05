@@ -30,6 +30,11 @@ const ERRORS = {
   EXIT_IN_PROGRESS:       { code: 40049, status: 409, message: "Account has an exit in progress; issuance is suspended until it is finalized or cancelled" },
   PROVIDER_EXPOSURE_LIMIT:{ code: 40050, status: 403, message: "Provider exposure limit reached (stake-based risk control)" },
 
+  FEE_TOO_LOW:            { code: 40051, status: 400, message: "Signed relay fee is below the current minimum" },
+  AUTHORIZATION_WINDOW:   { code: 40052, status: 400, message: "Authorization is not yet valid or expires too soon to be relayed" },
+  INSUFFICIENT_WALLET_BALANCE: { code: 40053, status: 402, message: "Wallet USDC balance is lower than the authorized amount" },
+  NO_ROUTE:               { code: 40054, status: 400, message: "No swap route to USDC was found for this token" },
+
   // ── 供應商 / 爭議 ──
   PROVIDER_INACTIVE:      { code: 40020, status: 403, message: "Provider not registered or inactive" },
   PROVIDER_FROZEN:        { code: 40031, status: 403, message: "Provider has active disputes. Withdrawal frozen." },
@@ -44,6 +49,7 @@ const ERRORS = {
   PROVIDER_NOT_FOUND:     { code: 40402, status: 404, message: "Provider not found" },
   USER_NOT_FOUND:         { code: 40403, status: 404, message: "User not found" },
   DEPOSIT_NOT_FOUND:      { code: 40404, status: 404, message: "Cross-chain deposit not found" },
+  RELAY_NOT_FOUND:        { code: 40405, status: 404, message: "Relay request not found" },
 
   // ── 衝突 / 冪等 ──
   ALREADY_SETTLED:        { code: 40901, status: 409, message: "Macaroon already settled (replay rejected)" },
@@ -61,6 +67,7 @@ const ERRORS = {
 
   // ── 限流 / 系統 ──
   RATE_LIMITED:           { code: 42901, status: 429, message: "Rate limit exceeded. Try again later." },
+  RELAY_LIMIT_REACHED:    { code: 42902, status: 429, message: "Relay quota for this account is used up; send the transaction yourself or try again later" },
   REDIS_UNAVAILABLE:      { code: 50001, status: 500, message: "Redis connection failed" },
   SIGNER_UNAVAILABLE:     { code: 50002, status: 500, message: "Signing service unavailable" },
   FEATURE_DISABLED:       { code: 50003, status: 501, message: "Feature disabled" },

@@ -55,9 +55,21 @@ async function runOnce() {
         fromBlock: from,
         toBlock: to,
       });
+      const parsed = logs.map((l) => cctp.parseDepositLog(l));
+      // 經 SourceRouter 的燒毀：同一段區塊內 Router 的 Burned 事件帶有實際付款人
+      if (config.routers.source && parsed.some(Boolean)) {
+        const routerLogs = await provider.getLogs({
+          address: config.routers.source.address,
+          topics: [cctp.ROUTER_BURNED_TOPIC],
+          fromBlock: from,
+          toBlock: to,
+        });
+        cctp.attachPayers(parsed.filter(Boolean), routerLogs);
+      }
       const timestamps = new Map();
-      for (const l of logs) {
-        const d = cctp.parseDepositLog(l);
+      for (let k = 0; k < logs.length; k++) {
+        const l = logs[k];
+        const d = parsed[k];
         if (!d) continue;
         if (!timestamps.has(l.blockNumber)) {
           const b = await provider.getBlock(l.blockNumber);

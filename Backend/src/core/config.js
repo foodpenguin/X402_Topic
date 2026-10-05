@@ -74,10 +74,67 @@ function loadCrossChainManifest(core) {
   return m;
 }
 
+/**
+ * 入金周邊合約的 manifest（foundry/script/DeployRouters.s.sol 產生；規格 v3 §13、§14）。
+ *   DEPOSIT_ROUTER_MANIFEST  目標鏈的 DepositRouter（<chainId>.deposit-router.json）
+ *   SOURCE_ROUTER_MANIFEST   來源鏈的 SourceRouter（<來源 chainId>.source-router.json；需要跨鏈已啟用）
+ * 未設定即停用對應功能。位址與核心／跨鏈 manifest 不一致時啟動即失敗。
+ */
+function loadRouterManifest(envName, key, required) {
+  const p = optional(envName, "");
+  if (!p) return null;
+  const abs = path.resolve(p);
+  if (!fs.existsSync(abs)) throw new Error(`${envName} 指向的檔案不存在: ${abs}`);
+  const m = JSON.parse(fs.readFileSync(abs, "utf8"));
+  for (const k of ["chainId", "deployBlock", key, "usdc", ...required]) {
+    if (m[k] === undefined) throw new Error(`${envName} 缺少欄位: ${k}`);
+  }
+  return m;
+}
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+/** manifest 的 Uniswap 區塊；未部署 Zap（swapRouter 為零位址）時為 null */
+function dexOf(m) {
+  if (!m || !m.swapRouter || sameAddr(m.swapRouter, ZERO_ADDRESS)) return null;
+  const has = (a) => a && !sameAddr(a, ZERO_ADDRESS);
+  return {
+    swapRouter: m.swapRouter,
+    weth: m.weth,
+    quoter: has(m.quoter) ? m.quoter : "",
+    testToken: has(m.testToken) ? m.testToken : "",
+    mock: !!m.mockDex,
+  };
+}
+
 const NODE_ENV = optional("NODE_ENV", "development");
 const isProduction = NODE_ENV === "production";
 const manifest = loadManifest();
 const xManifest = loadCrossChainManifest(manifest);
+const depositRouterManifest = loadRouterManifest("DEPOSIT_ROUTER_MANIFEST", "depositRouter", ["vault"]);
+const sourceRouterManifest = loadRouterManifest("SOURCE_ROUTER_MANIFEST", "sourceRouter", ["tokenMessenger", "destinationDomain", "destinationSolver"]);
+if (depositRouterManifest) {
+  if (!manifest) throw new Error("DEPOSIT_ROUTER_MANIFEST 需要同時設定 DEPLOYMENT_MANIFEST");
+  if (Number(depositRouterManifest.chainId) !== Number(manifest.chainId)) {
+    throw new Error(`DepositRouter manifest 的 chainId (${depositRouterManifest.chainId}) 與部署 manifest (${manifest.chainId}) 不一致`);
+  }
+  if (!sameAddr(depositRouterManifest.vault, manifest.contracts.vault) || !sameAddr(depositRouterManifest.usdc, manifest.contracts.usdc)) {
+    throw new Error("DepositRouter manifest 的 Vault／USDC 與部署 manifest 不同：該 Router 屬於另一個部署");
+  }
+}
+if (sourceRouterManifest) {
+  if (!xManifest) throw new Error("SOURCE_ROUTER_MANIFEST 需要同時設定 CROSSCHAIN_MANIFEST");
+  if (!sameAddr(sourceRouterManifest.destinationSolver, xManifest.contracts.solver)) {
+    throw new Error("SourceRouter manifest 的 destinationSolver 不是跨鏈 manifest 的 Solver 合約：該 Router 屬於另一個部署");
+  }
+  if (Number(sourceRouterManifest.destinationDomain) !== Number(xManifest.localDomain)) {
+    throw new Error("SourceRouter manifest 的 destinationDomain 與跨鏈 manifest 的 localDomain 不同");
+  }
+  if (!sameAddr(sourceRouterManifest.tokenMessenger, xManifest.source.tokenMessenger)) {
+    throw new Error("SourceRouter manifest 的 TokenMessenger 與跨鏈 manifest 的來源 TokenMessenger 不同");
+  }
+}
+const gaslessEnabled = optional("GASLESS_ENABLED", "false") === "true";
 
 const chainId = manifest ? Number(manifest.chainId) : int("CHAIN_ID", 84532); // 預設 Base Sepolia（D7）
 if (manifest && process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== chainId) {
@@ -118,6 +175,9 @@ const config = {
     chainId,
     rpcUrl: optional("RPC_URL", ""),
     rpcCacheMs: int("RPC_CACHE_MS", 250),
+    // 單一 HTTP 請求內合併的 JSON-RPC 呼叫數上限（ethers 的 batchMaxCount）。
+    // 有流量限制的公開 RPC 在節流時會讓整批請求失敗且無法逐筆重試；設為 1 時每個呼叫各自送出，遇 429 由 ethers 自動退避重試。
+    rpcBatchMax: int("RPC_BATCH_MAX_COUNT", 100),
     get caip2() {
       return `eip155:${this.chainId}`;
     },
@@ -251,6 +311,69 @@ const config = {
     manifest: xManifest,
   },
 
+  // 入金周邊合約（規格 v3 §13、§14）。兩者都不持有任何 Vault 角色、不可升級、沒有 owner。
+  routers: {
+    deposit: depositRouterManifest
+      ? { address: depositRouterManifest.depositRouter, deployBlock: Number(depositRouterManifest.deployBlock), dex: dexOf(depositRouterManifest) }
+      : null,
+    source: sourceRouterManifest
+      ? {
+          address: sourceRouterManifest.sourceRouter,
+          chainId: Number(sourceRouterManifest.chainId),
+          usdc: sourceRouterManifest.usdc,
+          deployBlock: Number(sourceRouterManifest.deployBlock),
+          dex: dexOf(sourceRouterManifest),
+        }
+      : null,
+  },
+
+  // Gasless（規格 v3 §13）：使用者只簽名，由代送者付 gas 送出交易。代送者沒有任何鏈上特權，
+  // 也不能更改簽名涵蓋的條件（受益人、手續費、跨鏈參數都綁在 EIP-3009 的 nonce 裡）。
+  //   入金、跨鏈燒毀：手續費從金額中扣除（使用者簽名同意），付給送出交易的地址。
+  //   出金：Gateway 免費代送既有的 WithdrawProof（Vault.*WithdrawFor；款項只付給帳戶本人）。
+  gasless: {
+    enabled: gaslessEnabled,
+    deposit: gaslessEnabled && !!depositRouterManifest,
+    burn: gaslessEnabled && !!sourceRouterManifest,
+    withdraw: gaslessEnabled && optional("GASLESS_WITHDRAW_ENABLED", "true") === "true",
+    depositMinFee: BigInt(optional("GASLESS_DEPOSIT_MIN_FEE", "10000")), // 0.01 USDC
+    burnMinFee: BigInt(optional("GASLESS_BURN_MIN_FEE", "50000")), // 0.05 USDC（來源鏈的 gas 較貴）
+    minAmount: BigInt(optional("GASLESS_MIN_AMOUNT", "100000")), // 扣除手續費後至少 0.1 USDC
+    maxAmount: BigInt(optional("GASLESS_MAX_AMOUNT", "100000000000")), // 單筆上限 100,000 USDC
+    // 授權的 validBefore 至少要比現在晚這麼久，代送者才有時間送出並確認
+    minValiditySeconds: int("GASLESS_MIN_VALIDITY_SECONDS", 120),
+    // 每個帳戶同時排隊中的代送上限，與每 24 小時免費代送出金的次數上限
+    maxPendingPerAccount: int("GASLESS_MAX_PENDING_PER_ACCOUNT", 3),
+    withdrawDailyLimit: int("GASLESS_WITHDRAW_DAILY_LIMIT", 5),
+    // 代送者金鑰（只付 gas、收取簽名指定的手續費；沒有鏈上特權）。
+    //   relayerKey        目標鏈；未設定時與結算共用 SETTLEMENT_POSTER_KEY（同一個 nonce 序列，彼此會互相等待）
+    //   sourceRelayerKey  來源鏈（需要來源鏈的原生代幣）；未設定時使用目標鏈代送者的同一個地址
+    relayerKey: optional("GASLESS_RELAYER_KEY", ""),
+    sourceRelayerKey: optional("GASLESS_SOURCE_RELAYER_KEY", ""),
+    // gas 價格高於上限時暫不送出（請求留在佇列，授權過期即結案）。0 = 不限制。單位 gwei
+    maxGasPriceGwei: Number(optional("GASLESS_MAX_GAS_PRICE_GWEI", "0")),
+    sourceMaxGasPriceGwei: Number(optional("GASLESS_SOURCE_MAX_GAS_PRICE_GWEI", "0")),
+    // 全部帳戶合計、每 24 小時免費代送出金的次數上限（Gateway 的 gas 預算）
+    withdrawGlobalDailyLimit: int("GASLESS_WITHDRAW_GLOBAL_DAILY_LIMIT", 1000),
+    // 已廣播但還沒有收據的交易，每隔這麼久原樣重播一次
+    rebroadcastMs: int("GASLESS_REBROADCAST_MS", 15000),
+    pollMs: int("GASLESS_POLL_MS", 3000),
+    txTimeoutMs: int("GASLESS_TX_TIMEOUT_MS", 120000),
+    retryBaseMs: int("GASLESS_RETRY_BASE_MS", 15000),
+    maxAttempts: int("GASLESS_MAX_ATTEMPTS", 3),
+    // 授權已被使用但找不到 Router 的事件時，隔這麼久再查一次仍沒有才判定為使用者自行取消（公開 RPC 的節點可能落後）
+    cancelConfirmMs: int("GASLESS_CANCEL_CONFIRM_MS", 30000),
+  },
+
+  // 原子化 Zap（規格 v3 §14）：Uniswap v3 換成 USDC 後入金（同鏈）或燒毀（跨鏈），單筆交易完成。
+  // 交易由使用者自己送出；Gateway 只提供報價（QuoterV2 的 eth_call），不經手資金。
+  zap: {
+    feeTiers: list("ZAP_FEE_TIERS").length > 0 ? list("ZAP_FEE_TIERS").map((s) => Number.parseInt(s, 10)) : [500, 3000, 100, 10000],
+    defaultSlippageBps: int("ZAP_DEFAULT_SLIPPAGE_BPS", 50),
+    maxSlippageBps: int("ZAP_MAX_SLIPPAGE_BPS", 1000),
+    deadlineSeconds: int("ZAP_DEADLINE_SECONDS", 600),
+  },
+
   manifest,
 };
 
@@ -307,10 +430,32 @@ function validate(role) {
     throw new Error("生產環境不得使用 INDEXER_FINALITY=latest（D20）");
   }
 
+  if (config.routers.source && config.routers.source.chainId !== config.crosschain.source.chainId) {
+    throw new Error(`SourceRouter manifest 的 chainId (${config.routers.source.chainId}) 與 CROSSCHAIN_SOURCE_CHAIN_ID (${config.crosschain.source.chainId}) 不一致`);
+  }
+  if (config.routers.source && config.crosschain.source.usdc && !sameAddr(config.routers.source.usdc, config.crosschain.source.usdc)) {
+    throw new Error("SourceRouter manifest 的 USDC 與 CROSSCHAIN_SOURCE_USDC 不同");
+  }
+  if (config.gasless.enabled) {
+    const g = config.gasless;
+    if (g.depositMinFee < 0n || g.burnMinFee < 0n || g.minAmount <= 0n) throw new Error("GASLESS_*_MIN_FEE 與 GASLESS_MIN_AMOUNT 必須為非負整數");
+    if (g.maxAmount > 9223372036854775807n) throw new Error("GASLESS_MAX_AMOUNT 超出資料庫可表示的範圍");
+    if (!config.signer.senderKey && !g.relayerKey) throw new Error("Gasless 代送需要 GASLESS_RELAYER_KEY 或 SETTLEMENT_POSTER_KEY（手續費的收款人就是代送者地址）");
+    if (!(g.maxGasPriceGwei >= 0) || !(g.sourceMaxGasPriceGwei >= 0)) throw new Error("GASLESS_*_MAX_GAS_PRICE_GWEI 必須為非負數");
+  }
+  if (config.zap.feeTiers.some((f) => !Number.isInteger(f) || f <= 0 || f >= 1000000)) throw new Error("ZAP_FEE_TIERS 格式錯誤");
+
   // 金鑰不得共用（任何環境；單鑰洩漏不得導致全部權限失守）
-  const keys = [config.signer.withdrawKey, config.signer.attestationKey, config.signer.senderKey, config.crosschain.solverKey].filter(Boolean);
+  const keys = [
+    config.signer.withdrawKey,
+    config.signer.attestationKey,
+    config.signer.senderKey,
+    config.crosschain.solverKey,
+    config.gasless.relayerKey,
+    config.gasless.sourceRelayerKey,
+  ].filter(Boolean);
   if (new Set(keys.map((k) => k.toLowerCase())).size !== keys.length) {
-    throw new Error("WITHDRAW_SIGNER_KEY、ATTESTATION_SIGNER_KEY、SETTLEMENT_POSTER_KEY、SOLVER_KEY 必須各自不同");
+    throw new Error("WITHDRAW_SIGNER_KEY、ATTESTATION_SIGNER_KEY、SETTLEMENT_POSTER_KEY、SOLVER_KEY、GASLESS_RELAYER_KEY、GASLESS_SOURCE_RELAYER_KEY 必須各自不同");
   }
 
   if (config.macaroon.defaultTtlSeconds > config.macaroon.maxTtlSeconds) {

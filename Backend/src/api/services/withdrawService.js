@@ -20,10 +20,11 @@ const eip712 = require("../../core/eip712");
 const signer = require("../../signer");
 const chain = require("../../chain");
 const guards = require("./guards");
+const gaslessService = require("../../gasless/service");
 
 const TX_OPTS = { timeout: 15000, maxWait: 5000 };
 
-function _proofResponse(w, replay) {
+function _proofResponse(w, replay, relayRow) {
   return {
     withdrawalId: w.id,
     account: w.account,
@@ -38,6 +39,9 @@ function _proofResponse(w, replay) {
     // 使用者呼叫的 Vault 函式；兩者驗證同一種 WithdrawProof
     method: w.role === "provider" ? "providerWithdraw" : "userWithdraw",
     replay,
+    // 代送（規格 v3 §13）：Gateway 以 *WithdrawFor 替帳戶送出這張 proof；null 表示未要求代送。
+    // 代送失敗或逾時不影響 proof 本身：帳戶仍可在期限內自行執行。進度見 GET /gasless/requests/{requestId}
+    relay: gaslessService.relayView(relayRow),
   };
 }
 
@@ -48,9 +52,12 @@ function _proofResponse(w, replay) {
  * @param {string} p.amount       USDC 最小單位字串
  * @param {string|number} p.timestamp  WithdrawRequest.timestamp（Unix 秒）
  * @param {string} p.signature    帳戶持有人對 WithdrawRequest 的簽名
+ * @param {boolean} [p.relay]     由 Gateway 免費代送（需部署啟用；每帳戶每日有次數上限）
  */
-async function requestWithdraw({ role, account, amount, timestamp, signature, requestId }) {
+async function requestWithdraw({ role, account, amount, timestamp, signature, requestId, relay = false }) {
   if (role !== "user" && role !== "provider") throw new ApiError("BAD_REQUEST", "role must be user or provider");
+  if (typeof relay !== "boolean") throw new ApiError("BAD_REQUEST", "relay must be a boolean");
+  if (relay && !config.gasless.withdraw) throw new ApiError("FEATURE_DISABLED", "Relayed withdrawals are not enabled on this deployment");
   if (typeof account !== "string" || !ethers.isAddress(account)) throw new ApiError("INVALID_ADDRESS");
   const addr = ethers.getAddress(account);
   if (typeof amount !== "string" || !/^[0-9]+$/.test(amount)) throw new ApiError("INVALID_AMOUNT");
@@ -73,13 +80,24 @@ async function requestWithdraw({ role, account, amount, timestamp, signature, re
   }
   if (recovered !== addr) throw new ApiError("INVALID_SIGNATURE");
   const digest = eip712.withdrawRequestDigest(req);
+  // 代送出金時 Vault 會驗證這份簽名（帳戶本人的同意）；保存為鏈上可驗證的標準形式
+  const consent = { timestamp: ts, signature: eip712.normalizeSignature(signature) };
 
   const prisma = getPrisma();
 
   // 同一份簽名請求的重試：回傳同一張仍有效的 proof；其餘情況拒絕（不會簽出第二張）
   const existing = await prisma.withdrawal.findUnique({ where: { requestDigest: digest } });
   if (existing) {
-    if (existing.status === "PENDING" && existing.deadline.getTime() > clock.nowMs()) return _proofResponse(existing, true);
+    if (existing.status === "PENDING" && existing.deadline.getTime() > clock.nowMs()) {
+      // 重試時才要求代送：為同一張 proof 補建代送請求（次數上限在帳戶列鎖下檢查）
+      const relayRow = relay
+        ? await prisma.$transaction(async (tx) => {
+            await ledger.lockAccount(tx, addr);
+            return gaslessService.enqueueWithdraw(tx, existing, consent, requestId);
+          }, TX_OPTS)
+        : await prisma.relayRequest.findUnique({ where: { withdrawalId: existing.id } });
+      return _proofResponse(existing, true, relayRow);
+    }
     throw new ApiError("REPLAYED_REQUEST");
   }
 
@@ -148,11 +166,13 @@ async function requestWithdraw({ role, account, amount, timestamp, signature, re
         requestId,
       });
 
-      return w;
+      // 代送請求與 proof 在同一個交易內建立：超過每日次數時整筆回滾，不會留下沒人送的 proof
+      const relayRow = relay ? await gaslessService.enqueueWithdraw(tx, w, consent, requestId) : null;
+      return { w, relayRow };
     }, TX_OPTS)
     .catch((e) => guards.rethrowUnique(e, "REPLAYED_REQUEST"));
 
-  return _proofResponse(out, false);
+  return _proofResponse(out.w, false, out.relayRow);
 }
 
 module.exports = { requestWithdraw };

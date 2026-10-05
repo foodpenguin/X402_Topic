@@ -8,6 +8,7 @@
 // settlement、exitChallenger 與 cctpRelayer 共用送出者金鑰：同一把金鑰只應由一個行程使用
 // （多行程不會造成重複扣款，但會互搶 nonce 而降低效率）。
 // solverBot 使用 SOLVER_KEY（參考 Solver 自己的流動性）；未設定時不墊付，入金走標準路徑。
+// gaslessRelayer（規格 v3 §13）在目標鏈同樣使用送出者金鑰；來源鏈的代送可另設 GASLESS_SOURCE_RELAYER_KEY。
 
 "use strict";
 
@@ -28,7 +29,9 @@ const exitChallenger = require("./exitChallenger");
 const cctpWatcher = require("./cctpWatcher");
 const solverBot = require("./solverBot");
 const cctpRelayer = require("./cctpRelayer");
+const gaslessRelayer = require("./gaslessRelayer");
 const crosschain = require("../crosschain");
+const gasless = require("../gasless");
 const { config } = require("../core/config");
 
 const ALL = {
@@ -42,6 +45,8 @@ const ALL = {
   cctpWatcher,
   solverBot,
   cctpRelayer,
+  // Gasless 代送（規格 v3 §13）；未設定 GASLESS_ENABLED=true 時不啟動
+  gaslessRelayer,
 };
 const CROSSCHAIN_WORKERS = ["cctpWatcher", "solverBot", "cctpRelayer"];
 
@@ -53,8 +58,11 @@ async function start() {
   await chain.loadParams();
   await assertLedgerMatchesDeployment(getPrisma());
   await crosschain.verifyDeployment();
+  await gasless.verifyDeployment();
 
-  const defaults = Object.keys(ALL).filter((n) => config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n));
+  const defaults = Object.keys(ALL).filter(
+    (n) => (config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n)) && (config.gasless.enabled || n !== "gaslessRelayer")
+  );
   const selected = (process.env.WORKERS || defaults.join(","))
     .split(",")
     .map((s) => s.trim())
@@ -64,6 +72,7 @@ async function start() {
   if (unknown.length > 0) throw new Error(`未知的 worker: ${unknown.join(", ")}`);
   const disabled = selected.filter((n) => CROSSCHAIN_WORKERS.includes(n) && !config.crosschain.enabled);
   if (disabled.length > 0) throw new Error(`跨鏈未啟用（CROSSCHAIN_MANIFEST），無法啟動: ${disabled.join(", ")}`);
+  if (selected.includes("gaslessRelayer") && !config.gasless.enabled) throw new Error("Gasless 未啟用（GASLESS_ENABLED=true），無法啟動 gaslessRelayer");
 
   for (const name of selected) {
     // 不等待第一輪完成：某個 worker 的第一輪較久不應延後其他 worker 啟動
