@@ -22,6 +22,7 @@ function getProvider() {
     _provider = new ethers.JsonRpcProvider(config.chain.rpcUrl, config.chain.chainId, {
       staticNetwork: true,
       cacheTimeout: config.chain.rpcCacheMs, // ethers 對相同請求的短暫快取；-1 = 停用
+      batchMaxCount: config.chain.rpcBatchMax,
     });
   }
   return _provider;

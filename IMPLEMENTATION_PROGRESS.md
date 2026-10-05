@@ -230,15 +230,15 @@ A、B 兩則 Circle 的真實訊息已收為測試向量（`Backend/test/fixture
 
 ### T03 需要真實等待的情境（`t03-timed.js start`／`check`）
 
-已建立五個情境的起點（2026-10-04 09:15 UTC），到期後以 `check` 驗證。start 與 check 之間沒有任何 Gateway 行程在執行。
+五個情境全部通過，最後的三方對帳無差異（2026-10-05 10:16 UTC，區塊 47713515）。起點建立於 2026-10-04 09:15 UTC；start 與各次 check 之間沒有任何 Gateway 行程在執行。
 
 | 情境 | 到期（UTC） | 狀態 |
 |------|-------------|------|
 | S1　出金 proof 逾期未使用 → 回收（E5） | 10-04 09:20 | **已驗證**：finality 區塊 47669096 時回收，鏈上 nonce 未使用，逾期的 proof 在鏈上無法執行 |
-| M1　供應商在寬限期後憑收到的憑證自行送鏈（E11 階段二） | 10-04 11:17，須在 13:16 前執行 | 待到期（已排背景等待） |
-| M2　從未回報的圈存在結算期限後釋放（E2） | 10-04 13:17 | 待到期 |
-| L1　Exit：挑戰期後 `finalizeExit`（E10） | 10-04 22:16 | 待到期（已送出 `requestExit`，9.1945 USDC） |
-| L2　爭議：供應商未回應 → 自動結案全額退款（E9） | 10-05 09:16 | 待到期（已開啟爭議，保證金 0.1 USDC 由錢包支付） |
+| M1　供應商在寬限期後憑收到的憑證自行送鏈（E11 階段二） | 10-04 11:17，須在 13:16 前執行 | **已驗證**（11:23）：start 之後沒有任何 Gateway 行程；供應商以 `provider-settle.js`（只有 RPC 與自己的私鑰）送出，交易 `0xd53d93b5…99fe`，鏈上入帳 0.4 USDC；Gateway 恢復後 Indexer 依鏈上事實將該憑證記為 POSTED |
+| M2　從未回報的圈存在結算期限後釋放（E2） | 10-04 13:17 | **已驗證**（15:09）：憑證轉為 EXPIRED，1 USDC 由圈存回到可用餘額；鏈上沒有該憑證的結算紀錄 |
+| L1　Exit：挑戰期後 `finalizeExit`（E10） | 10-04 22:16 | **已驗證**（10-05 02:11）：`requestExit` 後 13 小時內沒有任何 Gateway 行程；使用者自行送出 `finalizeExit`，交易 `0x9f8245cd…b598`，錢包收到 9.1945 USDC（全額，沒有被挑戰的金額）；Gateway 恢復後鏡像為 FINALIZED |
+| L2　爭議：供應商未回應 → 自動結案全額退款（E9） | 10-05 09:16 | **已驗證**（10-05 10:13）：證據期內供應商沒有回應；由沒有任何特權的帳戶送出 `autoResolve`，交易 `0x4b15646b…21e4`；使用者的 Vault 餘額增加 0.6 USDC（全額退款 0.5 加退還的保證金 0.1）；鏡像為 AUTO_RESOLVED |
 
 M1 若在 13:16 之後才檢查會錯過自行送鏈的期限（屆時該圈存依 M2 的規則釋放），腳本會如實記為 missed。
 
@@ -301,7 +301,7 @@ M1 若在 13:16 之後才檢查會錯過自行送鏈的期限（屆時該圈存�
 | `cd frontend && npm run test:gateway`（`DEV_STACK_CROSSCHAIN=1` 的 dev-stack） | 14 通過，1 項依設計略過 |
 | `node Backend/test/testnet/t01-core.js`（Base Sepolia） | 通過 |
 | `node Backend/test/testnet/t02-crosschain.js`（Ethereum Sepolia → Base Sepolia） | 通過 |
-| `node Backend/test/testnet/t03-timed.js check` | S1 通過；其餘待到期 |
+| `node Backend/test/testnet/t03-timed.js check` | 五個情境全部通過；最後三方對帳無差異 |
 
 一次未重現的失敗：新增 migration 後第一次執行 x01 時，第 2、3 項各有一個計數斷言不符（期望 1，實際 0／2），當時沒有保留完整輸出。
 之後同一份程式連續四次（含一次完整的 `test:int`）全部通過。原因未查明，不能排除與時序有關；再次出現時 `/tmp` 下的輸出會有該輪 worker 的回傳值可供判讀。
@@ -311,15 +311,104 @@ M1 若在 13:16 之後才檢查會錯過自行送鏈的期限（屆時該圈存�
 1. **前端的錢包流程未驗收**：我不能代為登入 Privy 或操作錢包。清單在 `frontend/docs/INTEGRATION_STATUS.md` §8.4。
 2. **既有頁面的樣式**：dashboard、provider-dashboard、login 與導覽列的錢包按鈕使用樣式表已不再定義的類別，卡片與按鈕沒有底色與邊框。不是本階段造成，未處理。
 3. **Gateway 帳本的延遲**：Base Sepolia 上 Vault 入帳後，帳本要等 `safe`（實測數十秒到 8 分鐘）。「一分鐘內 dashboard 餘額增加」不成立；入金頁分開顯示鏈上入帳與帳本同步。
-4. **測試網的長等待情境**：見 T03。未在公開鏈驗證：鏈重組、仲裁逾時（7 天）；維持本機證據。
+4. **未在公開鏈驗證的情境**：鏈重組、仲裁逾時（7 天）、Exit 期間有未結清圈存而需要 Gateway 送出挑戰的情況；維持本機證據。T03 的五個情境已全部在測試網驗證。
 5. 跨鏈的設計限制見規格 §12.8（Circle 為外部信任依賴、Solver 承擔來源鏈重組風險、owner 權限、沒有最低實收保護、`destinationCaller` 未設定的燒毀需 owner 處理）。
 6. Gateway 行程沒有在測試網上長時間連續運轉過（只在驗收腳本執行期間存在）；告警仍只有結構化日誌。
 7. 測試網只有一個參考 Solver、流動性 25 USDC、單筆上限 10 USDC。
 
 ## 續接（第二階段）
 
-- 背景：一個等待中的行程會在 11:20 UTC 執行 `t03-timed.js check`（M1）。測試容器仍在執行。
-- 到期後需執行的指令（可重複執行；同一時間只能跑一支測試網腳本）：`cd Backend && node test/testnet/t03-timed.js check`。
-  M2 在 10-04 13:17、L1 在 22:16、L2 在 10-05 09:16（UTC）之後。全部完成後腳本會做最後的三方對帳並更新證據檔。
+- 沒有進行中的背景行程；測試容器仍在執行。測試網的驗收腳本全部跑完，沒有待到期的情境。
 - 待使用者：以真實錢包驗收入金頁；是否提交與開 PR；既有頁面的樣式問題是否處理。
 - 測試網資金（一次性帳戶）：Solver 的流動性 25.01 USDC 在 Solver 合約內；user2 的 Vault 餘額正在 Exit。
+
+---
+
+# 第三階段：Gasless、Zap、無頭代理與 Provider middleware、會話協議、E2EE 示範、評估實驗（2026-10-05）
+
+分支 `phase3`（由 `FP` 的 `68402ce` 分出），全部未提交。計畫：補齊國科會計畫書的五個項目；前端介面不在範圍內。
+
+## 主要變更
+
+### 合約（`foundry/`）
+
+- `Vault.sol`：`userWithdrawFor`／`providerWithdrawFor`（代送既有的 WithdrawProof；另驗證帳戶對 `WithdrawRequest` 的簽名，`RELAY_CONSENT_WINDOW` = 2 小時）。storage layout 不變。
+- 新增 `RouterBase.sol`、`DepositRouter.sol`、`SourceRouter.sol`、`interface/IRouterDeps.sol`、`script/DeployRouters.s.sol`。
+- 測試：`DepositRouter.t.sol`、`SourceRouter.t.sol`、`fork/RoutersFork.t.sol`、`GasBenchmark.t.sol`、`Vault.t.sol` 的代送出金；`MockUSDC` 實作 EIP-3009。
+
+### 後端（`Backend/`）
+
+- `src/gasless/`、`src/zap/`、worker `gaslessRelayer`；`withdrawService` 的 `relay`；`cctp.attachPayers`（經 Router 的燒毀的付款人）。
+- migration `0005_gasless_relay`（`RelayRequest`、`CrossChainDeposit.payer`）、`0006_relay_finality`。
+- 設定：`DEPOSIT_ROUTER_MANIFEST`、`SOURCE_ROUTER_MANIFEST`、`GASLESS_*`、`ZAP_*`、`RPC_BATCH_MAX_COUNT`（`.env.example`）。
+- `sdk/`（common、provider、agent）、`examples/`、`experiments/`。`scripts/provider-verify.js`、`provider-settle.js` 改用 `sdk/`（CLI 行為不變）。
+- 測試網工具：`scripts/testnet/deploy-routers.js`；`deploy.js --force` 會留存舊的 manifest；`setup-env.js` 依部署區塊決定資料庫名稱。
+
+## 獨立審查（唯讀子代理）與處理
+
+鏈上的 nonce 綁定、代送出金的款項去向、代送者不寫帳本、E2EE 的構造經審查確認無誤。指出並已修正的問題：
+
+| 編號 | 問題 | 處理 |
+|---|---|---|
+| C1 | Uniswap 部分成交時，沒用掉的輸入會留在 Router（沒有人能取回），報價也不會標示 | 輸入必須被完全用掉，否則整筆失敗（`Router__PartialFill`） |
+| B1 | 手續費付給送出交易的人：可被抄走交易的人搶走，Gateway 白付 gas | 手續費付給簽名指定的收款人（綁進 nonce） |
+| C2 | 代送出金拿掉了「帳戶本人送出交易」這個同意；出金簽署金鑰外洩時可把任何帳戶的餘額推出 Vault | `*WithdrawFor` 另驗證帳戶對出金請求的簽名（2 小時內有效） |
+| B2 | 廣播回應遺失且交易仍在途時，代送者每一輪都會再送一筆 | 先簽名並保存再廣播；之後只原樣重播，nonce 被別的交易用掉才重建 |
+| B3 | 終態由不一致的讀取決定且不再檢查；一個確認就視為完成 | 以同一個區塊高度讀狀態；FAILED 前再確認鏈上未使用；CONFIRMED 之後在 finality 再核對，重組則退回重送；終態不會被覆寫 |
+| B4、B5 | 佇列被未知狀態的請求卡住；排隊上限可被並行請求繞過；免費出金沒有全體上限 | 各種請求各取一批並輪轉；受理在帳戶層級串行化；新增全體每日上限與 gas 價格上限 |
+| S1 | 供應商端在多行程或 store 遺失時，可能對同一張憑證簽出兩份不同金額的回報（可被罰沒） | store 改為比較後寫入、回報只保存一份；必須明確指定持久的 store |
+| S2～S4 | 代理端以 Gateway 提供的位址、domain、型別組出要簽的授權與要送的交易 | 合約位址來自代理自己的設定與鏈上資料；型別與 nonce 的算法固定；補充金額與手續費受政策上限約束；Zap 交易由代理自己組 |
+| S5～S8 | 已回報但 Gateway 沒送上鏈的憑證不會被自行結算；回應處理的邊界情況；綁定會話後仍可當持有者憑證；402 的價格可被轉送者改高 | 已回報的也納入自行結算；修正 writeHead 與逾時的處理；綁定後一律要求 Voucher；累計金額必須恰好增加這次的價格 |
+
+沒有處理、列為已知限制的：手續費下限不隨 gas 價格調整；多個代送行程同時執行會多付 revert 的 gas；鏈上不驗證 Voucher。
+
+## 測試網部署（重新部署，Base Sepolia deployBlock 47719129）
+
+| 合約 | 位址 |
+|---|---|
+| Vault | `0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5` |
+| Registry | `0x1dbd73643d4F0874F8Bca92c89e133583b0CB5F6` |
+| Dispute | `0x5cE7d5D4d939096D96A6f7Cbc2AbE25d7fD3706D` |
+| ExitManager | `0x36317f633D2c500c1cD0F2be7C3Cc3dD6c2916A3` |
+| Solver | `0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23` |
+| DepositRouter | `0x1a906F440041be6FeD7e388470cBe1A279B7a5Df` |
+| SourceRouter（Ethereum Sepolia） | `0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1` |
+
+舊部署（Vault `0x91d08EDa…6500`）的收尾：Solver 提回流動性 25.01 USDC（`0x3ce9c889…d93b`）、user 出金 20.685（`0x8b95967c…2ed2`）、provider 出金 2.2（`0xe69aa417…5ef8`），最後對帳無差異。
+
+## 測試網驗收（新部署）
+
+| 腳本 | 結果 | 重點 |
+|---|---|---|
+| `t01-core.js` | 通過 | 核心流程；結算 3 張憑證 332,628 gas；最後對帳無差異 |
+| `t02-crosschain.js` | 通過 | Solver 墊付 44 秒入帳、報銷 825 秒；快速轉帳 46 秒；使用者自行 settle 後 Gateway 只結案不重送 |
+| `t04-gasless.js` | 通過 | 代送入金 8 秒確認；代送跨鏈燒毀 41 秒後 Vault 入帳；代送出金 9 秒確認；使用者帳戶在兩條鏈都沒有送出交易 |
+| `t05-zap.js` | 通過 | 跨鏈 Zap 單筆交易 245,397 gas，43 秒後入帳；同鏈 Zap 單筆交易 212,536 gas |
+| `t06-agent.js` | 通過 | 沒有 ETH 的代理帳戶：Gasless 入金、憑證、三次 E2EE 呼叫（轉送代理只看到密文）、結算上鏈、對帳無差異 |
+
+證據：`Backend/test/testnet/evidence/`。定時情境（t03）沒有在新部署重跑，證據在 `evidence/deploy-47659833/`。
+
+## 測試證據（第三階段最終程式）
+
+| 命令 | 結果 |
+|---|---|
+| `cd foundry && forge test` | 295 通過，4 略過（fork 測試未設定 RPC 時略過；設定後 4 項通過） |
+| `node scripts/check-storage-layout.js` | 與快照一致 |
+| `cd Backend && npm test` | ABI 與 OpenAPI 檢查通過；單元 40 通過 |
+| `npm run test:int` | 118 通過（含 x03 19、x04 9、x05 11） |
+
+評估實驗的資料與結論見 `Backend/docs/Evaluation_Report.md`。
+
+## 已知限制與未驗證項目（第三階段）
+
+- 前端沒有串接 Gasless、Zap 與代理相關的功能；只有 API 契約文件。
+- EXP-6（抖動與故障注入下的延遲量測）未執行。
+- 跨鏈入金沒有達到計畫書的 10 秒；gas 節省 90% 只在一張憑證涵蓋多次呼叫時成立。
+- 代理的跨鏈自動補充（gasless-burn）沒有端對端測試。
+- 公開 RPC 節流時的行為只以 `RPC_BATCH_MAX_COUNT=1` 因應，沒有備援 RPC。
+
+## 續接（第三階段）
+
+- 沒有進行中的背景行程；測試容器仍在執行。
+- 待使用者：是否執行 EXP-6；是否提交與開 PR；前端串接的時程。
+- 測試網資金：Solver 的流動性約 25 USDC 在新的 Solver 合約內；各測試帳戶的餘額見最後一次對帳。

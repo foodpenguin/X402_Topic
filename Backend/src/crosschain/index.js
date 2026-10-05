@@ -28,6 +28,7 @@ function getSourceProvider() {
     _sourceProvider = new ethers.JsonRpcProvider(s.rpcUrl, s.chainId, {
       staticNetwork: true,
       cacheTimeout: config.chain.rpcCacheMs,
+      batchMaxCount: config.chain.rpcBatchMax,
     });
   }
   return _sourceProvider;
@@ -181,6 +182,13 @@ function cursorId() {
  * 同一筆 log 再次出現在不同區塊（來源鏈重組後重新納入）時更新區塊欄位，並把 REORGED 恢復為 DETECTED。
  */
 async function upsertDeposit(prisma, d, timestamp) {
+  const row = await _upsertDeposit(prisma, d, timestamp);
+  // 付款人（經 SourceRouter 的燒毀）：既有列還沒有時補上
+  if (d.payer && row && !row.payer) return prisma.crossChainDeposit.update({ where: { id: row.id }, data: { payer: d.payer } });
+  return row;
+}
+
+async function _upsertDeposit(prisma, d, timestamp) {
   const where = {
     sourceChainId_sourceTxHash_sourceLogIndex: {
       sourceChainId: d.sourceChainId,
@@ -247,6 +255,7 @@ async function ingestTransaction(prisma, txHash) {
   if (receipt.status !== 1) return { found: true, deposits: [] };
   const parsed = receipt.logs.map((l) => cctp.parseDepositLog(l)).filter(Boolean);
   if (parsed.length === 0) return { found: true, deposits: [] };
+  cctp.attachPayers(parsed, receipt.logs);
   const block = await source.getBlock(receipt.blockNumber);
   const deposits = [];
   for (const d of parsed) deposits.push(await upsertDeposit(prisma, d, block ? block.timestamp : null));

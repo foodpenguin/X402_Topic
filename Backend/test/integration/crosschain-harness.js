@@ -7,6 +7,9 @@
 //     它讀來源鏈的 MessageSent 事件，填入 nonce 與實際費用後，以測試用的簽署者金鑰簽名。
 //     可由測試控制：暫不出證明（hold）、服務不可用（down）。
 //
+//   - 周邊合約（opts.routers）：目標鏈的 DepositRouter 與來源鏈的 SourceRouter（script/DeployRouters.s.sol），
+//     各自搭配固定匯率的模擬 Uniswap（1 WETH = 2,000 USDC；1 TKN = 2 USDC）。與真實 Uniswap 的相容性由 fork 測試驗證。
+//
 // Gateway 的程式沒有任何 mock：worker 連的是真實的 RPC（經故障注入代理）與這個 HTTP 服務。
 
 "use strict";
@@ -144,7 +147,8 @@ async function startAttestationService({ sourceProvider, sourceTransmitter }) {
 
 /**
  * 建立含跨鏈的完整環境。
- * @param {object} [opts]  同 harness.setup；另可用 opts.solver=false 不設定參考 Solver
+ * @param {object} [opts]  同 harness.setup；另可用 opts.solver=false 不設定參考 Solver、
+ *                         opts.routers=true 部署周邊合約並啟用 Gasless 代送與 Zap 報價
  */
 async function setup(opts = {}) {
   const attester = new ethers.Wallet(ATTESTER_KEY).address;
@@ -161,7 +165,10 @@ async function setup(opts = {}) {
   const iris = await startAttestationService({ sourceProvider: source.provider, sourceTransmitter: src.messageTransmitter });
 
   fs.mkdirSync(TMP, { recursive: true });
-  const xManifestFile = path.join(TMP, `crosschain-${crypto.randomBytes(4).toString("hex")}.json`);
+  const tag = crypto.randomBytes(4).toString("hex");
+  const xManifestFile = path.join(TMP, `crosschain-${tag}.json`);
+  const depositRouterFile = path.join(TMP, `deposit-router-${tag}.json`);
+  const sourceRouterFile = path.join(TMP, `source-router-${tag}.json`);
 
   const env = await harness.setup({
     ...opts,
@@ -178,6 +185,17 @@ async function setup(opts = {}) {
         SOLVER_SPREAD_BPS: "20",
       });
       fs.copyFileSync(path.join(FOUNDRY, "deployments", "31337.crosschain.json"), xManifestFile);
+      if (!opts.routers) return;
+      const solver = JSON.parse(fs.readFileSync(xManifestFile, "utf8")).contracts.solver;
+      forgeScript("script/DeployRouters.s.sol:DeployDepositRouter", anvil.rpcUrl, { VAULT: manifest.contracts.vault });
+      fs.copyFileSync(path.join(FOUNDRY, "deployments", "31337.deposit-router.json"), depositRouterFile);
+      forgeScript("script/DeployRouters.s.sol:DeploySourceRouter", source.rpcUrl, {
+        USDC: src.usdc,
+        TOKEN_MESSENGER: src.tokenMessenger,
+        DESTINATION_DOMAIN: String(LOCAL_DOMAIN),
+        DESTINATION_SOLVER: solver,
+      });
+      fs.copyFileSync(path.join(FOUNDRY, "deployments", `${SOURCE_CHAIN_ID}.source-router.json`), sourceRouterFile);
     },
     env: {
       CROSSCHAIN_MANIFEST: xManifestFile,
@@ -191,6 +209,16 @@ async function setup(opts = {}) {
       CROSSCHAIN_TX_TIMEOUT_MS: "15000",
       CROSSCHAIN_RELAY_RETRY_BASE_MS: "0", // 測試不等待重試間隔
       ...(opts.solver === false ? {} : { SOLVER_KEY }),
+      ...(opts.routers
+        ? {
+            DEPOSIT_ROUTER_MANIFEST: depositRouterFile,
+            SOURCE_ROUTER_MANIFEST: sourceRouterFile,
+            GASLESS_ENABLED: "true",
+            GASLESS_TX_TIMEOUT_MS: "15000",
+            GASLESS_RETRY_BASE_MS: "0", // 測試不等待重試間隔
+            GASLESS_CANCEL_CONFIRM_MS: "0",
+          }
+        : {}),
       ...(opts.env || {}),
     },
   });
@@ -209,7 +237,27 @@ async function setup(opts = {}) {
     watcher: require("../../src/workers/cctpWatcher"),
     bot: require("../../src/workers/solverBot"),
     relayer: require("../../src/workers/cctpRelayer"),
+    gasless: require("../../src/workers/gaslessRelayer"),
   };
+
+  // 周邊合約（opts.routers）
+  let routers = null;
+  if (opts.routers) {
+    const dm = JSON.parse(fs.readFileSync(depositRouterFile, "utf8"));
+    const sm = JSON.parse(fs.readFileSync(sourceRouterFile, "utf8"));
+    const MOCK_DEX_ABI = ["function setRate(address tokenIn, address tokenOut, uint256 rateE18)", "function rate(address, address) view returns (uint256)"];
+    const TOKEN_ABI = [...MOCK_USDC_ABI, "function allowance(address,address) view returns (uint256)"];
+    routers = {
+      deposit: dm,
+      source: sm,
+      depositRouter: (runner) => new ethers.Contract(dm.depositRouter, abis.DEPOSIT_ROUTER_ABI, runner || env.provider),
+      sourceRouter: (runner) => new ethers.Contract(sm.sourceRouter, abis.SOURCE_ROUTER_ABI, runner || source.provider),
+      destDex: (runner) => new ethers.Contract(dm.swapRouter, MOCK_DEX_ABI, runner || env.provider),
+      srcDex: (runner) => new ethers.Contract(sm.swapRouter, MOCK_DEX_ABI, runner || source.provider),
+      destToken: (address, runner) => new ethers.Contract(address, TOKEN_ABI, runner || env.provider),
+      srcToken: (address, runner) => new ethers.Contract(address, TOKEN_ABI, runner || source.provider),
+    };
+  }
 
   const xc = {
     source,
@@ -222,6 +270,9 @@ async function setup(opts = {}) {
     solverAddress,
     attester,
     workers,
+    routers,
+    srcWallet,
+    srcUsdc: srcUsdc(source.provider),
     srcUsdcAs: (name) => srcUsdc(srcWallet(name)),
     srcMessengerAs: (name) => srcMessenger(srcWallet(name)),
     solver: solverContract(env.provider),
@@ -287,12 +338,15 @@ async function setup(opts = {}) {
       sourceProxy.server.closeAllConnections?.();
       await new Promise((r) => sourceProxy.server.close(r));
       require("../../src/crosschain").reset();
+      require("../../src/gasless").reset();
       source.provider.destroy();
       await harness.stopProc(source.proc);
-      try {
-        fs.unlinkSync(xManifestFile);
-      } catch {
-        /* ignore */
+      for (const f of [xManifestFile, depositRouterFile, sourceRouterFile]) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          /* ignore */
+        }
       }
     },
   };

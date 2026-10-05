@@ -1,0 +1,13 @@
+{
+  "recordedAt": "2026-10-05T15:15:48.045Z",
+  "node": "v22.12.0",
+  "platform": "win32 10.0.26200",
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900H",
+  "cores": 20,
+  "memoryGb": 16,
+  "n": 30,
+  "nFirst": 5,
+  "chainId": 84532,
+  "priceMicroUsdc": "1000",
+  "note": "provider and agent on the same machine; RPC via a public endpoint"
+}

@@ -42,12 +42,30 @@ const ERC20_ABI = [
   "function mint(address,uint256)",
 ];
 
+// EIP-3009（Circle FiatToken v2）與 EIP-712 domain 的讀取；Gasless 入金（規格 v3 §13）用
+const ERC3009_ABI = [
+  "function name() view returns (string)",
+  "function version() view returns (string)",
+  "function DOMAIN_SEPARATOR() view returns (bytes32)",
+  "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
+  "function balanceOf(address) view returns (uint256)",
+];
+
+// Uniswap v3 QuoterV2：真實合約的 quoteExactInput 不是 view（以 revert 回傳結果），一律用 staticCall 呼叫
+const QUOTER_V2_ABI = [
+  "function quoteExactInput(bytes path, uint256 amountIn) returns (uint256 amountOut, uint160[] sqrtPriceX96AfterList, uint32[] initializedTicksCrossedList, uint256 gasEstimate)",
+];
+
 module.exports = {
   VAULT_ABI: generated.Vault,
   REGISTRY_ABI: generated.Registry,
   DISPUTE_ABI: generated.Dispute,
   EXIT_MANAGER_ABI: generated.ExitManager,
   SOLVER_ABI: generated.Solver,
+  DEPOSIT_ROUTER_ABI: generated.DepositRouter,
+  SOURCE_ROUTER_ABI: generated.SourceRouter,
+  ERC3009_ABI,
+  QUOTER_V2_ABI,
   OZ_GOVERNANCE_EVENTS,
   ERC20_ABI,
   DISPUTE_STATUS,

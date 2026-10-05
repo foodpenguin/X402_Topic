@@ -15,22 +15,9 @@
 "use strict";
 
 const fs = require("fs");
-const path = require("path");
 const { ethers } = require("ethers");
-
-const VAULT_ABI = require(path.join(__dirname, "..", "src", "chain", "abis.generated.json")).Vault;
-
-const LOCK_AUTHORIZATION_TYPES = {
-  LockAuthorization: [
-    { name: "user", type: "address" },
-    { name: "provider", type: "address" },
-    { name: "macaroonId", type: "bytes32" },
-    { name: "maxCap", type: "uint256" },
-    { name: "chainId", type: "uint256" },
-    { name: "expiresAt", type: "uint256" },
-    { name: "nonce", type: "uint256" },
-  ],
-};
+// 驗證邏輯在 sdk/common（供應商端的參考實作；不依賴 Gateway 的程式）
+const credential = require("../sdk/common/credential");
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -42,53 +29,34 @@ async function verify({ rpc, payment, providerAddress, minCap }) {
   const rpcProvider = new ethers.JsonRpcProvider(rpc);
   const { chainId } = await rpcProvider.getNetwork();
 
-  if (!payment || payment.x402Version !== 2) return fail("unsupported_version");
-  if (payment.accepted?.scheme !== "batch-settlement") return fail("unsupported_scheme");
-  if (payment.accepted?.network !== `eip155:${chainId}`) return fail("unsupported_network");
-  const p = payment.payload;
-  if (!p?.authorization || !p.signature || !p.gatewayAttestation) return fail("malformed_payload");
-  const vaultAddr = payment.accepted?.extra?.vault;
-  if (!vaultAddr || !ethers.isAddress(vaultAddr)) return fail("missing_vault");
-
-  const a = p.authorization;
-  const auth = {
-    user: ethers.getAddress(a.user),
-    provider: ethers.getAddress(a.provider),
-    macaroonId: a.macaroonId,
-    maxCap: BigInt(a.maxCap),
-    chainId: BigInt(a.chainId),
-    expiresAt: BigInt(a.expiresAt),
-    nonce: BigInt(a.nonce),
-  };
-  if (auth.chainId !== chainId) return fail("wrong_chain");
-  if (auth.provider !== ethers.getAddress(providerAddress)) return fail("wrong_recipient");
-  if (BigInt(payment.accepted.amount) !== auth.maxCap || ethers.getAddress(payment.accepted.payTo) !== auth.provider) {
-    return fail("accepted_mismatch");
+  // 這支 CLI 以 payload 自述的 Vault 驗證（之後讀鏈確認附署者在該 Vault 的有效集合內）。
+  // 正式的供應商應以自己設定的 Vault 位址為準（sdk/provider 的 middleware 即如此）。
+  const vaultAddr = payment?.accepted?.extra?.vault;
+  if (payment?.x402Version === 2 && payment.accepted?.scheme === "batch-settlement" && payment.accepted?.network === `eip155:${chainId}`) {
+    if (!payment.payload?.authorization || !payment.payload.signature || !payment.payload.gatewayAttestation) return fail("malformed_payload");
+    if (!vaultAddr || !ethers.isAddress(vaultAddr)) return fail("missing_vault");
   }
-  if (minCap !== undefined && auth.maxCap < BigInt(minCap)) return fail("insufficient_cap");
-
+  // 期限以鏈上時間判斷
   const head = await rpcProvider.getBlock("latest");
-  if (auth.expiresAt <= BigInt(head.timestamp)) return fail("expired");
-
-  const domain = { name: "X402", version: "1", chainId, verifyingContract: vaultAddr };
-  const digest = ethers.TypedDataEncoder.hash(domain, LOCK_AUTHORIZATION_TYPES, auth);
-  const payer = ethers.recoverAddress(digest, ethers.Signature.from(p.signature));
-  if (payer !== auth.user) return fail("invalid_user_signature");
-  const attester = ethers.recoverAddress(digest, ethers.Signature.from(p.gatewayAttestation));
-
-  const vault = new ethers.Contract(vaultAddr, VAULT_ABI, rpcProvider);
-  if (!(await vault.isValidAttestationSigner(attester))) return fail("invalid_attestation");
-  const alreadySettled = await vault.isSettled(auth.macaroonId);
-  if (alreadySettled) return fail("already_settled");
+  const v = credential.verifyPaymentPayload(payment, {
+    provider: providerAddress,
+    chainId: Number(chainId),
+    vault: vaultAddr,
+    minCap,
+    now: head.timestamp,
+  });
+  if (!v.ok) return fail(v.reason);
+  const oc = await credential.checkOnChain(rpcProvider, vaultAddr, v);
+  if (!oc.ok) return fail(oc.reason);
 
   return {
     ok: true,
-    payer,
-    macaroonId: auth.macaroonId,
-    maxCap: auth.maxCap.toString(),
-    expiresAt: Number(auth.expiresAt),
-    attester,
-    alreadySettled,
+    payer: v.payer,
+    macaroonId: v.macaroonId,
+    maxCap: v.maxCap.toString(),
+    expiresAt: v.expiresAt,
+    attester: v.attester,
+    alreadySettled: false,
   };
 }
 

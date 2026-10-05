@@ -229,6 +229,7 @@ function _serialize(r, ctx, { includeProof = false } = {}) {
     phase,
     path: fronted ? "SOLVER" : r.outcome === "DIRECT" ? "DIRECT" : null,
     depositor: r.depositor,
+    payer: r.payer ?? null, // 經 SourceRouter（Zap 或 Gasless）的燒毀：實際付款人；直接燒毀時為 null
     beneficiary: r.beneficiary,
     amount: r.amount.toString(),
     maxFee: r.maxFee.toString(),
@@ -315,7 +316,7 @@ async function getDeposit(id) {
 async function listDeposits(address, { skip, take }) {
   assertEnabled();
   const prisma = getPrisma();
-  const where = { OR: [{ beneficiary: address }, { depositor: address }] };
+  const where = { OR: [{ beneficiary: address }, { depositor: address }, { payer: address }] };
   const [rows, total] = await Promise.all([
     prisma.crossChainDeposit.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
     prisma.crossChainDeposit.count({ where }),

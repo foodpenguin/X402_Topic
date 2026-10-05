@@ -1,0 +1,497 @@
+// test/unit/sdk.test.js
+// sdk/common：供應商與代理端共用的參考實作（規格 v3 §4、§15、§16）。單元測試：不需要資料庫、Redis 或鏈。
+//
+//   - 型別與 Gateway（src/core/eip712.js）完全一致；同一張憑證在兩邊的驗證結果相同
+//   - 會話協議：Voucher 的重放、亂序、竄改、超額都被拒絕；票根綁定回應內容
+//   - E2EE：內容只有持有私鑰的一方能解開；密文不能被搬到另一張憑證、序號或端點
+
+"use strict";
+
+process.env.X402_ENV_FILE = "none";
+process.env.DATABASE_URL = process.env.DATABASE_URL || "postgresql://unused/unit";
+process.env.REDIS_URL = process.env.REDIS_URL || "redis://unused";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+const { ethers } = require("ethers");
+const eip712 = require("../../src/core/eip712");
+const core = require("../../src/core/credential");
+const t = require("../../sdk/common/types");
+const credential = require("../../sdk/common/credential");
+const session = require("../../sdk/common/session");
+const e2ee = require("../../sdk/common/e2ee");
+
+const CHAIN_ID = 84532;
+const VAULT = ethers.getAddress("0x" + "0".repeat(38) + "a1");
+const USDC = ethers.getAddress("0x" + "0".repeat(38) + "d4");
+const ctx = { chainId: CHAIN_ID, vault: VAULT };
+const user = ethers.Wallet.createRandom();
+const provider = ethers.Wallet.createRandom();
+const gateway = ethers.Wallet.createRandom();
+const NOW = 1_800_000_000;
+const MID = ethers.id("ticket-1");
+
+async function makePayload(overrides = {}) {
+  const auth = { user: user.address, provider: provider.address, macaroonId: MID, maxCap: "500000", chainId: String(CHAIN_ID), expiresAt: String(NOW + 600), nonce: "1", ...overrides };
+  const dom = eip712.domain(CHAIN_ID, VAULT);
+  const norm = eip712.normalizeLockAuth(auth);
+  return core.buildPaymentPayload({
+    authorization: auth,
+    userSignature: await user.signTypedData(dom, eip712.LOCK_AUTHORIZATION_TYPES, norm),
+    gatewayAttestation: await gateway.signTypedData(dom, eip712.LOCK_AUTHORIZATION_TYPES, norm),
+    chainId: CHAIN_ID,
+    vault: VAULT,
+    usdc: USDC,
+  });
+}
+
+test("sdk 不引用 Gateway 的程式：sdk/ 與 examples/ 內沒有對 src/ 的 require", () => {
+  const root = path.resolve(__dirname, "..", "..");
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(dir, e.name));
+      else if (e.name.endsWith(".js")) files.push(path.join(dir, e.name));
+    }
+  };
+  walk(path.join(root, "sdk"));
+  walk(path.join(root, "examples"));
+  assert.ok(files.length >= 8);
+  for (const f of files) {
+    const src = fs.readFileSync(f, "utf8");
+    assert.ok(!/require\(\s*["'][^"']*\/src\//.test(src), `${path.relative(root, f)} must not depend on src/`);
+    assert.ok(!/require\(\s*["']dotenv["']\)/.test(src), `${path.relative(root, f)} must not load .env`);
+  }
+});
+
+test("型別、domain 與 macaroonId 的映射和 Gateway 完全一致", () => {
+  assert.deepEqual(t.LOCK_AUTHORIZATION_TYPES, eip712.LOCK_AUTHORIZATION_TYPES);
+  assert.deepEqual(t.USAGE_REPORT_TYPES, eip712.USAGE_REPORT_TYPES);
+  assert.deepEqual(t.domain(CHAIN_ID, VAULT), eip712.domain(CHAIN_ID, VAULT));
+  const uuid = "3F2504E0-4F89-41D3-9A0C-0305E82C3301";
+  assert.equal(t.macaroonIdToBytes32(uuid), eip712.macaroonIdToBytes32(uuid));
+  assert.equal(t.SCHEME, core.SCHEME);
+  // 會話協議的型別與鏈上會驗證的型別不重名（簽名不能互相冒用）
+  const onChain = ["LockAuthorization", "UsageReport", "SettlementAttestation", "WithdrawProof", "WithdrawRequest", "AuthQuery"];
+  for (const name of [...Object.keys(t.SESSION_KEY_TYPES), ...Object.keys(t.VOUCHER_TYPES), ...Object.keys(t.RECEIPT_TYPES)]) {
+    assert.ok(!onChain.includes(name));
+  }
+});
+
+test("憑證驗證：與 Gateway 的實作對同一張憑證給出相同的結果", async () => {
+  const payment = await makePayload();
+  const expect = { provider: provider.address, chainId: CHAIN_ID, vault: VAULT, asset: USDC, attestationSigners: [gateway.address], now: NOW, minCap: 100000n };
+  const a = credential.verifyPaymentPayload(payment, expect);
+  const b = core.verifyPaymentPayload(payment, expect);
+  assert.equal(a.ok, true, a.reason);
+  assert.deepEqual([a.payer, a.macaroonId, a.maxCap, a.expiresAt, a.attester], [b.payer, b.macaroonId, b.maxCap, b.expiresAt, b.attester]);
+
+  const cases = [
+    [{ ...expect, provider: user.address }, payment],
+    [{ ...expect, now: NOW + 600 }, payment],
+    [{ ...expect, minCap: 500001n }, payment],
+    [{ ...expect, attestationSigners: [user.address] }, payment],
+    [{ ...expect, chainId: 1 }, payment],
+    [expect, { ...payment, accepted: { ...payment.accepted, amount: "1" } }],
+    [expect, { ...payment, payload: { ...payment.payload, authorization: { ...payment.payload.authorization, maxCap: "999999" } } }],
+    [expect, { ...payment, accepted: { ...payment.accepted, extra: { vault: USDC } } }],
+  ];
+  for (const [e, p] of cases) {
+    const x = credential.verifyPaymentPayload(p, e);
+    const y = core.verifyPaymentPayload(p, e);
+    assert.equal(x.ok, false);
+    assert.equal(x.reason, y.reason);
+  }
+  // 沒有提供附署者清單時不在這裡判斷（由 checkOnChain 讀鏈確認），但仍回報還原出的附署者
+  const noList = credential.verifyPaymentPayload(payment, { ...expect, attestationSigners: undefined });
+  assert.deepEqual([noList.ok, noList.attester], [true, gateway.address]);
+});
+
+test("用量回報與證據包：格式與 Gateway 的證據包相同，可轉成鏈上的結算項目", async () => {
+  const payment = await makePayload();
+  const signed = await credential.signUsageReport(provider, ctx, { macaroonId: MID, actualAmount: 120000n, reportedAt: NOW });
+  assert.equal(eip712.recoverUsageReportSigner(signed.report, signed.providerSignature, { chainId: CHAIN_ID, vault: VAULT }), provider.address);
+  const ev = credential.buildEvidence(payment, ctx, signed);
+  assert.equal(ev.version, "x402-evidence-v3");
+  assert.equal(ev.settlementAttestation, null);
+  const item = credential.toSettlementItem(ev);
+  const ref = eip712.toSettlementItem(ev);
+  assert.deepEqual(
+    [item.auth.user, item.auth.maxCap, item.report.actualAmount, item.userSig.toLowerCase(), item.providerSig.toLowerCase(), item.settlementAttestation],
+    [ref.auth.user, ref.auth.maxCap, ref.report.actualAmount, ref.userSig, ref.providerSig, ref.settlementAttestation]
+  );
+});
+
+test("標頭編碼：base64 JSON 往返；格式錯誤時回傳 null", () => {
+  const obj = { a: 1, big: 10n ** 20n, nested: { s: "中文" } };
+  assert.deepEqual(t.decodeHeader(t.encodeHeader(obj)), { a: 1, big: "100000000000000000000", nested: { s: "中文" } });
+  for (const bad of [undefined, "", "%%%", Buffer.from("42").toString("base64"), "x".repeat(20000)]) assert.equal(t.decodeHeader(bad), null);
+});
+
+test("會話協議：授權、Voucher 與票根的正常流程", async () => {
+  const key = ethers.Wallet.createRandom();
+  const grant = await session.signSessionKey(user, ctx, { macaroonId: MID, sessionKey: key.address, expiresAt: NOW + 600 });
+  const g = session.verifySessionKey(ctx, grant, { payer: user.address, macaroonId: MID, now: NOW });
+  assert.deepEqual(g, { ok: true, sessionKey: key.address, expiresAt: NOW + 600 });
+
+  const body = Buffer.from(JSON.stringify({ prompt: "a" }));
+  const rh = session.requestHash("post", "/v1/images/generate?x=1", body);
+  assert.equal(rh, session.requestHash("POST", "/v1/images/generate?x=1", body.toString("utf8")));
+  const v1 = await session.signVoucher(key, ctx, { macaroonId: MID, seq: 1, cumulativeAmount: 50000n, requestHash: rh });
+  const base = { macaroonId: MID, sessionKey: key.address, lastSeq: 0n, lastCumulative: 0n, price: 50000n, maxCap: 500000n, requestHash: rh };
+  assert.deepEqual(session.verifyVoucher(ctx, v1, base), { ok: true, seq: 1n, cumulativeAmount: 50000n });
+
+  const out = Buffer.from("response");
+  const receipt = await session.signReceipt(provider, ctx, { macaroonId: MID, seq: 1, cumulativeAmount: 50000n, responseHash: session.responseHash(200, out) });
+  const expect = { provider: provider.address, macaroonId: MID, seq: 1n, cumulativeAmount: 50000n, responseHash: session.responseHash(200, out) };
+  assert.deepEqual(session.verifyReceipt(ctx, receipt, expect), { ok: true });
+});
+
+test("會話協議：不是付款人簽的授權、過期、指向別張憑證都被拒絕", async () => {
+  const key = ethers.Wallet.createRandom();
+  const reason = (env, expect) => session.verifySessionKey(ctx, env, { payer: user.address, macaroonId: MID, now: NOW, ...expect }).reason;
+  const byThief = await session.signSessionKey(key, ctx, { macaroonId: MID, sessionKey: key.address, expiresAt: NOW + 600 });
+  assert.equal(reason(byThief), "session_not_signed_by_payer");
+  const good = await session.signSessionKey(user, ctx, { macaroonId: MID, sessionKey: key.address, expiresAt: NOW + 600 });
+  assert.equal(reason(good, { now: NOW + 600 }), "session_expired");
+  assert.equal(reason(good, { macaroonId: ethers.id("other") }), "session_wrong_credential");
+  // 改掉授權的金鑰：簽名還原出的就不是付款人
+  assert.equal(reason({ ...good, grant: { ...good.grant, sessionKey: user.address } }), "session_not_signed_by_payer");
+  // 另一個部署（不同 Vault）的授權不能拿來用
+  assert.equal(session.verifySessionKey({ chainId: CHAIN_ID, vault: USDC }, good, { payer: user.address, macaroonId: MID, now: NOW }).reason, "session_not_signed_by_payer");
+  assert.match(reason(null), /malformed_session/);
+});
+
+test("會話協議：Voucher 的重放、亂序、內容不符、金額不符、超過上限、他人簽名都被拒絕", async () => {
+  const key = ethers.Wallet.createRandom();
+  const other = ethers.Wallet.createRandom();
+  const rh = session.requestHash("POST", "/x", "body");
+  const state = { macaroonId: MID, sessionKey: key.address, lastSeq: 3n, lastCumulative: 150000n, price: 50000n, maxCap: 500000n, requestHash: rh };
+  const sign = (o, w = key) => session.signVoucher(w, ctx, { macaroonId: MID, seq: 4, cumulativeAmount: 200000n, requestHash: rh, ...o });
+  const reason = async (o, w, st = state) => session.verifyVoucher(ctx, await sign(o, w), st).reason;
+
+  assert.equal((await session.verifyVoucher(ctx, await sign({}), state)).ok, true);
+  assert.equal(await reason({ seq: 3 }), "voucher_replayed");
+  assert.equal(await reason({ seq: 1 }), "voucher_replayed");
+  assert.equal(await reason({ seq: 5 }), "voucher_out_of_order");
+  assert.equal(await reason({ requestHash: session.requestHash("POST", "/x", "other body") }), "voucher_request_mismatch");
+  assert.equal(await reason({ requestHash: session.requestHash("POST", "/y", "body") }), "voucher_request_mismatch");
+  assert.equal(await reason({ cumulativeAmount: 199999n }), "voucher_amount_mismatch");
+  assert.equal(await reason({ cumulativeAmount: 150000n }), "voucher_amount_mismatch");
+  // 多簽也不接受：402 的價格沒有簽名，被轉送者改高時使用者會簽出較高的金額，供應商不照收
+  assert.equal(await reason({ cumulativeAmount: 200001n }), "voucher_amount_mismatch");
+  assert.equal(await reason({ cumulativeAmount: 260000n }), "voucher_amount_mismatch");
+  // 剩餘額度不足以再付一次
+  const nearCap = { ...state, lastSeq: 3n, lastCumulative: 480000n };
+  assert.equal(session.verifyVoucher(ctx, await sign({ cumulativeAmount: 530000n }), nearCap).reason, "voucher_exceeds_cap");
+  assert.equal(await reason({}, other), "voucher_not_signed_by_session_key");
+  assert.equal(await reason({ macaroonId: ethers.id("other") }), "voucher_wrong_credential");
+  // 簽名後改動金額：簽名還原出的不再是會話金鑰
+  const signed = await sign({});
+  const lowered = { ...signed, voucher: { ...signed.voucher, cumulativeAmount: "200001" } };
+  assert.equal(session.verifyVoucher(ctx, lowered, state).reason, "voucher_not_signed_by_session_key");
+});
+
+test("會話協議：票根綁定回應內容、序號與累計金額", async () => {
+  const out = Buffer.from("response body");
+  const sign = (o, w = provider) => session.signReceipt(w, ctx, { macaroonId: MID, seq: 2, cumulativeAmount: 100000n, responseHash: session.responseHash(200, out), ...o });
+  const expect = { provider: provider.address, macaroonId: MID, seq: 2n, cumulativeAmount: 100000n, responseHash: session.responseHash(200, out) };
+  assert.equal(session.verifyReceipt(ctx, await sign({}), expect).ok, true);
+  assert.equal(session.verifyReceipt(ctx, await sign({}), { ...expect, responseHash: session.responseHash(200, Buffer.from("tampered")) }).reason, "receipt_response_mismatch");
+  assert.equal(session.verifyReceipt(ctx, await sign({}), { ...expect, responseHash: session.responseHash(201, out) }).reason, "receipt_response_mismatch");
+  assert.equal(session.verifyReceipt(ctx, await sign({ cumulativeAmount: 150000n }), expect).reason, "receipt_mismatch");
+  assert.equal(session.verifyReceipt(ctx, await sign({ seq: 3 }), expect).reason, "receipt_mismatch");
+  assert.equal(session.verifyReceipt(ctx, await sign({}, user), expect).reason, "receipt_not_signed_by_provider");
+  assert.match(session.verifyReceipt(ctx, null, expect).reason, /malformed_receipt/);
+});
+
+test("E2EE：只有持有私鑰的一方能解開；回應以同一次請求衍生的金鑰加密", () => {
+  const keys = e2ee.generateKeyPair();
+  assert.match(keys.publicKey, /^0x[0-9a-f]{64}$/);
+  assert.equal(e2ee.publicKeyOf(keys.privateKey), keys.publicKey);
+  const context = { macaroonId: MID, seq: "1", method: "POST", path: "/v1/images/generate" };
+  const secret = JSON.stringify({ prompt: "機密的提示詞 top secret" });
+
+  const sealed = e2ee.sealRequest(keys.publicKey, secret, context);
+  const wire = JSON.stringify(sealed.envelope);
+  assert.ok(!wire.includes("top secret") && !Buffer.from(sealed.envelope.ct, "base64").toString("utf8").includes("top secret"));
+  const opened = e2ee.openRequest(keys.privateKey, JSON.parse(wire), context);
+  assert.equal(opened.plaintext.toString("utf8"), secret);
+  assert.deepEqual(opened.responseKey, sealed.responseKey);
+
+  const reply = e2ee.sealResponse(opened.responseKey, "generated image", context, 200);
+  assert.equal(e2ee.openResponse(sealed.responseKey, JSON.parse(JSON.stringify(reply)), context, 200).toString("utf8"), "generated image");
+  // 每次加密使用新的臨時金鑰與 IV：同樣的內容得到不同的密文
+  assert.notEqual(e2ee.sealRequest(keys.publicKey, secret, context).envelope.ct, sealed.envelope.ct);
+});
+
+test("E2EE：竄改、換脈絡（憑證、序號、路徑、方法）、錯誤的金鑰都無法解開", () => {
+  const keys = e2ee.generateKeyPair();
+  const other = e2ee.generateKeyPair();
+  const context = { macaroonId: MID, seq: "1", method: "POST", path: "/v1/images/generate" };
+  const sealed = e2ee.sealRequest(keys.publicKey, "payload", context);
+  const env = sealed.envelope;
+  const flip = (b64) => {
+    const b = Buffer.from(b64, "base64");
+    b[0] ^= 1;
+    return b.toString("base64");
+  };
+  assert.throws(() => e2ee.openRequest(keys.privateKey, { ...env, ct: flip(env.ct) }, context));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, { ...env, tag: flip(env.tag) }, context));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, { ...env, iv: flip(env.iv) }, context));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, { ...env, epk: flip(env.epk) }, context));
+  assert.throws(() => e2ee.openRequest(other.privateKey, env, context), "a different provider cannot read it");
+  // 密文不能被搬到別處重放
+  assert.throws(() => e2ee.openRequest(keys.privateKey, env, { ...context, seq: "2" }));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, env, { ...context, macaroonId: ethers.id("other") }));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, env, { ...context, path: "/v1/other" }));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, env, { ...context, method: "PUT" }));
+  assert.throws(() => e2ee.openRequest(keys.privateKey, { ...env, v: 2 }, context));
+
+  const reply = e2ee.sealResponse(sealed.responseKey, "ok", context, 200);
+  assert.throws(() => e2ee.openResponse(sealed.responseKey, { ...reply, ct: flip(reply.ct) }, context, 200));
+  assert.throws(() => e2ee.openResponse(sealed.responseKey, reply, context, 500), "the status code is authenticated too");
+  assert.throws(() => e2ee.openResponse(Buffer.alloc(32, 1), reply, context, 200));
+  assert.throws(() => e2ee.sealRequest("0x1234", "x", context), /32 bytes/);
+});
+
+// ── 供應商 middleware（sdk/provider）：真實的 HTTP 伺服器；鏈上讀取以注入的函式代替 ──
+
+const http = require("http");
+const os = require("os");
+const { createProvider, FileStore, MemoryStore } = require("../../sdk/provider");
+
+const PRICE = 50000n;
+const P = "/v1/work";
+
+/** 啟動一個供應商行程的替身：自己的 createProvider 實例與 HTTP 伺服器；store 可與別的實例共用 */
+async function startProvider(store, opts = {}, handler) {
+  const prov = createProvider({
+    wallet: provider,
+    chainId: CHAIN_ID,
+    vault: VAULT,
+    usdc: USDC,
+    rpc: null,
+    price: PRICE,
+    store,
+    now: () => NOW,
+    checkOnChain: async () => ({ ok: true }),
+    ...opts,
+  });
+  const server = http.createServer((req, res) => {
+    prov.middleware(req, res, () => (handler || ((_q, r) => r.end(JSON.stringify({ ok: true }))))(req, res));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { prov, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+}
+
+/** 用戶端：一張憑證、一把會話金鑰，依序送出帶 Voucher 的請求 */
+async function client(macaroonSeed) {
+  const id = ethers.id(macaroonSeed);
+  const payment = await makePayload({ macaroonId: id });
+  const key = ethers.Wallet.createRandom();
+  const grant = await session.signSessionKey(user, ctx, { macaroonId: id, sessionKey: key.address, expiresAt: NOW + 600 });
+  let seq = 0n;
+  let cum = 0n;
+  return {
+    id,
+    async call(url, { voucher = true, advance = true } = {}) {
+      const body = JSON.stringify({ n: Number(seq) });
+      const headers = { "content-type": "application/json", [t.HEADERS.PAYMENT_SIGNATURE]: t.encodeHeader(payment), [t.HEADERS.SESSION]: t.encodeHeader(grant) };
+      if (voucher) {
+        headers[t.HEADERS.VOUCHER] = t.encodeHeader(
+          await session.signVoucher(key, ctx, { macaroonId: id, seq: seq + 1n, cumulativeAmount: cum + PRICE, requestHash: session.requestHash("POST", P, body) })
+        );
+      }
+      const res = await fetch(url + P, { method: "POST", headers, body });
+      const text = await res.text();
+      if (res.status === 200 && advance) {
+        seq += 1n;
+        cum += PRICE;
+      }
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        /* ignore */
+      }
+      return { status: res.status, error: json && json.error, receipt: res.headers.get(t.HEADERS.RECEIPT), text };
+    },
+  };
+}
+
+const tmpStore = () => fs.mkdtempSync(path.join(os.tmpdir(), "x402-store-"));
+
+test("供應商：沒有持久的 store 就不啟動（記憶體 store 必須明確指定）", () => {
+  const base = { wallet: provider, chainId: CHAIN_ID, vault: VAULT, usdc: USDC, rpc: null, price: PRICE };
+  assert.throws(() => createProvider(base), /durable session store is required/);
+  assert.ok(createProvider({ ...base, allowMemoryStore: true }));
+  assert.ok(createProvider({ ...base, store: new MemoryStore() }));
+});
+
+test("供應商：兩個行程共用同一個 store 時，同一張憑證只會有一份已簽的用量回報", async () => {
+  const dir = tmpStore();
+  let gate = null;
+  const slow = async (_req, res) => {
+    if (gate) await gate.promise;
+    res.end(JSON.stringify({ ok: true }));
+  };
+  const a = await startProvider(new FileStore(dir), {}, slow);
+  const b = await startProvider(new FileStore(dir));
+  try {
+    const c = await client("two-writers");
+    assert.equal((await c.call(a.url)).status, 200);
+
+    // 行程 A 有一個請求正在處理（持有舊的會話紀錄）；行程 B 在這時關閉會話並簽出回報
+    gate = {};
+    gate.promise = new Promise((r) => (gate.release = r));
+    const inflight = c.call(a.url, { advance: false });
+    await new Promise((r) => setTimeout(r, 100));
+    const closedByB = await b.prov.close(c.id);
+    assert.equal(closedByB.signedReport.report.actualAmount, PRICE.toString());
+    gate.release();
+    const late = await inflight;
+    // A 的請求寫不進去：不計費、沒有票根，也不會把會話改回開啟
+    assert.deepEqual([late.status, late.error, late.receipt], [409, "session_conflict", null], late.text);
+
+    const stored = await new FileStore(dir).get(c.id);
+    assert.deepEqual([stored.used, stored.seq], [PRICE.toString(), "1"]);
+    assert.notEqual(stored.status, "OPEN");
+    // A 之後再關閉：拿到的是同一份回報，不會簽出第二個金額
+    const closedByA = await a.prov.close(c.id);
+    assert.equal(closedByA.signedReport.providerSignature, closedByB.signedReport.providerSignature);
+    assert.equal(closedByA.signedReport.report.actualAmount, PRICE.toString());
+    assert.equal((await c.call(b.url, { advance: false })).error, "session_closed");
+  } finally {
+    await a.close();
+    await b.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("供應商：兩個行程同時關閉同一個會話，簽出的回報是同一份；重啟後也不會重簽", async () => {
+  const dir = tmpStore();
+  const a = await startProvider(new FileStore(dir));
+  const b = await startProvider(new FileStore(dir));
+  try {
+    const c = await client("concurrent-close");
+    await c.call(a.url);
+    await c.call(b.url); // 另一個行程接著服務同一個會話：序號與用量來自共用的 store
+    const [ra, rb] = await Promise.all([a.prov.close(c.id), b.prov.close(c.id)]);
+    assert.equal(ra.signedReport.providerSignature, rb.signedReport.providerSignature);
+    assert.equal(ra.signedReport.report.actualAmount, (PRICE * 2n).toString());
+    assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith(".report.json")).length, 1);
+
+    // 行程重啟（新的實例、同一個 store 目錄）
+    const restarted = await startProvider(new FileStore(dir));
+    try {
+      const again = await restarted.prov.close(c.id);
+      assert.equal(again.signedReport.providerSignature, ra.signedReport.providerSignature);
+      assert.equal((await c.call(restarted.url, { advance: false })).error, "session_closed", "a closed credential is not reopened after a restart");
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await a.close();
+    await b.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("供應商：會話金鑰綁定後，即使設定為也接受持有者憑證，沒有 Voucher 的請求仍被拒絕", async () => {
+  const p1 = await startProvider(new MemoryStore(), { requireSession: false });
+  try {
+    const c = await client("bound-session");
+    assert.equal((await c.call(p1.url)).status, 200);
+    const bearer = await c.call(p1.url, { voucher: false, advance: false });
+    assert.deepEqual([bearer.status, bearer.error], [402, "voucher_required"]);
+    assert.equal((await p1.prov.store.get(c.id)).used, PRICE.toString());
+  } finally {
+    await p1.close();
+  }
+});
+
+test("供應商：處理函式直接呼叫 writeHead 也能正確回簽票根，用量只記一次", async () => {
+  const raw = (_req, res) => {
+    res.writeHead(200, { "content-type": "text/plain", "x-custom": "1" });
+    res.write("hello ");
+    res.end("world");
+  };
+  const p1 = await startProvider(new MemoryStore(), {}, raw);
+  try {
+    const c = await client("write-head");
+    const r = await c.call(p1.url);
+    assert.deepEqual([r.status, r.text], [200, "hello world"]);
+    const receipt = t.decodeHeader(r.receipt);
+    assert.equal(receipt.receipt.responseHash, session.responseHash(200, "hello world"));
+    assert.deepEqual([(await p1.prov.store.get(c.id)).used, (await p1.prov.store.get(c.id)).calls], [PRICE.toString(), 1]);
+  } finally {
+    await p1.close();
+  }
+});
+
+test("供應商：處理函式逾時後才寫入不會讓行程出錯；逾時的呼叫不計費", async () => {
+  let lateError = null;
+  const slow = (_req, res) => {
+    setTimeout(() => {
+      try {
+        res.setHeader("content-type", "application/json");
+        res.writeHead(200);
+        res.end(JSON.stringify({ late: true }));
+      } catch (e) {
+        lateError = e;
+      }
+    }, 250);
+  };
+  const p1 = await startProvider(new MemoryStore(), { handlerTimeoutMs: 80 }, slow);
+  try {
+    const c = await client("handler-timeout");
+    const r = await c.call(p1.url, { advance: false });
+    assert.deepEqual([r.status, r.error, r.receipt], [504, "handler_timeout", null]);
+    await new Promise((res) => setTimeout(res, 350));
+    assert.equal(lateError, null, "the late write must not throw");
+    assert.deepEqual([(await p1.prov.store.get(c.id)).used, (await p1.prov.store.get(c.id)).calls], ["0", 0]);
+  } finally {
+    await p1.close();
+  }
+});
+
+test("供應商：Gateway 回傳的證據只採用結算附署；內容與本地不符時不採用", async () => {
+  const mk = (evidencePatch) =>
+    startProvider(new MemoryStore(), {
+      gatewayUrl: "http://gateway.invalid/v1",
+      fetch: async (_url, init) => {
+        const sent = JSON.parse(init.body);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            settledAmount: sent.actualAmount,
+            onChainStatus: "QUEUED",
+            evidence: { macaroonId: sent.macaroonId, providerSignature: sent.providerSignature, report: { actualAmount: sent.actualAmount }, settlementAttestation: "0xa77e57", authorization: { user: gateway.address, maxCap: "1" }, ...evidencePatch },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      },
+    });
+  const good = await mk({});
+  const bad = await mk({ report: { actualAmount: "1" } });
+  try {
+    for (const [p1, expected] of [[good, "0xa77e57"], [bad, null]]) {
+      const c = await client("evidence-" + (expected ? "good" : "bad"));
+      await c.call(p1.url);
+      const closed = await p1.prov.close(c.id);
+      assert.equal(closed.status, "REPORTED");
+      assert.equal(closed.evidence.settlementAttestation, expected);
+      // 其餘欄位一律是本地依收到的憑證與自己簽的回報組出的
+      assert.equal(closed.evidence.authorization.user, user.address);
+      assert.equal(closed.evidence.report.actualAmount, PRICE.toString());
+      // 已回報但尚未確認上鏈的也算待結算：Gateway 一直不送時供應商要能自己送
+      assert.equal((await p1.prov.pendingEvidence()).length, 1);
+    }
+  } finally {
+    await good.close();
+    await bad.close();
+  }
+});

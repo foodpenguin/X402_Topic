@@ -1,0 +1,95 @@
+{
+  "recordedAt": "2026-10-04T04:47:12.012Z",
+  "chainId": 84532,
+  "contracts": {
+    "dispute": "0x4ca4e412078858AA0f63EC104A87B226e53e0e5d",
+    "disputeImplementation": "0xbF3b14d7Da7DC902103C823d166000C580732a0b",
+    "exitManager": "0x8E548F8c7d520E4ea161baC70ee709FC27671FD9",
+    "exitManagerImplementation": "0x154f1EEc4033161B97E182E7c76eb8FadbeF4AF0",
+    "registry": "0xf03B914CbF8f31b71e8f7d94B32a076734f18060",
+    "registryImplementation": "0x085824dF94C6fCb0E5F6722F28ad0517ee72973c",
+    "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "vault": "0x91d08EDafCA09bE0a970eFa2de3F3BED71cf6500",
+    "vaultImplementation": "0x4CEAeF2e338aD28472C20688e669197FAe4c7286"
+  },
+  "steps": [
+    {
+      "name": "meta",
+      "at": "2026-10-04T04:33:48.772Z",
+      "indexer": "synced",
+      "safeBlock": 47659916,
+      "headBlock": 47660068
+    },
+    {
+      "name": "deposit user2 2 USDC (poisoned for E6)",
+      "at": "2026-10-04T04:34:02.626Z",
+      "tx": "0x51402d101596481ef8d513f12acb75629c24ebc494735082633ff94878b80487",
+      "block": 47660075,
+      "gasUsed": "67822"
+    },
+    {
+      "name": "E8 safe unavailable -> degraded, no fallback to latest",
+      "at": "2026-10-04T04:35:52.378Z",
+      "reason": "1 unprocessed event(s); lowest at block 47660075"
+    },
+    {
+      "name": "E6 dead letter visible, replayed once",
+      "at": "2026-10-04T04:35:56.550Z",
+      "deadLetterId": "20",
+      "gapBlock": 47660075
+    },
+    {
+      "name": "E7 redis cleared and rebuilt from PostgreSQL",
+      "at": "2026-10-04T04:35:56.825Z",
+      "accounts": 2,
+      "cleared": 1,
+      "written": 2
+    },
+    {
+      "name": "E1/E3 issue, replay idempotent, offline credential verification, concurrent issuance bounded",
+      "at": "2026-10-04T04:35:58.141Z",
+      "macaroonId": "2da68293-b26d-446c-a772-94bfc98c28c7"
+    },
+    {
+      "name": "E1/E2 usage reported (1.5 + 7 x 0.4), zero-amount report released without posting",
+      "at": "2026-10-04T04:35:58.937Z"
+    },
+    {
+      "name": "E4 broadcast response lost -> kept in flight -> resolved by receipt, charged once",
+      "at": "2026-10-04T04:36:12.370Z",
+      "tx": "0x907fc076dab27d39897e8079ea20bba8d5b1f41b5efd3360bf61b9c18be28302",
+      "block": 47660140,
+      "items": 8,
+      "gasUsed": "738915",
+      "gasPerItem": "92364"
+    },
+    {
+      "name": "E1 settlement indexed; ledger equals chain",
+      "at": "2026-10-04T04:38:45.244Z",
+      "reconciledAtBlock": 47660207,
+      "accounts": 3
+    },
+    {
+      "name": "withdrawals executed on-chain",
+      "at": "2026-10-04T04:39:01.104Z",
+      "provider": {
+        "tx": "0x0c9bf2308f96b64afda71e8664b6887e30355223616ad8ac042ba5057fb54d56",
+        "block": 47660221,
+        "gasUsed": "108520"
+      },
+      "user": {
+        "tx": "0xba21f2fd795e540856ad62f3fdfc4d9a2d56d1c663beeecad99be2a5d1522f40",
+        "block": 47660225,
+        "gasUsed": "108500"
+      }
+    },
+    {
+      "name": "E1 withdrawals indexed; final reconciliation clean",
+      "at": "2026-10-04T04:47:12.011Z",
+      "reconciledAtBlock": 47660459,
+      "indexer": "synced",
+      "safeLagBlocks": 11
+    }
+  ],
+  "result": "passed"
+}

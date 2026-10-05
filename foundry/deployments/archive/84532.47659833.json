@@ -1,0 +1,39 @@
+{
+  "chainId": 84532,
+  "contracts": {
+    "dispute": "0x4ca4e412078858AA0f63EC104A87B226e53e0e5d",
+    "disputeImplementation": "0xbF3b14d7Da7DC902103C823d166000C580732a0b",
+    "exitManager": "0x8E548F8c7d520E4ea161baC70ee709FC27671FD9",
+    "exitManagerImplementation": "0x154f1EEc4033161B97E182E7c76eb8FadbeF4AF0",
+    "registry": "0xf03B914CbF8f31b71e8f7d94B32a076734f18060",
+    "registryImplementation": "0x085824dF94C6fCb0E5F6722F28ad0517ee72973c",
+    "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "vault": "0x91d08EDafCA09bE0a970eFa2de3F3BED71cf6500",
+    "vaultImplementation": "0x4CEAeF2e338aD28472C20688e669197FAe4c7286"
+  },
+  "deployBlock": 47659833,
+  "deployer": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
+  "params": {
+    "arbitrationPeriod": 604800,
+    "challengePeriod": 43200,
+    "disputeWindow": 259200,
+    "evidencePeriod": 86400,
+    "maxMacaroonTtl": 3600,
+    "maxSlashBps": 5000,
+    "minStake": 10000000,
+    "selfSettleWindow": 7200,
+    "settlementFeeBps": 0,
+    "settlementGrace": 7200
+  },
+  "protocolVersion": "v3",
+  "roles": {
+    "attestationSigner": "0x5CC4180b4a3a8a41cEc5FA1D228589B44Ca96df3",
+    "owner": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
+    "roleCrossChain": "0x0000000000000000000000000000000000000000",
+    "roleDispute": "0x4ca4e412078858AA0f63EC104A87B226e53e0e5d",
+    "roleExit": "0x8E548F8c7d520E4ea161baC70ee709FC27671FD9",
+    "rolePaymentGateway": "0x0000000000000000000000000000000000000000",
+    "withdrawSigner": "0x5a79cB498837265534996869C54E0fF2a02BE746"
+  },
+  "usdcDecimals": 6
+}

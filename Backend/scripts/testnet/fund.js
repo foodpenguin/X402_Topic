@@ -4,7 +4,7 @@
 // **會送出鏈上交易**（僅測試網）。已達目標餘額的帳戶會略過，可重複執行。
 //
 //   node scripts/testnet/fund.js                 Base Sepolia：sender、solver、user、provider、user2
-//   node scripts/testnet/fund.js --chain ethereumSepolia   來源鏈：user、user2（跨鏈入金用）
+//   node scripts/testnet/fund.js --chain ethereumSepolia   來源鏈：user、user2（跨鏈入金用）、sender（Gasless 跨鏈燒毀的代送者，只需 ETH）
 //   node scripts/testnet/fund.js --dry-run       只顯示將撥出的金額
 
 "use strict";
@@ -24,7 +24,8 @@ const TARGETS = {
     user2: { eth: "0.01", usdc: "15" },
   },
   ethereumSepolia: {
-    user: { eth: "0.05", usdc: "20" },
+    sender: { eth: "0.05", usdc: "0" }, // 來源鏈的代送者（與目標鏈的結算送出者同一個地址），只付 gas
+    user: { eth: "0.3", usdc: "25" }, // 跨鏈實驗（EXP-2）要送數十筆燒毀
     user2: { eth: "0.05", usdc: "10" },
   },
 };

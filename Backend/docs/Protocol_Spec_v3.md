@@ -376,3 +376,162 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 | 保存的證明已失效 | 轉送者丟棄並請 Circle 重新出具；期間沒有交易上鏈 |
 | Solver 事件的鏡像寫入失敗 | 成為死信、`/meta` 為 degraded，但不阻擋任何帳戶的簽發與出金（入帳由 Vault 事件決定） |
 | owner 停用來源 domain | 該鏈在途訊息的 `settle` revert、訊息不被消耗；重新啟用後照常完成 |
+
+---
+
+## 13. Gasless 代送（簽名授權加代送者）
+
+使用者只簽名，交易由代送者送出並付 gas。實作在 `foundry/src/{RouterBase,DepositRouter,SourceRouter}.sol`、`Vault.sol` 的 `*WithdrawFor`、
+`Backend/src/gasless/`、`Backend/src/workers/gaslessRelayer.js`。未設定 `GASLESS_ENABLED=true` 時不提供。
+
+本專案不採用 ERC-4337 與第三方 Paymaster：D12 只支援 EOA，而 EOA 加上「簽名授權＋代送者」就能達到使用者不持有 gas 代幣的效果。
+`PaymentGateway` 合約與 `ROLE_PAYMENT_GATEWAY` 維持停用（D10）；代送者與 Router 都不持有任何 Vault 角色。
+
+### 13.1 原則
+
+- 代送者沒有鏈上特權，也不能更改使用者簽過的任何條件。它付 gas，收取簽名中寫明的手續費，僅此而已。
+- 帳本規則不變：入帳只來自 Vault 的 `Deposit` 事件，出金由 `Withdrawn` 事件銷帳。代送流程的資料表（`RelayRequest`）只追蹤進度。
+- 代送失敗或 Gateway 停機時，使用者的資金沒有變動：授權沒被使用就什麼都沒發生；出金的 proof 仍可由帳戶自行送出。
+
+### 13.2 入金與跨鏈燒毀
+
+使用者簽 USDC 的 EIP-3009 `ReceiveWithAuthorization{from, to, value, validAfter, validBefore, nonce}`，其中 `to` 是 Router。
+`receiveWithAuthorization` 只有收款合約本身能呼叫，所以這份簽名只能經由 Router 使用。
+
+`nonce` 不是隨機數，而是由 Router 依其餘條件重算：
+
+| 合約 | nonce |
+|---|---|
+| DepositRouter（目標鏈） | `keccak256(abi.encode(DEPOSIT_TAG, chainid, router, beneficiary, fee, feeRecipient, salt))` |
+| SourceRouter（來源鏈） | `keccak256(abi.encode(BURN_TAG, chainid, router, beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold, salt))` |
+
+送出交易的人更改其中任何一項，Router 算出的就不是使用者簽過的 nonce，USDC 會拒絕。金額與期限則在 EIP-3009 的簽名本身。
+
+- Router 收款後把 `fee` 付給 `feeRecipient`，其餘存入 `Vault.depositFor(beneficiary)`，或在來源鏈以 CCTP 燒毀（之後同 §12；
+  目標鏈看到的 salt 為 `keccak256(abi.encode(payer, salt))`，付款人取自 Router 的 `Burned` 事件）。
+- 手續費付給簽名指定的收款人，不是「誰送出就給誰」。任何人都能送出這筆交易，但抄走交易搶先送出的人拿不到手續費，
+  代送者也不會因此白付 gas 之外再損失收入。`feeRecipient` 為零地址時才付給 `msg.sender`（由使用者自己選擇開放給任何代送者）。
+- 規則：`fee < amount`；跨鏈另有 `maxFee < amount − fee`。Gateway 另要求 `fee` 不低於設定的下限、扣費後不低於最低金額、
+  `validBefore` 至少比該鏈的時間晚 `GASLESS_MIN_VALIDITY_SECONDS`。
+- Router 不可升級、沒有 owner、交易之間不留資金。誤轉進去的代幣無法取回（沒有任何管理函式）。
+
+### 13.3 出金
+
+沿用 §4 的 `WithdrawProof`。`Vault.userWithdrawFor`／`providerWithdrawFor` 與自行出金做相同的檢查（期限、nonce、簽署者、每日上限、可動用額、pause），
+帳戶由參數指定，款項只付給該帳戶。
+
+自行出金時「帳戶本人送出交易」就是同意。代送時改由 Vault 驗證帳戶對 `WithdrawRequest{account, amount, timestamp}`（domain A）的簽名，
+也就是帳戶向 Gateway 申請出金時簽的那一份，且只在簽名後 `RELAY_CONSENT_WINDOW`（2 小時）內有效。
+因此單有出金簽署金鑰不足以把任意帳戶的餘額推出 Vault；還需要該帳戶近期對同一金額簽過出金請求。
+殘餘：在視窗內，同一份同意可以配上另一張同額的 proof（由持有出金簽署金鑰者簽出），款項仍只會到帳戶本人。
+
+出金代送不收費，由 Gateway 補貼：每個帳戶每 24 小時有次數上限，全體另有每日總量上限。超過時不簽出 proof（整筆回滾），
+帳戶可改為不要求代送、自行送出。
+
+### 13.4 代送者（`gaslessRelayer`）
+
+每筆請求的處理一律先讀鏈上的「是否已使用」（`USDC.authorizationState` 或 `Vault.isNonceUsed`，與同一輪讀到的區塊高度一致地讀取）：
+
+1. 已使用：不再送。依交易收據或 Router 的事件結案；送出者不是本服務時記為 `external`。
+   授權已被使用但 Router 沒有事件，表示使用者在代幣合約上取消了授權：隔一段時間再確認後標為 `CANCELLED`。
+2. 未使用：先處理已廣播的交易（查收據、原樣重播），再判斷是否過期（`EXPIRED`），最後才建立新的交易。
+3. 未知（RPC 錯誤等）：不改狀態。
+
+送出的方式是先簽名並保存交易、再廣播。廣播的回應遺失或等不到確認時，請求停在 `SENT` 並帶著交易雜湊；之後只會原樣重播同一筆已簽交易。
+只有代送者帳戶的 nonce 已被別的交易用掉、而這筆交易沒有收據時，才重新建立交易。
+
+| 狀態 | 意義 |
+|---|---|
+| `QUEUED` → `SENT` | 已受理 → 已簽名並廣播 |
+| `CONFIRMED` | 交易有 1 個確認。`finalized = true` 才是已達 finality 並再次核對過收據；之前若被重組掉且授權仍未使用，退回 `QUEUED` 以同一份授權重送 |
+| `FAILED` | 模擬或執行 revert，且鏈上確認授權未被使用。資金沒有變動；同一份簽名可以重新送件 |
+| `EXPIRED` | 期限已過而未使用。出金 proof 的帳本回收仍由 `reclaimCron` 在 finality 區塊確認 nonce 未使用後進行 |
+| `CANCELLED` | 授權已被使用者取消 |
+
+這些狀態都不改變帳本。`CONFIRMED` 也不代表帳本已更新：入金看 `credit.ledgerApplied`，跨鏈看對應的跨鏈入金，出金看 `withdrawal.status`。
+
+### 13.5 已知限制與殘餘風險
+
+- 手續費下限是營運者設定的固定金額，不隨 gas 價格調整。gas 價格高於 `GASLESS_MAX_GAS_PRICE_GWEI`（選填）時代送者暫不送出；
+  未設定上限時，gas 高漲期間代送者可能虧損。代送的總支出沒有鏈上的上限，需以監控與金鑰內的餘額控制。
+- 目標鏈的代送預設與結算共用送出者金鑰（同一條 nonce 序列，彼此會互相等待）；設定 `GASLESS_RELAYER_KEY` 可分開。
+- 同一把金鑰只應由一個行程使用。多個行程不會造成重複入帳或出金（鏈上的 nonce 只能用一次），但會多付 revert 的 gas。
+- 使用者可以在送件後自己搶先使用或取消授權，讓代送者的交易 revert。損失的是代送者的 gas；手續費下限與每帳戶的排隊上限是唯一的防護。
+- EIP-3009 只有支援它的代幣才能使用（Circle 的 USDC 支援；啟動時會核對 `DOMAIN_SEPARATOR`）。
+
+### 13.6 推演檢查
+
+| 情境 | 結果 |
+|---|---|
+| 代送者把手續費改高、把受益人或手續費收款人換成自己 | nonce 不符，USDC 拒絕（`invalid signature`） |
+| 同一份簽名重送、回應遺失、等待逾時 | 只有一列請求；在途的交易只會被原樣重播，授權在鏈上只生效一次 |
+| 別人抄走交易搶先送出 | 入金照常完成；手續費仍付給簽名指定的收款人；Gateway 記為 `external` |
+| 使用者送件後把錢轉走或取消授權 | 模擬 revert → `FAILED`，或 `CANCELLED`；沒有任何入帳 |
+| 已確認的代送交易被重組掉 | finality 核對時發現收據不在且授權未使用 → 退回 `QUEUED` 重送；使用者不需要重新簽名 |
+| 出金簽署金鑰外洩 | 沒有帳戶本人近期的出金請求簽名，不能代送任何帳戶的出金 |
+| Vault 暫停 | 代送出金被拒並標為 `FAILED`；proof 不受影響，恢復後帳戶可自行送出，逾期由既有流程回收 |
+| Gateway 停機 | 沒有代送；已簽的授權逾期失效。入金可改為自行送交易，出金可自行送 proof 或走 Exit |
+
+## 14. 原子化 Zap（Uniswap v3 → USDC → 入金或燒毀）
+
+一筆交易完成「把其他代幣換成 USDC」與「入金」（同鏈，`DepositRouter.zapAndDeposit`）或「CCTP 燒毀」（跨鏈，`SourceRouter.zapAndBurn`）。
+交易由使用者自己送出；Gateway 只提供唯讀的報價（`/zap/quote`，Uniswap QuoterV2 的 `eth_call`）。Vault 仍只持有 USDC（D9）。
+
+- `swaps[]`：每筆 `{tokenIn, amountIn, path}`。`tokenIn` 為零地址表示 ETH（Router 先包成 WETH）；`tokenIn` 就是 USDC 時 `path` 留空、不換幣。
+  可以有多筆輸入與多跳路徑，合併成一次入金或一次燒毀。
+- Router 的檢查：路徑必須由輸入代幣開始、以 USDC 結束；`msg.value` 必須恰等於 ETH 輸入的總和；實收以餘額差計算；
+  總產出不得低於 `minUsdcOut`；超過 `deadline` 即失敗。
+- 輸入必須被完全用掉。池子的流動性不足時 Uniswap 只會成交一部分，而報價合約不會標示部分成交；這時 Router 讓整筆交易失敗
+  （`Router__PartialFill`），不會把沒用掉的輸入留在合約裡。使用者應改用較小的金額或別的路徑。
+- 跨鏈 Zap 的燒毀金額是實際換得的 USDC，送出前無法確知；`maxFee` 依報價估計。之後的流程同 §12。
+
+限制：報價只是試算，實際成交量以鏈上為準。測試網的池子價格是任意的、流動性也可能變動。轉帳時扣費的代幣可以使用，但產出以實收計算。
+Router 沒有 owner，也沒有取回誤轉資金的函式。
+
+## 15. 點對點會話協議（鏈下）
+
+參考實作在 `Backend/sdk/common/session.js`、`sdk/provider/`、`sdk/agent/`。這一層只在使用者與供應商之間進行，合約與 Gateway 都不驗證這些簽名；
+供應商不採用時，憑證退回單純的持有者憑證。
+
+型別（EIP-712，domain A，以 Vault 為 `verifyingContract`；型別名稱與鏈上會驗證的型別不同，簽名不能互相冒用）：
+
+| 型別 | 簽署者 | 內容 |
+|---|---|---|
+| `SessionKey{macaroonId, sessionKey, expiresAt}` | 付款人，簽一次 | 授權一把臨時金鑰代表這張憑證發出請求 |
+| `Voucher{macaroonId, seq, cumulativeAmount, requestHash}` | 會話金鑰，每次呼叫 | 序號必須恰為下一個；累計金額必須恰好增加這次的價格；綁定這次請求的方法、路徑與內容 |
+| `Receipt{macaroonId, seq, cumulativeAmount, responseHash}` | 供應商，每次成功的呼叫 | 確認到這個序號為止的累計金額，並綁定回應的狀態碼與內容 |
+
+HTTP 標頭：`PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE` 依 x402 v2（base64 的 JSON）；
+`X402-SESSION`、`X402-VOUCHER`、`X402-RECEIPT` 是本專案的擴充。
+
+作用：
+
+- 截取 `PaymentPayload` 的人沒有會話金鑰，無法發出請求。會話金鑰一旦綁定，之後沒有 Voucher 的請求一律拒絕。
+- 供應商回報的金額有使用者（經會話金鑰）簽過的累計金額為憑；使用者有供應商簽過的票根為憑。
+- 主金鑰只在開始時簽兩次（圈存授權、會話金鑰），之後的呼叫不需要主金鑰，也不經過 Gateway。
+- 失敗的呼叫（4xx、5xx）不計費，沒有票根，序號不前進。
+
+殘餘風險（如實）：
+
+- 鏈上結算不驗證 Voucher。供應商仍可回報高於最後一張 Voucher 的金額（上限是 `maxCap`）；這時 Voucher 與 Receipt 是使用者在爭議中可出示的證據，
+  而爭議的判定仍受 §6 的限制（協議看不到服務內容）。
+- 公平交換無法完全保證：供應商收到第 N 張 Voucher 後可以不提供服務。損失上限是一次呼叫的價格。
+- 402 回應沒有簽名，轉送者可以改動其中的價格。使用者依改過的價格簽出的 Voucher 會被誠實的供應商拒絕（金額不符），不會被多收；
+  但會浪費一次圈存。代理端以每分鐘開新會話的上限限制這種干擾。
+- 供應商的「同一張憑證只簽一份用量回報」靠持久的 store 保證（比較後寫入、回報只保存一份）。所有處理同一個供應商地址的行程必須共用同一個 store；
+  store 遺失或各用各的時，同一張憑證可能被簽出第二份不同金額的回報，而雙簽是可被罰沒的（D14）。
+
+代理端（`sdk/agent`）的信任起點是自己的設定與自己的 RPC，不是 Gateway：Vault 與 Registry 的位址由設定給定，USDC 由代理自己讀鏈上的 Vault；
+補充餘額時要簽的授權與要送的交易都由代理自己組，Gateway 回傳的位址只用來核對，金額與手續費受預算政策的上限約束。
+
+## 16. 端對端加密（最小示範）
+
+`Backend/sdk/common/e2ee.js`。不屬於核心支付協議；用來示範請求與回應的內容可以對中間的轉送者（API 聚合器、代理）保密。
+
+- 供應商在 Registry 註冊時登記 32 bytes 的 X25519 公鑰。使用者必須從**鏈上**取得它，不採信 402 回應或轉送者提供的公鑰。
+- 每次請求產生臨時 X25519 金鑰對，與供應商公鑰做 ECDH；以 HKDF-SHA256（salt 為兩把公鑰）衍生請求與回應各一把 AES-256-GCM 金鑰。
+- 附加驗證資料綁定 `macaroonId`、`seq`、方法與路徑（回應另加狀態碼）：密文不能被搬到另一張憑證、另一個序號或另一個端點重放。
+- Voucher 與 Receipt 簽的是線上傳送的內容（密文），所以轉送者改動密文或回應都會被發現。
+
+限制：只保護內容，不隱藏後設資料（大小、時間、端點、付款人與收款人、金額）；不取代 TLS；供應商的長期私鑰外洩時，錄下的請求與對應的回應都能被解開；
+目前的 Registry 只在註冊時設定公鑰，更換需要重新註冊。

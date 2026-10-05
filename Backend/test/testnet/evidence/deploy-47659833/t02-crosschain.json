@@ -1,0 +1,111 @@
+{
+  "recordedAt": "2026-10-04T05:50:07.538Z",
+  "destinationChainId": 84532,
+  "sourceChainId": 11155111,
+  "steps": [
+    {
+      "name": "config",
+      "at": "2026-10-04T05:23:39.644Z",
+      "fees": {
+        "platformFeeBps": 10,
+        "solverSpreadBps": 20,
+        "cctpFastFeeBps": 1,
+        "cctpStandardFeeBps": 0,
+        "cctpFeeSource": "circle"
+      },
+      "solver": {
+        "address": "0x83993919a629F8AFADb4327617F2b926B82DEDF4",
+        "minAmount": "100000",
+        "maxAmount": "10000000",
+        "frontsFastTransfers": false,
+        "available": true,
+        "reason": null,
+        "liquidity": "25000000",
+        "pending": "0",
+        "maxOutlay": "25000000"
+      },
+      "mockCctp": false
+    },
+    {
+      "name": "A burn on Ethereum Sepolia (standard finality)",
+      "at": "2026-10-04T05:24:53.861Z",
+      "tx": "0x6dc78b49e096a4d727846e229d37230b047648452af2bd9659470205efe9a4d9",
+      "block": 11840267,
+      "amount": "5000000"
+    },
+    {
+      "name": "A fronted by the solver: Vault credited on-chain",
+      "at": "2026-10-04T05:25:11.697Z",
+      "tx": "0x645fec49bb1abd847c1336847de55b10bf102228a7b6b9323863d8b6597aea1b",
+      "block": 47661611,
+      "userAmount": "4985000",
+      "secondsFromBurn": 89
+    },
+    {
+      "name": "B burn on Ethereum Sepolia (fast transfer)",
+      "at": "2026-10-04T05:26:41.824Z",
+      "tx": "0xaa0c116de08d345edd7fbb4313b15cba8b3fedc076e8cb778c77976711c47798",
+      "maxFee": "300",
+      "feeSource": "circle"
+    },
+    {
+      "name": "B settled by the Gateway relayer: direct deposit",
+      "at": "2026-10-04T05:29:33.263Z",
+      "tx": "0x653e122529e4a0eb473d43dfd4b56a12170c0a0cd7f44def38f072c2d2a159b1",
+      "cctpFee": "300",
+      "credited": "2996700",
+      "secondsFromBurnStartToSettle": 133
+    },
+    {
+      "name": "C burn on Ethereum Sepolia (relayer stopped)",
+      "at": "2026-10-04T05:29:53.126Z",
+      "tx": "0xfd020a766c0688d3e934a968b988422d04b77332ce8f3c748df30a7c3e4c9ecb"
+    },
+    {
+      "name": "C user submitted settle on Base Sepolia",
+      "at": "2026-10-04T05:30:00.924Z",
+      "tx": "0xeefb92543828ca31331cabf4924c00f8353722825dae0f4361b6973da381d7b2",
+      "block": 47661755,
+      "gasUsed": "279402",
+      "credited": "1997800"
+    },
+    {
+      "name": "C closed by the Gateway from the mirrored event (no second settle)",
+      "at": "2026-10-04T05:33:56.484Z",
+      "closedWithTx": "0xeefb92543828ca31331cabf4924c00f8353722825dae0f4361b6973da381d7b2",
+      "senderTxsDuringC": 0
+    },
+    {
+      "name": "A ledger applied by the Indexer",
+      "at": "2026-10-04T05:33:57.735Z",
+      "phase": "CREDITED",
+      "secondsFromBurnStart": 618
+    },
+    {
+      "name": "A solver reimbursed by the CCTP mint",
+      "at": "2026-10-04T05:41:21.237Z",
+      "tx": "0x1c4fa53145166c9c80cc22f0010b88a22959f9a9d9a47bfb22807805c7c53a6c",
+      "reimbursed": "5000000",
+      "solverProfit": "10000",
+      "secondsFromBurnStart": 1057
+    },
+    {
+      "name": "final reconciliation clean",
+      "at": "2026-10-04T05:50:07.538Z",
+      "reconciledAtBlock": 47662259,
+      "accounts": 3,
+      "watcher": {
+        "scannedBlock": 11840337,
+        "headBlock": 11840339,
+        "lastError": null,
+        "updatedAt": 1791092481
+      }
+    }
+  ],
+  "contracts": {
+    "solver": "0x3e67910607f5c5318565C5f3359e2d5a9A0d30D3",
+    "vault": "0x91d08EDafCA09bE0a970eFa2de3F3BED71cf6500",
+    "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
+  },
+  "result": "passed"
+}

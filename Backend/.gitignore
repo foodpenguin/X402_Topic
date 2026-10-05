@@ -21,3 +21,6 @@ build/
 test/integration/.tmp/
 # 測試網驗收腳本的續跑狀態（含已簽名的支付憑證）
 test/testnet/.state/
+
+# examples/provider-server.js 的會話與結算證據（本機）
+.provider-store/

@@ -1,0 +1,109 @@
+[
+  {
+    "label": "t01-core: registerProvider",
+    "chain": "baseSepolia",
+    "tx": "0xb2a782afb7930b8c79926977d7538dc45fdc781c0117d9f332bb1de1a716d781"
+  },
+  {
+    "label": "t01-core: deposit user 20 USDC",
+    "chain": "baseSepolia",
+    "tx": "0x477c01418525a269a62bfa35ae5575212e71c6543ea6a9b0dd864336e51e024a"
+  },
+  {
+    "label": "t01-core: deposit user2 2 USDC (poisoned for E6)",
+    "chain": "baseSepolia",
+    "tx": "0xb1a958e66304b150e34612763ca69b325acd260dcc096654f31c69ce963925ec"
+  },
+  {
+    "label": "t01-core: E4 broadcast response lost -> kept in flight -> resolved by receipt; charged once",
+    "chain": "baseSepolia",
+    "tx": "0x20fc299a65bc670bcd191efac9d7d31c219f1a67c34f89792bfcb98edd7ce20f",
+    "items": 3
+  },
+  {
+    "label": "t01-core: withdrawals executed on-chain [provider withdraw]",
+    "chain": "baseSepolia",
+    "tx": "0xba0f8cb9706fc9bafdd8f44caeca0ed7debb0dbff025fc50d6989d10c08f5d9d"
+  },
+  {
+    "label": "t01-core: withdrawals executed on-chain [user withdraw]",
+    "chain": "baseSepolia",
+    "tx": "0x126b4ee164c281da7c7cb0a8de4c0972d96bf577123b031b24fc2ec75424bd7c"
+  },
+  {
+    "label": "t04-gasless: A gasless deposit confirmed on Base Sepolia",
+    "chain": "baseSepolia",
+    "tx": "0xd10ff43e5b4ad382120fd1c337f0051649c61607b82fcd4a2ece2dc7e5a6daa3"
+  },
+  {
+    "label": "t04-gasless: B gasless burn confirmed on Ethereum Sepolia",
+    "chain": "ethereumSepolia",
+    "tx": "0x2d44e356769572b5bdbf5fadc841ca2c9721670e861ee2c2e577ca014284c238"
+  },
+  {
+    "label": "t04-gasless: B credited in the Vault [credit]",
+    "chain": "baseSepolia",
+    "tx": "0x418cd7b29d2a778798c7b633d88aec97f0f86929237356106d7a8ef5c0cdebad"
+  },
+  {
+    "label": "t04-gasless: C relayed withdrawal confirmed",
+    "chain": "baseSepolia",
+    "tx": "0x272f17c4f21b6419e1ac26247adc1b71e2f0382167635ea2d5112adcad907f2e"
+  },
+  {
+    "label": "t04-gasless: B settled by CCTP [settle]",
+    "chain": "baseSepolia",
+    "tx": "0x5dcb0dafb6b4e2bae5ff789e66a5bfd744ef05237963f0461a8196243f81f145"
+  },
+  {
+    "label": "t05-zap: A zapAndBurn on Ethereum Sepolia (ETH → USDC → CCTP burn; one transaction)",
+    "chain": "ethereumSepolia",
+    "tx": "0xaf855c7dec910eb5319d1e0a61291c7edbf0c7374e1efa2226a3125d76a5020b"
+  },
+  {
+    "label": "t05-zap: A credited in the Vault [credit]",
+    "chain": "baseSepolia",
+    "tx": "0x54923ff8ee23b11f82cc2f8a6d612e9701fa39df94d5afe1c8e390c6de886ef8"
+  },
+  {
+    "label": "t05-zap: B zapAndDeposit on Base Sepolia (ETH → USDC → Vault; one transaction)",
+    "chain": "baseSepolia",
+    "tx": "0x7c563b4f2833657b61fa017a2b9c2756755dd20811f6ae05ad1428870cfd887a"
+  },
+  {
+    "label": "t05-zap: A settled by CCTP [settle]",
+    "chain": "baseSepolia",
+    "tx": "0x7844609ecf7358ddfcd8db3c2e27cc2d96a8325315e4f9fd45b7044a34496ef4"
+  },
+  {
+    "label": "t06-agent: A provider registered on-chain with endpoint and X25519 key",
+    "chain": "baseSepolia",
+    "tx": "0x126413160d1a701f37a33b8a38361d1ee9315fbe137627a032038d7db93ea6ec"
+  },
+  {
+    "label": "ERC-20 transfer (USDC)",
+    "chain": "baseSepolia",
+    "tx": "0xd3c7aa675e7e8efb80148d2bf466b24141dd51facf80bdde50a4f915517dc44c"
+  },
+  {
+    "label": "t06-agent: D settled on-chain by the gateway's batch poster",
+    "chain": "baseSepolia",
+    "tx": "0xa46632c5e6f46ee45abc791068412bb97df98db8d7a79ddaa4bfdbd61282c978",
+    "items": 1
+  },
+  {
+    "label": "EIP-3009 transferWithAuthorization (USDC) #1",
+    "chain": "baseSepolia",
+    "tx": "0x4e0fefb2a9463e63edfcd24f6a6d31e678f1717b649434e232872d8d0a0b445a"
+  },
+  {
+    "label": "EIP-3009 transferWithAuthorization (USDC) #2",
+    "chain": "baseSepolia",
+    "tx": "0xd7a8cea87574d6326d58b26ddf1ed7c4f9633a3ac0e7e712b652e171f91a02bd"
+  },
+  {
+    "label": "EIP-3009 transferWithAuthorization (USDC) #3",
+    "chain": "baseSepolia",
+    "tx": "0xfb636fb891d539df4035e467ffd371a7c98888108be6f11b2ea9851c43f24dcc"
+  }
+]

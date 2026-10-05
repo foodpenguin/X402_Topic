@@ -29,6 +29,10 @@ const LIMITS = {
   meta: { maxRequests: 60, windowSeconds: 60 },
   crosschain_read: { maxRequests: 120, windowSeconds: 60 }, // 前端輪詢入金進度
   crosschain_register: { maxRequests: 20, windowSeconds: 60 }, // 每次會向來源鏈 RPC 取一次收據
+  gasless_read: { maxRequests: 120, windowSeconds: 60 }, // 輪詢代送進度
+  gasless_submit: { maxRequests: 10, windowSeconds: 60 }, // 每次受理會讀數次鏈上狀態，成立後由 Gateway 付 gas
+  zap_read: { maxRequests: 60, windowSeconds: 60 },
+  zap_quote: { maxRequests: 30, windowSeconds: 60 }, // 每次報價是數個 eth_call
 };
 const DEFAULT = { maxRequests: 30, windowSeconds: 60 };
 

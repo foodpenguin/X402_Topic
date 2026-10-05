@@ -25,7 +25,11 @@ info:
     **跨鏈入金**（`/crosschain/*`，規格 §12）：Circle CCTP V2 ＋ 白名單 Solver 墊付。這些端點不經手資金、不要求簽名；
     入帳只來自 Vault 的 `Deposit` 事件。部署未設定跨鏈時 `/crosschain/config` 回 `{ enabled: false }`，其餘回 501。
 
-    **已停用**（本階段不提供，D10）：Gas 代付、v2 的 `/settlement/batches`、
+    **Gasless 代送**（`/gasless/*`，規格 §13）：使用者簽 USDC 的 EIP-3009 授權，由代送者付 gas 送出。代送者沒有鏈上特權，
+    也不能更改簽名涵蓋的條件；這些端點不改帳本。出金的代送由 withdraw 端點的 `relay: true` 要求（免費，有每日次數上限）。
+    **原子化 Zap**（`/zap/*`，規格 §14）：唯讀的設定與報價；Zap 交易由使用者自己送出。
+
+    **已停用**（本階段不提供，D10）：經 `PaymentGateway` 合約（`ROLE_PAYMENT_GATEWAY`）的 Gas 代付、v2 的 `/settlement/batches`、
     `/internal/webhook/*`、`/admin/solvers*`、經 Gateway 代理的爭議寫入端點（爭議直接在鏈上操作）。
 
     **信任假設（測試網）**：合約 owner 為單一 EOA、沒有 timelock（D17），可即時升級與變更設定；
@@ -43,6 +47,8 @@ tags:
   - name: provider
   - name: x402
   - name: crosschain
+  - name: gasless
+  - name: zap
   - name: system
   - name: admin
 
@@ -265,6 +271,9 @@ paths:
         `signature` 為帳戶對 `WithdrawRequest{account, amount, timestamp}` 的簽名（一次性）。
         成功時帳本已由可用餘額轉入待出金；以回傳的參數呼叫 `Vault.userWithdraw`。
         proof 逾期未用，於鏈上確認 nonce 未使用後自動退回可用餘額。
+        `relay: true` 時由 Gateway 以 `Vault.userWithdrawFor` 免費代送（款項只付給帳戶本人；Vault 另驗證這份 `WithdrawRequest` 簽名
+        作為帳戶本人的同意，簽名後兩小時內有效），回應的 `relay` 帶有代送請求；
+        代送失敗不影響 proof，帳戶仍可在期限內自行執行。超過每日免費次數時回 429 且不簽出 proof。
       parameters: [{ $ref: "#/components/parameters/AddressPath" }]
       requestBody:
         required: true
@@ -280,6 +289,8 @@ paths:
         "400": { description: 簽名無效（40013）、金額無效（40011）、低於最低出金額（40044） }
         "402": { description: 可動用餘額不足（40012）或超過鏈上可動用額（40047） }
         "409": { description: 簽名請求已使用（40018）、Exit 進行中（40049）、鏈上 nonce 超前（40902） }
+        "429": { description: 限流（42901）或今日免費代送次數已用完（42902，僅 relay=true） }
+        "501": { description: FEATURE_DISABLED（50003）：要求代送但此部署未啟用 }
         "503": { description: 鏈上狀態不可用（50301）或 Indexer 缺口／停滯（50302） }
 
   /user/{address}/macaroons:
@@ -694,7 +705,7 @@ paths:
   /user/{address}/crosschain/deposits:
     get:
       tags: [crosschain]
-      summary: 帳戶的跨鏈入金（受益人或來源鏈送出者為此地址）
+      summary: 帳戶的跨鏈入金（受益人、來源鏈送出者或經 Router 的付款人為此地址）
       parameters:
         - { $ref: "#/components/parameters/AddressPath" }
         - { $ref: "#/components/parameters/Page" }
@@ -709,6 +720,148 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/CrossChainDeposit" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+
+  /gasless/config:
+    get:
+      tags: [gasless]
+      summary: Gasless 代送的設定
+      description: |
+        各類代送是否啟用、Router 位址、手續費下限，以及使用者簽名所需的資料（USDC 的 EIP-712 domain、
+        `ReceiveWithAuthorization` 型別、nonce 的組成）。未啟用的項目只回 `{ enabled: false }`。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GaslessConfig" }
+
+  /gasless/deposit:
+    post:
+      tags: [gasless]
+      summary: 代送入金（同鏈）
+      description: |
+        使用者簽 USDC 的 EIP-3009 `ReceiveWithAuthorization`（`to` 為 DepositRouter、`value` 為 `amount`），
+        其中 nonce 必須是 `keccak256(abi.encode(tag, chainId, router, beneficiary, fee, feeRecipient, salt))`，
+        `feeRecipient` 為 `GET /gasless/config` 回報的代送者地址。Router 收款後把 `fee` 付給 `feeRecipient`
+        （不是「誰送出就給誰」：抄走交易搶先送出的人拿不到），其餘 `Vault.depositFor(beneficiary)`。
+        受理不動資金；同一份簽名重送回傳同一筆請求（`replay: true`）。`CONFIRMED` 表示交易已有 1 個確認，
+        `finalized` 為 true 才是已達 finality；之前若被重組掉，Gateway 會以同一份授權重送，用戶端不需要重新簽名。
+        Gateway 帳本要等 `credit.ledgerApplied` 為 true。先前被鏈拒絕（FAILED）而授權仍未使用時，重送會重新排入。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GaslessDepositRequest" }
+      responses:
+        "200":
+          description: 已受理（或同一份請求的現況）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RelayRequest" }
+        "400": { description: 簽名與條件不符（40013）、手續費低於下限（40051）、金額無效（40011）、授權期限不符（40052）、鏈不符（40016） }
+        "402": { description: 錢包的 USDC 少於授權金額（40053） }
+        "409": { description: 授權已被使用或取消（40018） }
+        "429": { description: 限流（42901）或此帳戶排隊中的請求已達上限（42902） }
+        "501": { description: FEATURE_DISABLED（50003） }
+        "503": { description: CHAIN_UNAVAILABLE（50301） }
+
+  /gasless/burn:
+    post:
+      tags: [gasless]
+      summary: 代送跨鏈燒毀（來源鏈）
+      description: |
+        與代送入金相同，但在來源鏈進行：`to` 為 SourceRouter，nonce 為
+        `keccak256(abi.encode(tag, chainId, router, beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold, salt))`。
+        Router 扣除 `fee` 後以 CCTP 燒毀，之後與一般跨鏈入金相同（`burn.crossChainDepositId` 出現後以
+        `GET /crosschain/deposits/{id}` 追蹤）。目標鏈看到的 salt 為 `burn.hookSalt = keccak256(abi.encode(from, salt))`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GaslessBurnRequest" }
+      responses:
+        "200":
+          description: 已受理（或同一份請求的現況）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RelayRequest" }
+        "400": { description: 同 /gasless/deposit；另有 maxFee 不小於扣費後金額（40011）、minFinalityThreshold 不是 1000 或 2000（40001） }
+        "402": { description: 錢包的 USDC 少於授權金額（40053） }
+        "409": { description: 授權已被使用或取消（40018） }
+        "429": { description: 限流（42901）或此帳戶排隊中的請求已達上限（42902） }
+        "501": { description: FEATURE_DISABLED（50003） }
+        "503": { description: CHAIN_UNAVAILABLE（50301） }
+
+  /gasless/requests/{id}:
+    get:
+      tags: [gasless]
+      summary: 單筆代送請求的進度
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RelayRequest" }
+        "404": { description: RELAY_NOT_FOUND（40405） }
+
+  /user/{address}/gasless/requests:
+    get:
+      tags: [gasless]
+      summary: 帳戶的代送請求（付款人、出金帳戶或受益人為此地址）
+      parameters:
+        - { $ref: "#/components/parameters/AddressPath" }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/RelayRequest" } }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+
+  /zap/config:
+    get:
+      tags: [zap]
+      summary: Zap 的設定
+      description: |
+        `destination` 為同鏈 Zap（DepositRouter.zapAndDeposit），`source` 為跨鏈 Zap（SourceRouter.zapAndBurn）。
+        未部署的一側回 `{ enabled: false }`。`tokens` 只是常用清單；任何與 WETH 或 USDC 有 Uniswap v3 池的 ERC-20 都能報價。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZapConfig" }
+
+  /zap/quote:
+    get:
+      tags: [zap]
+      summary: Zap 報價
+      description: |
+        以 Uniswap QuoterV2 試算把 `tokenIn` 換成 USDC 的數量，並回傳可直接帶入 Router 的參數
+        （`swaps`、`minUsdcOut`、`deadline`、`value`，跨鏈時另有 `burn`）。Zap 交易由使用者自己送出；
+        ERC-20 輸入需先依 `approval` 授權 Router。報價只是試算，實際成交量以鏈上為準，低於 `minUsdcOut` 時整筆 revert。
+      parameters:
+        - { name: chainId, in: query, schema: { type: integer }, description: 目標鏈（同鏈 Zap，預設）或來源鏈（跨鏈 Zap） }
+        - { name: tokenIn, in: query, schema: { type: string, default: ETH }, description: 代幣位址；ETH 或零位址表示原生代幣 }
+        - { name: amountIn, in: query, required: true, schema: { type: string }, description: 輸入代幣的最小單位 }
+        - { name: slippageBps, in: query, schema: { type: integer } }
+        - { name: mode, in: query, schema: { type: string, enum: [solver, fast], default: solver }, description: 只用於跨鏈 Zap }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZapQuote" }
+        "400": { description: 沒有可用的路徑（40054）、金額無效（40011）、位址無效（40010）、不支援的鏈（40016）、參數格式（40001） }
+        "501": { description: FEATURE_DISABLED（50003）：該鏈未部署 Zap 或沒有設定 Quoter }
+        "503": { description: CHAIN_UNAVAILABLE（50301） }
 
   /health:
     get:
@@ -938,6 +1091,7 @@ components:
         amount: { $ref: "#/components/schemas/Amount" }
         timestamp: { type: integer }
         signature: { $ref: "#/components/schemas/Signature" }
+        relay: { type: boolean, default: false, description: 由 Gateway 免費代送（規格 §13）；需部署啟用 }
     WithdrawProof:
       type: object
       properties:
@@ -953,6 +1107,14 @@ components:
         chainId: { type: integer }
         method: { type: string, enum: [userWithdraw, providerWithdraw] }
         replay: { type: boolean }
+        relay:
+          type: object
+          nullable: true
+          description: 代送請求（未要求代送時為 null）；進度見 GET /gasless/requests/{requestId}
+          properties:
+            requestId: { type: string, format: uuid }
+            status: { type: string }
+            txHash: { type: string, nullable: true }
     ChainTx:
       type: object
       properties:
@@ -1132,7 +1294,8 @@ components:
         id: { type: string, format: uuid }
         phase: { type: string, enum: [SOURCE_PENDING, SOURCE_CONFIRMED, CREDITED_ON_CHAIN, CREDITED, COMPLETED, REORGED, UNSUPPORTED, NEEDS_ATTENTION] }
         path: { type: string, nullable: true, enum: [SOLVER, DIRECT, null] }
-        depositor: { $ref: "#/components/schemas/Address" }
+        depositor: { allOf: [{ $ref: "#/components/schemas/Address" }], description: 在來源鏈呼叫 CCTP 的帳戶；經 SourceRouter 時為該合約 }
+        payer: { type: string, nullable: true, description: 經 SourceRouter（Zap 或代送）的燒毀：實際付款人；直接燒毀時為 null }
         beneficiary: { $ref: "#/components/schemas/Address" }
         amount: { $ref: "#/components/schemas/Amount" }
         maxFee: { $ref: "#/components/schemas/Amount" }
@@ -1186,3 +1349,224 @@ components:
             ledgerApplied: { type: boolean, description: Gateway 帳本已反映；為 true 後這筆餘額才能用於簽發憑證 }
         createdAt: { type: integer }
         updatedAt: { type: integer }
+    Eip712Domain:
+      type: object
+      properties:
+        name: { type: string }
+        version: { type: string }
+        chainId: { type: integer }
+        verifyingContract: { $ref: "#/components/schemas/Address" }
+    GaslessConfig:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        deposit:
+          type: object
+          description: 未啟用時只有 enabled=false
+          properties:
+            enabled: { type: boolean }
+            chainId: { type: integer }
+            router: { $ref: "#/components/schemas/Address" }
+            usdc: { $ref: "#/components/schemas/Address" }
+            vault: { $ref: "#/components/schemas/Address" }
+            minFee: { $ref: "#/components/schemas/Amount" }
+            minAmount: { type: string, description: 扣除手續費後的最低金額 }
+            maxAmount: { type: string }
+            minValiditySeconds: { type: integer, description: validBefore 至少要比該鏈的最新區塊時間晚這麼久 }
+            usdcDomain: { allOf: [{ $ref: "#/components/schemas/Eip712Domain" }], nullable: true }
+            feeRecipient: { type: string, nullable: true, description: 手續費的收款人（Gateway 的代送者地址）；必須簽進 nonce }
+            relayer: { type: string, nullable: true, description: Gateway 的代送者地址 }
+            nonce:
+              type: object
+              description: nonce = keccak256(abi.encode(types, 依 fields 的順序))
+              properties:
+                tag: { type: string }
+                fields: { type: array, items: { type: string } }
+                types: { type: array, items: { type: string } }
+        burn:
+          type: object
+          description: 同 deposit，另有目標鏈與 finality 門檻
+          properties:
+            enabled: { type: boolean }
+            chainId: { type: integer }
+            router: { $ref: "#/components/schemas/Address" }
+            usdc: { $ref: "#/components/schemas/Address" }
+            destinationChainId: { type: integer }
+            destinationDomain: { type: integer }
+            solver: { $ref: "#/components/schemas/Address" }
+            minFee: { $ref: "#/components/schemas/Amount" }
+            minAmount: { type: string }
+            maxAmount: { type: string }
+            minValiditySeconds: { type: integer }
+            finality: { type: object, properties: { fast: { type: integer }, standard: { type: integer } } }
+            usdcDomain: { allOf: [{ $ref: "#/components/schemas/Eip712Domain" }], nullable: true }
+            feeRecipient: { type: string, nullable: true }
+            relayer: { type: string, nullable: true }
+            nonce:
+              type: object
+              properties:
+                tag: { type: string }
+                fields: { type: array, items: { type: string } }
+                types: { type: array, items: { type: string } }
+        withdraw:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            fee: { type: string, description: 出金代送不收費 }
+            dailyLimit: { type: integer, description: 每個帳戶每 24 小時的免費代送次數 }
+        authorization:
+          type: object
+          properties:
+            primaryType: { type: string }
+            types: { type: object }
+        maxPendingPerAccount: { type: integer }
+    GaslessDepositRequest:
+      type: object
+      required: [from, amount, fee, validBefore, salt, signature]
+      properties:
+        from: { $ref: "#/components/schemas/Address" }
+        beneficiary: { allOf: [{ $ref: "#/components/schemas/Address" }], description: Vault 的入帳對象；省略時為 from }
+        amount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: 授權金額（含手續費） }
+        fee: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: 付給 feeRecipient 的手續費；不得低於設定的下限 }
+        feeRecipient: { allOf: [{ $ref: "#/components/schemas/Address" }], description: 選填；提供時必須是 /gasless/config 回報的 feeRecipient（簽名的 nonce 一律以它計算） }
+        validAfter: { type: string, default: "0" }
+        validBefore: { type: string, description: Unix 秒 }
+        salt: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
+        signature: { $ref: "#/components/schemas/Signature" }
+        chainId: { type: integer, description: 選填；提供時必須與該種代送所在的鏈相同 }
+    GaslessBurnRequest:
+      allOf:
+        - { $ref: "#/components/schemas/GaslessDepositRequest" }
+        - type: object
+          properties:
+            maxFee: { type: string, default: "0", description: 允許 Circle 收取的最高費用 }
+            minFinalityThreshold: { type: integer, enum: [1000, 2000], default: 2000 }
+    RelayRequest:
+      type: object
+      description: |
+        一筆代送請求。status：QUEUED（已受理）→ SENT（已簽名並廣播）→ CONFIRMED（交易有 1 個確認；`finalized` 為 true 才是已達 finality）；
+        FAILED（鏈上不接受，授權未被使用）、EXPIRED（期限已過而未使用）、CANCELLED（授權已被使用者在代幣合約上取消）。
+        CONFIRMED 不代表 Gateway 帳本已更新：入金看 `credit.ledgerApplied`，跨鏈看對應的跨鏈入金，出金看 `withdrawal.status`。
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [DEPOSIT, BURN, WITHDRAW] }
+        status: { type: string, enum: [QUEUED, SENT, CONFIRMED, FAILED, EXPIRED, CANCELLED] }
+        finalized: { type: boolean, description: 已達 finality 並再次核對收據。為 false 的 CONFIRMED 仍可能因重組退回 QUEUED，由 Gateway 自動重送 }
+        chainId: { type: integer }
+        account: { $ref: "#/components/schemas/Address" }
+        beneficiary: { type: string, nullable: true }
+        amount: { $ref: "#/components/schemas/Amount" }
+        fee: { $ref: "#/components/schemas/Amount" }
+        netAmount: { $ref: "#/components/schemas/Amount" }
+        authNonce: { type: string, description: EIP-3009 nonce；出金為 WithdrawProof 的 nonce }
+        validBefore: { type: integer }
+        txHash: { type: string, nullable: true }
+        blockNumber: { type: integer, nullable: true }
+        relayer: { type: string, nullable: true }
+        external: { type: boolean, description: 鏈上生效的交易不是 Gateway 送出的（任何人都能以同一份簽名送出） }
+        attempts: { type: integer }
+        lastError: { type: string, nullable: true }
+        createdAt: { type: integer }
+        sentAt: { type: integer, nullable: true }
+        confirmedAt: { type: integer, nullable: true }
+        replay: { type: boolean, description: 只在受理的回應中出現 }
+        requeued: { type: boolean, description: 只在重新排入先前失敗的請求時出現 }
+        credit:
+          type: object
+          description: 只有 DEPOSIT
+          properties:
+            onChain: { type: boolean }
+            ledgerApplied: { type: boolean, description: Gateway 帳本已反映；為 true 後這筆餘額才能用於簽發憑證 }
+        burn:
+          type: object
+          description: 只有 BURN
+          properties:
+            maxFee: { type: string }
+            minFinalityThreshold: { type: integer }
+            hookSalt: { type: string }
+            crossChainDepositId: { type: string, nullable: true }
+        withdrawal:
+          type: object
+          description: 只有 WITHDRAW
+          properties:
+            id: { type: string }
+            status: { type: string, nullable: true }
+            txHash: { type: string, nullable: true }
+    ZapSide:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        quotable: { type: boolean, description: 已設定 Quoter，可用 /zap/quote }
+        chainId: { type: integer }
+        router: { $ref: "#/components/schemas/Address" }
+        method: { type: string, enum: [zapAndDeposit, zapAndBurn] }
+        usdc: { $ref: "#/components/schemas/Address" }
+        swapRouter: { $ref: "#/components/schemas/Address" }
+        weth: { $ref: "#/components/schemas/Address" }
+        quoter: { type: string, nullable: true }
+        mockDex: { type: boolean, description: 本機測試使用固定匯率的模擬 Uniswap }
+        tokens:
+          type: array
+          items:
+            type: object
+            properties:
+              address: { $ref: "#/components/schemas/Address" }
+              symbol: { type: string }
+              decimals: { type: integer }
+              native: { type: boolean }
+    ZapConfig:
+      type: object
+      properties:
+        destination: { $ref: "#/components/schemas/ZapSide" }
+        source: { $ref: "#/components/schemas/ZapSide" }
+        feeTiers: { type: array, items: { type: integer } }
+        defaultSlippageBps: { type: integer }
+        maxSlippageBps: { type: integer }
+        deadlineSeconds: { type: integer }
+    ZapQuote:
+      type: object
+      properties:
+        chainId: { type: integer }
+        kind: { type: string, enum: [deposit, burn] }
+        router: { $ref: "#/components/schemas/Address" }
+        method: { type: string, enum: [zapAndDeposit, zapAndBurn] }
+        tokenIn: { $ref: "#/components/schemas/Address" }
+        native: { type: boolean }
+        amountIn: { type: string }
+        route:
+          type: object
+          properties:
+            path: { type: string, description: Uniswap v3 路徑；輸入已是 USDC 時為 0x }
+            tokens: { type: array, items: { type: string } }
+            fees: { type: array, items: { type: integer } }
+            hops: { type: integer }
+        amountOut: { $ref: "#/components/schemas/Amount" }
+        minUsdcOut: { $ref: "#/components/schemas/Amount" }
+        slippageBps: { type: integer }
+        swaps:
+          type: array
+          items:
+            type: object
+            properties:
+              tokenIn: { $ref: "#/components/schemas/Address" }
+              amountIn: { type: string }
+              path: { type: string }
+        value: { type: string, description: 交易須附帶的原生代幣（ETH 輸入時等於 amountIn） }
+        deadline: { type: integer }
+        approval:
+          type: object
+          nullable: true
+          properties:
+            token: { $ref: "#/components/schemas/Address" }
+            spender: { $ref: "#/components/schemas/Address" }
+            amount: { type: string }
+        burn:
+          type: object
+          description: 只有跨鏈 Zap
+          properties:
+            mode: { type: string, enum: [solver, fast] }
+            minFinalityThreshold: { type: integer }
+            maxFee: { type: string }
+            destinationChainId: { type: integer }
+        quotedAtBlock: { type: integer }
+        indicative: { type: boolean }

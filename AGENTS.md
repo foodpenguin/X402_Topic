@@ -39,7 +39,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 | D7 | 部署目標限定 L2；當前測試網為 Base Sepolia，`chainId=84532`、`caip2=eip155:84532`。本機整合測試可用獨立設定的 anvil。 |
 | D8 | PostgreSQL 是鏈下帳本的權威來源；Redis 是可重建的投影。鏈上資產與已確認合約狀態仍以鏈上為準。 |
 | D9 | 只支援 USDC，金額使用 6 位小數的整數最小單位。 |
-| D10 | 本階段停用 PaymentGateway Gas 代付，不授予 `ROLE_PAYMENT_GATEWAY`。 |
+| D10 | （2026-10-05 修訂）`PaymentGateway` 合約與 `ROLE_PAYMENT_GATEWAY` 維持停用、不授予。Gasless 改以「使用者簽名授權＋沒有鏈上特權的代送者」實作：入金與跨鏈燒毀經周邊合約（`DepositRouter`、`SourceRouter`）使用 USDC 的 EIP-3009，手續費由使用者簽名同意並從金額扣除；出金由 Gateway 免費代送既有的 `WithdrawProof`（`Vault.*WithdrawFor`，Vault 另驗證帳戶本人對出金請求的簽名）。周邊合約不持有任何 Vault 角色、不可升級、沒有 owner。不採用 ERC-4337 與第三方 Paymaster（D12）。規則見[協議規格 §13](Backend/docs/Protocol_Spec_v3.md)。 |
 | D11 | （2026-10-04 修訂）跨鏈入金以 Circle CCTP V2 加白名單 Solver 墊付重啟：Solver 合約不持有任何 Vault 角色，`ROLE_CROSS_CHAIN` 維持不授予，入帳一律經 `Vault.depositFor`。舊版 `CrossChainSettlement` 與見證者回報的報銷流程已移除。當前測試網路徑為 Ethereum Sepolia 到 Base Sepolia。規則見[協議規格 §12](Backend/docs/Protocol_Spec_v3.md)。 |
 | D12 | 本階段只支援 EOA，不支援 ERC-1271 智慧合約錢包。 |
 | D13 | 以 `macaroonId` 為鍵保存鏈上逐筆結算紀錄，支援防重放、Exit 與爭議查證，不採每批 Merkle 證明方案。 |
@@ -52,6 +52,14 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 | D20 | L2 Indexer 使用 `safe` 區塊並保留重組偵測。不得在 RPC 不支援時靜默降級為 `latest`。 |
 | D21 | 測試網合約變更採重新部署；未來主網採 UUPS 升級，須先通過 storage layout、資料遷移與治理門檻。 |
 | D22 | 確認永久無法上鏈的項目由供應商承擔損失，反向沖銷鏈下帳本；國庫不補貼。RPC 錯誤或交易結果未知不等於永久失敗。 |
+
+使用者於 2026-10-05 核准補齊國科會計畫書的五個項目（後端、合約與參考實作；前端介面不在其中）：
+
+- **Gasless**：見 D10 的修訂。
+- **原子化 Zap**：周邊合約經 Uniswap v3 把其他代幣換成 USDC 後入金（同鏈）或經 CCTP 燒毀（跨鏈），單筆交易完成；交易由使用者自己送出，Gateway 只提供報價。Vault 仍只持有 USDC（D9 不變）。規則見協議規格 §14。
+- **無頭代理與 Provider middleware**：`Backend/sdk/` 是獨立的參考實作（只依賴 ethers 與 Node 內建模組，不引用 `Backend/src/`），範圍限於支付流程所需，不擴張成通用 SDK 平台。
+- **點對點會話協議與 E2EE 最小示範**：屬於使用者與供應商之間的參考實作，合約與 Gateway 不驗證也不依賴；E2EE 仍不屬於核心支付協議。規則、信任假設與殘餘風險見協議規格 §15、§16。
+- **評估實驗**：腳本與原始資料在 `Backend/experiments/`，結果見[評估報告](Backend/docs/Evaluation_Report.md)。報告中的數字必須可由原始資料重現，並如實對照計畫書的預期值。
 
 前端沿用已採納的方向：Wallet 與 Email 登入、Privy、React Query、Base Sepolia、六項業務卡片標籤調整、Provider 價格欄改顯示質押。B5 月份統計、B6 Provider metadata 及新增交易功能頁面留待後續。Privy 與部署環境是否可用仍須實測，文件記錄不能代替驗證。
 
@@ -70,11 +78,12 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 
 - `foundry/`：Solidity 合約、interfaces 與合約測試。
 - `Backend/`：Gateway API、簽名、PostgreSQL／Prisma、Redis、Indexer 與背景 workers。
+- `Backend/sdk/`、`Backend/examples/`：供應商與代理端的參考實作與示範（不引用 `Backend/src/`）；`Backend/experiments/`：評估實驗的腳本與資料。
 - `frontend/`：Next.js 前端；`app/` 為路由入口，主要頁面實作位於 `index_html/`。
 
 依任務需要讀取相關文件，不要求每次小幅修改都重讀全部設計：
 
-- [協議規格 v3](Backend/docs/Protocol_Spec_v3.md)：時間窗、簽名、帳本、狀態轉移與跨鏈入金（§12）的規則；與較早的設計文件衝突時以此為準。
+- [協議規格 v3](Backend/docs/Protocol_Spec_v3.md)：時間窗、簽名、帳本、狀態轉移、跨鏈入金（§12）、Gasless（§13）、Zap（§14）、會話協議（§15）與 E2EE（§16）的規則；與較早的設計文件衝突時以此為準。
 - [介面設計總覽](Backend/docs/X402_Interface_Design.md)：架構、跨層介面、信任假設與歷史審查紀錄。
 - [純支付改版規劃](Backend/docs/Refactor_Plan_Pure_Payment.md)：產品定位與改版背景；其中歷史現況須對照目前程式。
 - [缺陷修正規劃](Backend/docs/Defect_Fix_Plan.md)：修正提案與待決策事項；以文件當前狀態及使用者決策判斷是否已採納。

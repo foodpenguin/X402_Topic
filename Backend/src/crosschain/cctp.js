@@ -23,6 +23,13 @@ const MESSAGE_TRANSMITTER_ABI = [
 const tokenMessengerIface = new ethers.Interface(TOKEN_MESSENGER_ABI);
 const DEPOSIT_FOR_BURN_TOPIC = tokenMessengerIface.getEvent("DepositForBurn").topicHash;
 
+// SourceRouter（規格 v3 §14）的燒毀事件：經 Router 的燒毀，來源鏈的 depositor 是 Router，實際付款人在這個事件裡
+const SOURCE_ROUTER_ABI = [
+  "event Burned(address indexed payer, address indexed beneficiary, uint256 amount, uint256 maxFee, uint32 minFinalityThreshold, bytes32 hookSalt)",
+];
+const sourceRouterIface = new ethers.Interface(SOURCE_ROUTER_ABI);
+const ROUTER_BURNED_TOPIC = sourceRouterIface.getEvent("Burned").topicHash;
+
 const HEADER_LENGTH = 148;
 const BURN_BODY_MIN_LENGTH = 228;
 const ZERO32 = ethers.ZeroHash;
@@ -294,7 +301,38 @@ function resetCaches() {
   _feeCache = null;
 }
 
+const _payerKey = (txHash, beneficiary, amount, salt) =>
+  `${txHash.toLowerCase()}:${ethers.getAddress(beneficiary)}:${BigInt(amount)}:${salt.toLowerCase()}`;
+
+/**
+ * 為經 SourceRouter 的燒毀補上付款人：以同一筆交易中 Router 自己的 Burned 事件對應（受益人、金額、hookSalt 都相同）。
+ * 只採信本部署 Router 位址發出的事件；找不到對應事件時 payer 為 null。
+ * @param {object[]} deposits  parseDepositLog 的結果（就地修改）
+ * @param {object[]} logs      同一批交易的 log（含 Router 的事件）
+ */
+function attachPayers(deposits, logs) {
+  const router = config.routers.source;
+  if (!router) return deposits;
+  const payers = new Map();
+  for (const l of logs) {
+    if (l.address.toLowerCase() !== router.address.toLowerCase() || l.topics[0] !== ROUTER_BURNED_TOPIC) continue;
+    try {
+      const a = sourceRouterIface.parseLog({ topics: [...l.topics], data: l.data }).args;
+      payers.set(_payerKey(l.transactionHash, a.beneficiary, a.amount, a.hookSalt), ethers.getAddress(a.payer));
+    } catch {
+      /* 不是這個事件 */
+    }
+  }
+  for (const d of deposits) {
+    if (d.depositor.toLowerCase() !== router.address.toLowerCase()) continue;
+    d.payer = payers.get(_payerKey(d.sourceTxHash, d.beneficiary, d.amount, d.salt)) || null;
+  }
+  return deposits;
+}
+
 module.exports = {
+  ROUTER_BURNED_TOPIC,
+  attachPayers,
   TOKEN_MESSENGER_ABI,
   MESSAGE_TRANSMITTER_ABI,
   DEPOSIT_FOR_BURN_TOPIC,
