@@ -30,57 +30,15 @@ const fs = require("fs");
 const path = require("path");
 const { ethers } = require("ethers");
 
+// 結算邏輯在 sdk/（供應商端的參考實作；不依賴 Gateway 的程式）
+const credential = require("../sdk/common/credential");
+const { selfSettle } = require("../sdk/provider/settle");
+
 const VAULT_ABI = require(path.join(__dirname, "..", "src", "chain", "abis.generated.json")).Vault;
-
-const REASONS = {
-  1: "ALREADY_SETTLED",
-  2: "MACAROON_MISMATCH",
-  3: "INVALID_AMOUNT",
-  4: "WRONG_CHAIN",
-  5: "INVALID_USER_SIG",
-  6: "INVALID_LOCK_ATTESTATION",
-  7: "INVALID_PROVIDER_SIG",
-  8: "DEADLINE_PASSED",
-  9: "INVALID_SETTLEMENT_ATTESTATION",
-  10: "INSUFFICIENT_BALANCE",
-};
-
-const USAGE_REPORT_TYPES = {
-  UsageReport: [
-    { name: "macaroonId", type: "bytes32" },
-    { name: "actualAmount", type: "uint256" },
-    { name: "reportedAt", type: "uint256" },
-  ],
-};
 
 function arg(name) {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
-}
-
-function sig65(s) {
-  return ethers.Signature.from(s).serialized;
-}
-
-function toItem(e) {
-  if (!e.report || !e.providerSignature) throw new Error(`evidence for ${e.macaroonId} has no signed usage report`);
-  const a = e.authorization;
-  return {
-    auth: {
-      user: a.user,
-      provider: a.provider,
-      macaroonId: a.macaroonId,
-      maxCap: BigInt(a.maxCap),
-      chainId: BigInt(a.chainId),
-      expiresAt: BigInt(a.expiresAt),
-      nonce: BigInt(a.nonce),
-    },
-    userSig: sig65(e.userSignature),
-    lockAttestation: sig65(e.lockAttestation),
-    report: { macaroonId: e.report.macaroonId, actualAmount: BigInt(e.report.actualAmount), reportedAt: BigInt(e.report.reportedAt) },
-    providerSig: sig65(e.providerSignature),
-    settlementAttestation: e.settlementAttestation ? sig65(e.settlementAttestation) : "0x",
-  };
 }
 
 function loadEvidence(file) {
@@ -95,21 +53,12 @@ async function fromPayment(file, amount, wallet, chainId) {
   const p = pp.payload;
   const vault = pp.accepted?.extra?.vault;
   if (!vault) throw new Error("PaymentPayload.accepted.extra.vault is required");
-  const report = { macaroonId: p.authorization.macaroonId, actualAmount: BigInt(amount), reportedAt: BigInt(Math.floor(Date.now() / 1000)) };
-  const domain = { name: "X402", version: "1", chainId, verifyingContract: vault };
-  const providerSignature = await wallet.signTypedData(domain, USAGE_REPORT_TYPES, report);
-  return {
-    version: "x402-evidence-v3",
-    chainId,
-    vault,
+  const signed = await credential.signUsageReport(wallet, { chainId, vault }, {
     macaroonId: p.authorization.macaroonId,
-    authorization: p.authorization,
-    userSignature: p.signature,
-    lockAttestation: p.gatewayAttestation,
-    report: { macaroonId: report.macaroonId, actualAmount: report.actualAmount.toString(), reportedAt: report.reportedAt.toString() },
-    providerSignature,
-    settlementAttestation: null,
-  };
+    actualAmount: BigInt(amount),
+    reportedAt: Math.floor(Date.now() / 1000),
+  });
+  return credential.buildEvidence(pp, { chainId, vault }, signed, null);
 }
 
 async function main() {
@@ -129,57 +78,9 @@ async function main() {
 
   const evidences = evidenceFile ? loadEvidence(evidenceFile) : [await fromPayment(paymentFile, arg("--amount"), wallet, Number(chainId))];
   if (evidences.length === 0) throw new Error("no evidence found");
-  const vaultAddr = evidences[0].vault;
-  for (const e of evidences) {
-    if (Number(e.chainId) !== Number(chainId)) throw new Error(`evidence is for chain ${e.chainId}, RPC is chain ${chainId}`);
-    if (ethers.getAddress(e.vault) !== ethers.getAddress(vaultAddr)) throw new Error("evidence bundles refer to different vaults");
-  }
-
-  const vault = new ethers.Contract(vaultAddr, VAULT_ABI, wallet);
-  const [grace, selfWindow, head] = await Promise.all([vault.SETTLEMENT_GRACE(), vault.SELF_SETTLE_WINDOW(), provider.getBlock("latest")]);
-  const now = BigInt(head.timestamp);
-
-  const items = [];
-  const report = [];
-  for (const e of evidences) {
-    const id = e.macaroonId;
-    const expiresAt = BigInt(e.authorization.expiresAt);
-    let skip = null;
-    if (!e.report || BigInt(e.report.actualAmount) === 0n) skip = "zero or missing report (nothing to settle)";
-    else if (await vault.isSettled(id)) skip = "already settled on-chain";
-    else if (now > expiresAt + grace + selfWindow) skip = "settlement deadline has passed";
-    else if (now <= expiresAt + grace && !e.settlementAttestation) {
-      skip = `needs Gateway settlement attestation until ${expiresAt + grace} (now ${now}); retry after that`;
-    } else {
-      const item = toItem(e);
-      const [applied] = await vault.postSettlement.staticCall([item]);
-      if (applied !== 1n) skip = "simulation: item would be rejected (check signatures and the user's on-chain balance)";
-      else items.push(item);
-    }
-    report.push({ macaroonId: id, action: skip ? "skip" : "post", reason: skip });
-  }
-
-  let tx = null;
-  let applied = 0;
-  let rejected = [];
-  if (items.length > 0 && !dryRun) {
-    const sent = await vault.postSettlement(items);
-    const receipt = await sent.wait();
-    tx = receipt.hash;
-    for (const l of receipt.logs) {
-      let p;
-      try {
-        p = vault.interface.parseLog(l);
-      } catch {
-        continue;
-      }
-      if (p?.name === "SettlementItemApplied") applied++;
-      if (p?.name === "SettlementItemRejected") rejected.push({ macaroonId: p.args.macaroonId, reason: REASONS[Number(p.args.reason)] || String(p.args.reason) });
-    }
-  }
-
-  console.log(JSON.stringify({ vault: vaultAddr, chainId: Number(chainId), dryRun, items: report, posted: items.length, tx, applied, rejected }, null, 2));
-  process.exit(dryRun || items.length === 0 || (applied === items.length && rejected.length === 0) ? 0 : 1);
+  const out = await selfSettle({ wallet, evidences, dryRun, vaultAbi: VAULT_ABI });
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(dryRun || out.posted === 0 || (out.applied === out.posted && out.rejected.length === 0) ? 0 : 1);
 }
 
 main().catch((e) => {

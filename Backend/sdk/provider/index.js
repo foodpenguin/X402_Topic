@@ -1,0 +1,628 @@
+// sdk/provider/index.js
+// 供應商端的付款中介層（Express 相容）與結算回報。參考實作：只依賴 ethers 與 Node 內建模組。
+//
+// 一個請求的處理：
+//   沒有付款憑證 → 402，附上付款條件（x402 v2 的 PAYMENT-REQUIRED）。
+//   有憑證       → 離線驗證使用者簽名與 Gateway 的圈存附署（附署者是否有效直接讀鏈上的 Vault，不問 Gateway），
+//                  驗證會話金鑰的授權與這次呼叫的 Voucher，累計用量，執行服務，回簽票根（Receipt）。
+// 憑證快到期（或額度用盡、閒置）時：簽一份 UsageReport 回報給 Gateway，並把回傳的結算證據包保存下來。
+// Gateway 無法連線時，證據留在本地，寬限期過後可自行送鏈（settle.js／scripts/provider-settle.js）。
+//
+// 資料傳輸不經 Gateway：請求直接到供應商，Gateway 只在憑證簽發與結算回報時出現（直連模式）。
+//
+// 重要的不變條件：
+//   - 同一張憑證只簽一份 UsageReport。簽出兩個不同金額是可被罰沒的雙簽（D14），所以回報在簽名前先關閉會話，
+//     並由 store 保證只保存一份（signOnce）；重試時重送同一份。
+//   - 用量與票根在回應送出**之前**寫入 store；行程中途結束不會少記已提供的服務。
+//   - 每個會話串行處理，Voucher 的序號檢查不會被並行請求繞過。行程之間則靠 store 的「比較後寫入」：
+//     另一個行程已關閉會話時，這邊進行中的請求寫不進去，不計費也不回簽票根。
+//   - **所有處理同一個供應商地址的行程必須共用同一個持久的 store。** store 遺失或各用各的時，
+//     同一張憑證會被當成新的會話，可能對它簽出第二份不同金額的回報。
+//
+// 限制：回應會先緩衝再送出（需要對完整內容簽票根），不支援串流回應。必須掛在 body parser 之前。
+
+"use strict";
+
+const { ethers } = require("ethers");
+const t = require("../common/types");
+const credential = require("../common/credential");
+const session = require("../common/session");
+const e2ee = require("../common/e2ee");
+const { MemoryStore, FileStore, StoreConflict } = require("./store");
+const { selfSettle } = require("./settle");
+
+const H = t.HEADERS;
+
+function readBody(req, limit) {
+  if (Buffer.isBuffer(req.rawBody)) return Promise.resolve(req.rawBody);
+  if (req._body || req.readableEnded) {
+    return Promise.reject(Object.assign(new Error("request body was already consumed; mount the payment middleware before body parsers"), { status: 500 }));
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("request body too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/**
+ * @param {object} o
+ * @param {import('ethers').Wallet} o.wallet      供應商金鑰：簽票根與用量回報（不需要連上 RPC）
+ * @param {number} o.chainId
+ * @param {string} o.vault
+ * @param {string} o.usdc
+ * @param {import('ethers').Provider} o.rpc       讀鏈上的 Vault（附署者是否有效、是否已結算）
+ * @param {bigint|string|number|((req:any)=>bigint|Promise<bigint>)} o.price  每次呼叫的價格（USDC 最小單位）
+ * @param {string} [o.gatewayUrl]                 Gateway 的 API 位址（含 /v1）；省略時不回報，全部走自行結算
+ * @param {object} o.store                        持久的 store（FileStore 或自己的實作；介面見 store.js）。必填
+ * @param {boolean} [o.allowMemoryStore]          測試用：沒有給 store 時使用記憶體（行程結束即遺失，不可用於真實收款）
+ * @param {boolean} [o.requireSession=true]       要求會話協議；false 時也接受單純的持有者憑證
+ * @param {string} [o.e2eePrivateKey]             X25519 私鑰；提供時接受加密的請求
+ * @param {boolean} [o.requireE2ee=false]
+ * @param {number} [o.suggestedCalls=10]          402 回應中建議的圈存額度 = 價格 × 這個數字
+ * @param {number} [o.closeBeforeExpirySeconds=60] 憑證到期前多久停止接單並回報
+ * @param {number} [o.idleCloseSeconds=0]         閒置多久後回報（0 = 不因閒置而回報）
+ * @param {()=>number} [o.now]                    Unix 秒；測試用
+ */
+function createProvider(o) {
+  const wallet = o.wallet;
+  const ctx = { chainId: Number(o.chainId), vault: ethers.getAddress(o.vault) };
+  const usdc = ethers.getAddress(o.usdc);
+  const network = `eip155:${ctx.chainId}`;
+  if (!o.store && !o.allowMemoryStore) {
+    throw new Error("a durable session store is required (pass store: new FileStore(dir)); use allowMemoryStore: true only in tests");
+  }
+  const store = o.store || new MemoryStore();
+  const checkOnChain = o.checkOnChain || credential.checkOnChain; // 測試可替換；預設直接讀鏈上的 Vault
+  const reportTimeoutMs = o.reportTimeoutMs ?? 10000;
+  const now = o.now || (() => Math.floor(Date.now() / 1000));
+  const doFetch = o.fetch || fetch;
+  const requireSession = o.requireSession !== false;
+  const closeBefore = o.closeBeforeExpirySeconds ?? 60;
+  const idleClose = o.idleCloseSeconds ?? 0;
+  const maxBody = o.maxBodyBytes ?? 1024 * 1024;
+  const handlerTimeoutMs = o.handlerTimeoutMs ?? 60000;
+  const e2eePublicKey = o.e2eePrivateKey ? e2ee.publicKeyOf(o.e2eePrivateKey) : null;
+  const log = o.logger || (() => {});
+  const priceOf = async (req) => BigInt(typeof o.price === "function" ? await o.price(req) : o.price);
+
+  // 每個會話一條佇列
+  const locks = new Map();
+  function withLock(id, fn) {
+    const prev = locks.get(id) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.catch(() => {});
+    locks.set(id, tail);
+    tail.then(() => {
+      if (locks.get(id) === tail) locks.delete(id);
+    });
+    return next;
+  }
+
+  /** x402 v2 的付款條件 */
+  function requirements(req, price, error) {
+    return {
+      x402Version: t.X402_VERSION,
+      error,
+      resource: { url: req.originalUrl || req.url, description: o.description || "", mimeType: "application/json" },
+      accepts: [
+        {
+          scheme: t.SCHEME,
+          network,
+          asset: usdc,
+          payTo: wallet.address,
+          // 建議的圈存額度；實際扣款是用量回報的金額，未用完的部分在結算時釋放
+          amount: (price * BigInt(o.suggestedCalls ?? 10)).toString(),
+          maxTimeoutSeconds: o.maxTimeoutSeconds ?? 600,
+          extra: {
+            vault: ctx.vault,
+            commitmentModel: "capital-backed",
+            pricePerCall: price.toString(),
+            session: { required: requireSession },
+            // 公鑰僅供參考：使用者必須以鏈上 Registry 登記的公鑰為準
+            e2ee: e2eePublicKey ? { alg: "X25519-HKDF-SHA256-AES-256-GCM", publicKey: e2eePublicKey, required: !!o.requireE2ee } : null,
+            gateway: o.gatewayUrl || null,
+          },
+        },
+      ],
+    };
+  }
+
+  function reject(req, res, status, reason, price) {
+    res.statusCode = status;
+    res.setHeader("Content-Type", "application/json");
+    let body = { error: reason };
+    if (status === 402) {
+      body = requirements(req, price, reason);
+      res.setHeader(H.PAYMENT_REQUIRED, t.encodeHeader(body));
+    }
+    res.end(JSON.stringify(body));
+  }
+
+  const header = (req, name) => req.headers[name.toLowerCase()];
+
+  async function handle(req, res, next) {
+    const price = await priceOf(req);
+    const raw = header(req, H.PAYMENT_SIGNATURE);
+    if (!raw) return reject(req, res, 402, "payment_required", price);
+    const payment = t.decodeHeader(raw);
+    const macaroonId = payment?.payload?.authorization?.macaroonId;
+    if (!payment || !t.isBytes32(macaroonId)) return reject(req, res, 402, "malformed_payment", price);
+    const id = macaroonId.toLowerCase();
+
+    let body;
+    try {
+      body = await readBody(req, maxBody);
+    } catch (e) {
+      return reject(req, res, e.status || 400, e.message, price);
+    }
+    const path = req.originalUrl || req.url;
+
+    return withLock(id, async () => {
+      // ── 憑證 ──
+      let s = await store.get(id);
+      if (!s) {
+        const v = credential.verifyPaymentPayload(payment, { provider: wallet.address, chainId: ctx.chainId, vault: ctx.vault, asset: usdc, minCap: price, now: now() });
+        if (!v.ok) return reject(req, res, 402, v.reason, price);
+        let oc;
+        try {
+          oc = await checkOnChain(o.rpc, ctx.vault, v);
+        } catch (e) {
+          // 讀不到鏈上狀態時不接單：無法確認附署者是否有效
+          return reject(req, res, 503, "chain_unavailable", price);
+        }
+        if (!oc.ok) return reject(req, res, 402, oc.reason, price);
+        s = {
+          macaroonId: id,
+          payer: v.payer,
+          maxCap: v.maxCap.toString(),
+          expiresAt: v.expiresAt,
+          attester: v.attester,
+          payment,
+          sessionKey: null,
+          sessionExpiresAt: null,
+          sessionGrant: null,
+          seq: "0",
+          used: "0",
+          calls: 0,
+          lastVoucher: null,
+          lastReceipt: null,
+          status: "OPEN",
+          signedReport: null,
+          evidence: null,
+          reportResult: null,
+          createdAt: now(),
+          lastActivity: now(),
+        };
+        await store.put(id, s);
+      } else if (
+        payment.payload.signature !== s.payment.payload.signature ||
+        payment.payload.gatewayAttestation !== s.payment.payload.gatewayAttestation
+      ) {
+        // 同一個 ID 但內容不同的 payload：不沿用既有會話
+        return reject(req, res, 402, "payment_mismatch", price);
+      }
+      if (s.status !== "OPEN") return reject(req, res, 402, "session_closed", price);
+      // 到期前保留時間給用量回報（Gateway 在到期後只多等一段寬限期）
+      if (now() >= s.expiresAt - closeBefore) return reject(req, res, 402, "credential_expiring", price);
+
+      // ── 會話金鑰與 Voucher ──
+      const voucherHeader = header(req, H.VOUCHER);
+      let seq;
+      let cumulative;
+      let voucherEnvelope = null;
+      // 會話金鑰一旦綁定，之後每次呼叫都必須有 Voucher（即使供應商設定為也接受持有者憑證）：
+      // 否則看得到憑證的轉送者可以不帶 Voucher 直接使用
+      if (voucherHeader || requireSession || s.sessionKey) {
+        if (!s.sessionKey) {
+          const grant = t.decodeHeader(header(req, H.SESSION));
+          if (!grant) return reject(req, res, 402, "session_required", price);
+          const g = session.verifySessionKey(ctx, grant, { payer: s.payer, macaroonId: id, now: now() });
+          if (!g.ok) return reject(req, res, 402, g.reason, price);
+          s.sessionKey = g.sessionKey;
+          s.sessionExpiresAt = g.expiresAt;
+          s.sessionGrant = grant;
+        }
+        if (now() >= s.sessionExpiresAt) return reject(req, res, 402, "session_expired", price);
+        voucherEnvelope = t.decodeHeader(voucherHeader);
+        if (!voucherEnvelope) return reject(req, res, 402, "voucher_required", price);
+        const v = session.verifyVoucher(ctx, voucherEnvelope, {
+          macaroonId: id,
+          sessionKey: s.sessionKey,
+          lastSeq: BigInt(s.seq),
+          lastCumulative: BigInt(s.used),
+          price,
+          maxCap: BigInt(s.maxCap),
+          requestHash: session.requestHash(req.method, path, body),
+        });
+        if (!v.ok) return reject(req, res, 402, v.reason, price);
+        seq = v.seq;
+        cumulative = v.cumulativeAmount;
+      } else {
+        // 單純的持有者憑證：供應商自己累計
+        seq = BigInt(s.seq) + 1n;
+        cumulative = BigInt(s.used) + price;
+        if (cumulative > BigInt(s.maxCap)) return reject(req, res, 402, "cap_exhausted", price);
+      }
+
+      // ── 內容（必要時解密）──
+      const aadContext = { macaroonId: id, seq: seq.toString(), method: req.method, path };
+      const contentType = String(header(req, "content-type") || "");
+      let responseKey = null;
+      let plain = body;
+      if (contentType.startsWith(t.E2EE_CONTENT_TYPE)) {
+        if (!o.e2eePrivateKey) return reject(req, res, 415, "e2ee_not_supported", price);
+        try {
+          const opened = e2ee.openRequest(o.e2eePrivateKey, JSON.parse(body.toString("utf8")), aadContext);
+          plain = opened.plaintext;
+          responseKey = opened.responseKey;
+        } catch {
+          // 密文、金鑰或脈絡（憑證、序號、路徑）不符：不執行服務，也不計費
+          return reject(req, res, 400, "e2ee_decrypt_failed", price);
+        }
+        req.headers["content-type"] = "application/json";
+      } else if (o.requireE2ee) {
+        return reject(req, res, 400, "e2ee_required", price);
+      }
+      req.rawBody = plain;
+      if (plain.length > 0 && String(req.headers["content-type"] || "").includes("json")) {
+        try {
+          req.body = JSON.parse(plain.toString("utf8"));
+        } catch {
+          return reject(req, res, 400, "malformed_json", price);
+        }
+      } else if (req.body === undefined) {
+        req.body = plain.length > 0 ? plain : {};
+      }
+      req._body = true; // 之後的 body parser 不再讀取
+      req.x402 = { payer: s.payer, macaroonId: id, seq: Number(seq), cumulativeAmount: cumulative, price, e2ee: !!responseKey };
+
+      // ── 執行服務：緩衝回應，成功才計費並回簽票根 ──
+      await new Promise((resolve) => {
+        const chunks = [];
+        const origWrite = res.write.bind(res);
+        const origEnd = res.end.bind(res);
+        const push = (chunk, enc) => {
+          if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof enc === "string" ? enc : "utf8"));
+          }
+        };
+        let finished = false;
+        const restore = () => {
+          res.write = origWrite;
+          res.end = origEnd;
+          res.writeHead = origWriteHead;
+          if (origFlushHeaders) res.flushHeaders = origFlushHeaders;
+        };
+        // 處理函式可能直接呼叫 writeHead／flushHeaders 送出標頭：一併攔下，等票根簽好再一起送出
+        const origWriteHead = res.writeHead.bind(res);
+        const origFlushHeaders = res.flushHeaders ? res.flushHeaders.bind(res) : null;
+        res.writeHead = (status, a, b) => {
+          res.statusCode = status;
+          const headers = typeof a === "object" && a !== null ? a : b;
+          if (headers && typeof headers === "object") {
+            if (Array.isArray(headers)) for (let i = 0; i + 1 < headers.length; i += 2) res.setHeader(headers[i], headers[i + 1]);
+            else for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+          }
+          return res;
+        };
+        res.flushHeaders = () => {};
+        const timer = setTimeout(() => {
+          if (finished) return;
+          finished = true;
+          // 先以原本的方法送出 504（end 內部會呼叫 writeHead），再把寫入相關的方法換成空操作：
+          // 逾時後處理函式仍可能繼續寫入，不能讓它在已送出的回應上拋錯
+          restore();
+          if (!res.headersSent) {
+            res.statusCode = 504;
+            res.setHeader("Content-Type", "application/json");
+            origEnd(JSON.stringify({ error: "handler_timeout" }));
+          }
+          const noop = () => res;
+          res.write = () => true;
+          res.end = noop;
+          res.writeHead = noop;
+          res.flushHeaders = () => {};
+          res.setHeader = noop;
+          res.removeHeader = () => {};
+          resolve();
+        }, handlerTimeoutMs);
+        timer.unref?.();
+
+        res.write = (chunk, enc, cb) => {
+          push(chunk, enc);
+          const done = typeof enc === "function" ? enc : cb;
+          if (done) done();
+          return true;
+        };
+        res.end = (chunk, enc) => {
+          if (finished) return res;
+          finished = true;
+          clearTimeout(timer);
+          push(chunk, enc);
+          const status = res.statusCode;
+          (async () => {
+            let out = Buffer.concat(chunks);
+            if (responseKey) {
+              out = Buffer.from(JSON.stringify(e2ee.sealResponse(responseKey, out, aadContext, status)), "utf8");
+              res.setHeader("Content-Type", t.E2EE_CONTENT_TYPE);
+              res.removeHeader("ETag");
+            }
+            if (status >= 200 && status < 400) {
+              const receipt = await session.signReceipt(wallet, ctx, {
+                macaroonId: id,
+                seq,
+                cumulativeAmount: cumulative,
+                responseHash: session.responseHash(status, out),
+              });
+              s.seq = seq.toString();
+              s.used = cumulative.toString();
+              s.calls += 1;
+              s.lastPrice = price.toString();
+              s.lastVoucher = voucherEnvelope;
+              s.lastReceipt = receipt;
+              s.lastActivity = now();
+              // 先保存，再把回應交出去。另一個行程已動過這個會話（例如已關閉並回報）時寫不進去：這次呼叫不計費
+              await store.put(id, s);
+              res.setHeader(H.RECEIPT, t.encodeHeader(receipt));
+              res.setHeader(
+                H.PAYMENT_RESPONSE,
+                t.encodeHeader({
+                  success: true,
+                  network,
+                  payer: s.payer,
+                  transaction: "", // 價值在之後的批次結算上鏈時移轉
+                  extra: { macaroonId: id, seq: seq.toString(), cumulativeAmount: cumulative.toString(), settlement: "deferred" },
+                })
+              );
+            }
+            res.setHeader("Content-Length", out.length);
+            return out;
+          })().then(
+            (out) => {
+              restore();
+              origEnd(out);
+              resolve();
+            },
+            (e) => {
+              const conflict = e instanceof StoreConflict;
+              if (!conflict) log("error", "response finalization failed", { macaroonId: id, error: e.message });
+              restore();
+              // 一定要結束回應：沒有票根、沒有計費
+              try {
+                if (!res.headersSent) {
+                  res.statusCode = conflict ? 409 : 500;
+                  res.removeHeader(H.RECEIPT);
+                  res.removeHeader(H.PAYMENT_RESPONSE);
+                  const msg = Buffer.from(JSON.stringify({ error: conflict ? "session_conflict" : "internal_error" }));
+                  res.setHeader("Content-Type", "application/json");
+                  res.setHeader("Content-Length", msg.length);
+                  origEnd(msg);
+                } else {
+                  origEnd();
+                }
+              } catch {
+                res.destroy();
+              }
+              resolve();
+            }
+          );
+          return res;
+        };
+        next();
+      });
+    });
+  }
+
+  function middleware(req, res, next) {
+    handle(req, res, next).catch((e) => {
+      log("error", "payment middleware failed", { error: e.message });
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: "internal_error" }));
+      }
+    });
+  }
+
+  // ── 用量回報與結算證據 ──────────────────────
+
+  async function _report(s) {
+    if (!o.gatewayUrl) return false;
+    let res;
+    try {
+      res = await doFetch(`${o.gatewayUrl}/provider/report`, {
+        method: "POST",
+        signal: AbortSignal.timeout(reportTimeoutMs), // 回報期間持有會話鎖：不能無限期等待
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          macaroonId: s.macaroonId,
+          actualAmount: s.signedReport.report.actualAmount,
+          reportedAt: Number(s.signedReport.report.reportedAt),
+          providerSignature: s.signedReport.providerSignature,
+        }),
+      });
+    } catch (e) {
+      s.lastReportError = `gateway unreachable: ${e.message}`;
+      return false;
+    }
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* 非 JSON 回應 */
+    }
+    if (res.ok && body && body.success) {
+      // Gateway 回傳的證據包含結算附署：寬限期內就能自行送鏈。
+      // 只採用附署本身，其餘沿用本地依收到的憑證與自己簽的回報組出的證據（不讓外部回應改寫收款依據）
+      const ge = body.evidence;
+      if (
+        ge &&
+        typeof ge.settlementAttestation === "string" &&
+        String(ge.macaroonId).toLowerCase() === s.macaroonId &&
+        ge.providerSignature === s.signedReport.providerSignature &&
+        ge.report &&
+        String(ge.report.actualAmount) === s.signedReport.report.actualAmount
+      ) {
+        s.evidence = { ...s.evidence, settlementAttestation: ge.settlementAttestation };
+      }
+      s.reportResult = {
+        settledAmount: body.settledAmount,
+        onChainStatus: body.onChainStatus,
+        selfSettleAfter: body.selfSettleAfter,
+        settleDeadline: body.settleDeadline,
+      };
+      s.status = "REPORTED";
+      s.lastReportError = null;
+      return true;
+    }
+    s.lastReportError = `gateway responded ${res.status}${body && body.code ? ` (${body.code})` : ""}`;
+    // 4xx（429 除外）：Gateway 不接受這份回報（例如回報窗口已過）。重送不會改變結果；保留本地證據自行結算
+    if (res.status >= 400 && res.status < 500 && res.status !== 429) s.reportRejected = true;
+    return false;
+  }
+
+  /**
+   * 關閉會話並回報用量。可重複呼叫：已簽的回報只會重送，不會重簽。
+   * @returns {Promise<object|null>} 更新後的會話紀錄
+   */
+  function close(macaroonId) {
+    const id = macaroonId.toLowerCase();
+    return withLock(id, async () => {
+      let s = await store.get(id);
+      if (!s) return null;
+      // 先關閉再簽：關閉後不再接受新的呼叫，簽出的金額就是最終金額。
+      // 寫入衝突表示另一個行程剛動過這個會話（多了一次呼叫，或也在關閉）：重讀後再試
+      for (let i = 0; s.status === "OPEN"; i++) {
+        s.status = "CLOSED";
+        try {
+          await store.put(id, s);
+        } catch (e) {
+          if (!(e instanceof StoreConflict) || i >= 5) throw e;
+          s = await store.get(id);
+        }
+      }
+      if (!s.signedReport) {
+        // 這張憑證唯一的一份回報：別的行程已簽過時採用它的，這裡簽的那份直接丟棄、不會送出
+        const used = s.used;
+        const signed = await store.signOnce(id, () => credential.signUsageReport(wallet, ctx, { macaroonId: id, actualAmount: used, reportedAt: now() }));
+        s = await _update(id, (cur) => {
+          cur.signedReport = signed;
+          cur.evidence = credential.buildEvidence(cur.payment, ctx, signed, null);
+        });
+      }
+      if ((s.status === "CLOSED" || s.status === "SELF_SETTLE") && !s.reportRejected) {
+        const draft = JSON.parse(JSON.stringify(s));
+        const ok = await _report(draft);
+        s = await _update(id, (cur) => {
+          for (const k of ["evidence", "reportResult", "lastReportError", "reportRejected"]) if (draft[k] !== undefined) cur[k] = draft[k];
+          cur.status = ok ? "REPORTED" : "SELF_SETTLE"; // 沒送成時證據已在本地；Gateway 恢復後 tick() 會再試
+        });
+      }
+      return s;
+    });
+  }
+
+  /** 讀取 → 修改 → 寫入；遇到寫入衝突時重讀再套用（只用於不會改變用量的欄位） */
+  async function _update(id, mutate) {
+    for (let i = 0; ; i++) {
+      const cur = await store.get(id);
+      mutate(cur);
+      try {
+        await store.put(id, cur);
+        return cur;
+      } catch (e) {
+        if (!(e instanceof StoreConflict) || i >= 5) throw e;
+      }
+    }
+  }
+
+  /** 巡一輪：該回報的會話回報，之前沒送成的重送 */
+  async function tick() {
+    const out = { closed: 0, reported: 0, pending: 0 };
+    for (const s of await store.list()) {
+      const t0 = now();
+      // 到期前、閒置過久，或剩餘額度已不足以再服務一次
+      const exhausted = s.calls > 0 && BigInt(s.maxCap) - BigInt(s.used) < BigInt(s.lastPrice || "0");
+      const due = s.status === "OPEN" && (t0 >= s.expiresAt - closeBefore || (idleClose > 0 && t0 - s.lastActivity >= idleClose) || exhausted);
+      const retry = s.status === "CLOSED" || (s.status === "SELF_SETTLE" && !s.reportRejected && !!o.gatewayUrl);
+      if (!due && !retry) continue;
+      const r = await close(s.macaroonId);
+      if (due) out.closed++;
+      if (r.status === "REPORTED") out.reported++;
+      else out.pending++;
+    }
+    return out;
+  }
+
+  let timer = null;
+  const reporter = {
+    start(intervalMs = 15000) {
+      if (timer) return;
+      timer = setInterval(() => tick().catch((e) => log("error", "reporter tick failed", { error: e.message })), intervalMs);
+      timer.unref?.();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+    tick,
+  };
+
+  /**
+   * 還沒確認已在鏈上結算的證據包：沒送成回報的（SELF_SETTLE），以及已回報、等 Gateway 送鏈的（REPORTED）。
+   * 後者也要納入：Gateway 接受回報後若一直沒有送上鏈，供應商必須在結算期限前自己送，否則這筆收入就沒了。
+   */
+  async function pendingEvidence() {
+    return (await store.list())
+      .filter((s) => (s.status === "SELF_SETTLE" || s.status === "REPORTED") && s.evidence && BigInt(s.evidence.report.actualAmount) > 0n)
+      .map((s) => s.evidence);
+  }
+
+  /** 以保存的證據自行送鏈（Gateway 不需要在線）。gasWallet 必須連上 RPC。 */
+  async function settleOnChain(gasWallet, { dryRun = false } = {}) {
+    const evidences = await pendingEvidence();
+    if (evidences.length === 0) return { posted: 0, applied: 0, items: [], rejected: [], tx: null };
+    const result = await selfSettle({ wallet: gasWallet, evidences, dryRun });
+    if (!dryRun) {
+      const rejected = new Set(result.rejected.map((r) => r.macaroonId.toLowerCase()));
+      for (const item of result.items) {
+        const mid = item.macaroonId.toLowerCase();
+        // 這次送上鏈的，或鏈上本來就已結算的（例如 Gateway 已送）
+        const settled = (item.action === "post" && result.applied > 0 && !rejected.has(mid)) || item.reason === "already settled on-chain";
+        if (!settled) continue;
+        await withLock(mid, () =>
+          _update(mid, (cur) => {
+            cur.status = "SETTLED_ONCHAIN";
+            if (item.action === "post") cur.settleTx = result.tx;
+          })
+        );
+      }
+    }
+    return result;
+  }
+
+  return {
+    middleware,
+    requirements,
+    close,
+    reporter,
+    pendingEvidence,
+    settleOnChain,
+    store,
+    address: wallet.address,
+    e2eePublicKey,
+  };
+}
+
+module.exports = { createProvider, MemoryStore, FileStore, StoreConflict, selfSettle };
