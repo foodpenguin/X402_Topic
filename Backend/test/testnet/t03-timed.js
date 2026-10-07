@@ -4,6 +4,8 @@
 //
 //   node test/testnet/t03-timed.js start    建立各情境的起點（送出真實的測試網交易），記下各自的到期時間
 //   node test/testnet/t03-timed.js check    對已到期的情境執行後續動作並驗證；未到期的列出還要等多久。可重複執行
+//   node test/testnet/t03-timed.js rearm-m1 M1 的執行時段（簽發後約 2～4 小時）趕不上時，重新簽發一張憑證作為 M1 的新起點
+//   node test/testnet/t03-timed.js watch    留在前景，依各情境的到期時間自動執行 check，全部完成後結束（電腦需保持開機、不休眠）
 //
 // start 與 check 之間不需要任何 Gateway 行程在執行 —— 這段期間就是「Gateway 停機」。
 //
@@ -69,6 +71,44 @@ async function eventually(read, ok, what, timeoutMs = 90000) {
   }
 }
 
+/** M1 的起點：簽發一張憑證交給供應商，供應商不向 Gateway 回報 */
+async function armM1(env, params) {
+  const m1 = await env.issue("user", "provider", USDC(1), 60);
+  assert.equal(m1.res.status, 200, j(m1.res.body));
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.writeFileSync(M1_PAYMENT_FILE, JSON.stringify(m1.res.body.paymentPayload, big));
+  const dry = providerSettle(["--from-payment", M1_PAYMENT_FILE, "--amount", "400000", "--dry-run"]);
+  assert.equal(dry.posted, 0, "phase one without the Gateway settlement attestation is not postable");
+  const c = {
+    what: "provider self-settles after the grace period without any Gateway process running",
+    macaroonId: m1.res.body.macaroonId,
+    macaroonIdHash: m1.res.body.macaroonIdHash,
+    expiresAt: m1.res.body.expiresAt,
+    amount: "400000",
+    phaseOneDryRun: dry.items[0].reason,
+    dueAt: m1.res.body.expiresAt + params.settlementGrace + 30,
+    mustRunBefore: m1.res.body.expiresAt + params.settleSpan,
+  };
+  log("M1 credential issued; provider keeps it without reporting", { macaroonId: c.macaroonId, phaseTwoFrom: iso(c.dueAt), until: iso(c.mustRunBefore) });
+  return c;
+}
+
+/**
+ * 重新建立 M1 的起點。原本那張憑證不再用於 M1：它從未回報也不會被結算，結算期限過後與 M2 一樣由到期流程釋放圈存。
+ */
+async function rearmM1(env) {
+  const state = loadState();
+  if (!state) throw new Error("尚未開始：先執行 node test/testnet/t03-timed.js start");
+  const old = state.cases.M1;
+  if (old && old.result && !old.result.missed) throw new Error("M1 已經完成，不需要重新建立");
+  await env.sync(); // 簽發要求 Indexer 是活的，且帳本反映目前的鏈上狀態
+  state.superseded = state.superseded || [];
+  if (old) state.superseded.push({ case: "M1", macaroonId: old.macaroonId, macaroonIdHash: old.macaroonIdHash, mustRunBefore: old.mustRunBefore, reason: "self-settle window could not be attended; re-armed", at: new Date().toISOString() });
+  state.cases.M1 = await armM1(env, env.chain.getParams());
+  saveState(state);
+  return state;
+}
+
 async function start(env) {
   if (loadState()) throw new Error(`${STATE_FILE} 已存在：這一輪已經開始，請執行 check；要重新開始請先刪除該檔`);
   const params = env.chain.getParams();
@@ -94,23 +134,7 @@ async function start(env) {
   log("S1 withdraw proof issued (will not be used)", { nonce: w.body.nonce, deadline: iso(w.body.deadline) });
 
   // ── M1：供應商收到憑證，但從未向 Gateway 回報 ──
-  const m1 = await env.issue("user", "provider", USDC(1), 60);
-  assert.equal(m1.res.status, 200, j(m1.res.body));
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  fs.writeFileSync(M1_PAYMENT_FILE, JSON.stringify(m1.res.body.paymentPayload, big));
-  const dry = providerSettle(["--from-payment", M1_PAYMENT_FILE, "--amount", "400000", "--dry-run"]);
-  assert.equal(dry.posted, 0, "phase one without the Gateway settlement attestation is not postable");
-  state.cases.M1 = {
-    what: "provider self-settles after the grace period without any Gateway process running",
-    macaroonId: m1.res.body.macaroonId,
-    macaroonIdHash: m1.res.body.macaroonIdHash,
-    expiresAt: m1.res.body.expiresAt,
-    amount: "400000",
-    phaseOneDryRun: dry.items[0].reason,
-    dueAt: m1.res.body.expiresAt + params.settlementGrace + 30,
-    mustRunBefore: m1.res.body.expiresAt + params.settleSpan,
-  };
-  log("M1 credential issued; provider keeps it without reporting", { macaroonId: m1.res.body.macaroonId, phaseTwoFrom: iso(state.cases.M1.dueAt), until: iso(state.cases.M1.mustRunBefore) });
+  state.cases.M1 = await armM1(env, params);
 
   // ── M2：從未回報的圈存 ──
   const m2 = await env.issue("user", "provider", USDC(1), 60);
@@ -211,14 +235,24 @@ const CHECKS = {
     return { tx: out.tx, providerCredited: (providerAfter - providerBefore).toString(), ticketOnChainStatus: t.onChainStatus };
   },
 
-  async M2(env, c) {
+  async M2(env, c, _fin, state) {
+    // 同一輪到期流程也會釋放其他已過結算期限、從未回報的憑證（被取代的 M1）：釋放的總額以實際由 LOCKED 轉為 EXPIRED 的憑證計算
+    const ids = [c.macaroonId, ...((state && state.superseded) || []).map((x) => x.macaroonId)];
+    const lockedBefore = new Set();
+    for (const id of ids) if ((await env.ticket(id)).status === "LOCKED") lockedBefore.add(id);
     const before = await env.account("user");
     const r = await env.workers.expiry.runOnce();
     const t = await env.ticket(c.macaroonId);
     assert.equal(t.status, "EXPIRED", j({ expiry: r, status: t.status }));
+    let released = 0n;
+    for (const id of lockedBefore) {
+      const x = await env.ticket(id);
+      if (x.status === "EXPIRED") released += x.maxCapAmount;
+    }
+    assert.ok(lockedBefore.has(c.macaroonId) && released >= t.maxCapAmount, "M2 itself was released in this run");
     const after = await env.account("user");
-    assert.equal(before.locked - after.locked, t.maxCapAmount, "the full lock is released");
-    assert.equal(after.available - before.available, t.maxCapAmount);
+    assert.equal(before.locked - after.locked, released, "the full lock is released");
+    assert.equal(after.available - before.available, released);
     assert.equal(await env.read.vault.isSettled(c.macaroonIdHash), false);
     return { ticketStatus: t.status, released: t.maxCapAmount.toString() };
   },
@@ -237,8 +271,8 @@ const CHECKS = {
 
   async L2(env, c) {
     const userBefore = await env.chainBalance("user");
-    // 任何人都可以觸發；這裡用沒有任何特權的結算送出者
-    const r = await env.dependent(() => env.contracts(env.wallets.sender).dispute.autoResolve(c.disputeId));
+    // 任何人都可以觸發；這裡用與這筆爭議無關、沒有任何特權的帳戶（不用結算送出者的金鑰：常駐的 Gateway 可能同時在用它送交易）
+    const r = await env.dependent(() => env.contracts(env.wallets.user2).dispute.autoResolve(c.disputeId));
     const userAfter = await eventually(() => env.chainBalance("user"), (v) => v > userBefore, "refund visible");
     // 全額退款，加上退還的保證金（保證金退回 Vault 餘額）
     assert.equal(userAfter - userBefore, BigInt(c.claim) + BigInt(c.bond));
@@ -268,7 +302,7 @@ async function check(env) {
       continue;
     }
     log(`${name} is due: ${c.what}`);
-    c.result = JSON.parse(JSON.stringify({ checkedAt: new Date().toISOString(), ...(await CHECKS[name](env, c, fin)) }, big));
+    c.result = JSON.parse(JSON.stringify({ checkedAt: new Date().toISOString(), ...(await CHECKS[name](env, c, fin, state)) }, big));
     saveState(state);
     summary[name] = { done: true, ...c.result };
     log(`${name} verified`, c.result);
@@ -287,14 +321,15 @@ function publicView(state) {
     startedAt: state.startedAt,
     params: state.params,
     finalReconciliation: state.finalReconciliation || null,
+    superseded: (state.superseded || []).map((x) => ({ ...x, mustRunBefore: iso(x.mustRunBefore) })),
     cases: Object.fromEntries(Object.entries(state.cases).map(([k, c]) => [k, { ...c, dueAt: iso(c.dueAt) }])),
   };
 }
 
 async function main() {
   const cmd = process.argv[2];
-  if (!["start", "check"].includes(cmd)) {
-    console.error("usage: t03-timed.js start | check");
+  if (!["start", "check", "rearm-m1", "watch"].includes(cmd)) {
+    console.error("usage: t03-timed.js start | check | rearm-m1 | watch");
     process.exit(2);
   }
   const env = await setup({ env: ENV });
@@ -303,6 +338,37 @@ async function main() {
       const state = await start(env);
       saveEvidence("t03-timed", publicView(state));
       console.log(JSON.stringify({ started: true, due: Object.fromEntries(Object.entries(state.cases).map(([k, c]) => [k, iso(c.dueAt)])) }, null, 2));
+    } else if (cmd === "rearm-m1") {
+      const state = await rearmM1(env);
+      saveEvidence("t03-timed", publicView(state));
+      console.log(JSON.stringify({ rearmed: "M1", phaseTwoFrom: iso(state.cases.M1.dueAt), mustRunBefore: iso(state.cases.M1.mustRunBefore) }, null, 2));
+    } else if (cmd === "watch") {
+      // 依到期時間自動執行 check。「已到期」以 finality 區塊的時間判定，會比本機時間晚幾分鐘，所以到期後多等一下、還沒到就短暫重試
+      for (let failures = 0; ; ) {
+        let round;
+        try {
+          round = await check(env);
+          failures = 0;
+        } catch (e) {
+          // 暫時性的錯誤（RPC 節流、連線中斷）不應讓整晚的等待白費：稍後重試；連續失敗多次才放棄
+          if (++failures >= 8) throw e;
+          log("watch: check failed; retrying in 2 minutes", { attempt: failures, error: e.shortMessage || e.message });
+          await sleep(120000);
+          continue;
+        }
+        const { state, summary } = round;
+        saveEvidence("t03-timed", publicView(state));
+        const open = Object.entries(state.cases).filter(([, c]) => !c.result);
+        log("watch: round complete", Object.fromEntries(Object.entries(summary).map(([k, v]) => [k, v.done ? (v.missed ? "MISSED" : "done") : `due ${v.dueAt}`])));
+        if (open.length === 0) {
+          console.log(JSON.stringify(summary, big, 2));
+          break;
+        }
+        const nextDue = Math.min(...open.map(([, c]) => Number(c.dueAt)));
+        const waitMs = Math.max(120000, (nextDue + 240) * 1000 - Date.now());
+        log("watch: sleeping until the next scenario is due", { next: iso(nextDue), minutes: Math.round(waitMs / 60000) });
+        await sleep(waitMs);
+      }
     } else {
       const { state, summary } = await check(env);
       saveEvidence("t03-timed", publicView(state));

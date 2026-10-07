@@ -24,3 +24,6 @@ test/testnet/.state/
 
 # examples/provider-server.js 的會話與結算證據（本機）
 .provider-store/
+
+# 長時間運轉驗證的行程紀錄與日誌（本機）
+.soak/
