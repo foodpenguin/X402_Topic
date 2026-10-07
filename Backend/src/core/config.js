@@ -240,6 +240,8 @@ const config = {
     reclaimCronMs: int("RECLAIM_CRON_MS", 60 * 1000),
     reconciliationMs: int("RECONCILIATION_MS", 10 * 60 * 1000),
     exitChallengerMs: int("EXIT_CHALLENGER_MS", 30 * 1000),
+    // 行程啟動後多久跑各個 worker 的第一輪（之後依各自的間隔）。不等滿一個間隔：每小時的結算在重啟後要先處理累積的項目
+    firstRunDelayMs: int("WORKER_FIRST_RUN_DELAY_MS", 5000),
   },
 
   auth: {

@@ -36,22 +36,28 @@ function makeLoop(name, intervalMs, fn) {
     return inFlight;
   }
 
-  function schedule() {
+  function schedule(delayMs = intervalMs()) {
     if (stopped) return;
     timer = setTimeout(async () => {
       await once();
       schedule();
-    }, intervalMs());
+    }, delayMs);
     timer.unref?.();
   }
 
   return {
     name,
     runOnce: fn,
-    async start({ immediate = true } = {}) {
+    /**
+     * @param {object} [o]
+     * @param {boolean} [o.immediate=true]  先跑完第一輪才返回
+     * @param {number} [o.firstDelayMs]     immediate 為 false 時，第一輪在啟動後多久執行（不等它完成）；省略時等滿一個間隔。
+     *   間隔長的工作（每小時的結算）重啟後不應再等一整個間隔：重啟前累積的項目可能已接近期限
+     */
+    async start({ immediate = true, firstDelayMs } = {}) {
       stopped = false;
       if (immediate) await once();
-      schedule();
+      schedule(!immediate && firstDelayMs !== undefined ? Math.min(firstDelayMs, intervalMs()) : undefined);
     },
     async stop() {
       stopped = true;
