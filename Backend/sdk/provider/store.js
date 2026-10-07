@@ -102,13 +102,16 @@ class FileStore {
         await fh.close();
         break;
       } catch (e) {
-        if (e.code !== "EEXIST") throw e;
+        // Windows：持有者正在刪除鎖檔的瞬間，獨占建立得到的是 EPERM／EBUSY（檔案處於待刪除狀態）而不是 EEXIST。
+        // 同樣代表鎖還在別人手上：等待後重試。真正的權限問題會在逾時後連同錯誤碼一起回報
+        const held = e.code === "EEXIST" || (process.platform === "win32" && (e.code === "EPERM" || e.code === "EBUSY"));
+        if (!held) throw e;
         const st = await fs.promises.stat(lock).catch(() => null);
         if (st && Date.now() - st.mtimeMs > this.staleLockMs) {
           await fs.promises.unlink(lock).catch(() => {}); // 持有者已不在
           continue;
         }
-        if (Date.now() > end) throw new Error(`timed out waiting for the session lock of ${id}`);
+        if (Date.now() > end) throw new Error(`timed out waiting for the session lock of ${id} (${e.code})`);
         await new Promise((r) => setTimeout(r, 15));
       }
     }

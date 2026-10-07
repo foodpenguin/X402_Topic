@@ -495,3 +495,180 @@ test("供應商：Gateway 回傳的證據只採用結算附署；內容與本地
     await bad.close();
   }
 });
+
+// ── 期限前自動自行結算（autoSettle）：送鏈以注入的函式代替；時段與佔用的邏輯是這裡要驗證的 ──
+
+const { SKIP } = require("../../sdk/provider/settle");
+const WINDOWS = { grace: 7200, selfSettleWindow: 7200 };
+const EXPIRES = NOW + 600; // makePayload 的憑證到期時間
+
+/** 送鏈的替身：記錄每次被要求送出的憑證，回傳由 outcome 決定的結果 */
+function fakeChain(outcome = () => "applied") {
+  const calls = [];
+  const selfSettle = async ({ evidences, dryRun }) => {
+    assert.equal(dryRun, false);
+    calls.push(evidences.map((e) => e.macaroonId));
+    const kind = outcome(calls.length);
+    if (kind instanceof Error) throw kind;
+    const post = kind === "applied";
+    return {
+      items: evidences.map((e) => ({ macaroonId: e.macaroonId, action: post ? "post" : "skip", reason: post ? null : kind })),
+      posted: post ? evidences.length : 0,
+      applied: post ? evidences.length : 0,
+      rejected: [],
+      tx: post ? "0xabc" : null,
+    };
+  };
+  return { calls, selfSettle };
+}
+
+test("供應商：寬限期內不自行送鏈；自行結算時段開始後巡檢自動送出一次，之後不再送", async () => {
+  const store = new FileStore(tmpStore());
+  const clock = { t: NOW };
+  const chain = fakeChain();
+  const p1 = await startProvider(store, { now: () => clock.t, selfSettle: chain.selfSettle, autoSettle: { wallet: { provider: {} }, windows: WINDOWS } });
+  try {
+    const c = await client("auto-settle-1");
+    assert.equal((await c.call(p1.url)).status, 200);
+    // 沒有設定 Gateway：回報送不出去，證據留在本地
+    assert.equal((await p1.prov.close(c.id)).status, "SELF_SETTLE");
+
+    // 寬限期內（含寬限期剛結束、還沒過延遲時間）：不送
+    for (const t of [NOW, EXPIRES + WINDOWS.grace - 1, EXPIRES + WINDOWS.grace + 59]) {
+      clock.t = t;
+      assert.deepEqual((await p1.prov.reporter.tick()).autoSettle, { posted: 0, applied: 0, alreadySettled: 0, lapsed: 0, tx: null });
+    }
+    assert.equal(chain.calls.length, 0);
+
+    clock.t = EXPIRES + WINDOWS.grace + 60;
+    const r = (await p1.prov.reporter.tick()).autoSettle;
+    assert.deepEqual([r.posted, r.applied, r.tx], [1, 1, "0xabc"]);
+    assert.deepEqual(chain.calls, [[c.id]]);
+    const s = await store.get(c.id);
+    assert.deepEqual([s.status, s.settleTx], ["SETTLED_ONCHAIN", "0xabc"]);
+    assert.deepEqual(await p1.prov.pendingEvidence(), []);
+
+    clock.t += 3600;
+    await p1.prov.reporter.tick();
+    assert.equal(chain.calls.length, 1, "a settled credential is never sent again");
+  } finally {
+    await p1.close();
+  }
+});
+
+test("供應商：兩個行程共用 store 時同一張憑證只有一個行程送鏈；失敗後過了重試間隔才再試，日誌不含 RPC 網址", async () => {
+  const store = new FileStore(tmpStore());
+  const clock = { t: NOW };
+  // 第一次送出失敗（錯誤訊息帶有 RPC 網址），第二次成功
+  const chain = fakeChain((n) => (n === 1 ? new Error("insufficient funds (requestUrl=https://rpc.example/v3/secret-key)") : "applied"));
+  const logs = [];
+  const opts = { now: () => clock.t, selfSettle: chain.selfSettle, logger: (level, msg, extra) => logs.push({ level, msg, ...extra }), autoSettle: { wallet: { provider: {} }, windows: WINDOWS, retrySeconds: 300 } };
+  const p1 = await startProvider(store, opts);
+  const p2 = await startProvider(store, opts);
+  try {
+    const c = await client("auto-settle-2");
+    assert.equal((await c.call(p1.url)).status, 200);
+    await p1.prov.close(c.id);
+
+    clock.t = EXPIRES + WINDOWS.grace + 120;
+    const both = await Promise.all([p1.prov.reporter.tick(), p2.prov.reporter.tick()]);
+    assert.equal(chain.calls.length, 1, "only one process sends");
+    const failed = both.map((b) => b.autoSettle).filter((a) => a.error);
+    assert.equal(failed.length, 1);
+    assert.ok(!/secret-key|https?:/.test(JSON.stringify([failed, logs])), "the RPC URL is not written to logs or results");
+    assert.equal((await store.get(c.id)).status, "SELF_SETTLE", "a failed attempt leaves the evidence pending");
+
+    // 重試間隔內：兩個行程都不再送
+    clock.t += 299;
+    await Promise.all([p1.prov.reporter.tick(), p2.prov.reporter.tick()]);
+    assert.equal(chain.calls.length, 1);
+
+    clock.t += 1;
+    await Promise.all([p1.prov.reporter.tick(), p2.prov.reporter.tick()]);
+    assert.equal(chain.calls.length, 2, "retried once after the retry interval");
+    assert.equal((await store.get(c.id)).status, "SETTLED_ONCHAIN");
+  } finally {
+    await p1.close();
+    await p2.close();
+  }
+});
+
+test("供應商：鏈上已由別人結算的標為已結算；期限過後仍未結算的標為 LAPSED，不再重試也不再列為待結算", async () => {
+  const store = new FileStore(tmpStore());
+  const clock = { t: NOW };
+  const chain = fakeChain((n) => (n === 1 ? SKIP.ALREADY_SETTLED : SKIP.DEADLINE_PASSED));
+  const logs = [];
+  const p1 = await startProvider(store, { now: () => clock.t, selfSettle: chain.selfSettle, logger: (level, msg, extra) => logs.push({ level, msg, ...extra }), autoSettle: { wallet: { provider: {} }, windows: WINDOWS } });
+  try {
+    const a = await client("auto-settle-3a");
+    assert.equal((await a.call(p1.url)).status, 200);
+    await p1.prov.close(a.id);
+    clock.t = EXPIRES + WINDOWS.grace + 60;
+    const r1 = (await p1.prov.reporter.tick()).autoSettle;
+    assert.deepEqual([r1.posted, r1.alreadySettled, r1.lapsed], [0, 1, 0]);
+    assert.equal((await store.get(a.id)).status, "SETTLED_ONCHAIN");
+
+    // 第二張：供應商的行程在整個自行結算時段都沒有執行
+    clock.t = NOW;
+    const b = await client("auto-settle-3b");
+    assert.equal((await b.call(p1.url)).status, 200);
+    await p1.prov.close(b.id);
+    clock.t = EXPIRES + WINDOWS.grace + WINDOWS.selfSettleWindow + 1;
+    const r2 = (await p1.prov.reporter.tick()).autoSettle;
+    assert.deepEqual([r2.posted, r2.alreadySettled, r2.lapsed], [0, 0, 1]);
+    assert.equal((await store.get(b.id)).status, "LAPSED");
+    assert.deepEqual(await p1.prov.pendingEvidence(), []);
+    assert.ok(logs.some((l) => l.level === "error" && /deadline passed/.test(l.msg) && l.macaroonId === b.id), "the loss is reported");
+
+    clock.t += 3600;
+    await p1.prov.reporter.tick();
+    assert.equal(chain.calls.length, 2, "nothing is retried after the final state");
+  } finally {
+    await p1.close();
+  }
+});
+
+test("供應商：autoSettle 需要連上 RPC 的付款帳戶；沒有設定 autoSettle 時巡檢不送鏈", async () => {
+  const base = { wallet: provider, chainId: CHAIN_ID, vault: VAULT, usdc: USDC, rpc: null, price: PRICE, allowMemoryStore: true };
+  assert.throws(() => createProvider({ ...base, autoSettle: {} }), /autoSettle\.wallet is required/);
+  assert.throws(() => createProvider({ ...base, autoSettle: { wallet: ethers.Wallet.createRandom() } }), /autoSettle\.wallet is required/);
+
+  const chain = fakeChain();
+  const clock = { t: NOW };
+  const p1 = await startProvider(new FileStore(tmpStore()), { now: () => clock.t, selfSettle: chain.selfSettle });
+  try {
+    const c = await client("auto-settle-4");
+    assert.equal((await c.call(p1.url)).status, 200);
+    await p1.prov.close(c.id);
+    clock.t = EXPIRES + WINDOWS.grace + 600;
+    const tick = await p1.prov.reporter.tick();
+    assert.equal(tick.autoSettle, undefined);
+    assert.equal(chain.calls.length, 0);
+    assert.equal((await p1.prov.pendingEvidence()).length, 1, "still pending: the operator must call settleOnChain");
+  } finally {
+    await p1.close();
+  }
+});
+
+test("FileStore：多個行程搶同一把鎖時不會出錯，也不會同時進入（Windows 上刪除中的鎖檔會讓建立得到 EPERM）", async () => {
+  const dir = tmpStore();
+  const stores = [new FileStore(dir), new FileStore(dir), new FileStore(dir), new FileStore(dir)];
+  const id = ethers.id("lock-contention");
+  let inside = 0;
+  let maxInside = 0;
+  let done = 0;
+  await Promise.all(
+    stores.flatMap((s) =>
+      Array.from({ length: 60 }, () =>
+        s._withLock(id, async () => {
+          inside++;
+          maxInside = Math.max(maxInside, inside);
+          await new Promise((r) => setImmediate(r));
+          inside--;
+          done++;
+        })
+      )
+    )
+  );
+  assert.deepEqual([done, maxInside], [240, 1]);
+});

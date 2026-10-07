@@ -13,6 +13,9 @@
 //   PORT           預設 4021
 //   PRICE          每次呼叫的價格（USDC 最小單位），預設 50000（0.05 USDC）
 //   STORE_DIR      會話與結算證據的保存位置，預設 ./.provider-store
+//   RPC_BATCH_MAX_COUNT  單一請求內合併的 JSON-RPC 呼叫數；有流量限制的公開 RPC 請設為 1
+//   AUTO_SETTLE    預設開啟：Gateway 在結算寬限期內沒有把結算送上鏈時，在自行結算時段內自己送（需要付 gas）。設為 0 關閉
+//   SETTLE_KEY     自行結算時付 gas 的金鑰；省略時用 PROVIDER_KEY（該帳戶要有少量原生代幣）
 //   E2EE_PRIVATE_KEY  X25519 私鑰（32 bytes hex）；對應的公鑰須登記在鏈上的 Registry
 //
 // 「圖像」是由 prompt 決定的 SVG，沒有真的模型；重點是付款流程。
@@ -75,7 +78,8 @@ async function main() {
     if (!process.env[k]) throw new Error(`${k} is required`);
   }
   const gatewayUrl = process.env.GATEWAY_URL.replace(/\/$/, "");
-  const rpc = new ethers.JsonRpcProvider(process.env.RPC_URL);
+  // RPC_BATCH_MAX_COUNT=1：有流量限制的公開 RPC 在節流時會讓合併的請求整批失敗
+  const rpc = new ethers.JsonRpcProvider(process.env.RPC_URL, undefined, { batchMaxCount: Number(process.env.RPC_BATCH_MAX_COUNT || 100) });
   const chainId = Number((await rpc.getNetwork()).chainId);
   const vault = ethers.getAddress(process.env.VAULT);
   // 收款依據的合約位址以自己的設定與鏈上資料為準
@@ -91,6 +95,8 @@ async function main() {
     price: BigInt(process.env.PRICE || "50000"),
     store: new FileStore(process.env.STORE_DIR || ".provider-store"),
     e2eePrivateKey: process.env.E2EE_PRIVATE_KEY || undefined,
+    // 自行結算時段只有固定的長度（寬限期後 2 小時），錯過就收不到款項：由巡檢自動處理，不依賴人工
+    autoSettle: process.env.AUTO_SETTLE === "0" ? undefined : { wallet: new ethers.Wallet(process.env.SETTLE_KEY || process.env.PROVIDER_KEY, rpc) },
     logger: (level, msg, extra) => console.error(JSON.stringify({ level, msg, ...extra })),
   });
   provider.reporter.start(15000);

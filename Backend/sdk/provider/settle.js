@@ -33,6 +33,12 @@ const REJECT_REASONS = {
   10: "INSUFFICIENT_BALANCE",
 };
 
+// 略過的原因中，會改變會話最終狀態的兩種（供應商的 store 依此標記「已在鏈上結算」或「已逾期」）
+const SKIP = {
+  ALREADY_SETTLED: "already settled on-chain",
+  DEADLINE_PASSED: "settlement deadline has passed",
+};
+
 /**
  * @param {object} p
  * @param {import('ethers').Signer} p.wallet     付 gas 的帳戶（已連上 RPC）。不必是供應商本人：任何人都能代送已簽好的證據
@@ -62,8 +68,8 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi }) {
     const expiresAt = BigInt(e.authorization.expiresAt);
     let skip = null;
     if (!e.report || BigInt(e.report.actualAmount) === 0n) skip = "zero or missing report (nothing to settle)";
-    else if (await vault.isSettled(id)) skip = "already settled on-chain";
-    else if (now > expiresAt + grace + selfWindow) skip = "settlement deadline has passed";
+    else if (await vault.isSettled(id)) skip = SKIP.ALREADY_SETTLED;
+    else if (now > expiresAt + grace + selfWindow) skip = SKIP.DEADLINE_PASSED;
     else if (now <= expiresAt + grace && !e.settlementAttestation) {
       skip = `needs Gateway settlement attestation until ${expiresAt + grace} (now ${now}); retry after that`;
     } else {
@@ -98,4 +104,4 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi }) {
   return { vault: vaultAddr, chainId: Number(chainId), dryRun, items: report, posted: items.length, tx, applied, rejected };
 }
 
-module.exports = { selfSettle, REJECT_REASONS };
+module.exports = { selfSettle, REJECT_REASONS, SKIP };
