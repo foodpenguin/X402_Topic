@@ -163,6 +163,8 @@ async function setup(opts = {}) {
 
   /** 讓 Indexer 推進一輪並處理 Outbox（不等待） */
   env.pump = async () => {
+    // X402_EXTERNAL_GATEWAY=1：另有常駐的 Gateway（Indexer 與 workers）在處理同一個資料庫時，這裡不自己推進 Indexer，只等它的進度
+    if (process.env.X402_EXTERNAL_GATEWAY === "1") return { external: true };
     const r = await env.indexer.tick();
     await env.workers.outbox.drain();
     return r;

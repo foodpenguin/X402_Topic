@@ -97,7 +97,7 @@ const provider = createProvider({
   store: new FileStore("./provider-store"),
 });
 app.post("/v1/images/generate", provider.middleware, handler);   // 掛在 body parser 之前
-provider.reporter.start();      // 憑證到期前自動回報用量
+provider.reporter.start();      // 憑證到期前自動回報用量；有設定 autoSettle 時也負責期限前的自行結算
 ```
 
 中介層做的事：沒有憑證時回 402 與付款條件；有憑證時離線驗證（附署者是否有效直接讀鏈上的 Vault），驗證會話金鑰與 Voucher（規格 §15），
@@ -110,6 +110,12 @@ provider.reporter.start();      // 憑證到期前自動回報用量
 - 用量與票根在回應送出之前寫入 store。備份這個目錄：Gateway 停機時，它是自行結算的唯一依據。
 - Gateway 接受回報後若一直沒有把結算送上鏈，供應商必須在結算期限前自己送：`provider.settleOnChain(gasWallet)` 會處理沒送成回報的與已回報但尚未上鏈的憑證
   （鏈上已結算的會被略過）。寬限期（2 小時）內需要 Gateway 的結算附署，之後不需要；結算視窗結束（再 2 小時）後就不能再結算。
+- **建議開啟自動自行結算**：`createProvider({ ..., autoSettle: { wallet: gasWallet } })`（`gasWallet` 是連上 RPC、有少量原生代幣的帳戶，不必是供應商本人）。
+  巡檢在寬限期結束 60 秒後檢查每一張還沒確認上鏈的憑證：鏈上已結算的只做標記；還沒結算的自己送出。寬限期內不送，那段時間留給 Gateway 的批次結算。
+  沒有開啟時，Gateway 停機超過寬限期就要有人在 2 小時內手動執行 `settleOnChain` 或 `scripts/provider-settle.js`，否則這筆款項收不到（D22）。
+  `examples/provider-server.js` 預設開啟（`AUTO_SETTLE=0` 關閉；`SETTLE_KEY` 指定付 gas 的金鑰）。
+- 自動結算的限制：供應商的行程必須在自行結算時段（2 小時）內至少執行一次巡檢；整段時間都沒有執行的話，該憑證會被標為 `LAPSED` 並記一筆錯誤日誌。
+  送出失敗或結果未知時 5 分鐘後重試；多個行程共用 store 時同一張憑證只有一個行程送。與 Gateway 同時送出時，後到的那筆被合約以 `ALREADY_SETTLED` 拒絕，只多付 gas。
 - 回應會先緩衝再送出（票根要簽完整的內容），不支援串流回應。
 - 中介層不檢查服務內容；4xx／5xx 的回應不計費。
 

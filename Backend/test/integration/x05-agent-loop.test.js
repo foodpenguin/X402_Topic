@@ -26,7 +26,7 @@ const t = require("../../sdk/common/types");
 const session = require("../../sdk/common/session");
 const e2ee = require("../../sdk/common/e2ee");
 const { Agent } = require("../../sdk/agent");
-const { FileStore } = require("../../sdk/provider");
+const { FileStore, createProvider } = require("../../sdk/provider");
 const { createApp, renderImage } = require("../../examples/provider-server");
 const { createProxy } = require("../../examples/logging-proxy");
 
@@ -570,5 +570,70 @@ test("Gateway 停機：供應商照常服務並把證據留在本地，寬限期
   await env.workers.settlement.runOnce();
   await env.sync();
   for (const name of ["user", "user2", "provider2"]) assert.equal((await userAccount(name)).locked, 0n, `${name} has nothing left locked`);
+  await env.assertReconciled(assert);
+});
+
+test("Gateway 接受回報後停機、沒有把結算送上鏈：供應商的巡檢在自行結算時段開始後自動送鏈；Gateway 恢復後帳本對齊且不重送", async () => {
+  await env.sync();
+  const r = await agent.call(p, PATH, { body: { prompt: "reported, then the gateway goes away" } });
+  assert.equal(r.status, 200);
+  const s = agent.sessions.get(p.address);
+  const used = r.session.cumulativeAmount;
+
+  // Gateway 還在：回報被接受、排入下一輪批次結算，供應商拿到含結算附署的證據
+  const closed = await provider.close(s.macaroonId);
+  assert.equal(closed.status, "REPORTED");
+  assert.ok(closed.evidence.settlementAttestation);
+  assert.equal((await env.ticket(s.uuid)).onChainStatus, "QUEUED");
+
+  // 供應商的另一個行程（共用同一個 store）開啟自動自行結算
+  const gas = new ethers.Wallet(env.keys[env.ROLE.provider], env.provider);
+  const auto = createProvider({
+    wallet: new ethers.Wallet(env.keys[env.ROLE.provider]),
+    chainId: ctx.chainId,
+    vault: ctx.vault,
+    usdc: env.manifest.contracts.usdc,
+    rpc: env.provider,
+    gatewayUrl: env.baseUrl,
+    price: PRICE,
+    store: new FileStore(storeDir),
+    now: () => env.clock.nowSec(),
+    fetch: (url, init) => (gateway.down ? Promise.reject(new Error("connect ECONNREFUSED")) : fetch(url, init)),
+    autoSettle: { wallet: gas },
+  });
+
+  // 寬限期內：留給 Gateway 的批次結算，供應商不送（先前已上鏈的憑證此時只會被標為已結算）
+  const first = await auto.reporter.tick();
+  assert.equal(first.autoSettle.posted, 0, j(first));
+  assert.equal(await env.read.vault.isSettled(s.macaroonId), false);
+
+  // Gateway 停機，批次結算一直沒有執行；時間過了結算寬限期
+  gateway.down = true;
+  const { settlementGrace } = env.chain.getParams();
+  await env.warp(s.expiresAt - env.clock.nowSec() + settlementGrace + 30);
+  const early = await auto.reporter.tick();
+  assert.equal(early.autoSettle.posted, 0, "waits delaySeconds after the grace period");
+
+  const providerBefore = await env.chainBalance("provider");
+  await env.warp(60);
+  const done = await auto.reporter.tick();
+  assert.deepEqual([done.autoSettle.posted, done.autoSettle.applied, done.autoSettle.lapsed], [1, 1, 0], j(done));
+  assert.equal(await env.read.vault.isSettled(s.macaroonId), true);
+  assert.ok((await env.chainBalance("provider")) > providerBefore);
+  const rec = await stored(s.macaroonId);
+  assert.deepEqual([rec.status, rec.settleTx], ["SETTLED_ONCHAIN", done.autoSettle.tx]);
+
+  // 再巡一輪不會重送
+  const again = await auto.reporter.tick();
+  assert.deepEqual([again.autoSettle.posted, again.autoSettle.alreadySettled], [0, 0]);
+
+  // Gateway 恢復：Indexer 依鏈上事件把憑證標為已上鏈；批次結算沒有東西可送
+  gateway.down = false;
+  await env.sync();
+  const ticket = await env.ticket(s.uuid);
+  assert.deepEqual([ticket.onChainStatus, ticket.actualAmount], ["POSTED", used]);
+  const run = await env.workers.settlement.runOnce();
+  assert.equal(run.sent, 0);
+  await env.sync();
   await env.assertReconciled(assert);
 });

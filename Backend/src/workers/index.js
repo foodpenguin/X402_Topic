@@ -75,8 +75,9 @@ async function start() {
   if (selected.includes("gaslessRelayer") && !config.gasless.enabled) throw new Error("Gasless 未啟用（GASLESS_ENABLED=true），無法啟動 gaslessRelayer");
 
   for (const name of selected) {
-    // 不等待第一輪完成：某個 worker 的第一輪較久不應延後其他 worker 啟動
-    ALL[name].start({ immediate: false });
+    // 不等待第一輪完成：某個 worker 的第一輪較久不應延後其他 worker 啟動。
+    // 第一輪在啟動後不久就跑，不等滿一個間隔：停機期間累積的待結算憑證可能已接近結算期限
+    ALL[name].start({ immediate: false, firstDelayMs: config.workers.firstRunDelayMs });
   }
   console.log(JSON.stringify({ level: "info", msg: "workers started", workers: selected, sender: signer.getAddresses().sender }));
 
