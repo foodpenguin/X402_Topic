@@ -126,6 +126,9 @@ Indexer 自動偵測（比對已保存的區塊 hash）、回溯到共同祖先�
 ### 4.7 Gateway 長時間不可用
 - 供應商：以先前保存的證據自行送鏈（`scripts/provider-settle.js`）。含結算附署者可立即送；
   其餘在憑證到期 2 小時後、4 小時內可送。演練：`e11-provider-offline-settle.test.js`。
+  使用 `sdk/provider` 並開啟 `autoSettle` 的供應商會在寬限期結束後自動送出（供應商指南 §7）；沒有開啟的要在期限前手動執行。
+- workers 重新啟動後，各個 worker 的第一輪在啟動約 5 秒後執行（`WORKER_FIRST_RUN_DELAY_MS`），不等滿一個間隔：
+  停機前已回報、還沒上鏈的憑證會在重啟後立刻送出，只要還在結算期限（到期後 4 小時）內就由 Gateway 完成，不需要供應商介入。
 - 使用者與供應商：`ExitManager.requestExit` → 等待 `claimableAt` → `finalizeExit`。不需要 Gateway 簽名，也不受 pause 影響。
 - Gateway 恢復後：Indexer 依鏈上事件對齊帳本，不需額外操作。
 
@@ -164,7 +167,7 @@ Indexer 自動偵測（比對已保存的區塊 hash）、回溯到共同祖先�
 
 - Base Sepolia RPC 的 `safe` 標籤可用性與落後幅度、實際 gas 成本與批次大小（本機估計每筆約 78k gas）。
 - 真實 USDC 合約（本機使用 MockUSDC）、Privy 與前端部署環境。
-- 長時間運轉（每小時結算、積壓、RPC 限流）。
+- 長時間運轉：已在 Base Sepolia 連續運轉 14 小時（評估報告 §8）；更長的時間、較高的流量與 RPC 每日額度仍未驗證。
 
 ## 7. 入金周邊合約、Gasless 代送與 Zap（規格 §13、§14）
 

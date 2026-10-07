@@ -714,8 +714,8 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變；新增 /cr
 
 | 任務 | 內容 | 狀態 | 證據 | 未完成／限制 |
 |------|------|------|------|------|
-| TN-01 | Base Sepolia 部署與核心驗收（當下可驗） | 測試網已驗證 | `Backend/test/testnet/t01-core.js`、`evidence/t01-core.json`；`foundry/deployments/84532.json` | Gateway 未長時間連續運轉；重組與仲裁逾時只有本機證據 |
-| TN-02 | 需要真實等待的情境（出金 proof 回收、供應商自行送鏈、圈存釋放、Exit、爭議自動結案） | 測試網已驗證 | `t03-timed.js`、`evidence/t03-timed.json`：五個情境全部通過，最後三方對帳無差異（區塊 47713515） | Exit 期間需要 Gateway 送出挑戰的情況、仲裁逾時只有本機證據 |
+| TN-01 | Base Sepolia 部署與核心驗收（當下可驗） | 測試網已驗證 | `Backend/test/testnet/t01-core.js`、`evidence/t01-core.json`；`foundry/deployments/84532.json` | Gateway 的長時間運轉見 §15 的 TN-04（14 小時）；重組與仲裁逾時只有本機證據 |
+| TN-02 | 需要真實等待的情境（出金 proof 回收、供應商自行送鏈、圈存釋放、Exit、爭議自動結案） | 測試網已驗證 | `t03-timed.js`、`evidence/deploy-47659833/t03-timed.json`（前一個部署）：五個情境全部通過，最後三方對帳無差異（區塊 47713515）；新部署的重跑見 §15 的 TN-03 | Exit 期間需要 Gateway 送出挑戰的情況、仲裁逾時只有本機證據 |
 | XC-01 | Solver 合約（重寫）、CCTP 訊息解析、部署腳本 | 測試網已驗證 | `cd foundry && forge test`（235）；`foundry/deployments/84532.crosschain.json`；真實 Circle 訊息向量 | 把「接受新墊付」與「接受 settle」分開、最低實收保護需改合約，未做 |
 | XC-02 | 後端：來源鏈監看、參考 Solver、轉送、Indexer 鏡像、API | 測試網已驗證 | `npm run test:int`（79，含 x01 的 19 項、x02）；`t02-crosschain.js`、`evidence/t02-crosschain.json` | 只有一個來源鏈；同一交易多筆相同燒毀的證明分配沒有專門測試 |
 | XC-03 | 前端入金頁 `/deposit` | 部分 | `frontend`：`npm run build`、`npm test`（90）、`npm run test:gateway`（14）；未登入狀態瀏覽器實看 | **錢包流程未驗收**（需使用者操作，清單見 `frontend/docs/INTEGRATION_STATUS.md` §8.4） |
@@ -736,8 +736,8 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變；新增 /cr
 規則見[協議規格 §13～§16](Backend/docs/Protocol_Spec_v3.md)；量測結果見[評估報告](Backend/docs/Evaluation_Report.md)。
 
 ```text
-任務 ID／負責人：TASK-GL-01～03、TASK-ZAP-01、TASK-SDK-01～03、TASK-EXP-01、TASK-TN-03（本節新增）／Claude
-狀態：見下表。未提交、未 push（分支 phase3）。
+任務 ID／負責人：TASK-GL-01～03、TASK-ZAP-01、TASK-SDK-01～03、TASK-EXP-01、TASK-TN-03～05（本節新增）／Claude
+狀態：見下表。TN-04、TN-05 與 TN-03 的 t03 重跑（2026-10-06～07）在分支 phase3-soak；其餘已合併（PR #16）。
 基準 commit、既有未提交變更與執行環境：分支 phase3，基準 68402ce；本機 Docker 測試容器、anvil；Base Sepolia 與 Ethereum Sepolia（Infura RPC）
 相依任務完成證據：§13、§14
 API／ABI／簽名／schema 相容性：既有端點與簽名不變。新增 /gasless/*、/zap/*、/user/{address}/gasless/requests、/meta.gasless、/meta.zap；
@@ -752,14 +752,16 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變。新增 /ga
 | 任務 | 內容 | 狀態 | 證據 | 未完成／限制 |
 |------|------|------|------|------|
 | GL-01 | 合約：`Vault.*WithdrawFor`（含帳戶同意）、`RouterBase`／`DepositRouter`／`SourceRouter`、部署腳本 | 測試網已驗證 | `cd foundry && forge test`（295）；fork 測試 4 項（真實的 Uniswap、USDC、CCTP）；`foundry/deployments/84532.deposit-router.json`、`11155111.source-router.json` | Router 沒有 owner，也沒有取回誤轉資金的函式（設計如此） |
-| GL-02 | 後端：受理、代送者、出金 `relay`、設定與啟動核對 | 測試網已驗證 | `npm run test:int` 的 x03（19 項）；`test/testnet/t04-gasless.js`、`evidence/t04-gasless.json` | 手續費下限為固定金額，不隨 gas 價格調整；代送者未長時間連續運轉 |
+| GL-02 | 後端：受理、代送者、出金 `relay`、設定與啟動核對 | 測試網已驗證 | `npm run test:int` 的 x03（19 項）；`test/testnet/t04-gasless.js`、`evidence/t04-gasless.json` | 手續費下限為固定金額，不隨 gas 價格調整；代送者的連續運轉只有 14 小時（TN-04） |
 | GL-03 | 審查後的修正：手續費收款人綁定、先簽後播、finality 核對、終態保護 | 完成 | x03 的「在途的交易不會被重複送出」「重組」等測試；合約測試的 `feeGoesToSignedRecipient`、`revert_withoutAccountConsent` | 多個代送行程同時執行仍會多付 revert 的 gas（不影響資金） |
 | ZAP-01 | 原子化 Zap（同鏈與跨鏈）與報價 | 測試網已驗證 | x04（9 項）；`t05-zap.js`、`evidence/t05-zap.json`（兩條鏈各一筆真實的 Uniswap 交易） | 測試網池子的價格任意；只實跑 ETH 輸入（ERC-20 與多跳在本機與 fork 驗證） |
 | SDK-01 | `sdk/common`（型別、憑證、會話、E2EE）、`sdk/provider`（middleware、store、自行結算） | 測試網已驗證 | `npm test` 的 sdk（18 項）；x05（11 項）；`t06-agent.js` | 不支援串流回應；所有行程必須共用同一個持久的 store |
 | SDK-02 | `sdk/agent`（無頭代理）與範例 | 測試網已驗證 | x05；`evidence/t06-agent.json`（沒有 ETH 的帳戶完成入金、憑證、三次加密呼叫、結算） | 跨鏈的自動補充（gasless-burn）只有程式，沒有端對端測試 |
 | SDK-03 | 會話協議與 E2EE 最小示範 | 測試網已驗證 | x05 的會話與 E2EE 測試；t06（轉送代理只看到密文） | 鏈上不驗證 Voucher；E2EE 不隱藏後設資料；Registry 的公鑰更換需重新註冊 |
 | EXP-01 | 評估實驗 EXP-1～5 與報告 | 完成 | `Backend/experiments/`（腳本、原始資料、圖）；`Backend/docs/Evaluation_Report.md` | EXP-6 未執行；樣本數小；沒有主網費用與多機擴展 |
-| TN-03 | 測試網重新部署與重跑 | 測試網已驗證 | `evidence/t01-core.json`、`t02-crosschain.json`（新部署） | 定時情境（t03）未在新部署重跑，證據為前一個部署 |
+| TN-03 | 測試網重新部署與重跑 | 測試網已驗證 | `evidence/t01-core.json`、`t02-crosschain.json`、`t03-timed.json`（新部署；t03 五個情境於 2026-10-06～07 重跑通過，最後對帳無差異，區塊 47797843） | 鏈重組、仲裁逾時（7 天）、Exit 期間需要 Gateway 送出挑戰的情況仍只有本機證據 |
+| TN-04 | Gateway 在測試網上的長時間運轉（真正的進入點、各自的排程、持續的少量流量） | 測試網已驗證 | `Backend/test/testnet/soak.js`、`evidence/soak/`；[評估報告 §8](Backend/docs/Evaluation_Report.md)：實際運轉 14.25 小時，代理呼叫 264 次、Gasless 入金 15、跨鏈入金 5、代送出金 3 全部成功，13 筆每小時結算上鏈，30 次三方對帳無差異；一次整機中斷後復原且對帳無差異 | 只有 14 小時、低流量、單機；1 次監測連不上 API 原因未查明；沒有告警。運轉中發現的兩點見 TN-05 |
+| TN-05 | TN-04 發現的修正：供應商在期限前自動自行結算（`sdk/provider` 的 `autoSettle`）；workers 啟動後約 5 秒跑第一輪（`WORKER_FIRST_RUN_DELAY_MS`）；`FileStore` 的鎖在 Windows 高競爭下的 EPERM | 完成（本機驗證） | `npm test`：單元 48 項（新增 `sdk.test.js` 5 項、`loop.test.js` 3 項）；`npm run test:int` 119 項（新增 x05 第 12 項：Gateway 接受回報後停機，供應商在寬限期後自動送鏈，Gateway 恢復後帳本對齊且不重送） | 修正後沒有重做長時間運轉，也沒有在測試網上重現「中斷跨過寬限期」來驗證；`autoSettle` 需要供應商的行程在 2 小時的自行結算時段內至少巡檢一次，且付 gas 的帳戶有餘額 |
 
 與計畫的差異：
 
