@@ -28,3 +28,4 @@ yarn-error.log*
 .env*.local
 
 # typescript (next-env.d.ts 可提交，方便 CI/Vercel)
+*.tsbuildinfo
