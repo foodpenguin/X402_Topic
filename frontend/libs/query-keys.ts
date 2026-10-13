@@ -39,6 +39,15 @@ export const queryKeys = {
   providerBalance: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-balance'] as const,
 
+  userMacaroons: (scope: DeploymentScope, address: string, page: number, pageSize: number, status: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-macaroons', page, pageSize, status] as const,
+
+  providerMacaroons: (scope: DeploymentScope, address: string, page: number, pageSize: number) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-macaroons', page, pageSize] as const,
+
+  userTransactions: (scope: DeploymentScope, address: string, page: number, pageSize: number) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-transactions', page, pageSize] as const,
+
   /** 公開資料：不含帳戶，但仍含部署範圍。 */
   providers: (scope: DeploymentScope, page: number, pageSize: number) =>
     [ROOT, 'public', ...scopeParts(scope), 'providers', page, pageSize] as const,

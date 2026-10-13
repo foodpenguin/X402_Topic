@@ -1,29 +1,24 @@
 'use client'
 
 /**
- * 導覽列的錢包按鈕（TASK-FE-A2）。沿用原本「連接錢包」按鈕的 className；
- * 連線後同一顆按鈕改顯示縮寫地址與網路，點擊展開：複製地址、切換網路、選擇錢包、中斷連線。
+ * 頁首的錢包按鈕（TASK-FE-A2）。未連線時點擊即開啟登入；
+ * 連線後顯示縮寫地址，點擊展開：完整地址、網路、複製地址、切換網路、選擇錢包、中斷連線。
  *
- * 為何需要這些最小調整：使用者必須知道目前以哪個地址、哪條鏈檢視資料，否則無法判斷數字屬於誰；
+ * 使用者必須知道目前以哪個地址、哪條鏈檢視資料，否則無法判斷數字屬於誰；
  * 中斷連線則是切換帳戶與清除資料的必要入口。
  */
 import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, Copy, LogOut, Repeat, Wallet } from 'lucide-react'
+import AddressAvatar from '@/js/components/ui/AddressAvatar'
 import { walletText } from '@/lang/app'
 import { chainDisplayName } from '@/libs/chains'
 import { shortAddress } from '@/libs/format'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 
-type Variant = 'desktop' | 'mobile'
-
-const buttonClass: Record<Variant, string> = {
-  desktop: 'btn-primary px-5 py-2.5 text-sm flex items-center gap-2',
-  mobile: 'btn-primary px-4 py-3 text-sm w-full',
-}
-
 const menuItemClass =
-  'w-full text-left px-3 py-2 rounded-lg text-sm text-text-secondary hover:text-text-primary hover:bg-bg-soft disabled:opacity-50'
+  'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-text-secondary hover:bg-surface-muted hover:text-ink disabled:opacity-50'
 
-export default function WalletControl({ variant }: { variant: Variant }) {
+export default function WalletControl() {
   const wallet = useActiveWallet()
   const [open, setOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -59,18 +54,11 @@ export default function WalletControl({ variant }: { variant: Variant }) {
     return () => clearTimeout(timer)
   }, [copyState])
 
-  const dot = variant === 'desktop' ? <span className="pulse-dot" style={{ width: 6, height: 6 }} /> : null
-
-  // ── 未連線的各種狀態：維持原本的「連接錢包」按鈕 ──────────────────────────
+  // ── 未連線 ────────────────────────────────────────────────────────────────
   if (wallet.status === 'unavailable') {
     return (
-      <button
-        type="button"
-        className={`${buttonClass[variant]} opacity-60 cursor-not-allowed`}
-        disabled
-        title={wallet.unavailableReason ?? walletText.unavailable}
-      >
-        {dot}
+      <button type="button" className="btn-primary btn-sm" disabled title={wallet.unavailableReason ?? walletText.unavailable}>
+        <Wallet size={15} aria-hidden />
         {walletText.connect}
       </button>
     )
@@ -78,8 +66,8 @@ export default function WalletControl({ variant }: { variant: Variant }) {
 
   if (wallet.status === 'loading') {
     return (
-      <button type="button" className={buttonClass[variant]} disabled aria-busy="true">
-        {dot}
+      <button type="button" className="btn-primary btn-sm" disabled aria-busy="true">
+        <Wallet size={15} aria-hidden />
         {walletText.connect}
       </button>
     )
@@ -89,18 +77,18 @@ export default function WalletControl({ variant }: { variant: Variant }) {
     return (
       <button
         type="button"
-        className={buttonClass[variant]}
+        className="btn-primary btn-sm"
         onClick={() => wallet.login()}
         disabled={wallet.isLoginPending}
         title={wallet.loginError ?? undefined}
       >
-        {dot}
+        <Wallet size={15} aria-hidden />
         {wallet.isLoginPending ? walletText.connecting : walletText.connect}
       </button>
     )
   }
 
-  // ── 已登入：按鈕顯示地址與網路，點擊展開選單 ──────────────────────────────
+  // ── 已登入 ────────────────────────────────────────────────────────────────
   const expectedName = chainDisplayName(wallet.expectedChainId)
   const short = shortAddress(wallet.address)
   const wrongChain = wallet.status === 'connected' && !wallet.isCorrectChain
@@ -115,119 +103,110 @@ export default function WalletControl({ variant }: { variant: Variant }) {
     }
   }
 
-  const menu = (
-    <div
-      className={
-        variant === 'desktop'
-          ? 'absolute right-0 mt-2 w-72 rounded-xl bg-white border border-gray-100 shadow-lg p-2 z-50'
-          : 'mt-2 rounded-xl bg-white border border-gray-100 p-2'
-      }
-    >
-      {wallet.status === 'connected' && wallet.address ? (
-        <div className="px-3 py-2 space-y-1">
-          <p className="font-mono text-xs text-text-primary break-all">{wallet.address}</p>
-          {wallet.walletLabel && <p className="text-xs text-text-muted">{wallet.walletLabel}</p>}
-          <p className={`text-xs ${wrongChain ? 'text-red-700' : 'text-text-muted'}`}>
-            {walletText.walletOn(chainDisplayName(wallet.chainId))}
-            {wrongChain ? `；${walletText.expectedNetwork(expectedName)}` : ''}
-          </p>
-          {wallet.switchState.state === 'rejected' && (
-            <p className="text-xs text-amber-700">{walletText.switchRejected}</p>
-          )}
-          {wallet.switchState.state === 'unsupported' && wallet.expectedChainId !== null && (
-            <p className="text-xs text-amber-700">{walletText.switchUnsupported(wallet.expectedChainId)}</p>
-          )}
-          {wallet.switchState.state === 'error' && (
-            <p className="text-xs text-red-700 break-words">
-              {walletText.switchFailed}：{wallet.switchState.message}
-            </p>
-          )}
-          {wallet.accountKind === 'contract' && <p className="text-xs text-amber-700">{walletText.contractWallet}</p>}
-          {copyState === 'failed' && <p className="text-xs text-amber-700">{walletText.copyFailed}</p>}
-        </div>
-      ) : (
-        <p className="px-3 py-2 text-xs text-text-muted">{walletText.needsWallet}</p>
-      )}
-
-      {wrongChain && (
-        <button
-          type="button"
-          className={menuItemClass}
-          onClick={() => void wallet.switchChain()}
-          disabled={wallet.switchState.state === 'pending'}
-        >
-          {wallet.switchState.state === 'pending' ? walletText.switching : walletText.switchTo(expectedName)}
-        </button>
-      )}
-
-      {wallet.status === 'connected' && (
-        <button type="button" className={menuItemClass} onClick={() => void copyAddress()}>
-          {copyState === 'copied' ? walletText.copied : walletText.copyAddress}
-        </button>
-      )}
-
-      {wallet.status === 'no-wallet' && (
-        <button type="button" className={menuItemClass} onClick={wallet.connectWallet} disabled={wallet.isLoginPending}>
-          {walletText.connectAWallet}
-        </button>
-      )}
-
-      {wallet.options.length > 1 && (
-        <div className="mt-1 pt-1 border-t border-gray-100">
-          <p className="px-3 py-1 text-[11px] text-text-muted">{walletText.chooseWallet}</p>
-          {wallet.options.map((option) => (
-            <button
-              key={option.sourceKey}
-              type="button"
-              className={menuItemClass}
-              onClick={() => wallet.selectWallet(option.sourceKey)}
-              aria-pressed={option.isActive}
-            >
-              <span className={option.isActive ? 'font-medium text-text-primary' : ''}>
-                {option.isActive ? '● ' : '○ '}
-                {option.label}
-              </span>
-              <span className="font-mono text-xs text-text-muted ml-2">{shortAddress(option.address)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="mt-1 pt-1 border-t border-gray-100">
-        <button
-          type="button"
-          className={menuItemClass}
-          onClick={() => void wallet.disconnect()}
-          disabled={wallet.isDisconnecting}
-        >
-          {wallet.isDisconnecting ? walletText.disconnecting : walletText.disconnect}
-        </button>
-      </div>
-    </div>
-  )
-
   return (
-    <div ref={rootRef} className={variant === 'desktop' ? 'relative' : ''}>
+    <div ref={rootRef} className="relative">
       <button
         type="button"
-        className={buttonClass[variant]}
+        className="btn-secondary btn-sm !pl-1.5"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         aria-haspopup="true"
+        title={wallet.address ?? undefined}
       >
-        {dot}
-        {wallet.status === 'connected' ? (
+        {wallet.status === 'connected' && wallet.address ? (
           <>
-            <span className="font-mono">{short ?? walletText.connect}</span>
-            <span className={wrongChain ? 'font-semibold underline decoration-dotted' : 'opacity-80'}>
-              {wrongChain ? walletText.wrongNetwork : chainDisplayName(wallet.chainId)}
-            </span>
+            <AddressAvatar address={wallet.address} size={20} />
+            <span className="font-mono text-[0.8125rem]">{short}</span>
+            {wrongChain && <span className="badge-warning !px-1.5 !py-0 text-2xs">{walletText.wrongNetwork}</span>}
           </>
         ) : (
-          walletText.connect
+          <span className="pl-1.5">{walletText.needsWallet}</span>
         )}
+        <ChevronDown size={14} className="text-text-muted" aria-hidden />
       </button>
-      {open && menu}
+
+      {open && (
+        <div className="absolute right-0 z-50 mt-2 w-[calc(100vw-2rem)] max-w-xs rounded-xl border border-line bg-surface p-1.5 shadow-pop sm:w-80">
+          {wallet.status === 'connected' && wallet.address ? (
+            <div className="space-y-2 px-2.5 py-2.5">
+              <div className="flex items-center gap-2.5">
+                <AddressAvatar address={wallet.address} size={28} />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink">{wallet.walletLabel ?? walletText.connect}</p>
+                  <p className="text-xs text-text-muted">{walletText.walletOn(chainDisplayName(wallet.chainId))}</p>
+                </div>
+              </div>
+              <p className="address break-all rounded-md bg-surface-subtle px-2 py-1.5 text-xs">{wallet.address}</p>
+              {wrongChain && <p className="text-xs text-amber-800">{walletText.expectedNetwork(expectedName)}</p>}
+              {wallet.switchState.state === 'rejected' && <p className="text-xs text-amber-800">{walletText.switchRejected}</p>}
+              {wallet.switchState.state === 'unsupported' && wallet.expectedChainId !== null && (
+                <p className="text-xs text-amber-800">{walletText.switchUnsupported(wallet.expectedChainId)}</p>
+              )}
+              {wallet.switchState.state === 'error' && (
+                <p className="break-words text-xs text-red-700">
+                  {walletText.switchFailed}：{wallet.switchState.message}
+                </p>
+              )}
+              {wallet.accountKind === 'contract' && <p className="text-xs text-amber-800">{walletText.contractWallet}</p>}
+              {copyState === 'failed' && <p className="text-xs text-amber-800">{walletText.copyFailed}</p>}
+            </div>
+          ) : (
+            <p className="px-2.5 py-2 text-xs text-text-muted">{walletText.needsWallet}</p>
+          )}
+
+          <div className="border-t border-line pt-1">
+            {wrongChain && (
+              <button
+                type="button"
+                className={menuItemClass}
+                onClick={() => void wallet.switchChain()}
+                disabled={wallet.switchState.state === 'pending'}
+              >
+                <Repeat size={15} aria-hidden />
+                {wallet.switchState.state === 'pending' ? walletText.switching : walletText.switchTo(expectedName)}
+              </button>
+            )}
+            {wallet.status === 'connected' && (
+              <button type="button" className={menuItemClass} onClick={() => void copyAddress()}>
+                {copyState === 'copied' ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+                {copyState === 'copied' ? walletText.copied : walletText.copyAddress}
+              </button>
+            )}
+            {wallet.status === 'no-wallet' && (
+              <button type="button" className={menuItemClass} onClick={wallet.connectWallet} disabled={wallet.isLoginPending}>
+                <Wallet size={15} aria-hidden />
+                {walletText.connectAWallet}
+              </button>
+            )}
+          </div>
+
+          {wallet.options.length > 1 && (
+            <div className="mt-1 border-t border-line pt-1">
+              <p className="px-2.5 py-1 eyebrow">{walletText.chooseWallet}</p>
+              {wallet.options.map((option) => (
+                <button
+                  key={option.sourceKey}
+                  type="button"
+                  className={menuItemClass}
+                  onClick={() => wallet.selectWallet(option.sourceKey)}
+                  aria-pressed={option.isActive}
+                >
+                  <span className={`dot ${option.isActive ? 'text-emerald-600' : 'text-gray-300'}`} aria-hidden />
+                  <span className={option.isActive ? 'font-medium text-ink' : ''}>{option.label}</span>
+                  <span className="ml-auto address text-xs">{shortAddress(option.address)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-1 border-t border-line pt-1">
+            <button type="button" className={menuItemClass} onClick={() => void wallet.disconnect()} disabled={wallet.isDisconnecting}>
+              <LogOut size={15} aria-hidden />
+              {wallet.isDisconnecting ? walletText.disconnecting : walletText.disconnect}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

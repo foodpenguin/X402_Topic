@@ -4,6 +4,8 @@
  */
 
 export const walletText = {
+  statusLabel: 'Web3 帳戶狀態',
+  notConnected: '未連接 · 點此登入',
   connect: '連接錢包',
   connecting: '連線中…',
   wrongNetwork: '錯誤網路',
@@ -134,7 +136,7 @@ export const depositText = {
   solverMismatch: '目標鏈上的 Solver 合約與目前的部署不符，沒有送出任何交易。',
   txReplaced: '入金交易在錢包中被取消或被另一筆交易取代，沒有完成入金。',
   noSourceChain: '前端未內建 Gateway 回報的來源鏈參數，無法代為送出交易。',
-  formTitle: '跨鏈入金',
+  formTitle: '金額與入帳方式',
   from: '來源鏈',
   to: '入帳至',
   toVault: (chain: string, address: string) => `${chain} 的 Vault，受益人 ${address}`,

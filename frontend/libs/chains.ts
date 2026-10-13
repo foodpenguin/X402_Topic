@@ -89,6 +89,12 @@ export function isKnownChain(chainId: number | null | undefined): boolean {
   return getKnownChain(chainId) !== null
 }
 
+/** 區塊瀏覽器網址（不含結尾斜線）；未知的鏈或本機鏈回傳 null。 */
+export function explorerUrl(chainId: number | null | undefined): string | null {
+  const url = getKnownChain(chainId)?.blockExplorers?.default?.url
+  return url ? url.replace(/\/+$/, '') : null
+}
+
 /** 未知的 chainId 不捏造名稱，直接顯示數字。 */
 export function chainDisplayName(chainId: number | null | undefined): string {
   if (typeof chainId !== 'number' || !Number.isFinite(chainId)) return '未知網路'

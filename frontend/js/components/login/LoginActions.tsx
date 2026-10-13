@@ -38,20 +38,20 @@ export default function LoginActions() {
     <>
       <button
         type="button"
-        className="btn-primary w-full py-4 mb-3 flex items-center justify-center gap-2 disabled:opacity-60"
+        className="btn-primary btn-lg mb-3 w-full"
         onClick={() => wallet.login('wallet')}
         disabled={disabled}
       >
-        <Wallet size={20} />
+        <Wallet size={18} aria-hidden />
         {loginText.walletButton}
       </button>
       <button
         type="button"
-        className="btn-outline w-full py-4 mb-6 flex items-center justify-center gap-2 disabled:opacity-60"
+        className="btn-secondary btn-lg mb-5 w-full"
         onClick={() => wallet.login('email')}
         disabled={disabled || wallet.status === 'no-wallet'}
       >
-        <Mail size={20} />
+        <Mail size={18} aria-hidden />
         {loginText.emailButton}
       </button>
       {hint && (

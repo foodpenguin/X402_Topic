@@ -343,3 +343,41 @@ cd frontend && NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1 NEXT_PUBLIC_CHA
 6. 入金後錢包停在 Sepolia：導覽列與提示顯示網路不符，並可切回 Base Sepolia。
 
 前端啟動設定：`NEXT_PUBLIC_API_BASE_URL` 指向 Gateway（含 `/v1`）、`NEXT_PUBLIC_CHAIN_ID=84532`；Privy 後台需允許 Sepolia 與 Base Sepolia。
+
+## 9. 介面改版與新增的資料檢視（2026-10-14）
+
+範圍：使用者要求「乾淨、易操作、像專業金融科技產品」的介面，並以清單、搜尋與資料呈現的版型呈現技術文件中的資料。
+資料層（API client、回應檢查、查詢 hooks、錢包、跨鏈入金的交易流程）沿用，只改呈現與新增讀取端點。
+
+### 9.1 變更
+
+| 項目 | 內容 |
+|---|---|
+| 設計系統 | `tailwind.config.ts`、`css/globals.css` 全面改寫，見 `docs/DESIGN.md` |
+| 頁首 | 標誌、主要導覽、網路與同步狀態（`GET /meta`）、錢包按鈕；行動版選單 |
+| `/` | 首頁改寫：即時部署資訊（`/meta` 的網路、Vault、同步、協議參數）、評估報告的實測數據（標明條件）、運作方式、設計原則、現況與限制 |
+| `/dashboard` | Vault 餘額（可用／圈存中／已結算待上鏈／鏈上）＋支付憑證清單（`GET /user/{addr}/macaroons`，可依狀態篩選、分頁、展開詳情）＋鏈上活動時間軸（`GET /user/{addr}/transactions`） |
+| `/provider-dashboard` | 收益與可提領＋收到的憑證（`GET /provider/{addr}/macaroons`）；未註冊顯示空狀態 |
+| `/providers` | 主從詳情：清單＋搜尋（端點或地址），右側為 `GET /providers/{addr}` 的完整資料 |
+| 唯讀檢視 | `?address=0x…` 檢視任一地址的公開資料（D18），供營運者查看 AI 代理的帳戶；不提供需要簽名的操作 |
+| `/deposit`、`/login` | 版面調整；入金的交易邏輯未變更 |
+| 文件 | `/docs` 概覽、`/docs/whitepaper` 協議說明、`/docs/api` API 參考、`/docs/audit` 安全與審查、`/blog` 更新紀錄：內容改依 `Backend/docs` 撰寫。原頁面列出不存在的端點與不實的第三方審計，已移除 |
+| 移除 | 未被路由使用的舊元件與 `/design-showcase`；寫死的行銷數字（6+ 鏈、10 秒、90%、Solana 等） |
+| 呈現規則 | `libs/credentials.ts`：憑證狀態、上鏈狀態、使用比例（BigInt）、時間線階段（規格 §3）、鏈上活動對指定地址的意義 |
+
+### 9.2 驗證
+
+| 命令或方式 | 結果 |
+|---|---|
+| `npx tsc --noEmit` | 通過 |
+| `npm test` | 98／98（新增 `credentials.test.mjs` 8 項：狀態對照、0 元不上鏈、使用比例、時間線邊界、活動方向、回應檢查） |
+| `npm run build` | 通過，12 個靜態路由 |
+| 瀏覽器（桌面 1024px、手機 375px） | 以暫存目錄中的假 Gateway（只回傳 API 格式的固定資料）檢查有資料時的版面：首頁、總覽（含展開詳情與時間軸）、供應商、供應商後台、入金、文件。沒有橫向捲動、主控台沒有錯誤 |
+
+**假 Gateway 的檢查只證明版面與狀態呈現，不是串接驗證。** 新增的三個清單端點尚未對真實 Gateway 驗證：
+本機沒有 Docker 與 Foundry，無法啟動 `Backend/test/integration/dev-stack.js`。驗收時請以 dev-stack 或測試網 Gateway 重跑 `npm run test:gateway`，並實看總覽與供應商後台。
+
+### 9.3 尚未處理
+
+- 錢包登入相關的驗收（§7.3、§8.4）仍需真實錢包。
+- 交易類功能頁（同鏈入金、出金、Gasless、Zap、供應商註冊、爭議、Exit）尚未提供介面。

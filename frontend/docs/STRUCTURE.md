@@ -38,12 +38,21 @@ frontend/
 │   ├── provider-dashboard/
 │   ├── docs/
 │   └── blog/
-├── css/                      # 全域樣式
+├── css/                      # 全域樣式與設計系統的元件類別（見 docs/DESIGN.md）
 ├── js/
-│   ├── components/           # Navbar, Footer, PageShell, PageHeader
-│   └── data/                 # 靜態資料（home, providers, blog）
-├── lang/                     # 文案（zh-TW.ts, pages.ts）
-├── libs/                     # 工具函式（cn.ts）
+│   └── components/
+│       ├── Navbar, Footer, PageShell, PageHeader, BrandMark, NetworkStatus, WalletControl
+│       ├── ui/               # 共用小元件（StatusBadge、Stat、Pagination、AddressText、Usdc…）
+│       ├── account/          # 帳戶列（錢包／唯讀檢視）
+│       ├── dashboard/        # 帳戶總覽：餘額、憑證清單、鏈上活動
+│       ├── provider-dashboard/  # 供應商後台
+│       ├── providers/        # 供應商（主從詳情）
+│       ├── deposit/          # 跨鏈入金
+│       ├── docs/             # 文件版面
+│       ├── home/             # 首頁的即時部署面板
+│       ├── login/、status/   # 登入按鈕；環境、錢包、同步狀態提示
+├── lang/                     # 文案（zh-TW.ts、pages.ts、app.ts、home.ts）
+├── libs/                     # API client、回應檢查、查詢 hooks、格式化、憑證呈現規則（credentials.ts）
 ├── plugins/                  # Tailwind、PostCSS
 ├── config/                   # Next 設定、env 範本
 ├── docs/                     # 專案說明文件
@@ -65,7 +74,7 @@ frontend/
 | `/docs/whitepaper` | `index_html/docs/whitepaper/page.tsx` |
 | `/docs/audit` | `index_html/docs/audit/page.tsx` |
 | `/docs/api` | `index_html/docs/api/page.tsx` |
-| `/blog` | `index_html/blog/page.tsx` |
+| `/blog` | `index_html/blog/page.tsx`（更新紀錄） |
 
 ## 新增頁面
 
@@ -85,3 +94,9 @@ frontend/
 | `libs/__tests__/crosschain.test.mjs` | 上述純函式與回應檢查的單元測試 |
 
 規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。
+
+## 唯讀檢視（2026-10-14 新增）
+
+`/dashboard` 與 `/provider-dashboard` 支援網址參數 `?address=0x…`：不連接錢包，以唯讀方式檢視任一地址的公開資料（D18）。
+用途是讓營運者查看 AI 代理（金鑰在伺服器上）的餘額與憑證。唯讀檢視不提供任何需要簽名的操作。實作：`libs/hooks/useViewedAccount.ts`。
+`/providers` 以 `?p=0x…` 記住選取的供應商。
