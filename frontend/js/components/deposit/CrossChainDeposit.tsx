@@ -62,8 +62,8 @@ interface PendingRecord {
   depositId: string | null
 }
 
-// 使用目前樣式表（css/globals.css）有定義的卡片；表單卡片不需要 hover 時上浮的效果
-const CARD = 'porcelain-card hover:!transform-none'
+// 粗框卡片（css/globals.css）
+const CARD = 'card p-6'
 
 const REGISTER_ATTEMPTS = 20
 const REGISTER_INTERVAL_MS = 3_000
@@ -107,7 +107,7 @@ const reason = (code: string | null): string => (code ? text.reasonLabel[code] ?
 
 function StepIcon({ state }: { state: StepState }) {
   if (state === 'done') return <Check size={16} className="text-emerald-600" aria-hidden />
-  if (state === 'active') return <Loader2 size={16} className="text-orange-500 animate-spin" aria-hidden />
+  if (state === 'active') return <Loader2 size={16} className="text-brand animate-spin" aria-hidden />
   if (state === 'failed') return <XCircle size={16} className="text-red-600" aria-hidden />
   return <CircleDashed size={16} className="text-text-muted" aria-hidden />
 }
@@ -208,7 +208,7 @@ function Progress({
       )}
 
       {canSelfSettle(deposit) && (
-        <div className="pt-2 border-t border-gray-200 space-y-2">
+        <div className="pt-3 border-t border-line space-y-2">
           <p className="text-xs text-text-secondary">{text.selfSettleHint}</p>
           <TextButton onClick={onSelfSettle} disabled={selfSettle.state === 'pending'}>
             {selfSettle.state === 'pending' ? text.selfSettleSending : text.selfSettle}
@@ -557,7 +557,7 @@ export default function CrossChainDeposit() {
 
   return (
     <>
-      <div className="max-w-3xl mx-auto mb-6 space-y-3 empty:hidden">
+      <div className="mb-6 space-y-3 empty:hidden">
         <EnvironmentNotice result={envResult} />
         <WalletNotice wallet={wallet} />
         {disabled && <Notice tone="info">{text.disabled}</Notice>}
@@ -576,11 +576,12 @@ export default function CrossChainDeposit() {
         )}
       </div>
 
-      <div className="max-w-3xl mx-auto space-y-6">
+      <div className="space-y-6">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
         <div className={CARD}>
           <div className="space-y-5">
             <div className="flex items-center gap-3">
-              <ArrowDownToLine size={22} className="text-orange-500" />
+              <ArrowDownToLine size={20} className="text-ink" aria-hidden />
               <h2 className="font-display text-xl text-text-primary">{text.formTitle}</h2>
             </div>
 
@@ -613,7 +614,7 @@ export default function CrossChainDeposit() {
                 placeholder={text.amountPlaceholder}
                 disabled={!config || inFlight}
                 aria-invalid={amountText !== '' && !amountValid}
-                className="w-full rounded-xl border border-gray-200 bg-white/80 px-4 py-3 text-text-primary disabled:opacity-60"
+                className="input font-mono text-base"
               />
               {amountText !== '' && !amountValid && <p className="text-xs text-red-700 mt-1">{text.amountInvalid}</p>}
             </div>
@@ -643,7 +644,7 @@ export default function CrossChainDeposit() {
             </fieldset>
 
             {amountValid && config && (
-              <div className="rounded-xl border border-gray-200 bg-white/60 p-4 text-sm space-y-2" aria-live="polite">
+              <div className="rounded-lg border border-line bg-surface-subtle p-4 text-sm space-y-2" aria-live="polite">
                 <p className="text-micro text-text-muted">{text.quoteTitle}</p>
                 {quoteQuery.view.state === 'loading' && <p className="text-text-secondary">{text.quoteLoading}</p>}
                 {quoteQuery.view.state === 'error' && (
@@ -731,6 +732,7 @@ export default function CrossChainDeposit() {
           </div>
         </div>
 
+        <div className="space-y-6">
         <div className={`${CARD} space-y-4`}>
           <h2 className="font-display text-lg text-text-primary">{text.progressTitle}</h2>
           {!trackedId && <p className="text-sm text-text-secondary">{text.progressEmpty}</p>}
@@ -769,7 +771,7 @@ export default function CrossChainDeposit() {
               <p className="text-sm text-text-secondary">{text.historyEmpty}</p>
             )}
             {listQuery.view.state === 'ready' && listQuery.view.data.data.length > 0 && (
-              <ul className="divide-y divide-gray-200 text-sm">
+              <ul className="divide-y divide-line text-sm">
                 {listQuery.view.data.data.map((item) => (
                   <li key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-text-primary">
@@ -792,6 +794,8 @@ export default function CrossChainDeposit() {
           </div>
         )}
 
+        </div>
+        </div>
         <SyncStatus result={envResult} />
       </div>
     </>

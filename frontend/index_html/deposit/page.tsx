@@ -5,13 +5,12 @@ import { pageMeta } from '@/lang/pages'
 
 export default function DepositPage() {
   const meta = pageMeta.deposit
-
   return (
     <PageShell>
-      <PageHeader eyebrow="用戶" title={meta.title} description={meta.description} />
-      <section className="px-6 pb-28 -mt-4">
+      <PageHeader eyebrow="資金" title={meta.title} description={meta.description} />
+      <div className="page">
         <CrossChainDeposit />
-      </section>
+      </div>
     </PageShell>
   )
 }

@@ -14,3 +14,5 @@ npm run dev
 
 詳見 [STRUCTURE.md](./STRUCTURE.md)。  
 **雲端部署**請見 [DEPLOY-VERCEL.md](./DEPLOY-VERCEL.md)。
+
+設計系統見 [DESIGN.md](./DESIGN.md)；2026-10 改版的前後對比與後續規劃見 [REDESIGN_2026-10.md](./REDESIGN_2026-10.md)。

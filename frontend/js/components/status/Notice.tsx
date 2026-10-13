@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 type Tone = 'info' | 'warning' | 'error'
 
 const toneClass: Record<Tone, string> = {
-  info: 'border-gray-200 bg-white/70 text-text-secondary',
+  info: 'border-line bg-surface text-text-secondary',
   warning: 'border-amber-200 bg-amber-50 text-amber-900',
   error: 'border-red-200 bg-red-50 text-red-800',
 }

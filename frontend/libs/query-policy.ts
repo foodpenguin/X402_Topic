@@ -16,6 +16,9 @@ import { isApiError, isRateLimited } from './api/errors'
 export const POLL_INTERVAL_MS = {
   balance: 15_000,
   macaroonCount: 15_000,
+  // 清單：資料隨每小時結算與 Indexer 同步而變化，30 秒已足夠（每個端點 2 次/分）
+  macaroonList: 30_000,
+  transactions: 30_000,
   providerProfile: 60_000,
   providers: 60_000,
   meta: 60_000,

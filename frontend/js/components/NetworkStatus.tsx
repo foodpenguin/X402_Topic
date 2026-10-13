@@ -1,0 +1,76 @@
+'use client'
+
+/**
+ * 頁首的網路與同步狀態（資料來自 GET /meta）。
+ * 只有 Gateway 回報 synced 才是綠色；其餘狀態都會提示，不顯示成正常。
+ */
+import { chainDisplayName } from '@/libs/chains'
+import { useEnvironment } from '@/libs/hooks/useEnvironment'
+
+type Tone = 'ok' | 'warn' | 'bad' | 'idle'
+
+const toneClass: Record<Tone, string> = {
+  ok: 'text-emerald-600',
+  warn: 'text-amber-500',
+  bad: 'text-red-500',
+  idle: 'text-gray-400',
+}
+
+export default function NetworkStatus({ compact = false }: { compact?: boolean }) {
+  const { environment } = useEnvironment()
+
+  let tone: Tone = 'idle'
+  let label = '連線中'
+  let detail = '正在向 Gateway 確認網路與部署資訊'
+
+  switch (environment.status) {
+    case 'ready': {
+      label = chainDisplayName(environment.meta.chainId)
+      const status = environment.meta.indexer.status
+      if (environment.metaStale) {
+        tone = 'warn'
+        detail = '無法更新同步狀態，顯示的是最後已知資料'
+      } else if (status === 'synced') {
+        tone = 'ok'
+        detail = '資料已同步'
+      } else if (status === 'lagging') {
+        tone = 'warn'
+        detail = '資料同步中，數值可能落後'
+      } else if (status === 'degraded') {
+        tone = 'bad'
+        detail = '資料不完整，部分帳戶的操作暫停'
+      } else {
+        tone = 'warn'
+        detail = '同步狀態未知'
+      }
+      break
+    }
+    case 'chain-mismatch':
+      tone = 'bad'
+      label = '網路不一致'
+      detail = '前端設定的網路與 Gateway 不同，已暫停顯示業務資料'
+      break
+    case 'unavailable':
+      tone = 'bad'
+      label = 'Gateway 離線'
+      detail = '無法連線至 Gateway'
+      break
+    case 'config-error':
+    case 'invalid-meta':
+      tone = 'bad'
+      label = '設定錯誤'
+      detail = '前端設定或 Gateway 回報的部署資訊有誤'
+      break
+  }
+
+  return (
+    <span
+      className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary"
+      title={detail}
+    >
+      <span className={`dot ${toneClass[tone]}`} aria-hidden />
+      <span className={compact ? 'sr-only sm:not-sr-only' : ''}>{label}</span>
+      <span className="sr-only">：{detail}</span>
+    </span>
+  )
+}

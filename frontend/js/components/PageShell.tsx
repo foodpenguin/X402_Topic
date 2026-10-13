@@ -3,9 +3,9 @@ import Footer from '@/js/components/Footer'
 
 export default function PageShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen bg-mesh-light text-text-primary">
+    <div className="flex min-h-screen flex-col">
       <Navbar />
-      {children}
+      <main className="flex-1">{children}</main>
       <Footer />
     </div>
   )

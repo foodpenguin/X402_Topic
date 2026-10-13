@@ -90,6 +90,8 @@ export interface ProviderSummary {
   address: Address
   /** 供應商自填，可能不是合法 URL；顯示前必須經 libs/format.ts 的 hostnameFromEndpoint。 */
   endpointUrl: string
+  /** 供應商登記的 X25519 公鑰（端對端加密用，選填）；未登記為 null */
+  pubKey: string | null
   stakeAmount: UsdcAmount
   /** 已質押註冊且可接受新憑證；不代表服務健康或經人工審核。 */
   isActive: boolean
@@ -129,6 +131,77 @@ export interface ProviderBalance {
   activeMacaroons: number
   isFrozen: boolean | null
   asOf: AsOf | null
+}
+
+// ── 憑證與鏈上活動（GET /user/{addr}/macaroons、/provider/{addr}/macaroons、/user/{addr}/transactions）──
+
+/** 憑證狀態（規格 v3 §8）。後端可能新增值，畫面須容許未知字串。 */
+export type TicketStatus = 'LOCKED' | 'SETTLED' | 'EXPIRED' | 'VOID' | 'DISPUTED' | (string & {})
+/** 上鏈狀態（規格 v3 §8）。 */
+export type OnChainStatus = 'NONE' | 'QUEUED' | 'SENDING' | 'POSTED' | 'VOID' | (string & {})
+
+export interface Ticket {
+  /** Gateway 的 UUID（PG 主鍵） */
+  macaroonId: string
+  /** 鏈上使用的 bytes32 */
+  macaroonIdHash: string | null
+  userAddress: Address
+  providerAddress: Address
+  maxCapAmount: UsdcAmount
+  /** 供應商回報的實際用量；尚未回報為 null（未知，不是 0） */
+  actualAmount: UsdcAmount | null
+  refundedAmount: UsdcAmount | null
+  feeAmount: UsdcAmount | null
+  status: TicketStatus
+  onChainStatus: OnChainStatus
+  onChainAmount: UsdcAmount | null
+  onChainTxHash: string | null
+  /** 舊部署遺留的憑證（v3 不處理） */
+  legacy: boolean
+  lastRejectReason: string | null
+  /** 鏈上金額與 Gateway 接受的金額不同（供應商雙簽） */
+  conflict: boolean
+  chainId: number | null
+  expiresAt: UnixSeconds | null
+  /** 此時間之後不能再結算 */
+  settleDeadline: UnixSeconds | null
+  settledAt: UnixSeconds | null
+  createdAt: IsoString | null
+}
+
+export interface TicketList {
+  data: Ticket[]
+  pagination: Pagination
+}
+
+/** 鏈上交易類型（由 Indexer 鏡像 Vault／ExitManager 事件）。 */
+export type ChainTxType =
+  | 'DEPOSIT'
+  | 'SETTLEMENT_ITEM'
+  | 'USER_WITHDRAW'
+  | 'PROVIDER_WITHDRAW'
+  | 'EXIT'
+  | (string & {})
+
+export interface ChainTx {
+  id: string
+  txHash: string | null
+  chainId: number | null
+  type: ChainTxType
+  status: string
+  userAddress: Address | null
+  providerAddress: Address | null
+  grossAmount: UsdcAmount
+  netAmount: UsdcAmount
+  feeAmount: UsdcAmount
+  blockNumber: number | null
+  logIndex: number | null
+  createdAt: IsoString | null
+}
+
+export interface ChainTxList {
+  data: ChainTx[]
+  pagination: Pagination
 }
 
 // ── 跨鏈入金（規格 v3 §12）────────────────────────────────────────────────────

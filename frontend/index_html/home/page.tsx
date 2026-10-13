@@ -1,143 +1,144 @@
-import PageShell from '@/js/components/PageShell'
-import HeroSectionWarm from '@/js/components/HeroSectionWarm'
-import StatsDisplayWarm from '@/js/components/StatsDisplayWarm'
-import DataDashboardWarm from '@/js/components/DataDashboardWarm'
-import MacaroonPoCWarm from '@/js/components/MacaroonPoCWarm'
 import Link from 'next/link'
-import { ArrowRight, Shield, Zap, TrendingUp, Lock } from 'lucide-react'
+import { ArrowRight, Check, CircleAlert } from 'lucide-react'
+import PageShell from '@/js/components/PageShell'
+import LiveDeployment from '@/js/components/home/LiveDeployment'
+import { homeText as text } from '@/lang/home'
 
-export default function NewHomePage() {
-  const features = [
-    {
-      icon: Zap,
-      title: '閃電般的速度',
-      desc: '10 秒內完成跨鏈儲值，比傳統 CCTP 快 90 倍',
-    },
-    {
-      icon: Shield,
-      title: '鏈下隱私',
-      desc: 'AI 代理點對點直連，數據流不經過任何中心化閘道器',
-    },
-    {
-      icon: TrendingUp,
-      title: '無感支付',
-      desc: '帳戶抽象與 Paymaster 機制，用戶零 Gas 費用感受',
-    },
-    {
-      icon: Lock,
-      title: 'Macaroons 授權',
-      desc: '能力型鏈下憑證，細粒度權限控制與批准委派',
-    },
-  ]
-
+/** 首頁：產品說明、即時部署資訊、運作方式、設計原則、使用對象與如實的現況。 */
+export default function HomePage() {
   return (
     <PageShell>
-      {/* Hero 部分 */}
-      <HeroSectionWarm />
-
-      {/* 新的統計顯示區域 - 醒目展示 */}
-      <StatsDisplayWarm />
-
-      {/* 核心功能展示 */}
-      <section className="w-full py-12 md:py-16 lg:py-24 px-4 md:px-6 lg:px-8 bg-white">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-12 md:mb-14 lg:mb-16 animate-fade-float">
-            <span className="badge-warm">技術優勢</span>
-            <h2 className="text-3xl md:text-4xl lg:text-5xl font-display font-bold text-warm-primary mt-4 mb-4">
-              為什麼選擇 x402
-            </h2>
-            <p className="text-base md:text-lg text-warm-secondary max-w-2xl mx-auto">
-              融合輕金融通透感與沉浸式科技視覺，重新定義 AI 服務支付基礎設施
+      {/* 主視覺 */}
+      <section className="border-b border-line bg-surface">
+        <div className="page grid gap-12 py-16 md:py-20 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-center">
+          <div className="max-w-2xl space-y-6">
+            <p className="badge-neutral">
+              <span className="dot text-emerald-600" aria-hidden />
+              {text.hero.eyebrow}
             </p>
+            <h1 className="text-4xl font-semibold leading-[1.15] tracking-tight text-ink md:text-5xl">{text.hero.title}</h1>
+            <p className="text-base leading-relaxed text-text-secondary md:text-lg">{text.hero.body}</p>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/dashboard" className="btn-primary btn-lg">
+                {text.hero.primary}
+                <ArrowRight size={16} aria-hidden />
+              </Link>
+              <Link href="/docs" className="btn-secondary btn-lg">
+                {text.hero.secondary}
+              </Link>
+            </div>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5 lg:gap-6">
-            {features.map((feature, idx) => {
-              const Icon = feature.icon
-              return (
-                <div
-                  key={idx}
-                  className="porcelain-card p-6 md:p-7 lg:p-8 text-center hover:shadow-porcelain-md transition-all group"
-                  style={{
-                    animation: `fadeFloatUp 0.8s ease-out ${0.1 + idx * 0.1}s both`,
-                  }}
-                >
-                  <div className="inline-flex w-12 h-12 md:w-14 md:h-14 items-center justify-center rounded-lg bg-gradient-to-br from-solar-flare to-intent-amber text-white mb-4 group-hover:shadow-glow-amber transition-shadow">
-                    <Icon size={24} />
-                  </div>
-                  <h3 className="text-lg md:text-xl font-display font-bold text-warm-primary mb-2">
-                    {feature.title}
-                  </h3>
-                  <p className="text-sm md:text-base text-warm-secondary leading-relaxed">
-                    {feature.desc}
-                  </p>
-                </div>
-              )
-            })}
-          </div>
+          <LiveDeployment />
         </div>
       </section>
 
-      {/* 數據儀表板 */}
-      <DataDashboardWarm />
+      {/* 實測數據 */}
+      <section className="border-b border-line bg-surface">
+        <div className="page">
+          <dl className="grid grid-cols-2 divide-line md:grid-cols-4 md:divide-x">
+            {text.metrics.map((metric) => (
+              <div key={metric.label} className="px-1 py-8 md:px-6 md:first:pl-0">
+                <dt className="text-sm text-text-secondary">{metric.label}</dt>
+                <dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-ink">{metric.value}</dd>
+                <dd className="mt-1 text-xs text-text-muted">{metric.note}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="border-t border-line py-3 text-xs text-text-muted">{text.metricsSource}</p>
+        </div>
+      </section>
 
-      {/* PoC 互動演示 */}
-      <MacaroonPoCWarm />
+      {/* 運作方式 */}
+      <section className="page py-16 md:py-20">
+        <h2 className="text-2xl font-semibold tracking-tight text-ink">{text.steps.title}</h2>
+        <ol className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {text.steps.items.map((step, index) => (
+            <li key={step.title} className="card p-5">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-ink text-xs font-semibold text-white">
+                {index + 1}
+              </span>
+              <h3 className="mt-4 font-semibold text-ink">{step.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">{step.body}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
 
-      {/* 支援的鏈 */}
-      <section className="w-full py-12 md:py-16 lg:py-24 px-4 md:px-6 lg:px-8 bg-aura-solar-light">
-        <div className="max-w-5xl mx-auto text-center">
-          <span className="badge-warm">支援的區塊鏈</span>
-          <h2 className="text-3xl md:text-4xl lg:text-5xl font-display font-bold text-warm-primary mt-4 mb-10 md:mb-12 lg:mb-14">
-            跨越多個生態
-          </h2>
-
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4 lg:gap-5">
-            {['Ethereum', 'Polygon', 'Arbitrum', 'Optimism', 'Base', 'Solana'].map((chain, idx) => (
-              <div
-                key={chain}
-                className="porcelain-card px-3 md:px-4 lg:px-6 py-4 md:py-5 lg:py-6 text-center hover:shadow-porcelain-md transition-all"
-                style={{
-                  animation: `fadeFloatUp 0.8s ease-out ${0.1 + idx * 0.1}s both`,
-                }}
-              >
-                <div className="font-display font-bold text-sm md:text-base lg:text-lg text-warm-primary">
-                  {chain}
-                </div>
+      {/* 設計原則 */}
+      <section className="border-y border-line bg-surface">
+        <div className="page py-16 md:py-20">
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">{text.pillars.title}</h2>
+          <div className="mt-8 grid gap-10 md:grid-cols-3">
+            {text.pillars.items.map((pillar) => (
+              <div key={pillar.title} className="border-t-2 border-ink pt-5">
+                <h3 className="font-semibold text-ink">{pillar.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-text-secondary">{pillar.body}</p>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* CTA 結尾 */}
-      <section className="w-full py-12 md:py-16 lg:py-24 px-4 md:px-6 lg:px-8 bg-canvas-base">
-        <div className="max-w-3xl mx-auto animate-fade-float">
-          <div className="porcelain-card p-8 md:p-10 lg:p-12 text-center">
-            <h2 className="text-3xl md:text-4xl lg:text-5xl font-display font-bold text-warm-primary mb-4 md:mb-6">
-              準備好開始了嗎？
-            </h2>
-            <p className="text-base md:text-lg text-warm-secondary max-w-md mx-auto mb-8 md:mb-10">
-              連接您的錢包，探索 x402 AI 微支付協議的無限可能。
-              即時、透明、高效的跨鏈支付體驗正在等待您。
-            </p>
+      {/* 使用對象 */}
+      <section className="page py-16 md:py-20">
+        <h2 className="text-2xl font-semibold tracking-tight text-ink">{text.audiences.title}</h2>
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          {text.audiences.items.map((item) => (
+            <Link key={item.title} href={item.href} className="card card-interactive group flex flex-col p-6">
+              <h3 className="font-semibold text-ink">{item.title}</h3>
+              <p className="mt-2 flex-1 text-sm leading-relaxed text-text-secondary">{item.body}</p>
+              <span className="mt-5 inline-flex items-center gap-1 text-sm font-medium text-ink">
+                了解更多
+                <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
+              </span>
+            </Link>
+          ))}
+        </div>
+      </section>
 
-            <div className="flex flex-col sm:flex-row gap-3 md:gap-4 justify-center mb-8 md:mb-10">
-              <Link href="/login" className="btn-warm-primary flex items-center justify-center gap-2 border-2 border-white/80 text-base md:text-lg px-6 md:px-8 py-3 md:py-4">
-                立即開始
-                <ArrowRight size={20} />
-              </Link>
-              <Link href="/docs" className="btn-outline-warm flex items-center justify-center gap-2 border-2 border-intent-amber text-base md:text-lg px-6 md:px-8 py-3 md:py-4">
-                查看文件
-              </Link>
-            </div>
+      {/* 現況與限制 */}
+      <section className="page pb-16 md:pb-20">
+        <div className="card grid gap-8 p-6 md:grid-cols-[16rem_1fr_1fr] md:p-8">
+          <div>
+            <h2 className="text-lg font-semibold text-ink">{text.trust.title}</h2>
+            <p className="mt-1 text-sm text-text-secondary">{text.trust.body}</p>
+            <Link href="/docs/audit" className="link mt-4 inline-block text-sm">
+              {text.trust.link}
+            </Link>
+          </div>
+          <ul className="space-y-3">
+            {text.trust.verified.map((item) => (
+              <li key={item} className="flex gap-2.5 text-sm text-text-secondary">
+                <Check size={16} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden />
+                {item}
+              </li>
+            ))}
+          </ul>
+          <ul className="space-y-3">
+            {text.trust.limits.map((item) => (
+              <li key={item} className="flex gap-2.5 text-sm text-text-secondary">
+                <CircleAlert size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden />
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
 
-            <div className="flex flex-wrap justify-center gap-4 md:gap-6 text-sm md:text-base text-warm-secondary border-t border-warm-base/20 pt-6 md:pt-8 lg:pt-10">
-              <div>✓ 免費連接</div>
-              <div>✓ 無需 KYC</div>
-              <div>✓ 即時結算</div>
-              <div>✓ 企業級安全</div>
-            </div>
+      {/* 行動呼籲 */}
+      <section className="page">
+        <div className="flex flex-col items-start justify-between gap-6 rounded-2xl bg-ink px-6 py-10 text-white md:flex-row md:items-center md:px-10">
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight">{text.cta.title}</h2>
+            <p className="mt-1 text-sm text-white/70">{text.cta.body}</p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Link href="/deposit" className="btn btn-lg bg-white text-ink hover:bg-white/90">
+              {text.cta.primary}
+            </Link>
+            <Link href="/providers" className="btn btn-lg border border-white/25 text-white hover:bg-white/10">
+              {text.cta.secondary}
+            </Link>
           </div>
         </div>
       </section>

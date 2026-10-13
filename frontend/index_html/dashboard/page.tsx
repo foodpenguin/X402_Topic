@@ -1,17 +1,14 @@
+import { Suspense } from 'react'
 import PageShell from '@/js/components/PageShell'
-import PageHeader from '@/js/components/PageHeader'
-import UserStatCards from '@/js/components/dashboard/UserStatCards'
-import { pageMeta } from '@/lang/pages'
+import DashboardView from '@/js/components/dashboard/DashboardView'
 
 export default function DashboardPage() {
-  const meta = pageMeta.dashboard
-
   return (
     <PageShell>
-      <PageHeader eyebrow="用戶" title={meta.title} description={meta.description} />
-      <section className="px-6 pb-28 -mt-4">
-        <UserStatCards />
-      </section>
+      {/* DashboardView 讀取網址參數（?address=），需要 Suspense 邊界 */}
+      <Suspense fallback={null}>
+        <DashboardView />
+      </Suspense>
     </PageShell>
   )
 }

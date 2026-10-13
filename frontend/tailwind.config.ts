@@ -1,5 +1,10 @@
 import type { Config } from 'tailwindcss'
 
+/**
+ * 設計 token。風格：乾淨的金融科技產品介面——白底與淺灰底、1px 細框、黑色主按鈕、
+ * 單一品牌色（brand，橘）只用於標誌、焦點與目前位置；狀態色只用於狀態。
+ * 元件類別定義在 css/globals.css 的 components layer。
+ */
 const config: Config = {
   content: [
     './app/**/*.{js,ts,jsx,tsx,mdx}',
@@ -10,43 +15,58 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        'canvas-base': '#FAF9F6',
-        'aura-solar-light': '#FFFBEB',
-        'aura-solar-dark': '#FEF3C7',
-        'intent-amber': '#F97316',
-        'solar-flare': '#FBBF24',
-        'text-warm': '#1E1B4B',
+        ink: { DEFAULT: '#0B1220', soft: '#1F2937' },
+        brand: { DEFAULT: '#EA580C', soft: '#FFF4ED', line: '#FED7C3' },
+        surface: { DEFAULT: '#FFFFFF', subtle: '#F7F8FA', muted: '#F1F3F6' },
+        line: { DEFAULT: '#E6E8EC', strong: '#D5D9E0' },
 
-        bg: {
-          base: '#FAF9F6',
-          alt: '#FFFBEB',
-          soft: '#FEF3C7',
-          card: '#FFFFFF',
-          surface: '#FEF3C7',
-        },
+        // 文字層級
         text: {
-          primary: '#1E1B4B',
-          secondary: '#6B7280',
-          muted: '#9CA3AF',
+          primary: '#0B1220',
+          secondary: '#4B5563',
+          muted: '#6B7280',
+        },
+
+        // 舊名稱沿用（尚未改寫的元件仍在使用），對應到新色票
+        'canvas-base': '#F7F8FA',
+        'intent-amber': '#EA580C',
+        'solar-flare': '#F59E0B',
+        'text-warm': '#0B1220',
+        'warm-base': '#0B1220',
+        bg: {
+          base: '#F7F8FA',
+          alt: '#F7F8FA',
+          soft: '#F1F3F6',
+          card: '#FFFFFF',
+          surface: '#F1F3F6',
         },
         border: {
-          dim: 'rgba(30, 27, 75, 0.05)',
-          light: 'rgba(30, 27, 75, 0.08)',
-          DEFAULT: 'rgba(30, 27, 75, 0.12)',
+          dim: '#EEF0F3',
+          light: '#E6E8EC',
+          DEFAULT: '#E6E8EC',
         },
       },
       fontFamily: {
-        display: ['"Geist Sans"', '"Inter Tight"', 'Inter', 'sans-serif'],
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        sansTC: ['"Noto Sans TC"', 'Inter', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'SF Mono', 'monospace'],
+        display: ['Inter', '"Noto Sans TC"', 'system-ui', 'sans-serif'],
+        sans: ['Inter', '"Noto Sans TC"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+      },
+      fontSize: {
+        '2xs': ['0.6875rem', { lineHeight: '1rem' }],
       },
       boxShadow: {
-        'porcelain': '0 40px 80px -20px rgba(30, 27, 75, 0.04)',
-        'porcelain-md': '0 20px 40px -10px rgba(30, 27, 75, 0.06)',
-        'gloss': 'inset 0 1px 3px rgba(255, 255, 255, 0.8)',
-        'glow-amber': '0 12px 40px rgba(249, 115, 22, 0.15)',
-        'glow-warm': '0 15px 50px rgba(251, 191, 36, 0.12)',
+        card: '0 1px 2px rgba(16, 24, 40, 0.04)',
+        pop: '0 12px 32px -8px rgba(16, 24, 40, 0.18), 0 2px 6px rgba(16, 24, 40, 0.06)',
+        focus: '0 0 0 3px rgba(234, 88, 12, 0.25)',
+        // 舊名稱沿用
+        soft: '0 1px 2px rgba(16, 24, 40, 0.04)',
+        glow: '0 0 0 3px rgba(234, 88, 12, 0.18)',
+        'glow-amber': '0 1px 2px rgba(16, 24, 40, 0.04)',
+        porcelain: '0 1px 2px rgba(16, 24, 40, 0.04)',
+        'porcelain-md': '0 4px 12px rgba(16, 24, 40, 0.08)',
+      },
+      maxWidth: {
+        page: '72rem',
       },
     },
   },

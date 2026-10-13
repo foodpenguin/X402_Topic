@@ -12,7 +12,11 @@
 import { ApiError } from './errors'
 import type {
   AsOf,
+  ChainTx,
+  ChainTxList,
   IndexerStatus,
+  Ticket,
+  TicketList,
   Meta,
   MetaIndexer,
   Pagination,
@@ -211,6 +215,90 @@ export function parseMacaroonCount(body: unknown, requestId: string | null = nul
   return parsePagination(rec.pagination, requestId).totalItems
 }
 
+// ── 憑證清單與鏈上活動 ────────────────────────────────────────────────────────
+
+const STATUS_RE = /^[A-Z_]{1,40}$/
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
+
+/** 狀態字串：只接受大寫英文與底線，其他內容（含缺漏）視為 UNKNOWN，畫面會顯示為「未知」。 */
+function statusString(value: unknown): string {
+  return typeof value === 'string' && STATUS_RE.test(value) ? value : 'UNKNOWN'
+}
+
+function optTxHash(rec: Rec, key: string): string | null {
+  const value = rec[key]
+  return typeof value === 'string' && TX_HASH_RE.test(value) ? value : null
+}
+
+function parseTicket(value: unknown, requestId: string | null): Ticket {
+  const rec = asRecord(value, 'ticket', requestId)
+  if (typeof rec.macaroonId !== 'string' || rec.macaroonId === '') invalid('ticket.macaroonId', requestId)
+  if (!isAddress(rec.userAddress)) invalid('ticket.userAddress', requestId)
+  if (!isAddress(rec.providerAddress)) invalid('ticket.providerAddress', requestId)
+  return {
+    macaroonId: rec.macaroonId as string,
+    macaroonIdHash: typeof rec.macaroonIdHash === 'string' ? rec.macaroonIdHash : null,
+    userAddress: rec.userAddress as string,
+    providerAddress: rec.providerAddress as string,
+    maxCapAmount: reqAmount(rec, 'maxCapAmount', requestId),
+    actualAmount: optAmount(rec, 'actualAmount', requestId),
+    refundedAmount: optAmount(rec, 'refundedAmount', requestId),
+    feeAmount: optAmount(rec, 'feeAmount', requestId),
+    status: statusString(rec.status),
+    onChainStatus: statusString(rec.onChainStatus),
+    onChainAmount: optAmount(rec, 'onChainAmount', requestId),
+    onChainTxHash: optTxHash(rec, 'onChainTxHash'),
+    legacy: rec.legacy === true,
+    lastRejectReason: optString(rec, 'lastRejectReason'),
+    conflict: rec.conflict === true,
+    chainId: optCount(rec, 'chainId', requestId),
+    expiresAt: optCount(rec, 'expiresAt', requestId),
+    settleDeadline: optCount(rec, 'settleDeadline', requestId),
+    settledAt: optCount(rec, 'settledAt', requestId),
+    createdAt: optString(rec, 'createdAt'),
+  }
+}
+
+/** `GET /user/{address}/macaroons`、`GET /provider/{address}/macaroons` */
+export function parseTicketList(body: unknown, requestId: string | null = null): TicketList {
+  const rec = asRecord(body, 'macaroons', requestId)
+  if (!Array.isArray(rec.data)) invalid('data', requestId)
+  return {
+    data: (rec.data as unknown[]).map((item) => parseTicket(item, requestId)),
+    pagination: parsePagination(rec.pagination, requestId),
+  }
+}
+
+function parseChainTx(value: unknown, requestId: string | null): ChainTx {
+  const rec = asRecord(value, 'transaction', requestId)
+  if (typeof rec.id !== 'string' || rec.id === '') invalid('transaction.id', requestId)
+  return {
+    id: rec.id as string,
+    txHash: optTxHash(rec, 'txHash'),
+    chainId: optCount(rec, 'chainId', requestId),
+    type: statusString(rec.type),
+    status: statusString(rec.status),
+    userAddress: optAddress(rec, 'userAddress'),
+    providerAddress: optAddress(rec, 'providerAddress'),
+    grossAmount: reqAmount(rec, 'grossAmount', requestId),
+    netAmount: reqAmount(rec, 'netAmount', requestId),
+    feeAmount: reqAmount(rec, 'feeAmount', requestId),
+    blockNumber: optCount(rec, 'blockNumber', requestId),
+    logIndex: optCount(rec, 'logIndex', requestId),
+    createdAt: optString(rec, 'createdAt'),
+  }
+}
+
+/** `GET /user/{address}/transactions` */
+export function parseChainTxList(body: unknown, requestId: string | null = null): ChainTxList {
+  const rec = asRecord(body, 'transactions', requestId)
+  if (!Array.isArray(rec.data)) invalid('data', requestId)
+  return {
+    data: (rec.data as unknown[]).map((item) => parseChainTx(item, requestId)),
+    pagination: parsePagination(rec.pagination, requestId),
+  }
+}
+
 const ENDPOINT_MAX_LENGTH = 2048
 
 function parseProviderSummary(value: unknown, requestId: string | null): ProviderSummary {
@@ -228,6 +316,7 @@ function parseProviderSummary(value: unknown, requestId: string | null): Provide
   return {
     address: rec.address as string,
     endpointUrl,
+    pubKey: typeof rec.pubKey === 'string' && /^0x[0-9a-fA-F]+$/.test(rec.pubKey) ? rec.pubKey : null,
     stakeAmount: reqAmount(rec, 'stakeAmount', requestId),
     isActive: rec.isActive as boolean,
     tags,

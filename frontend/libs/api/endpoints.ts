@@ -4,9 +4,11 @@
  */
 import { apiGet, type ApiGetOptions } from './client'
 import { ApiError } from './errors'
-import type { Meta, ProviderBalance, ProviderList, ProviderProfile, UserBalance } from './types'
+import type { ChainTxList, Meta, ProviderBalance, ProviderList, ProviderProfile, TicketList, UserBalance } from './types'
 import {
   isAddress,
+  parseChainTxList,
+  parseTicketList,
   parseMacaroonCount,
   parseMeta,
   parseProviderBalance,
@@ -62,4 +64,50 @@ export async function fetchProviderProfile(address: string, options: FetchOption
 export async function fetchProviderBalance(address: string, options: FetchOptions = {}): Promise<ProviderBalance> {
   const { body, requestId } = await apiGet(`/provider/${requireAddress(address)}/balance`, options)
   return parseProviderBalance(body, requestId)
+}
+
+/** Gateway 的分頁上限（Gateway_interface.yaml：pageSize 1～100）。 */
+export const MAX_PAGE_SIZE = 100
+
+function pageQuery(page: number, pageSize: number): { page: number; pageSize: number } {
+  return { page: Math.max(1, Math.floor(page)), pageSize: Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(pageSize))) }
+}
+
+/** 使用者的憑證；status 省略時列出全部已簽發的憑證。 */
+export async function fetchUserMacaroons(
+  address: string,
+  args: { page: number; pageSize: number; status?: string },
+  options: FetchOptions = {}
+): Promise<TicketList> {
+  const { body, requestId } = await apiGet(`/user/${requireAddress(address)}/macaroons`, {
+    ...options,
+    query: { ...pageQuery(args.page, args.pageSize), status: args.status },
+  })
+  return parseTicketList(body, requestId)
+}
+
+/** 供應商收到的憑證。 */
+export async function fetchProviderMacaroons(
+  address: string,
+  args: { page: number; pageSize: number },
+  options: FetchOptions = {}
+): Promise<TicketList> {
+  const { body, requestId } = await apiGet(`/provider/${requireAddress(address)}/macaroons`, {
+    ...options,
+    query: pageQuery(args.page, args.pageSize),
+  })
+  return parseTicketList(body, requestId)
+}
+
+/** 帳戶的鏈上活動（入金、結算、出金、Exit；由 Indexer 鏡像）。 */
+export async function fetchUserTransactions(
+  address: string,
+  args: { page: number; pageSize: number },
+  options: FetchOptions = {}
+): Promise<ChainTxList> {
+  const { body, requestId } = await apiGet(`/user/${requireAddress(address)}/transactions`, {
+    ...options,
+    query: pageQuery(args.page, args.pageSize),
+  })
+  return parseChainTxList(body, requestId)
 }

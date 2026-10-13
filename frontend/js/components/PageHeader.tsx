@@ -1,24 +1,25 @@
-import DecorativeBackground from '@/js/components/DecorativeBackground'
-import HexArrows from '@/js/components/HexArrows'
+import type { ReactNode } from 'react'
 
 type PageHeaderProps = {
   eyebrow?: string
   title: string
   description?: string
+  /** 標題右側的操作（按鈕、狀態） */
+  actions?: ReactNode
 }
 
-export default function PageHeader({ eyebrow, title, description }: PageHeaderProps) {
+/** 應用程式頁面的標題列。 */
+export default function PageHeader({ eyebrow, title, description, actions }: PageHeaderProps) {
   return (
-    <section className="relative pt-36 pb-16 px-6 overflow-hidden bg-mesh-light bg-grid-light">
-      <DecorativeBackground showOrbs showCircuits showHex />
-      <div className="max-w-4xl mx-auto relative text-center animate-fade-up">
-        {eyebrow && <p className="badge-prism mb-5 mx-auto w-fit">{eyebrow}</p>}
-        <h1 className="font-display text-h1 text-text-primary mb-5">{title}</h1>
-        {description && (
-          <p className="text-body text-lg max-w-2xl mx-auto">{description}</p>
-        )}
-        <HexArrows />
+    <div className="page pt-8 pb-6 md:pt-10">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 space-y-1.5">
+          {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+          <h1 className="text-2xl font-semibold tracking-tight text-ink md:text-[1.75rem]">{title}</h1>
+          {description && <p className="max-w-2xl text-sm text-text-secondary">{description}</p>}
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
-    </section>
+    </div>
   )
 }
