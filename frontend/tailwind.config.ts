@@ -1,10 +1,12 @@
 import type { Config } from 'tailwindcss'
 
 /**
- * 設計 token。風格：乾淨的金融科技產品介面——白底與淺灰底、1px 細框、黑色主按鈕、
- * 單一品牌色（brand，橘）只用於標誌、焦點與目前位置；狀態色只用於狀態。
+ * 設計 token。色彩一律引用 css/globals.css 的 CSS 變數（--c-*，RGB 三元組），
+ * 之後要換整體視覺風格時只需改 globals.css 的 :root，元件與頁面不用動。
  * 元件類別定義在 css/globals.css 的 components layer。
  */
+const v = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`
+
 const config: Config = {
   content: [
     './app/**/*.{js,ts,jsx,tsx,mdx}',
@@ -15,16 +17,16 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: { DEFAULT: '#0B1220', soft: '#1F2937' },
-        brand: { DEFAULT: '#EA580C', soft: '#FFF4ED', line: '#FED7C3' },
-        surface: { DEFAULT: '#FFFFFF', subtle: '#F7F8FA', muted: '#F1F3F6' },
-        line: { DEFAULT: '#E6E8EC', strong: '#D5D9E0' },
+        ink: { DEFAULT: v('ink'), soft: v('ink-soft') },
+        brand: { DEFAULT: v('brand'), soft: v('brand-soft'), line: v('brand-line') },
+        surface: { DEFAULT: v('surface'), subtle: v('surface-subtle'), muted: v('surface-muted') },
+        line: { DEFAULT: v('line'), strong: v('line-strong') },
 
         // 文字層級
         text: {
-          primary: '#0B1220',
-          secondary: '#4B5563',
-          muted: '#6B7280',
+          primary: v('ink'),
+          secondary: v('text-secondary'),
+          muted: v('text-muted'),
         },
 
         // 舊名稱沿用（尚未改寫的元件仍在使用），對應到新色票

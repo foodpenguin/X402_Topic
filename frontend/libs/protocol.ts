@@ -1,0 +1,280 @@
+/**
+ * 協議的純函式（規格 v3 §2～§4、§6、§13）：EIP-712 型別資料、Gasless nonce、爭議保證金、Exit 時程。
+ * 不含 React 與網路請求，可直接以 node 測試；型別欄位順序必須與 Backend/src/core/eip712.js、Solidity 完全一致
+ * （libs/__tests__/protocol.test.mjs 以後端的 ethers 實作交叉核對 digest）。
+ * 金額一律以 BigInt（USDC 最小單位）計算。
+ */
+import { encodeAbiParameters, keccak256, parseSignature, stringToBytes, type Hex } from 'viem'
+
+type Address = `0x${string}`
+
+// ── EIP-712：domain A（X402）────────────────────────────────────────────────
+
+export function x402Domain(chainId: number, vault: string) {
+  return { name: 'X402', version: '1', chainId, verifyingContract: vault as Address } as const
+}
+
+export const WITHDRAW_REQUEST_TYPES = {
+  WithdrawRequest: [
+    { name: 'account', type: 'address' },
+    { name: 'amount', type: 'uint256' },
+    { name: 'timestamp', type: 'uint256' },
+  ],
+} as const
+
+export const AUTH_QUERY_TYPES = {
+  AuthQuery: [
+    { name: 'account', type: 'address' },
+    { name: 'macaroonId', type: 'string' },
+    { name: 'timestamp', type: 'uint256' },
+  ],
+} as const
+
+/** 出金申請（帳戶本人簽署）。Gateway 驗證後簽出 WithdrawProof；代送時 Vault 也驗證這份簽名（§13.3）。 */
+export function withdrawRequestTypedData(args: { chainId: number; vault: string; account: string; amount: bigint; timestamp: number }) {
+  return {
+    domain: x402Domain(args.chainId, args.vault),
+    types: WITHDRAW_REQUEST_TYPES,
+    primaryType: 'WithdrawRequest' as const,
+    message: { account: args.account as Address, amount: args.amount, timestamp: BigInt(args.timestamp) },
+  }
+}
+
+/** 簽名查詢（結算證據）。macaroonId 是請求路徑上的 ID 字串；整批匯出為 "*"。 */
+export function authQueryTypedData(args: { chainId: number; vault: string; account: string; macaroonId: string; timestamp: number }) {
+  return {
+    domain: x402Domain(args.chainId, args.vault),
+    types: AUTH_QUERY_TYPES,
+    primaryType: 'AuthQuery' as const,
+    message: { account: args.account as Address, macaroonId: args.macaroonId, timestamp: BigInt(args.timestamp) },
+  }
+}
+
+// ── Gasless 入金（§13.2）──────────────────────────────────────────────────────
+
+/** DepositRouter 的 nonce 標籤：前端自行計算，不採用 Gateway 回報的值（兩者不同即停止）。 */
+export const DEPOSIT_TAG: Hex = keccak256(stringToBytes('x402.DepositRouter.depositWithAuthorization'))
+
+export const RECEIVE_WITH_AUTHORIZATION_TYPES = {
+  ReceiveWithAuthorization: [
+    { name: 'from', type: 'address' },
+    { name: 'to', type: 'address' },
+    { name: 'value', type: 'uint256' },
+    { name: 'validAfter', type: 'uint256' },
+    { name: 'validBefore', type: 'uint256' },
+    { name: 'nonce', type: 'bytes32' },
+  ],
+} as const
+
+/**
+ * 與 DepositRouter.depositNonce 相同：
+ * keccak256(abi.encode(DEPOSIT_TAG, chainId, router, beneficiary, fee, feeRecipient, salt))。
+ * 代送者更改受益人、手續費或收款人時，Router 算出的 nonce 就不是使用者簽過的，USDC 會拒絕。
+ */
+export function depositRouterNonce(args: {
+  chainId: number
+  router: string
+  beneficiary: string
+  fee: bigint
+  feeRecipient: string
+  salt: string
+}): Hex {
+  return keccak256(
+    encodeAbiParameters(
+      [
+        { type: 'bytes32' },
+        { type: 'uint256' },
+        { type: 'address' },
+        { type: 'address' },
+        { type: 'uint256' },
+        { type: 'address' },
+        { type: 'bytes32' },
+      ],
+      [
+        DEPOSIT_TAG,
+        BigInt(args.chainId),
+        args.router as Address,
+        args.beneficiary as Address,
+        args.fee,
+        args.feeRecipient as Address,
+        args.salt as Hex,
+      ]
+    )
+  )
+}
+
+export function receiveAuthorizationTypedData(args: {
+  usdcDomain: { name: string; version: string; chainId: number; verifyingContract: string }
+  from: string
+  router: string
+  value: bigint
+  validAfter: bigint
+  validBefore: bigint
+  nonce: Hex
+}) {
+  return {
+    domain: {
+      name: args.usdcDomain.name,
+      version: args.usdcDomain.version,
+      chainId: args.usdcDomain.chainId,
+      verifyingContract: args.usdcDomain.verifyingContract as Address,
+    },
+    types: RECEIVE_WITH_AUTHORIZATION_TYPES,
+    primaryType: 'ReceiveWithAuthorization' as const,
+    message: {
+      from: args.from as Address,
+      to: args.router as Address,
+      value: args.value,
+      validAfter: args.validAfter,
+      validBefore: args.validBefore,
+      nonce: args.nonce,
+    },
+  }
+}
+
+/** 65-byte 簽名拆成 Router 需要的 (v, r, s)；v 一律為 27／28。 */
+export function splitSignature(signature: Hex): { v: number; r: Hex; s: Hex } {
+  const sig = parseSignature(signature)
+  const v = sig.v !== undefined ? Number(sig.v) : 27 + (sig.yParity ?? 0)
+  return { v: v < 27 ? v + 27 : v, r: sig.r, s: sig.s }
+}
+
+// ── 爭議（§2、§6）─────────────────────────────────────────────────────────────
+
+export const MIN_DISPUTE_BOND = BigInt(100_000) // 0.1 USDC（D2）
+
+/** 保證金 = max(0.1 USDC, 爭議金額 / 10)，整數除法（與 Dispute.computeBond 相同）。 */
+export function disputeBond(disputedAmount: bigint): bigint {
+  const proportional = disputedAmount / BigInt(10)
+  return proportional > MIN_DISPUTE_BOND ? proportional : MIN_DISPUTE_BOND
+}
+
+export const DISPUTE_REASONS = [
+  { value: 0, key: 'OVERCHARGE', label: '收費超過實際用量', hint: '供應商回報並結算的金額高於你認為應付的金額。' },
+  { value: 1, key: 'SERVICE_NOT_DELIVERED', label: '已結算但未交付', hint: '這筆款項已上鏈結算，但你主張服務沒有交付。' },
+] as const
+
+/**
+ * 證據雜湊：鏈上只保存雜湊，原文由當事人自行保存並在仲裁時出示。
+ * 以 NFC 正規化後的 UTF-8 做 keccak256；空白內容不產生雜湊（合約拒絕 0）。
+ */
+export function evidenceHashOf(text: string): Hex | null {
+  const normalized = text.normalize('NFC').trim()
+  if (normalized === '') return null
+  return keccak256(stringToBytes(normalized))
+}
+
+export interface DisputeTimeline {
+  /** 證據期截止（供應商需在此前提交證據） */
+  evidenceDeadline: number | null
+  /** 供應商未提交證據時，證據期滿後任何人可 autoResolve（全額退款） */
+  canAutoResolveAfter: number | null
+  /** 供應商已提交證據時，證據期滿再加仲裁期 7 天後任何人可 resolveByTimeout（不退款、退還保證金，D1） */
+  canTimeoutAfter: number | null
+}
+
+export const ARBITRATION_PERIOD_SEC = 7 * 24 * 3600
+
+export function disputeTimeline(evidenceDeadline: number | null): DisputeTimeline {
+  if (evidenceDeadline === null) return { evidenceDeadline: null, canAutoResolveAfter: null, canTimeoutAfter: null }
+  return {
+    evidenceDeadline,
+    canAutoResolveAfter: evidenceDeadline,
+    canTimeoutAfter: evidenceDeadline + ARBITRATION_PERIOD_SEC,
+  }
+}
+
+const OPEN_DISPUTE_STATUSES = ['OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION']
+
+export function isDisputeOpen(status: string): boolean {
+  return OPEN_DISPUTE_STATUSES.includes(status)
+}
+
+// ── Exit（§3）───────────────────────────────────────────────────────────────
+
+/** Exit 視窗 = MAX_MACAROON_TTL + challengePeriod；可領取時間 = 發起時間 + 視窗。 */
+export function exitWindowSec(params: { maxMacaroonTtl?: number | null; challengePeriod?: number | null }): number | null {
+  const ttl = params.maxMacaroonTtl
+  const challenge = params.challengePeriod
+  if (typeof ttl !== 'number' || typeof challenge !== 'number' || ttl <= 0 || challenge <= 0) return null
+  return ttl + challenge
+}
+
+export type ExitPhase = 'none' | 'waiting' | 'claimable' | 'finalized' | 'cancelled' | 'unknown'
+
+/** 鏈上 ExitStatus：0 NONE、1 ACTIVE、2 FINALIZED、3 CANCELLED。 */
+export function exitPhase(status: number | null, claimableAt: number | null, nowSec: number): ExitPhase {
+  switch (status) {
+    case 0:
+      return 'none'
+    case 1:
+      if (claimableAt === null) return 'unknown'
+      return nowSec >= claimableAt ? 'claimable' : 'waiting'
+    case 2:
+      return 'finalized'
+    case 3:
+      return 'cancelled'
+    default:
+      return 'unknown'
+  }
+}
+
+// ── 供應商（Registry）───────────────────────────────────────────────────────
+
+/** 解質押冷卻 7 天，且須晚於最後一筆鏈上結算的爭議窗口（§2）。 */
+export const UNSTAKE_COOLDOWN_SEC = 7 * 24 * 3600
+
+/** X25519 公鑰：選填，填寫時必須正好 32 bytes（Registry 的檢查）。 */
+export function parsePubKeyInput(text: string): { ok: true; value: Hex } | { ok: false; reason: string } {
+  const value = text.trim()
+  if (value === '') return { ok: true, value: '0x' }
+  if (!/^0x[0-9a-fA-F]*$/.test(value)) return { ok: false, reason: '必須是 0x 開頭的十六進位字串' }
+  if (value.length !== 66) return { ok: false, reason: 'X25519 公鑰必須正好 32 bytes（64 個十六進位字元）' }
+  return { ok: true, value: value.toLowerCase() as Hex }
+}
+
+/** 服務端點：必須是 https 網址（本機測試允許 http://localhost）。長度上限與 Gateway 的顯示上限一致。 */
+export function validateEndpointInput(text: string): string | null {
+  const value = text.trim()
+  if (value === '') return '請輸入服務端點'
+  if (value.length > 2048) return '網址太長'
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return '不是合法的網址'
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return '必須使用 https'
+  if (url.username || url.password) return '網址不可包含帳號密碼'
+  return null
+}
+
+// ── 交易時間 ───────────────────────────────────────────────────────────────
+
+/** 簽名請求的時間戳：以 Gateway 的時間為準（若有），避免使用者電腦時間偏差造成簽名被拒。 */
+export function requestTimestamp(serverTime: number | null | undefined, fetchedAtMs: number | null | undefined, nowMs: number): number {
+  if (typeof serverTime === 'number' && typeof fetchedAtMs === 'number' && fetchedAtMs > 0) {
+    return Math.floor(serverTime + (nowMs - fetchedAtMs) / 1000)
+  }
+  return Math.floor(nowMs / 1000)
+}
+
+// ── 金額輸入（任意小數位）──────────────────────────────────────────────────
+
+/** 十進位字串 → 最小單位（不經過浮點數）。不接受負數、科學記號或超過 decimals 位小數。 */
+export function parseDecimalInput(text: string, decimals: number): bigint | null {
+  const value = text.trim()
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) return null
+  const re = decimals === 0 ? /^\d{1,30}$/ : new RegExp(`^\\d{1,30}(\\.\\d{0,${decimals}})?$`)
+  if (!re.test(value)) return null
+  const [whole, fraction = ''] = value.split('.')
+  return BigInt(`${whole}${fraction.padEnd(decimals, '0')}`)
+}
+
+/** 隨機 32 bytes（Gasless 的 salt）。 */
+export function randomBytes32(): Hex {
+  const bytes = new Uint8Array(32)
+  globalThis.crypto.getRandomValues(bytes)
+  return `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}` as Hex
+}

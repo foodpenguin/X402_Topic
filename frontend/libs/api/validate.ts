@@ -158,6 +158,13 @@ export function parseMeta(body: unknown, requestId: string | null = null): Meta 
     }
   }
 
+  const paramsRec = rec.params !== null && typeof rec.params === 'object' ? (rec.params as Rec) : {}
+  const minWithdraw = paramsRec.minWithdrawAmount
+  const gasless = rec.gasless !== null && typeof rec.gasless === 'object' ? (rec.gasless as Rec) : null
+  const zap = rec.zap !== null && typeof rec.zap === 'object' ? (rec.zap as Rec) : null
+  const crosschain = rec.crosschain !== null && typeof rec.crosschain === 'object' ? (rec.crosschain as Rec) : null
+  const governance = rec.governance !== null && typeof rec.governance === 'object' ? (rec.governance as Rec) : null
+
   return {
     protocolVersion: optString(rec, 'protocolVersion'),
     chainId: chainId as number,
@@ -174,6 +181,15 @@ export function parseMeta(body: unknown, requestId: string | null = null): Meta 
     },
     usdcDecimals: rec.usdcDecimals as number,
     params,
+    minWithdrawAmount: isAmountString(minWithdraw) ? minWithdraw : null,
+    features: {
+      crosschain: crosschain ? crosschain.enabled === true : null,
+      gasless: gasless
+        ? { deposit: gasless.enabled === true && gasless.deposit === true, burn: gasless.enabled === true && gasless.burn === true, withdraw: gasless.enabled === true && gasless.withdraw === true }
+        : null,
+      zap: zap ? { destination: zap.destination === true, source: zap.source === true } : null,
+    },
+    timelock: governance && typeof governance.timelock === 'boolean' ? governance.timelock : null,
     indexer: parseIndexer(rec.indexer, requestId),
     serverTime: optCount(rec, 'serverTime', requestId),
   }
@@ -363,4 +379,20 @@ export function parseProviderBalance(body: unknown, requestId: string | null = n
     isFrozen: optBoolean(rec, 'isFrozen'),
     asOf: parseAsOf(rec.asOf, requestId),
   }
+}
+
+/** 給其他端點模組（libs/api/funds.ts）共用的檢查函式；規則同上。 */
+export const check = {
+  invalid,
+  asRecord,
+  reqAmount,
+  optAmount,
+  reqCount,
+  optCount,
+  optString,
+  optBoolean,
+  optAddress,
+  statusString,
+  optTxHash,
+  parseTicket,
 }

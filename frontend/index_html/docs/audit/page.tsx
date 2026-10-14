@@ -1,4 +1,3 @@
-import PageShell from '@/js/components/PageShell'
 import DocsLayout, { DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
 /**
@@ -7,7 +6,7 @@ import DocsLayout, { DocSection, DocTable } from '@/js/components/docs/DocsLayou
  */
 export default function AuditPage() {
   return (
-    <PageShell>
+    <>
       <DocsLayout
         title="安全與審查"
         description="已經驗證了什麼、怎麼驗證的，以及還沒有做到的部分。"
@@ -73,6 +72,6 @@ export default function AuditPage() {
           </ul>
         </DocSection>
       </DocsLayout>
-    </PageShell>
+    </>
   )
 }

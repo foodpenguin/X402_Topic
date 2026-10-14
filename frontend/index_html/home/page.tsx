@@ -1,13 +1,13 @@
 import Link from 'next/link'
 import { ArrowRight, Check, CircleAlert } from 'lucide-react'
-import PageShell from '@/js/components/PageShell'
 import LiveDeployment from '@/js/components/home/LiveDeployment'
 import { homeText as text } from '@/lang/home'
+import { brand, project } from '@/lang/zh-TW'
 
 /** 首頁：產品說明、即時部署資訊、運作方式、設計原則、使用對象與如實的現況。 */
 export default function HomePage() {
   return (
-    <PageShell>
+    <>
       {/* 主視覺 */}
       <section className="border-b border-line bg-surface">
         <div className="page grid gap-12 py-16 md:py-20 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-center">
@@ -16,7 +16,18 @@ export default function HomePage() {
               <span className="dot text-emerald-600" aria-hidden />
               {text.hero.eyebrow}
             </p>
-            <h1 className="text-4xl font-semibold leading-[1.15] tracking-tight text-ink md:text-5xl">{text.hero.title}</h1>
+            <div className="space-y-3">
+              <p className="text-sm font-semibold tracking-tight text-ink">
+                {brand.name}
+                <span className="ml-2 font-normal text-text-muted">{brand.tagline}</span>
+              </p>
+              <h1 className="text-4xl font-semibold leading-[1.15] tracking-tight text-ink md:text-5xl">{text.hero.title}</h1>
+              {/* 計畫完整名稱（中英文） */}
+              <div className="border-l-2 border-line-strong pl-3">
+                <p className="text-sm font-medium leading-relaxed text-text-secondary">{project.titleZh}</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-text-muted">{project.titleEn}</p>
+              </div>
+            </div>
             <p className="text-base leading-relaxed text-text-secondary md:text-lg">{text.hero.body}</p>
             <div className="flex flex-wrap gap-3">
               <Link href="/dashboard" className="btn-primary btn-lg">
@@ -142,6 +153,6 @@ export default function HomePage() {
           </div>
         </div>
       </section>
-    </PageShell>
+    </>
   )
 }

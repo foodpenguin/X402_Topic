@@ -1,11 +1,10 @@
 import Link from 'next/link'
-import PageShell from '@/js/components/PageShell'
-import BrandMark from '@/js/components/BrandMark'
+import BrandMark from '@/js/components/brand/BrandMark'
 import LoginActions from '@/js/components/login/LoginActions'
 
 export default function LoginPage() {
   return (
-    <PageShell>
+    <>
       <div className="page flex justify-center py-16 md:py-24">
         <div className="card w-full max-w-sm p-8">
           <BrandMark size="lg" />
@@ -25,6 +24,6 @@ export default function LoginPage() {
           </p>
         </div>
       </div>
-    </PageShell>
+    </>
   )
 }

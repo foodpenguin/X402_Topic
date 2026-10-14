@@ -1,16 +1,17 @@
 'use client'
 
-/** 頁首：標誌、主要導覽、網路狀態與錢包。捲動時固定在頂端。 */
+/** 官網頁首（N02 頂部導覽）：標誌、主要導覽、網路狀態、進入主控台與錢包。捲動時固定在頂端。 */
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { Menu, X } from 'lucide-react'
+import { ArrowRight, Menu, X } from 'lucide-react'
 import { navLinks } from '@/lang/zh-TW'
-import BrandMark from '@/js/components/BrandMark'
+import BrandMark from '@/js/components/brand/BrandMark'
 import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 
 function isActive(pathname: string, href: string): boolean {
+  if (href === '/') return pathname === '/'
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 
@@ -24,7 +25,7 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-surface/90 backdrop-blur supports-[backdrop-filter]:bg-surface/80">
       <div className="page flex h-14 items-center gap-6">
-        <Link href="/" className="shrink-0" aria-label="x402 首頁">
+        <Link href="/" className="shrink-0" aria-label="Settle402 首頁">
           <BrandMark />
         </Link>
 
@@ -51,9 +52,13 @@ export default function Navbar() {
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <span className="hidden sm:inline-flex">
+          <span className="hidden lg:inline-flex">
             <NetworkStatus />
           </span>
+          <Link href="/dashboard" className="btn-primary btn-sm hidden sm:inline-flex">
+            進入主控台
+            <ArrowRight size={14} aria-hidden />
+          </Link>
           <WalletControl />
           <button
             type="button"
@@ -87,6 +92,11 @@ export default function Navbar() {
               )
             })}
             <li className="px-2 pt-2 sm:hidden">
+              <Link href="/dashboard" className="btn-primary btn-sm w-full">
+                進入主控台
+              </Link>
+            </li>
+            <li className="px-2 pt-3 lg:hidden">
               <NetworkStatus />
             </li>
           </ul>

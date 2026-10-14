@@ -1,10 +1,12 @@
 /**
  * Gateway 讀取 API 的 HTTP client（TASK-FE-A3）。
  *
- * - 以 GET 為主。唯一的 POST 是跨鏈入金的登記（只送出來源鏈的交易雜湊；不含簽名、不經手資金）。
+ * - 以 GET 為主。POST 用於跨鏈入金登記、出金申請與 Gasless 送件；簽名一律由使用者的錢包產生，
+ *   這一層只負責傳送，不持有任何金鑰。
  * - 逾時 10 秒（涵蓋連線與讀取 body）；外部 AbortSignal 取消時立刻中止。
  * - 不在這一層重試：重試次數與 429 退避由 libs/query-policy.ts 統一決定，避免兩層重試相乘成請求風暴。
- * - GET 只送 CORS 安全清單內的標頭（Accept），不會觸發 preflight；POST 另帶 Content-Type: application/json。
+ * - 一般 GET 只送 CORS 安全清單內的標頭（Accept），不會觸發 preflight；POST 另帶 Content-Type: application/json。
+ *   需要帳戶簽名的查詢（結算證據）另帶 X-Auth-*（Gateway 的 CORS 已允許這些標頭）。
  * - Gateway 的讀取端點是公開的，不帶任何認證；Privy token 不會、也不可以送給 Gateway。
  */
 import { appConfig } from '../config'
@@ -19,6 +21,8 @@ export interface ApiGetOptions {
   query?: QueryParams
   /** 設定時以 POST 送出這個 JSON 內容（見 apiPost）。 */
   jsonBody?: unknown
+  /** 額外的請求標頭（例如 AuthQuery 的 X-Auth-*）。 */
+  headers?: Record<string, string>
   /** 測試用：覆寫 base URL、逾時與 fetch 實作。 */
   baseUrl?: string | null
   timeoutMs?: number
@@ -87,7 +91,10 @@ export async function apiGet(path: string, options: ApiGetOptions = {}): Promise
       const isPost = options.jsonBody !== undefined
       response = await fetchImpl(buildUrl(baseUrl, path, options.query), {
         method: isPost ? 'POST' : 'GET',
-        headers: isPost ? { Accept: 'application/json', 'Content-Type': 'application/json' } : { Accept: 'application/json' },
+        headers: {
+          ...(isPost ? { Accept: 'application/json', 'Content-Type': 'application/json' } : { Accept: 'application/json' }),
+          ...options.headers,
+        },
         ...(isPost ? { body: JSON.stringify(options.jsonBody) } : {}),
         signal: controller.signal,
         cache: 'no-store',

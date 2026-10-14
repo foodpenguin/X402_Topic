@@ -1,4 +1,3 @@
-import PageShell from '@/js/components/PageShell'
 import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
 /**
@@ -104,7 +103,7 @@ function MethodTag({ method }: { method: Endpoint['method'] }) {
 
 export default function ApiDocsPage() {
   return (
-    <PageShell>
+    <>
       <DocsLayout
         title="API 參考"
         description="Gateway v3 的 HTTP 介面。完整規格見 repo 中的 Backend/docs/Gateway_interface.yaml。"
@@ -169,6 +168,6 @@ export default function ApiDocsPage() {
           />
         </DocSection>
       </DocsLayout>
-    </PageShell>
+    </>
   )
 }

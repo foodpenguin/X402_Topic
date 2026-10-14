@@ -1,6 +1,5 @@
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
-import PageShell from '@/js/components/PageShell'
 import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
 /** 文件概覽。依據：AGENTS.md、Protocol_Spec_v3.md、Provider_Guide_v3.md。 */
@@ -12,7 +11,7 @@ const GUIDES = [
 
 export default function DocsPage() {
   return (
-    <PageShell>
+    <>
       <DocsLayout
         title="文件"
         description="x402 是面向 AI 代理與 API 服務的 USDC 微支付協議。這裡說明它如何運作，以及如何整合。"
@@ -75,6 +74,6 @@ export default function DocsPage() {
           </p>
         </DocSection>
       </DocsLayout>
-    </PageShell>
+    </>
   )
 }

@@ -1,0 +1,302 @@
+/**
+ * 主控台送出交易與讀取鏈上狀態所需的合約 ABI（只含用到的函式）。
+ * 依據 foundry/src 與 Backend/src/chain/abis.generated.json；函式簽章改變時兩邊要一起改。
+ * 送交易時把 CONTRACT_ERRORS 一併帶入（withErrors），合約的自訂錯誤才能解碼成可讀的原因。
+ */
+import { parseAbi } from 'viem'
+
+const address = <const N extends string>(name: N) => ({ name, type: 'address' }) as const
+const uint = <const N extends string>(name: N) => ({ name, type: 'uint256' }) as const
+
+export const ERC20_ABI = [
+  { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'allowance',
+    stateMutability: 'view',
+    inputs: [address('owner'), address('spender')],
+    outputs: [{ type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'approve',
+    stateMutability: 'nonpayable',
+    inputs: [address('spender'), uint('amount')],
+    outputs: [{ type: 'bool' }],
+  },
+  { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+] as const
+
+export const VAULT_ABI = [
+  { type: 'function', name: 'deposit', stateMutability: 'nonpayable', inputs: [uint('amount')], outputs: [] },
+  {
+    type: 'function',
+    name: 'userWithdraw',
+    stateMutability: 'nonpayable',
+    inputs: [uint('amount'), uint('deadline'), uint('nonce'), { name: 'signature', type: 'bytes' }],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'providerWithdraw',
+    stateMutability: 'nonpayable',
+    inputs: [uint('amount'), uint('deadline'), uint('nonce'), { name: 'signature', type: 'bytes' }],
+    outputs: [],
+  },
+  { type: 'function', name: 'getUSDCAddress', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'getUserBalance', stateMutability: 'view', inputs: [address('user')], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'getAvailableBalance', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'getReservedAmount', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'isNonceUsed',
+    stateMutability: 'view',
+    inputs: [address('account'), uint('nonce')],
+    outputs: [{ type: 'bool' }],
+  },
+  { type: 'function', name: 'isPaused', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'getLastSettledAt', stateMutability: 'view', inputs: [address('provider')], outputs: [{ type: 'uint256' }] },
+] as const
+
+export const EXIT_MANAGER_ABI = [
+  { type: 'function', name: 'requestExit', stateMutability: 'nonpayable', inputs: [uint('amount')], outputs: [] },
+  { type: 'function', name: 'finalizeExit', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  { type: 'function', name: 'cancelExit', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  { type: 'function', name: 'getVault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'getExitWindow', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'getExit',
+    stateMutability: 'view',
+    inputs: [address('account')],
+    outputs: [
+      {
+        type: 'tuple',
+        components: [
+          uint('exitId'),
+          uint('amount'),
+          uint('claimable'),
+          uint('requestedAt'),
+          uint('claimableAt'),
+          { name: 'status', type: 'uint8' },
+        ],
+      },
+    ],
+  },
+  { type: 'function', name: 'getChallengedTotal', stateMutability: 'view', inputs: [uint('exitId')], outputs: [{ type: 'uint256' }] },
+] as const
+
+const PROVIDER_INFO = {
+  type: 'tuple',
+  components: [
+    { name: 'endpointUrl', type: 'string' },
+    { name: 'pubKey', type: 'bytes' },
+    address('stakeToken'),
+    uint('stakeAmount'),
+    { name: 'isActive', type: 'bool' },
+    { name: 'openapiURI', type: 'string' },
+    uint('registeredAt'),
+    uint('cooldownEnd'),
+  ],
+} as const
+
+export const REGISTRY_ABI = [
+  {
+    type: 'function',
+    name: 'registerProvider',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'endpointUrl', type: 'string' },
+      { name: 'pubKey', type: 'bytes' },
+      { name: 'openapiURI', type: 'string' },
+      uint('stakeAmount'),
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'updateProvider',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'endpointUrl', type: 'string' }, { name: 'isActive', type: 'bool' }, { name: 'openapiURI', type: 'string' }],
+    outputs: [],
+  },
+  { type: 'function', name: 'initiateUnstake', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  { type: 'function', name: 'completeUnstake', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  { type: 'function', name: 'getProvider', stateMutability: 'view', inputs: [address('provider')], outputs: [PROVIDER_INFO] },
+  { type: 'function', name: 'isRegistered', stateMutability: 'view', inputs: [address('provider')], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'getMinStake', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'getStakeToken', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'getVault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'getDisputeContract', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+] as const
+
+export const DISPUTE_ABI = [
+  {
+    type: 'function',
+    name: 'openDispute',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'macaroonId', type: 'bytes32' },
+      { name: 'reason', type: 'uint8' },
+      uint('disputedAmount'),
+      { name: 'evidenceHash', type: 'bytes32' },
+    ],
+    outputs: [{ name: 'disputeId', type: 'bytes32' }],
+  },
+  {
+    type: 'function',
+    name: 'submitEvidence',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'disputeId', type: 'bytes32' }, { name: 'evidenceHash', type: 'bytes32' }],
+    outputs: [],
+  },
+  { type: 'function', name: 'autoResolve', stateMutability: 'nonpayable', inputs: [{ name: 'disputeId', type: 'bytes32' }], outputs: [] },
+  { type: 'function', name: 'resolveByTimeout', stateMutability: 'nonpayable', inputs: [{ name: 'disputeId', type: 'bytes32' }], outputs: [] },
+  { type: 'function', name: 'computeBond', stateMutability: 'pure', inputs: [uint('disputedAmount')], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'getMacaroonDispute',
+    stateMutability: 'view',
+    inputs: [{ name: 'macaroonId', type: 'bytes32' }],
+    outputs: [{ name: 'hasDispute', type: 'bool' }, { name: 'disputeId', type: 'bytes32' }],
+  },
+] as const
+
+const AUTH_TUPLE = {
+  name: 'auth',
+  type: 'tuple',
+  components: [
+    address('from'),
+    uint('amount'),
+    uint('validAfter'),
+    uint('validBefore'),
+    { name: 'v', type: 'uint8' },
+    { name: 'r', type: 'bytes32' },
+    { name: 's', type: 'bytes32' },
+  ],
+} as const
+
+export const DEPOSIT_ROUTER_ABI = [
+  { type: 'function', name: 'vault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'usdc', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  {
+    type: 'function',
+    name: 'depositNonce',
+    stateMutability: 'view',
+    inputs: [address('beneficiary'), uint('fee'), address('feeRecipient'), { name: 'salt', type: 'bytes32' }],
+    outputs: [{ type: 'bytes32' }],
+  },
+  {
+    type: 'function',
+    name: 'depositWithAuthorization',
+    stateMutability: 'nonpayable',
+    inputs: [AUTH_TUPLE, address('beneficiary'), uint('fee'), address('feeRecipient'), { name: 'salt', type: 'bytes32' }],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'zapAndDeposit',
+    stateMutability: 'payable',
+    inputs: [
+      {
+        name: 'swaps',
+        type: 'tuple[]',
+        components: [address('tokenIn'), uint('amountIn'), { name: 'path', type: 'bytes' }],
+      },
+      uint('minUsdcOut'),
+      uint('deadline'),
+      address('beneficiary'),
+    ],
+    outputs: [],
+  },
+] as const
+
+/** 合約自訂錯誤（讓 viem 能解碼 revert 原因；依 foundry/src 的宣告）。 */
+export const CONTRACT_ERRORS = parseAbi([
+  'error Dispute__AlreadyPunished(bytes32 macaroonId)',
+  'error Dispute__AmountExceedsSettled(uint256 requested, uint256 maxDisputable)',
+  'error Dispute__ArbitrationPeriodNotPassed(uint256 deadline)',
+  'error Dispute__DisputeNotFound(bytes32 disputeId)',
+  'error Dispute__DisputeWindowPassed(uint256 postedAt, uint256 deadline)',
+  'error Dispute__EvidenceDeadlineNotPassed()',
+  'error Dispute__EvidenceDeadlinePassed()',
+  'error Dispute__InvalidEvidencePeriod(uint256 period)',
+  'error Dispute__InvalidResolution()',
+  'error Dispute__InvalidStatus(uint8 current)',
+  'error Dispute__MacaroonAlreadyDisputed(bytes32 macaroonId)',
+  'error Dispute__NotParticipant(address caller)',
+  'error Dispute__NotSettled(bytes32 macaroonId)',
+  'error Dispute__NotSettlementProvider(address signer, address provider)',
+  'error Dispute__NotSettlementUser(address caller, address user)',
+  'error Dispute__ProviderHasNotResponded()',
+  'error Dispute__ProviderHasResponded()',
+  'error Dispute__ProviderNotRegistered(address provider)',
+  'error Dispute__ReportsNotConflicting()',
+  'error Dispute__SignerMismatch()',
+  'error Dispute__ZeroAddress()',
+  'error Dispute__ZeroAmount()',
+  'error Dispute__ZeroHash()',
+  'error Exit__AmountExceedsBalance(uint256 amount, uint256 available)',
+  'error Exit__ArrayLengthMismatch()',
+  'error Exit__ChallengePeriodEnded(uint256 claimableAt)',
+  'error Exit__ChallengePeriodNotPassed(uint256 claimableAt)',
+  'error Exit__DebtResolvesBeforeClaim(bytes32 macaroonId, uint256 settleDeadline, uint256 claimableAt)',
+  'error Exit__ExitAlreadyActive(address account)',
+  'error Exit__InvalidChallengePeriod(uint256 period)',
+  'error Exit__InvalidGatewaySignature(bytes32 macaroonId)',
+  'error Exit__InvalidUserSignature(bytes32 macaroonId)',
+  'error Exit__NoActiveExit(address account)',
+  'error Exit__NotAuthUser(address authUser, address account)',
+  'error Exit__NothingToClaim(address account)',
+  'error Exit__WrongChain(uint256 chainId)',
+  'error Exit__ZeroAddress()',
+  'error Exit__ZeroAmount()',
+  'error Registry__AlreadyInCooldown()',
+  'error Registry__AlreadyRegistered()',
+  'error Registry__CooldownNotFinished(uint256 cooldownEnd)',
+  'error Registry__CooldownNotStarted()',
+  'error Registry__DisputeWindowOpen(uint256 unlockAt)',
+  'error Registry__HasActiveDisputes(uint256 count)',
+  'error Registry__InCooldown()',
+  'error Registry__InvalidBps()',
+  'error Registry__InvalidPubKeyLength()',
+  'error Registry__NotConfigured()',
+  'error Registry__NotRegistered()',
+  'error Registry__SlashExceedsLimit(uint256 requested, uint256 maxAllowed)',
+  'error Registry__StakeTooLow(uint256 provided, uint256 minimum)',
+  'error Registry__UnauthorizedCaller()',
+  'error Registry__ZeroAddress()',
+  'error Registry__ZeroAmount()',
+  'error Router__DeadlinePassed(uint256 deadline)',
+  'error Router__EthMismatch(uint256 sent, uint256 required)',
+  'error Router__FeeTooHigh(uint256 fee, uint256 amount)',
+  'error Router__InsufficientOutput(uint256 usdcOut, uint256 minUsdcOut)',
+  'error Router__InvalidPath()',
+  'error Router__MaxFeeTooHigh(uint256 maxFee, uint256 amount)',
+  'error Router__NoSwaps()',
+  'error Router__PartialFill(address tokenIn)',
+  'error Router__ZeroAddress()',
+  'error Router__ZeroAmount()',
+  'error Vault__BondExists(bytes32 disputeId)',
+  'error Vault__BondNotFound(bytes32 disputeId)',
+  'error Vault__DailyLimitExceeded(uint256 dailyUsed, uint256 limit)',
+  'error Vault__EmptyBatch()',
+  'error Vault__FeeTooHigh(uint256 bps)',
+  'error Vault__InsufficientBalance(uint256 available, uint256 required)',
+  'error Vault__InvalidSignature()',
+  'error Vault__NonceAlreadyUsed(address account, uint256 nonce)',
+  'error Vault__RelayConsentExpired(uint256 requestTimestamp)',
+  'error Vault__RelayConsentInvalid()',
+  'error Vault__ReserveUnderflow(uint256 reserved, uint256 release)',
+  'error Vault__SignatureExpired(uint256 deadline)',
+  'error Vault__SignerInUse(address signer)',
+  'error Vault__Unauthorized(address caller, bytes32 requiredRole)',
+  'error Vault__ZeroAddress()',
+  'error Vault__ZeroAmount()',
+  'error EnforcedPause()',
+])
+
+/** 在函式 ABI 後附上自訂錯誤定義。 */
+export function withErrors<const T extends readonly unknown[]>(abi: T) {
+  return [...abi, ...CONTRACT_ERRORS] as const
+}

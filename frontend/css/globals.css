@@ -5,21 +5,41 @@
 @tailwind utilities;
 
 /* ── 設計系統 ─────────────────────────────────────────────────────────────────
- * 乾淨的金融科技產品介面：白底卡片放在淺灰頁面上、1px 細框、黑色主按鈕。
- * 品牌橘只用於標誌、焦點與目前位置；綠／黃／紅只表示狀態。
- * 色票與 tailwind.config.ts 相同。元件類別放在 components layer，元素上的工具類別可覆寫。 */
+ * 色彩只定義在這裡（--c-* 為 RGB 三元組，tailwind.config.ts 以 rgb(var(--c-*)) 引用）。
+ * 換整體視覺風格時只改這一段；元件與頁面不需要改。
+ * 目前的設定：白底卡片放在淺灰頁面上、1px 細框、黑色主按鈕；品牌橘只用於焦點與目前位置；
+ * 綠／黃／紅只表示狀態。 */
 :root {
-  --ink: #0B1220;
-  --text-secondary: #4B5563;
-  --text-muted: #6B7280;
-  --line: #E6E8EC;
-  --line-strong: #D5D9E0;
-  --surface: #FFFFFF;
-  --surface-subtle: #F7F8FA;
-  --surface-muted: #F1F3F6;
-  --brand: #EA580C;
-  --brand-soft: #FFF4ED;
-  --focus: 0 0 0 3px rgba(234, 88, 12, 0.25);
+  --c-ink: 11 18 32;
+  --c-ink-soft: 31 41 55;
+  --c-text-secondary: 75 85 99;
+  --c-text-muted: 107 114 128;
+  --c-line: 230 232 236;
+  --c-line-strong: 213 217 224;
+  --c-surface: 255 255 255;
+  --c-surface-subtle: 247 248 250;
+  --c-surface-muted: 241 243 246;
+  --c-brand: 234 88 12;
+  --c-brand-soft: 255 244 237;
+  --c-brand-line: 254 215 195;
+
+  /* 舊名稱（尚未改寫的地方直接使用） */
+  --ink: rgb(var(--c-ink));
+  --text-secondary: rgb(var(--c-text-secondary));
+  --text-muted: rgb(var(--c-text-muted));
+  --line: rgb(var(--c-line));
+  --line-strong: rgb(var(--c-line-strong));
+  --surface: rgb(var(--c-surface));
+  --surface-subtle: rgb(var(--c-surface-subtle));
+  --surface-muted: rgb(var(--c-surface-muted));
+  --brand: rgb(var(--c-brand));
+  --brand-soft: rgb(var(--c-brand-soft));
+  --focus: 0 0 0 3px rgb(var(--c-brand) / 0.25);
+
+  /* 主控台版面 */
+  --sidebar-w: 240px;
+  --sidebar-w-collapsed: 64px;
+  --topbar-h: 56px;
 }
 
 html,
@@ -48,11 +68,11 @@ body {
 }
 [type='radio']:focus,
 [type='checkbox']:focus {
-  --tw-ring-color: rgba(234, 88, 12, 0.35);
+  --tw-ring-color: rgb(var(--c-brand) / 0.35);
 }
 
 ::selection {
-  background: rgba(234, 88, 12, 0.18);
+  background: rgb(var(--c-brand) / 0.18);
 }
 
 :focus-visible {
@@ -167,6 +187,39 @@ body {
     @apply bg-surface text-ink shadow-card;
   }
 
+  /* ── 品牌圖示預留位置（正式圖示完成後由 BrandIcon 取代） ─────────────────── */
+  .brand-icon-slot {
+    @apply rounded-lg border border-dashed border-line-strong bg-surface-muted;
+  }
+
+  /* ── 資料表格（P02） ─────────────────────────────────────────────────────── */
+  .table-wrap {
+    @apply overflow-x-auto;
+  }
+  .data-table {
+    @apply w-full min-w-[44rem] border-collapse text-left text-sm;
+  }
+  .data-table thead th {
+    @apply sticky top-0 z-[1] border-b border-line bg-surface-subtle px-4 py-2.5 text-xs font-semibold text-text-muted;
+  }
+  .data-table tbody td {
+    @apply h-12 border-b border-line px-4 align-middle text-text-secondary;
+  }
+  .data-table tbody tr {
+    @apply cursor-pointer transition-colors hover:bg-surface-subtle;
+  }
+  .data-table tbody tr[aria-selected='true'] {
+    @apply bg-brand-soft/60;
+  }
+  .sort-button {
+    @apply inline-flex items-center gap-1 rounded hover:text-ink;
+  }
+
+  /* ── 步驟（P09） ──────────────────────────────────────────────────────────── */
+  .step-index {
+    @apply flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold tabular-nums;
+  }
+
   /* ── 其他 ──────────────────────────────────────────────────────────────── */
   .skeleton {
     @apply animate-pulse rounded bg-surface-muted;
@@ -226,6 +279,21 @@ body {
 .text-warm-muted { color: var(--text-muted); }
 .gradient-warm-text { color: var(--brand); }
 
+@keyframes drawerIn {
+  from { transform: translateX(16px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.animate-drawer {
+  animation: drawerIn 0.18s ease-out both;
+}
+@keyframes overlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-overlay {
+  animation: overlayIn 0.15s ease-out both;
+}
+
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
@@ -236,6 +304,8 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-in,
+  .animate-drawer,
+  .animate-overlay,
   .animate-pulse {
     animation: none;
   }

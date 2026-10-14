@@ -62,6 +62,23 @@ export const queryKeys = {
   crossChainDeposits: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'crosschain-deposits'] as const,
 
+  /** 資金操作與爭議 */
+  userExits: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-exits'] as const,
+  disputes: (scope: DeploymentScope, address: string, side: 'user' | 'provider', page: number, pageSize: number) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'disputes', side, page, pageSize] as const,
+  /** 鏈上直接讀取的帳戶狀態（Exit、供應商註冊、錢包 USDC）；來源是鏈的 RPC，不是 Gateway */
+  chainAccount: (scope: DeploymentScope, address: string, what: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'chain', what] as const,
+  dispute: (scope: DeploymentScope, id: string) => [ROOT, 'public', ...scopeParts(scope), 'dispute', id] as const,
+  settlement: (scope: DeploymentScope, macaroonId: string) => [ROOT, 'public', ...scopeParts(scope), 'settlement', macaroonId] as const,
+  gaslessConfig: (scope: DeploymentScope) => [ROOT, 'public', ...scopeParts(scope), 'gasless-config'] as const,
+  zapConfig: (scope: DeploymentScope) => [ROOT, 'public', ...scopeParts(scope), 'zap-config'] as const,
+  zapQuote: (scope: DeploymentScope, tokenIn: string, amountIn: string, slippageBps: number) =>
+    [ROOT, 'public', ...scopeParts(scope), 'zap-quote', tokenIn.toLowerCase(), amountIn, slippageBps] as const,
+  relayRequest: (scope: DeploymentScope, id: string) => [ROOT, 'public', ...scopeParts(scope), 'relay-request', id] as const,
+  chainPublic: (scope: DeploymentScope, what: string) => [ROOT, 'public', ...scopeParts(scope), 'chain', what] as const,
+
   /** 錢包帳戶型別（EOA／合約）檢查；資料來自錢包自己的 RPC，不屬於 Gateway 帳戶資料。 */
   walletKind: (chainId: number, address: string) => [ROOT, 'wallet-kind', chainId, address.toLowerCase()] as const,
 }
