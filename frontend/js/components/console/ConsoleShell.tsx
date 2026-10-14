@@ -1,0 +1,252 @@
+'use client'
+
+/**
+ * 主控台外層（版面圖鑑 N01 左側固定導覽＋N07 響應式抽屜）。
+ *
+ *   桌面（≥1024px）：左側固定 240px 側欄，可收合為 64px 圖示軌道（記在 localStorage，只是個人偏好）。
+ *   手機與平板：側欄改為抽屜，從左側滑出；換頁、按 Esc 或點遮罩即關閉。
+ *
+ * 外層只負責導覽與全域工具（網路狀態、錢包）；各頁的標題與操作在內容區的 PageHeader。
+ * 唯讀檢視（?address=）在主控台內換頁時保留，避免切到別頁就變回錢包的資料。
+ */
+import Link from 'next/link'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useState, type ReactNode } from 'react'
+import {
+  Activity,
+  Archive,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  BadgeCheck,
+  FileCheck2,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Scale,
+  Server,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import BrandMark from '@/js/components/brand/BrandMark'
+import NetworkStatus from '@/js/components/NetworkStatus'
+import WalletControl from '@/js/components/WalletControl'
+import { isAddressLike } from '@/libs/format'
+import { consoleNav, project, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
+
+const ICONS: Record<ConsoleIcon, LucideIcon> = {
+  overview: LayoutDashboard,
+  credentials: FileCheck2,
+  activity: Activity,
+  deposit: ArrowDownToLine,
+  withdraw: ArrowUpFromLine,
+  exit: LogOut,
+  disputes: Scale,
+  provider: Server,
+  settings: BadgeCheck,
+  evidence: Archive,
+}
+
+const COLLAPSE_KEY = 'settle402:sidebar-collapsed'
+
+function readCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeCollapsed(value: boolean): void {
+  try {
+    window.localStorage.setItem(COLLAPSE_KEY, value ? '1' : '0')
+  } catch {
+    // 無法儲存只是不記住偏好
+  }
+}
+
+/** 目前頁面對應的導覽項目：取最長的相符路徑（/provider-dashboard/settings 優先於 /provider-dashboard）。 */
+export function activeNavItem(pathname: string): ConsoleNavItem | null {
+  let best: ConsoleNavItem | null = null
+  for (const group of consoleNav) {
+    for (const item of group.items) {
+      const match = pathname === item.href || pathname.startsWith(`${item.href}/`)
+      if (match && (!best || item.href.length > best.href.length)) best = item
+    }
+  }
+  return best
+}
+
+function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  const pathname = usePathname() ?? '/'
+  const params = useSearchParams()
+  const watch = params?.get('address')?.trim() ?? ''
+  const suffix = isAddressLike(watch) ? `?address=${watch}` : ''
+  const active = activeNavItem(pathname)
+
+  return (
+    <nav aria-label="主控台" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+      {consoleNav.map((group) => (
+        <div key={group.group}>
+          {collapsed ? (
+            <div className="mx-2 mb-2 border-t border-line" aria-hidden />
+          ) : (
+            <p className="eyebrow mb-1.5 px-2">{group.group}</p>
+          )}
+          <ul className="space-y-0.5">
+            {group.items.map((item) => {
+              const Icon = ICONS[item.icon]
+              const isActive = active?.href === item.href
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={`${item.href}${suffix}`}
+                    onClick={onNavigate}
+                    aria-current={isActive ? 'page' : undefined}
+                    title={collapsed ? item.label : undefined}
+                    className={`group relative flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                      isActive ? 'bg-surface-muted font-medium text-ink' : 'text-text-secondary hover:bg-surface-subtle hover:text-ink'
+                    } ${collapsed ? 'justify-center' : ''}`}
+                  >
+                    {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-brand" aria-hidden />}
+                    <Icon size={17} className={isActive ? 'text-ink' : 'text-text-muted group-hover:text-ink'} aria-hidden />
+                    {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  )
+}
+
+function SidebarFooter({ collapsed }: { collapsed: boolean }) {
+  if (collapsed) return null
+  return (
+    <div className="border-t border-line px-5 py-4">
+      <Link href="/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.titleZh}>
+        研究計畫原型 · 測試網
+        <span className="mt-0.5 block line-clamp-2 text-text-muted/80">{project.titleZh}</span>
+      </Link>
+    </div>
+  )
+}
+
+export default function ConsoleShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? '/'
+  const [collapsed, setCollapsed] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+
+  useEffect(() => setCollapsed(readCollapsed()), [])
+  useEffect(() => setDrawerOpen(false), [pathname])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previous
+    }
+  }, [drawerOpen])
+
+  const toggleCollapsed = () => {
+    setCollapsed((value) => {
+      writeCollapsed(!value)
+      return !value
+    })
+  }
+
+  const current = activeNavItem(pathname)
+
+  return (
+    <div className="min-h-screen" data-sidebar={collapsed ? 'collapsed' : 'expanded'}>
+      {/* 桌面側欄 */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-line bg-surface lg:flex ${
+          collapsed ? 'w-[var(--sidebar-w-collapsed)]' : 'w-[var(--sidebar-w)]'
+        }`}
+      >
+        <div className={`flex h-[var(--topbar-h)] items-center border-b border-line ${collapsed ? 'justify-center px-2' : 'px-5'}`}>
+          <Link href="/" aria-label="Settle402 首頁">
+            <BrandMark iconOnly={collapsed} withTagline />
+          </Link>
+        </div>
+        <Suspense fallback={<div className="flex-1" />}>
+          <NavLinks collapsed={collapsed} />
+        </Suspense>
+        <SidebarFooter collapsed={collapsed} />
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          className={`flex h-10 items-center gap-2 border-t border-line text-xs text-text-muted hover:bg-surface-subtle hover:text-ink ${
+            collapsed ? 'justify-center' : 'px-5'
+          }`}
+          aria-label={collapsed ? '展開側欄' : '收合側欄'}
+          aria-pressed={collapsed}
+        >
+          {collapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
+          {!collapsed && '收合'}
+        </button>
+      </aside>
+
+      {/* 手機抽屜 */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="主控台選單">
+          <div className="animate-overlay absolute inset-0 bg-ink/30" onClick={() => setDrawerOpen(false)} aria-hidden />
+          <div className="animate-drawer absolute inset-y-0 left-0 flex w-[min(80vw,var(--sidebar-w))] flex-col border-r border-line bg-surface shadow-pop">
+            <div className="flex h-[var(--topbar-h)] items-center justify-between border-b border-line px-4">
+              <Link href="/" aria-label="Settle402 首頁">
+                <BrandMark withTagline />
+              </Link>
+              <button type="button" className="btn-ghost !p-2" onClick={() => setDrawerOpen(false)} aria-label="關閉選單">
+                <X size={18} />
+              </button>
+            </div>
+            <Suspense fallback={<div className="flex-1" />}>
+              <NavLinks collapsed={false} onNavigate={() => setDrawerOpen(false)} />
+            </Suspense>
+            <div className="border-t border-line px-4 py-3">
+              <NetworkStatus />
+            </div>
+            <SidebarFooter collapsed={false} />
+          </div>
+        </div>
+      )}
+
+      <div className={collapsed ? 'lg:pl-[var(--sidebar-w-collapsed)]' : 'lg:pl-[var(--sidebar-w)]'}>
+        <header className="sticky top-0 z-20 flex h-[var(--topbar-h)] items-center gap-3 border-b border-line bg-surface/90 px-4 backdrop-blur supports-[backdrop-filter]:bg-surface/80 md:px-6">
+          <button type="button" className="btn-ghost -ml-2 !p-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label="開啟選單" aria-expanded={drawerOpen}>
+            <Menu size={20} />
+          </button>
+          <Link href="/" className="lg:hidden" aria-label="Settle402 首頁">
+            <BrandMark iconOnly />
+          </Link>
+          <p className="hidden min-w-0 truncate text-sm text-text-muted sm:block">
+            主控台
+            {current && (
+              <>
+                <span className="mx-2 text-line-strong">/</span>
+                <span className="font-medium text-ink">{current.label}</span>
+              </>
+            )}
+          </p>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="hidden md:inline-flex">
+              <NetworkStatus />
+            </span>
+            <WalletControl />
+          </div>
+        </header>
+        <main className="pb-16">{children}</main>
+      </div>
+    </div>
+  )
+}

@@ -10,7 +10,7 @@ export const homeText = {
     body:
       '預存 USDC、簽一張有上限與期限的支付憑證，就能直接呼叫 API。供應商不需連線 Gateway 即可驗證，' +
       '用量每小時逐筆上鏈結算；Gateway 停止服務時，資金仍能依協議取回。',
-    primary: '開啟帳戶總覽',
+    primary: '進入主控台',
     secondary: '閱讀文件',
   },
   live: {

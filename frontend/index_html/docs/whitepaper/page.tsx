@@ -1,4 +1,3 @@
-import PageShell from '@/js/components/PageShell'
 import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
 /**
@@ -7,7 +6,7 @@ import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/Doc
  */
 export default function WhitepaperPage() {
   return (
-    <PageShell>
+    <>
       <DocsLayout
         title="協議說明"
         description="x402 協議 v3 的運作規則：誰能做什麼、時間怎麼算、資金如何移動，以及 Gateway 不可用時的退路。"
@@ -154,6 +153,6 @@ export default function WhitepaperPage() {
           </ul>
         </DocSection>
       </DocsLayout>
-    </PageShell>
+    </>
   )
 }

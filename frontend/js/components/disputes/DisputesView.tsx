@@ -1,0 +1,595 @@
+'use client'
+
+/**
+ * 支付爭議（規格 v3 §6；P03 主從詳情）。
+ *
+ * - 左側清單：「我提出的」（此地址是付款的使用者）或「針對我的」（此地址是供應商）。
+ * - 右側明細：金額、保證金、證據期與仲裁期、雙方提交的證據雜湊、結案結果與賠付來源。
+ * - 開啟爭議：只能對已上鏈結算、72 小時內、尚無爭議的憑證；保證金 max(0.1 USDC, 爭議金額 × 10%) 由錢包支付（需先授權 Vault）。
+ * - 協議看不到服務的實際內容：證據只以雜湊上鏈，原文由當事人自行保存並在仲裁時出示。
+ */
+import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
+import { FileText, Gavel, Scale } from 'lucide-react'
+import AccountBar from '@/js/components/account/AccountBar'
+import { Field, when } from '@/js/components/credentials/shared'
+import PageHeader from '@/js/components/PageHeader'
+import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import { QueryFootnote } from '@/js/components/status/CardStatus'
+import { useActionGate } from '@/js/components/tx/ActionGate'
+import AmountField from '@/js/components/tx/AmountField'
+import FlowSteps from '@/js/components/tx/FlowSteps'
+import AddressAvatar from '@/js/components/ui/AddressAvatar'
+import { AddressText, EmptyState, Pagination, StatusBadge, TxHashLink, Usdc } from '@/js/components/ui/primitives'
+import type { Dispute } from '@/libs/api/funds'
+import { DISPUTE_ABI, ERC20_ABI, withErrors } from '@/libs/contracts'
+import { parseUsdcInput } from '@/libs/crosschain'
+import type { Tone } from '@/libs/credentials'
+import { dateFromIso, dateFromUnixSeconds, formatDateTime, formatUsdc, parseAmount, shortAddress } from '@/libs/format'
+import { useConsole } from '@/libs/hooks/useConsole'
+import { useDispute, useDisputes, useSettlement } from '@/libs/hooks/useGatewayQueries'
+import { useTxFlow, useWalletSession, waitForIndexer, waitForSuccess } from '@/libs/hooks/useTxFlow'
+import { FlowError, verifyDeployment } from '@/libs/onchain'
+import { DISPUTE_REASONS, disputeBond, disputeTimeline, evidenceHashOf, isDisputeOpen } from '@/libs/protocol'
+import { queryKeys } from '@/libs/query-keys'
+
+type Address = `0x${string}`
+type Side = 'user' | 'provider'
+
+const STATUS: Record<string, { label: string; tone: Tone }> = {
+  OPENED: { label: '已開啟', tone: 'warning' },
+  EVIDENCE_PERIOD: { label: '證據期', tone: 'warning' },
+  ARBITRATION: { label: '仲裁中', tone: 'warning' },
+  RESOLVED: { label: '已裁決退款', tone: 'success' },
+  REJECTED: { label: '已駁回', tone: 'neutral' },
+  AUTO_RESOLVED: { label: '供應商未回應，全額退款', tone: 'success' },
+  TIMED_OUT: { label: '仲裁逾時，不退款', tone: 'neutral' },
+}
+
+const RESOLUTION: Record<string, string> = {
+  FULL_REFUND: '全額退款',
+  PARTIAL_REFUND: '部分退款',
+  NO_REFUND: '不退款（保證金歸供應商）',
+  REFUND_AND_SLASH: '退款並罰沒質押',
+}
+
+function statusInfo(status: string) {
+  return STATUS[status] ?? { label: '未知', tone: 'neutral' as Tone }
+}
+
+function reasonLabel(reason: string): string {
+  return DISPUTE_REASONS.find((r) => r.key === reason)?.label ?? '未知理由'
+}
+
+const OPEN_STEPS = [
+  { key: 'check', label: '核對結算紀錄、爭議窗口與合約' },
+  { key: 'approve', label: '授權 Vault 收取保證金（USDC）' },
+  { key: 'send', label: '送出 openDispute 交易' },
+  { key: 'sync', label: 'Gateway 同步爭議紀錄' },
+]
+const EVIDENCE_STEPS = [
+  { key: 'check', label: '核對爭議與證據期' },
+  { key: 'send', label: '送出 submitEvidence 交易' },
+  { key: 'sync', label: 'Gateway 同步' },
+]
+const CLOSE_STEPS = [
+  { key: 'check', label: '核對結案條件' },
+  { key: 'send', label: '送出結案交易' },
+  { key: 'sync', label: 'Gateway 同步' },
+]
+
+// ── 開啟爭議 ────────────────────────────────────────────────────────────────
+
+function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: () => void }) {
+  const c = useConsole()
+  const gate = useActionGate(c.env, c.account)
+  const getSession = useWalletSession()
+  const queryClient = useQueryClient()
+  const flow = useTxFlow(OPEN_STEPS)
+  const settlement = useSettlement(c.scope, macaroonId)
+  const sv = settlement.view.state === 'ready' ? settlement.view.data : null
+  const dp = sv?.disputeParams ?? null
+
+  const [reason, setReason] = useState<number>(0)
+  const [amountText, setAmountText] = useState('')
+  const [evidence, setEvidence] = useState('')
+
+  const max = parseAmount(dp?.maxDisputableAmount)
+  const amount = parseUsdcInput(amountText)
+  const bond = amount !== null && amount > BigInt(0) ? disputeBond(amount) : null
+  const hash = evidenceHashOf(evidence)
+  const windowOpen = dp !== null && c.nowSec <= dp.windowEndsAt
+  const isPayer = sv?.onChain?.settled === true && c.address !== null && sv.onChain.user.toLowerCase() === c.address.toLowerCase()
+
+  const amountError = useMemo(() => {
+    if (amountText.trim() === '') return null
+    if (amount === null || amount <= BigInt(0)) return '請輸入大於 0 的金額，小數最多 6 位。'
+    if (max !== null && amount > max) return '超過這筆結算可爭議的上限。'
+    return null
+  }, [amountText, amount, max])
+
+  const blocked: string | null = !sv
+    ? null
+    : sv.dispute
+      ? '這張憑證已經有爭議，每張憑證只能開一次。'
+      : !sv.onChain
+        ? '鏈上狀態暫時無法取得，請稍後再試。'
+        : !sv.onChain.settled || !dp
+          ? '這張憑證尚未在鏈上結算，不能提出爭議。'
+          : !windowOpen
+            ? '已超過 72 小時的爭議窗口（自結算上鏈起算）。'
+            : c.address === null
+              ? '請連接這筆結算的付款人錢包後再提出爭議。'
+              : !isPayer
+              ? '只有付款的使用者可以對這筆結算提出爭議。'
+              : null
+
+  const submit = () =>
+    flow.run(async (ctx) => {
+      if (c.env.status !== 'ready' || !sv || !dp || !sv.onChain?.settled) throw new FlowError('結算資訊尚未就緒。')
+      if (amount === null || amountError) throw new FlowError(amountError ?? '請輸入爭議金額。')
+      if (!hash) throw new FlowError('請填寫爭議說明（只會以雜湊上鏈）。')
+      const meta = c.env.meta
+      const session = await getSession(meta.chainId)
+      const { usdc } = await ctx.step('check', async () => {
+        const checked = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { dispute: true })
+        if (dp.contract.toLowerCase() !== (meta.deployment.contracts.dispute ?? '').toLowerCase()) {
+          throw new FlowError('結算資訊中的爭議合約與目前的部署不同，已停止。')
+        }
+        if (sv.onChain && sv.onChain.settled && sv.onChain.user.toLowerCase() !== session.account.toLowerCase()) {
+          throw new FlowError('目前的錢包不是這筆結算的付款人。')
+        }
+        const [hasDispute] = await session.publicClient.readContract({
+          address: dp.contract as Address,
+          abi: DISPUTE_ABI,
+          functionName: 'getMacaroonDispute',
+          args: [dp.macaroonId as Address],
+        })
+        if (hasDispute) throw new FlowError('鏈上已經有這張憑證的爭議。')
+        const balance = await session.publicClient.readContract({ address: checked.usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
+        if (balance < disputeBond(amount)) throw new FlowError(`錢包中的 USDC 不足以支付保證金（需要 ${formatUsdc(disputeBond(amount).toString())} USDC）。`)
+        return checked
+      })
+      const vault = meta.deployment.contracts.vault as Address
+      const need = disputeBond(amount)
+      await ctx.step('approve', async () => {
+        const allowance = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'allowance', args: [session.account, vault] })
+        if (allowance >= need) {
+          ctx.detail('approve', '已有足夠的授權，略過')
+          return
+        }
+        const approveHash = await session.walletClient.writeContract({
+          account: session.account,
+          chain: session.chain,
+          address: usdc,
+          abi: ERC20_ABI,
+          functionName: 'approve',
+          args: [vault, need],
+        })
+        ctx.tx('approve', approveHash)
+        await waitForSuccess(session.publicClient, approveHash)
+        ctx.detail('approve', `授權 ${formatUsdc(need.toString())} USDC（恰好是保證金）`)
+      })
+      const block = await ctx.step('send', async () => {
+        const txHash = await session.walletClient.writeContract({
+          account: session.account,
+          chain: session.chain,
+          address: dp.contract as Address,
+          abi: withErrors(DISPUTE_ABI),
+          functionName: 'openDispute',
+          args: [dp.macaroonId as Address, reason, amount, hash],
+        })
+        ctx.tx('send', txHash)
+        const { blockNumber } = await waitForSuccess(session.publicClient, txHash)
+        return blockNumber
+      })
+      ctx.mark('sync', 'active')
+      const synced = await waitForIndexer(block)
+      ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : '交易已生效，Gateway 尚未同步；稍後會出現在清單中。')
+      if (c.scope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.settlement(c.scope, macaroonId) })
+      onDone()
+    })
+
+  return (
+    <section className="card" aria-labelledby="open-dispute">
+      <div className="card-header">
+        <h2 id="open-dispute" className="card-title">
+          對一筆結算提出爭議
+        </h2>
+        <Link href="/disputes" className="btn-ghost btn-sm">
+          取消
+        </Link>
+      </div>
+      <div className="card-body grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="space-y-5">
+          {settlement.view.state === 'loading' && <div className="skeleton h-24 w-full" />}
+          <QueryFootnote view={settlement.view} retry={settlement.retry} />
+          {sv && (
+            <dl className="grid grid-cols-2 gap-4 rounded-lg bg-surface-subtle px-4 py-3">
+              <Field label="供應商">
+                <AddressText address={sv.ticket.providerAddress} />
+              </Field>
+              <Field label="已結算金額">{sv.onChain?.settled ? <Usdc value={sv.onChain.amount} /> : '—'}</Field>
+              <Field label="可爭議上限">{dp ? <Usdc value={dp.maxDisputableAmount} /> : '—'}</Field>
+              <Field label="爭議窗口">{dp ? (windowOpen ? `${when(dp.windowEndsAt, c.nowSec)}截止` : '已結束') : '—'}</Field>
+            </dl>
+          )}
+          {blocked && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{blocked}</p>}
+
+          {sv && !blocked && (
+            <>
+              <fieldset className="space-y-2">
+                <legend className="label mb-1.5">理由</legend>
+                {DISPUTE_REASONS.map((r) => (
+                  <label key={r.value} className={`flex cursor-pointer gap-3 rounded-lg border px-3 py-2.5 ${reason === r.value ? 'border-ink' : 'border-line'}`}>
+                    <input type="radio" name="reason" className="mt-1" checked={reason === r.value} onChange={() => setReason(r.value)} disabled={flow.busy} />
+                    <span className="text-sm">
+                      <span className="font-medium text-ink">{r.label}</span>
+                      <span className="block text-xs text-text-muted">{r.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              <AmountField
+                id="dispute-amount"
+                label="爭議金額"
+                value={amountText}
+                onChange={setAmountText}
+                max={max}
+                error={amountError}
+                hint={bond !== null ? `保證金 ${formatUsdc(bond.toString())} USDC（由錢包支付，結案後依結果退還或沒收）` : '保證金為 max(0.1 USDC, 爭議金額 × 10%)。'}
+                disabled={flow.busy}
+              />
+              <div className="space-y-1.5">
+                <label htmlFor="dispute-evidence" className="label">
+                  說明與證據（只以雜湊上鏈）
+                </label>
+                <textarea
+                  id="dispute-evidence"
+                  className="input min-h-[7rem]"
+                  value={evidence}
+                  onChange={(event) => setEvidence(event.target.value)}
+                  placeholder="例如：用量回報與我方紀錄不符，我方紀錄顯示……"
+                  disabled={flow.busy}
+                />
+                <p className="break-all text-xs text-text-muted">
+                  {hash ? `證據雜湊 ${hash}` : '鏈上只保存這段文字的 keccak256 雜湊。請自行保存原文，仲裁時需要出示。'}
+                </p>
+              </div>
+              {gate.notice}
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={submit}
+                disabled={!gate.ok || flow.busy || amount === null || amountError !== null || !hash}
+              >
+                <Scale size={16} aria-hidden />
+                {flow.busy ? '處理中…' : '支付保證金並開啟爭議'}
+              </button>
+            </>
+          )}
+        </div>
+        <div className="space-y-4">
+          <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
+          <div className="space-y-2 rounded-lg bg-surface-subtle p-3 text-xs text-text-secondary">
+            <p className="font-medium text-ink">之後會發生什麼</p>
+            <p>供應商在證據期內未提交證據：任何人都可觸發全額退款，保證金退還。</p>
+            <p>供應商提交證據：由仲裁者裁決；證據期後 7 天仍未裁決，任何人可觸發逾時結案（不退款、保證金退還，D1）。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ── 爭議明細 ────────────────────────────────────────────────────────────────
+
+function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
+  const c = useConsole()
+  const gate = useActionGate(c.env, c.account)
+  const getSession = useWalletSession()
+  const queryClient = useQueryClient()
+  const detail = useDispute(c.scope, id)
+  const d = detail.view.state === 'ready' ? detail.view.data : null
+  const flow = useTxFlow(EVIDENCE_STEPS)
+  const [evidence, setEvidence] = useState('')
+  const hash = evidenceHashOf(evidence)
+
+  const timeline = disputeTimeline(d?.evidenceDeadline ?? null)
+  const providerResponded = d ? d.evidences.some((e) => e.submitterRole === 'PROVIDER') : false
+  const open = d ? isDisputeOpen(d.status) : false
+  const isProvider = d !== null && c.canSign && c.address !== null && d.providerAddress.toLowerCase() === c.address.toLowerCase()
+  const canSubmitEvidence = open && isProvider && timeline.evidenceDeadline !== null && c.nowSec <= timeline.evidenceDeadline
+  const canAutoResolve = open && !providerResponded && timeline.canAutoResolveAfter !== null && c.nowSec > timeline.canAutoResolveAfter
+  const canTimeout = open && providerResponded && timeline.canTimeoutAfter !== null && c.nowSec > timeline.canTimeoutAfter
+
+  const send = (kind: 'evidence' | 'auto' | 'timeout') =>
+    flow.run(
+      async (ctx) => {
+        if (c.env.status !== 'ready' || !d) throw new FlowError('爭議資料尚未就緒。')
+        if (!d.onChainDisputeId) throw new FlowError('這筆爭議沒有鏈上編號，無法操作。')
+        const meta = c.env.meta
+        const disputeAddress = meta.deployment.contracts.dispute as Address | null
+        if (!disputeAddress) throw new FlowError('此部署沒有回報爭議合約位址。')
+        const session = await getSession(meta.chainId)
+        await ctx.step('check', async () => {
+          await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { dispute: true })
+          if (kind === 'evidence' && !hash) throw new FlowError('請填寫證據內容。')
+        })
+        const block = await ctx.step('send', async () => {
+          const common = { account: session.account, chain: session.chain, address: disputeAddress, abi: withErrors(DISPUTE_ABI) } as const
+          const disputeId = d.onChainDisputeId as Address
+          const txHash =
+            kind === 'evidence'
+              ? await session.walletClient.writeContract({ ...common, functionName: 'submitEvidence', args: [disputeId, hash as Address] })
+              : kind === 'auto'
+                ? await session.walletClient.writeContract({ ...common, functionName: 'autoResolve', args: [disputeId] })
+                : await session.walletClient.writeContract({ ...common, functionName: 'resolveByTimeout', args: [disputeId] })
+          ctx.tx('send', txHash)
+          const { blockNumber } = await waitForSuccess(session.publicClient, txHash)
+          return blockNumber
+        })
+        ctx.mark('sync', 'active')
+        const synced = await waitForIndexer(block)
+        ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : '交易已生效，Gateway 尚未同步。')
+        if (c.scope) void queryClient.invalidateQueries({ queryKey: queryKeys.dispute(c.scope, id) })
+        setEvidence('')
+      },
+      kind === 'evidence' ? EVIDENCE_STEPS : CLOSE_STEPS
+    )
+
+  if (detail.view.state === 'loading') return <div className="card card-body"><div className="skeleton h-48 w-full" /></div>
+  if (!d)
+    return (
+      <div className="card card-body">
+        <QueryFootnote view={detail.view} retry={detail.retry} />
+      </div>
+    )
+
+  const info = statusInfo(d.status)
+  const counterparty = side === 'user' ? d.providerAddress : d.userAddress
+  return (
+    <section className="card" aria-label="爭議明細">
+      <div className="card-header flex-wrap">
+        <div className="min-w-0">
+          <h2 className="card-title">{reasonLabel(d.reason)}</h2>
+          <p className="mt-0.5 text-xs text-text-muted">
+            {side === 'user' ? '對供應商' : '來自使用者'} {shortAddress(counterparty)} · 開啟於 {formatDateTime(dateFromIso(d.createdAt)) ?? '—'}
+          </p>
+        </div>
+        <StatusBadge tone={info.tone}>{info.label}</StatusBadge>
+      </div>
+      <div className="card-body space-y-6">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-3">
+          <Field label="爭議金額">
+            <Usdc value={d.disputedAmount} />
+          </Field>
+          <Field label="保證金">
+            <Usdc value={d.bondAmount} />
+          </Field>
+          <Field label="裁決">{d.resolution ? RESOLUTION[d.resolution] ?? '未知' : <span className="text-text-muted">尚未結案</span>}</Field>
+          <Field label="退款">{d.refundAmount === null ? '—' : <Usdc value={d.refundAmount} />}</Field>
+          <Field label="由供應商餘額支付">{d.paidFromBalance === null ? '—' : <Usdc value={d.paidFromBalance} />}</Field>
+          <Field label="由質押補足">{d.paidFromStake === null ? '—' : <Usdc value={d.paidFromStake} />}</Field>
+          {d.unpaid !== null && parseAmount(d.unpaid) !== BigInt(0) && (
+            <Field label="未能支付">
+              <span className="text-red-700">
+                <Usdc value={d.unpaid} />
+              </span>
+            </Field>
+          )}
+          <Field label="開啟交易">
+            <TxHashLink hash={d.openedTxHash} explorer={c.explorer} />
+          </Field>
+          <Field label="結案交易">
+            <TxHashLink hash={d.closedTxHash} explorer={c.explorer} />
+          </Field>
+        </dl>
+
+        <div>
+          <h3 className="eyebrow mb-2">期限</h3>
+          <ol className="space-y-2 text-sm">
+            <li className="flex justify-between gap-3">
+              <span className="text-text-secondary">證據期截止（供應商回應期限）</span>
+              <span className="tabular-nums text-ink">{timeline.evidenceDeadline ? when(timeline.evidenceDeadline, c.nowSec) : '—'}</span>
+            </li>
+            <li className="flex justify-between gap-3">
+              <span className="text-text-secondary">仲裁期限（證據期後 7 天）</span>
+              <span className="tabular-nums text-ink">{timeline.canTimeoutAfter ? when(timeline.canTimeoutAfter, c.nowSec) : '—'}</span>
+            </li>
+            {d.resolvedAt && (
+              <li className="flex justify-between gap-3">
+                <span className="text-text-secondary">結案時間</span>
+                <span className="tabular-nums text-ink">{formatDateTime(dateFromUnixSeconds(d.resolvedAt))}</span>
+              </li>
+            )}
+          </ol>
+        </div>
+
+        <div>
+          <h3 className="eyebrow mb-2">證據（只有雜湊）</h3>
+          {d.evidences.length === 0 ? (
+            <p className="text-sm text-text-muted">尚無提交的證據。</p>
+          ) : (
+            <ul className="space-y-2">
+              {d.evidences.map((e) => (
+                <li key={`${e.evidenceHash}-${e.createdAt}`} className="flex items-start gap-2 text-xs">
+                  <FileText size={14} className="mt-0.5 shrink-0 text-text-muted" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="font-medium text-ink">{e.submitterRole === 'PROVIDER' ? '供應商' : e.submitterRole === 'USER' ? '使用者' : '其他'}</span>
+                    <span className="ml-2 text-text-muted">{formatDateTime(dateFromIso(e.createdAt)) ?? ''}</span>
+                    <span className="block break-all font-mono text-text-secondary">{e.evidenceHash}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {open && (
+          <div className="space-y-4 border-t border-line pt-5">
+            {canSubmitEvidence && (
+              <div className="space-y-2">
+                <label htmlFor="provider-evidence" className="label">
+                  提交回應證據（供應商）
+                </label>
+                <textarea
+                  id="provider-evidence"
+                  className="input min-h-[6rem]"
+                  value={evidence}
+                  onChange={(event) => setEvidence(event.target.value)}
+                  placeholder="例如：使用者簽署的用量回報與服務紀錄摘要……"
+                  disabled={flow.busy}
+                />
+                <p className="break-all text-xs text-text-muted">{hash ? `證據雜湊 ${hash}` : '鏈上只保存雜湊；請自行保存原文。'}</p>
+                <button type="button" className="btn-primary btn-sm" onClick={() => send('evidence')} disabled={!gate.ok || flow.busy || !hash}>
+                  送出證據
+                </button>
+              </div>
+            )}
+            {(canAutoResolve || canTimeout) && (
+              <div className="space-y-2">
+                <p className="text-sm text-text-secondary">
+                  {canAutoResolve
+                    ? '證據期已過且供應商沒有回應：任何人都可以觸發全額退款（保證金退還）。'
+                    : '仲裁期限已過仍未裁決：任何人都可以觸發逾時結案（不退款、保證金退還）。'}
+                </p>
+                <button type="button" className="btn-secondary btn-sm" onClick={() => send(canAutoResolve ? 'auto' : 'timeout')} disabled={!gate.ok || flow.busy}>
+                  <Gavel size={14} aria-hidden />
+                  {canAutoResolve ? '觸發全額退款（autoResolve）' : '觸發逾時結案（resolveByTimeout）'}
+                </button>
+              </div>
+            )}
+            {!canSubmitEvidence && !canAutoResolve && !canTimeout && (
+              <p className="text-xs text-text-muted">
+                {providerResponded ? '供應商已提交證據，等待仲裁者裁決。' : '證據期中，等待供應商回應。'}
+              </p>
+            )}
+            {(canSubmitEvidence || canAutoResolve || canTimeout) && gate.notice}
+            {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// ── 頁面 ────────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 20
+
+export default function DisputesView() {
+  const c = useConsole()
+  const params = useSearchParams()
+  const openId = params?.get('open')?.trim() || null
+  const [side, setSide] = useState<Side>('user')
+  const [page, setPage] = useState(1)
+  const [selected, setSelected] = useState<string | null>(params?.get('id')?.trim() || null)
+
+  useEffect(() => setPage(1), [c.address, side])
+  const list = useDisputes(c.scope, c.address, side, page, PAGE_SIZE)
+  const data = list.view.state === 'ready' ? list.view.data : null
+
+  // 沒有選取時，預設選第一筆
+  useEffect(() => {
+    if (!selected && data && data.data.length > 0) setSelected(data.data[0].id)
+  }, [data, selected])
+
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="資金"
+        title="支付爭議"
+        description="對已上鏈結算的款項提出爭議。協議看不到服務內容，證據只以雜湊上鏈，原文由雙方自行保存。"
+        actions={
+          <Link href="/credentials" className="btn-secondary">
+            從支付憑證提出爭議
+          </Link>
+        }
+      />
+      <div className="page space-y-5">
+        <div className="space-y-3 empty:hidden">
+          <EnvironmentNotice result={c.envResult} />
+        </div>
+        <AccountBar account={c.account} />
+
+        {openId && <OpenDisputeForm key={openId} macaroonId={openId} onDone={() => undefined} />}
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+          <section className="card overflow-hidden" aria-label="爭議清單">
+            <div className="card-header">
+              <div className="segmented" role="group" aria-label="爭議方向">
+                <button type="button" aria-pressed={side === 'user'} onClick={() => { setSide('user'); setSelected(null) }}>
+                  我提出的
+                </button>
+                <button type="button" aria-pressed={side === 'provider'} onClick={() => { setSide('provider'); setSelected(null) }}>
+                  針對我的
+                </button>
+              </div>
+            </div>
+            {list.view.state === 'loading' && <div className="space-y-3 p-5"><div className="skeleton h-10" /><div className="skeleton h-10" /></div>}
+            {list.view.state === 'idle' && !c.waiting && <EmptyState icon={<Scale size={18} />} title={c.idleMessage} />}
+            <div className="px-5 empty:hidden">
+              <QueryFootnote view={list.view} retry={list.retry} />
+            </div>
+            {data && data.data.length === 0 && (
+              <EmptyState icon={<Scale size={18} />} title="沒有爭議">
+                {side === 'user' ? '你還沒有提出任何爭議。' : '沒有針對此地址（供應商）的爭議。'}
+              </EmptyState>
+            )}
+            {data && data.data.length > 0 && (
+              <ul className="divide-y divide-line" role="listbox" aria-label="爭議">
+                {data.data.map((d: Dispute) => {
+                  const info = statusInfo(d.status)
+                  const active = selected === d.id
+                  const other = side === 'user' ? d.providerAddress : d.userAddress
+                  return (
+                    <li key={d.id}>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => setSelected(d.id)}
+                        className={`flex w-full items-start gap-3 px-5 py-3 text-left transition-colors ${active ? 'bg-surface-muted' : 'hover:bg-surface-subtle'}`}
+                      >
+                        <AddressAvatar address={other} size={22} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate font-mono text-[0.8125rem] text-ink">{shortAddress(other)}</span>
+                            <span className="shrink-0 text-sm font-medium tabular-nums text-ink">{formatUsdc(d.disputedAmount)}</span>
+                          </span>
+                          <span className="mt-1 flex items-center justify-between gap-2">
+                            <StatusBadge tone={info.tone}>{info.label}</StatusBadge>
+                            <span className="text-2xs text-text-muted">{reasonLabel(d.reason)}</span>
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            {data && (
+              <Pagination page={data.pagination.page} totalPages={data.pagination.totalPages} totalItems={data.pagination.totalItems} onChange={setPage} />
+            )}
+          </section>
+
+          <div className="min-w-0">
+            {selected ? (
+              <DisputeDetailPanel key={selected} id={selected} side={side} />
+            ) : (
+              <div className="card">
+                <EmptyState icon={<Scale size={18} />} title="選擇一筆爭議查看明細">
+                  要提出新的爭議，請到「支付憑證」選擇一筆已上鏈結算的憑證。
+                </EmptyState>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}

@@ -1,7 +1,8 @@
 # 前端改版說明（2026-10）：前後對比與後續規劃
 
 > 本文件說明 2026-10-14 前端改版與前兩個版本的差異：設計方向、頁面、功能、介面元件，以及後續需要補上的功能。
-> 設計系統細節見 [DESIGN.md](DESIGN.md)；目錄見 [STRUCTURE.md](STRUCTURE.md)；串接驗證紀錄見 [INTEGRATION_STATUS.md](INTEGRATION_STATUS.md) §9。
+> **同日第二輪**（§7）：加入 Settle402 品牌與計畫完整名稱、官網／主控台兩種版面，並完成 §5.1 列出的資金操作頁。§5 的狀態已依第二輪更新。
+> 設計系統細節見 [DESIGN.md](DESIGN.md)；目錄見 [STRUCTURE.md](STRUCTURE.md)；串接驗證紀錄見 [INTEGRATION_STATUS.md](INTEGRATION_STATUS.md) §9、§10；依日期的修改紀錄見 [CHANGELOG.md](CHANGELOG.md)；待辦見 [BACKLOG.md](BACKLOG.md)。
 
 ## 0. 摘要
 
@@ -134,16 +135,28 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 
 ### 5.1 資金操作（新交易頁）
 
-| 優先 | 功能 | 後端／合約現況 | 介面設計重點 |
+第二輪已完成下表 1～8 的介面與串接程式（見 §7）；**都還沒有用真實錢包在測試網上走過一次**，驗收仍待 §5.3。
+
+| 優先 | 功能 | 狀態 | 位置 |
 |---|---|---|---|
-| 1 | **同鏈入金**（含 Gasless） | `Vault.deposit` 可用；`/gasless/config`、`/gasless/deposit`、`/gasless/requests/:id` 已有（規格 §13） | 放在 `/deposit`，與跨鏈入金並列為分頁；Gasless 模式要顯示代送手續費從金額扣除、EIP-3009 簽名內容與「送出 → 上鏈 → Indexer 同步」三段狀態 |
-| 2 | **使用者出金** | `POST /user/{addr}/withdraw` 已有，Gateway 代送 `WithdrawProof`（D10） | 在總覽頁加「出金」動作；說明上限（扣除圈存）、需要帳戶本人簽名、最長入帳延遲 |
-| 3 | **供應商註冊／更新／解質押** | 合約可用，Indexer 處理事件；B6 metadata 慣例未定 | 供應商後台加註冊精靈：質押金額、端點、簽名公鑰；解質押要顯示未結算義務與等待期 |
-| 4 | **供應商出金** | `POST /provider/{addr}/withdraw` 已有 | 顯示可提領與爭議保留的區別（D6 風控限制） |
-| 5 | **結算證據匯出** | `GET /macaroons/:id/evidence`、`/provider/:address/evidence` 已有（需簽名查詢） | 供應商後台每張憑證加「下載證據」，存到本機；明確提示必須在 Gateway 正常時先下載，才能在 Gateway 停擺時自行結算 |
-| 6 | **Exit（鏈上退出）** | `GET /user/{addr}/exit` 已有；需確認 F16 修正已落地 | 申請 → 挑戰期倒數 → 領回三步驟；說明 Exit 窗口與結算寬限期的關係，以及 Gateway 不可用時的操作路徑 |
-| 7 | **支付爭議** | `GET /disputes`、`/disputes/:id` 只有查詢；開爭議在鏈上 | 爭議列表與詳情；開爭議表單需顯示保證金 `max(0.1 USDC, 爭議金額 × 10%)`（D2）、72 小時窗口（D3）、仲裁期限 7 天與逾時不退款（D1、D5），並說明協議能取得的證據範圍 |
-| 8 | **Zap 入金** | `/zap/config`、`/zap/quote` 已有（規格 §14） | 選擇代幣 → 報價（Uniswap v3 路徑、滑價上限）→ 使用者自行送出；Vault 仍只收 USDC |
+| 1 | 同鏈入金（含 Gasless） | 已完成介面 | `/deposit`「錢包入金」「免 gas 入金」分頁 |
+| 2 | 使用者出金（自行送出或代送） | 已完成介面 | `/withdraw` |
+| 3 | 供應商註冊／更新／解質押 | 已完成介面 | `/provider-dashboard/settings` |
+| 4 | 供應商出金 | 已完成介面 | `/withdraw?role=provider` |
+| 5 | 結算證據匯出（單張與整批） | 已完成介面 | 憑證明細抽屜、`/provider-dashboard/evidence` |
+| 6 | Exit（發起、倒數、領取、取消） | 已完成介面 | `/exit` |
+| 7 | 支付爭議（開啟、供應商回應、任何人觸發結案） | 已完成介面 | `/disputes` |
+| 8 | Zap 入金（同鏈） | 已完成介面 | `/deposit`「其他代幣」分頁 |
+
+尚未提供介面的資金功能：
+
+| 功能 | 說明 |
+|---|---|
+| 供應商以證據檔自行送鏈結算 | 目前可匯出證據；送出 `postSettlement` 由參考實作（`Backend/sdk/provider`）負責。介面可加「讀入證據檔 → 送出」 |
+| Exit 挑戰 | 任何人可對結算期限晚於可領取時間的圈存發起 `challenge`；正常情況不會出現，介面暫未提供 |
+| 雙簽罰沒 | `slashEquivocation` 需要兩份衝突的 UsageReport 簽名；明細抽屜已標示衝突，送出介面未做 |
+| 跨鏈 Gasless 燒毀、跨鏈 Zap | 後端已有 `/gasless/burn` 與來源鏈 Zap 報價；目前只做目標鏈的 Gasless 與 Zap |
+| Vault 位址釘選 | 合約位址目前信任 Gateway 的 `/meta`（另在鏈上核對彼此一致）；可加 `NEXT_PUBLIC_VAULT_ADDRESS` 讓前端獨立釘選 |
 
 ### 5.2 資訊與體驗
 
@@ -153,6 +166,7 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 | B5 時間區間統計 | 「本月收益／支出」等數字，需要後端提供 `since=` 或摘要端點後再做 |
 | B6 供應商 metadata | 供應商名稱、類別、定價，需先定義 `openapiURI` 慣例與安全抓取規則 |
 | 多語系 | 文案已集中在 `lang/`，可加英文版；目前只有繁體中文 |
+| 視覺風格定案 | 色彩已集中為 CSS 變數（`css/globals.css` 的 `:root`），定案後一次替換；品牌圖示待設計（`BrandIcon.tsx`） |
 | 外部連結 | GitHub repo 目前為私有，頁尾暫不放；公開後補上，社群帳號確定後再加 |
 | 隱私說明頁 | 依 D18 說明讀取端點公開、哪些資訊可由鏈上推得 |
 
@@ -161,7 +175,7 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 | 項目 | 說明 |
 |---|---|
 | 真實 Gateway 串接驗收 | 本機缺 Docker 與 Foundry，本次只用假 Gateway 驗證畫面；需在 Base Sepolia 部署環境重跑 A1～A7 驗收（TODO「前端 gate」） |
-| 錢包實測 | Privy 錢包與 Email 登入、切換網路、EOA 檢查，需在允許的來源網域實測 |
+| 錢包實測 | Privy 錢包與 Email 登入、切換網路、EOA 檢查，以及第二輪所有需要簽名的流程（出金、Exit、爭議、註冊、Gasless、Zap、證據下載），需在允許的來源網域實測 |
 | 新版合約切換後重測 | 依 TODO，新版部署後重測 A4／A6／A7 |
 | 主網條件 | timelock（D17）、合約審計、UUPS 升級門檻（D21）完成前，介面維持「測試網」標示，不宣稱可上線 |
 
@@ -170,3 +184,57 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 - 本次改版只在假 Gateway（依 `Backend/src/api/routes/index.js` 的回應格式製作）上驗證；真實資料的邊界情況（大量憑證、重組、死信）仍需實測。
 - 錢包登入流程沒有在本次驗證範圍內，相關程式邏輯沿用 V2，只改外觀。
 - 首頁實測數據來自評估報告，若報告重跑後數字變動，需同步更新 `lang/home.ts`。
+
+## 7. 第二輪（2026-10-14）：Settle402 主控台與資金功能
+
+### 7.1 品牌與計畫名稱
+
+| 項目 | 內容 |
+|---|---|
+| 產品名稱 | **Settle402**，中文副標「AI 微支付結算協定」。協議仍稱 x402 |
+| 圖示 | 預留位置（虛線方框），正式圖示完成後只改 `js/components/brand/BrandIcon.tsx` |
+| 計畫完整名稱 | 中英文完整名稱顯示於首頁主標下方、每頁頁尾、新頁面 `/about`、主控台側欄底部 |
+
+### 7.2 版面架構（參考使用者提供的版面圖鑑）
+
+| 之前（第一輪） | 之後（第二輪） |
+|---|---|
+| 全站同一條頂部導覽（總覽、入金、供應商、供應商後台、文件） | **官網＋主控台分離**：官網用頂部導覽（N02）；主控台用左側固定導覽（N01），可收合為圖示軌道，手機改抽屜（N07） |
+| 帳戶總覽一頁塞入餘額、憑證、活動 | 總覽（P01）只放摘要；完整的憑證（P02 表格＋抽屜）與活動（P06）各自一頁 |
+| 憑證用摺疊列（details／summary） | 資料表：可排序、可鍵盤操作，點一列從右側抽屜看明細 |
+| 只有跨鏈入金一種入金 | 入金四種方式並列為分頁 |
+| — | 每個資金操作右側都有步驟進度（P09），逐一標示簽名、Gateway、交易確認、Indexer 同步 |
+
+整體視覺風格（色彩、字體）依使用者要求**先保留**；色彩改為集中在 CSS 變數，風格定案後一次替換。
+
+### 7.3 新增頁面
+
+| 頁面 | 功能 | 依據 |
+|---|---|---|
+| `/credentials` | 我付出的／我收到的憑證；明細含 §3 時間線、上鏈紀錄、爭議入口、簽名下載證據 | 規格 §3、§4（AuthQuery）、§5 |
+| `/activity` | 鏈上活動時間軸 | §7、§10 |
+| `/deposit`（改寫） | 錢包入金、免 gas 入金（EIP-3009＋代送）、跨鏈入金、Zap | §12、§13.2、§14 |
+| `/withdraw` | 簽 WithdrawRequest → Gateway 簽出 proof → 自行送出或代送 → 同步；未送出的 proof 可接續 | §4、§7、§13.3 |
+| `/exit` | 鏈上直接讀取 Exit 狀態；發起、倒數、領取、取消 | §3「Exit 與結算」 |
+| `/disputes` | 爭議清單與明細；開啟爭議（保證金、72 小時窗口）；供應商提交證據；任何人觸發 autoResolve／resolveByTimeout | §6、D1～D3、D5 |
+| `/provider-dashboard/settings` | 質押註冊、更新端點、暫停／恢復、解質押 | §1、§2（冷卻與爭議窗口） |
+| `/provider-dashboard/evidence` | 簽一次 AuthQuery（`*`）匯出全部證據到本機檔案 | §3、§11「Gateway 失聯」 |
+| `/about` | 計畫完整名稱、研究目標、系統組成、計畫書預期與實測對照 | AGENTS.md、評估報告 §1 |
+
+### 7.4 安全設計
+
+- 送出任何交易或授權前，在鏈上核對 Gateway 回報的合約彼此一致（Vault 的 USDC、ExitManager／Registry／Router 指向的 Vault、Registry 的質押代幣與爭議合約、Circle 公布的 USDC）。不一致就停止，不送出任何交易。
+- Gasless：nonce 標籤在前端自行計算，並以鏈上 `DepositRouter.depositNonce` 比對；USDC 的簽名 domain 必須就是 Vault 的 USDC。
+- 授權（approve）一律恰好等於這次需要的金額，不做無上限授權。
+- 出金：核對 Gateway 回傳的 proof 與申請內容（帳戶、金額、Vault、鏈、函式）一致才送出；proof 存在本機，關掉頁面後仍可接續送出。
+- 唯讀檢視與合約錢包（D12）不能進行任何簽名操作。
+
+### 7.5 驗證
+
+| 項目 | 結果 |
+|---|---|
+| `npx tsc --noEmit` | 通過 |
+| `npm test` | 117／117 通過（新增 19 項）。其中 4 項以後端的 `Backend/src/core/eip712.js`（ethers v6）交叉核對：WithdrawRequest、AuthQuery 的 digest 相同，前端簽的名後端驗得過；Gasless nonce 與 ReceiveWithAuthorization 與獨立實作一致。需先在 `Backend/` 執行 `npm ci`，否則這 4 項標為略過 |
+| `npm run build` | 通過（20 條路由） |
+| 瀏覽器（假 Gateway＋真實測試網合約） | 假 Gateway 的 `/meta` 回報真實的 Base Sepolia 部署位址，因此 Exit 與註冊頁的鏈上讀取是真的：Exit 視窗讀到 13 小時（3600＋43200 秒）、最低質押 10 USDC、地址的錢包餘額。17 個頁面在 375px 寬度沒有整頁水平捲動；抽屜、Esc、側欄收合、手機選單、Zap 報價互動正常 |
+| 尚未驗證 | 所有需要錢包簽名的流程（本機沒有可用的錢包與測試網 ETH／USDC）；對真實 Gateway 的串接 |

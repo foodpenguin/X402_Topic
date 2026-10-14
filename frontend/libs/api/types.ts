@@ -53,6 +53,16 @@ export interface Meta {
   usdcDecimals: number
   /** 協議參數（秒或 bps）；本階段只顯示，不參與任何資金計算。 */
   params: Record<string, number>
+  /** 最低出金金額（USDC 最小單位）；未提供為 null */
+  minWithdrawAmount: UsdcAmount | null
+  /** 此部署啟用的周邊功能；未提供為 null（未知，不當成停用或啟用） */
+  features: {
+    crosschain: boolean | null
+    gasless: { deposit: boolean; burn: boolean; withdraw: boolean } | null
+    zap: { destination: boolean; source: boolean } | null
+  }
+  /** 已揭露的治理假設（D17）：測試網沒有 timelock */
+  timelock: boolean | null
   indexer: MetaIndexer
   serverTime: UnixSeconds | null
 }

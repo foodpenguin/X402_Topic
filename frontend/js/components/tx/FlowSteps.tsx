@@ -1,0 +1,97 @@
+'use client'
+
+/** 多步驟資金操作的進度（P09 步驟）：每一步獨立標示，並附上交易連結。 */
+import { AlertCircle, Check, LoaderCircle, Minus, X } from 'lucide-react'
+import { TxHashLink } from '@/js/components/ui/primitives'
+import type { FlowStatus, FlowStep } from '@/libs/hooks/useTxFlow'
+
+function StepIndex({ step, index }: { step: FlowStep; index: number }) {
+  switch (step.state) {
+    case 'done':
+      return (
+        <span className="step-index border-emerald-600 bg-emerald-600 text-white" aria-hidden>
+          <Check size={13} strokeWidth={3} />
+        </span>
+      )
+    case 'active':
+      return (
+        <span className="step-index border-ink bg-surface text-ink" aria-hidden>
+          <LoaderCircle size={13} className="animate-spin" />
+        </span>
+      )
+    case 'failed':
+      return (
+        <span className="step-index border-red-600 bg-red-600 text-white" aria-hidden>
+          <X size={13} strokeWidth={3} />
+        </span>
+      )
+    case 'skipped':
+      return (
+        <span className="step-index border-line bg-surface-muted text-text-muted" aria-hidden>
+          <Minus size={13} />
+        </span>
+      )
+    default:
+      return (
+        <span className="step-index border-line bg-surface text-text-muted" aria-hidden>
+          {index + 1}
+        </span>
+      )
+  }
+}
+
+const stateText: Record<FlowStep['state'], string> = {
+  pending: '等待中',
+  active: '進行中',
+  done: '完成',
+  failed: '失敗',
+  skipped: '略過',
+}
+
+export default function FlowSteps({
+  steps,
+  status,
+  error,
+  explorer,
+}: {
+  steps: FlowStep[]
+  status: FlowStatus
+  error: string | null
+  explorer?: string | null
+}) {
+  return (
+    <div className="space-y-4">
+      <ol className="space-y-0" aria-live="polite">
+        {steps.map((step, index) => (
+          <li key={step.key} className="relative flex gap-3 pb-5 last:pb-0">
+            {index < steps.length - 1 && (
+              <span
+                className={`absolute left-3 top-7 h-[calc(100%-1.5rem)] w-px ${step.state === 'done' ? 'bg-emerald-600/40' : 'bg-line'}`}
+                aria-hidden
+              />
+            )}
+            <StepIndex step={step} index={index} />
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className={`text-sm ${step.state === 'pending' ? 'text-text-muted' : 'font-medium text-ink'}`}>
+                {step.label}
+                <span className="sr-only">：{stateText[step.state]}</span>
+              </p>
+              {step.detail && <p className="mt-0.5 text-xs text-text-muted">{step.detail}</p>}
+              {step.txHash && (
+                <p className="mt-1 text-xs">
+                  <TxHashLink hash={step.txHash} explorer={explorer} />
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {status === 'failed' && error && (
+        <div role="alert" className="flex gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800">
+          <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <p>{error}</p>
+        </div>
+      )}
+    </div>
+  )
+}

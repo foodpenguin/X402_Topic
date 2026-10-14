@@ -1,8 +1,17 @@
-import PageShell from '@/js/components/PageShell'
 import DocsLayout from '@/js/components/docs/DocsLayout'
 
 /** 更新紀錄。依據：git 歷史、TODO.md §13～§15、IMPLEMENTATION_PROGRESS.md 的各階段交付紀錄。 */
 const ENTRIES = [
+  {
+    date: '2026-10-14',
+    title: 'Settle402 主控台與資金操作介面',
+    items: [
+      '產品名稱定為 Settle402；首頁、頁尾與「關於本計畫」頁顯示計畫完整名稱',
+      '官網與主控台分離：主控台改為左側導覽，手機為抽屜選單',
+      '新增出金、鏈上退出、支付爭議、供應商註冊與證據備份；入金加入錢包、免 gas 與 Zap',
+      '支付憑證改為可排序的表格與明細抽屜；需要簽名的流程尚待以真實錢包驗收',
+    ],
+  },
   {
     date: '2026-10-07',
     title: '測試網長時間運轉',
@@ -54,7 +63,7 @@ const ENTRIES = [
 
 export default function ChangelogPage() {
   return (
-    <PageShell>
+    <>
       <DocsLayout title="更新紀錄" description="協議、合約、後端與前端的主要里程碑。">
         <ol className="relative">
           {ENTRIES.map((entry, index) => (
@@ -81,6 +90,6 @@ export default function ChangelogPage() {
           ))}
         </ol>
       </DocsLayout>
-    </PageShell>
+    </>
   )
 }

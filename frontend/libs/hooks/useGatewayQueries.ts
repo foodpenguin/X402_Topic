@@ -21,6 +21,22 @@ import {
   fetchUserMacaroons,
   fetchUserTransactions,
 } from '@/libs/api/endpoints'
+import {
+  fetchDispute,
+  fetchDisputes,
+  fetchGaslessConfig,
+  fetchRelayRequest,
+  fetchSettlement,
+  fetchUserExits,
+  fetchZapConfig,
+  type DisputeDetail,
+  type DisputeList,
+  type ExitRow,
+  type GaslessConfig,
+  type RelayRequest,
+  type SettlementView,
+  type ZapConfig,
+} from '@/libs/api/funds'
 import type { ChainTxList, ProviderBalance, ProviderList, ProviderProfile, TicketList, UserBalance } from '@/libs/api/types'
 import { toDataView, type DataView } from '@/libs/data-view'
 import { DISABLED_KEY, queryKeys, type DeploymentScope } from '@/libs/query-keys'
@@ -32,7 +48,7 @@ export interface GatewayQuery<T> {
   retry: () => void
 }
 
-function useGatewayQuery<T>(args: {
+export function useGatewayQuery<T>(args: {
   queryKey: QueryKey | null
   fetcher: (signal: AbortSignal) => Promise<T>
   intervalMs: number
@@ -159,5 +175,75 @@ export function useProviderBalance(
     queryKey: enabled && scope && address ? queryKeys.providerBalance(scope, address) : null,
     fetcher: (signal) => fetchProviderBalance(address as string, { signal }),
     intervalMs: POLL_INTERVAL_MS.balance,
+  })
+}
+
+// ── 資金操作與爭議 ────────────────────────────────────────────────────────────
+
+export function useUserExits(scope: DeploymentScope | null, address: string | null): GatewayQuery<ExitRow[]> {
+  return useGatewayQuery({
+    queryKey: scope && address ? queryKeys.userExits(scope, address) : null,
+    fetcher: (signal) => fetchUserExits(address as string, { signal }),
+    intervalMs: POLL_INTERVAL_MS.exits,
+  })
+}
+
+/** side=user：此地址開啟的爭議；side=provider：針對此地址（供應商）的爭議。 */
+export function useDisputes(
+  scope: DeploymentScope | null,
+  address: string | null,
+  side: 'user' | 'provider',
+  page: number,
+  pageSize: number
+): GatewayQuery<DisputeList> {
+  return useGatewayQuery({
+    queryKey: scope && address ? queryKeys.disputes(scope, address, side, page, pageSize) : null,
+    fetcher: (signal) =>
+      fetchDisputes(
+        { userAddress: side === 'user' ? (address as string) : undefined, providerAddress: side === 'provider' ? (address as string) : undefined, page, pageSize },
+        { signal }
+      ),
+    intervalMs: POLL_INTERVAL_MS.disputes,
+  })
+}
+
+export function useDispute(scope: DeploymentScope | null, id: string | null): GatewayQuery<DisputeDetail> {
+  return useGatewayQuery({
+    queryKey: scope && id ? queryKeys.dispute(scope, id) : null,
+    fetcher: (signal) => fetchDispute(id as string, { signal }),
+    intervalMs: POLL_INTERVAL_MS.disputes,
+  })
+}
+
+export function useSettlement(scope: DeploymentScope | null, macaroonId: string | null): GatewayQuery<SettlementView> {
+  return useGatewayQuery({
+    queryKey: scope && macaroonId ? queryKeys.settlement(scope, macaroonId) : null,
+    fetcher: (signal) => fetchSettlement(macaroonId as string, { signal }),
+    intervalMs: POLL_INTERVAL_MS.settlement,
+  })
+}
+
+export function useGaslessConfig(scope: DeploymentScope | null, enabled = true): GatewayQuery<GaslessConfig> {
+  return useGatewayQuery({
+    queryKey: scope && enabled ? queryKeys.gaslessConfig(scope) : null,
+    fetcher: (signal) => fetchGaslessConfig({ signal }),
+    intervalMs: POLL_INTERVAL_MS.featureConfig,
+  })
+}
+
+export function useZapConfig(scope: DeploymentScope | null, enabled = true): GatewayQuery<ZapConfig> {
+  return useGatewayQuery({
+    queryKey: scope && enabled ? queryKeys.zapConfig(scope) : null,
+    fetcher: (signal) => fetchZapConfig({ signal }),
+    intervalMs: POLL_INTERVAL_MS.featureConfig,
+  })
+}
+
+/** 代送請求的進度；終態（CONFIRMED 且帳本已反映、FAILED、EXPIRED、CANCELLED）後由呼叫端傳 null 停止。 */
+export function useRelayRequest(scope: DeploymentScope | null, id: string | null): GatewayQuery<RelayRequest> {
+  return useGatewayQuery({
+    queryKey: scope && id ? queryKeys.relayRequest(scope, id) : null,
+    fetcher: (signal) => fetchRelayRequest(id as string, { signal }),
+    intervalMs: POLL_INTERVAL_MS.relayRequest,
   })
 }

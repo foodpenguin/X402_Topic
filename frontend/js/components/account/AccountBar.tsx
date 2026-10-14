@@ -13,7 +13,10 @@ import Notice from '@/js/components/status/Notice'
 import { isAddressLike } from '@/libs/format'
 import type { ViewedAccount } from '@/libs/hooks/useViewedAccount'
 
-export default function AccountBar({ account }: { account: ViewedAccount }) {
+/**
+ * walletNotice=false：頁面本身有需要簽名的操作，連線提示由操作區（ActionGate）顯示，這裡不重複。
+ */
+export default function AccountBar({ account, walletNotice = true }: { account: ViewedAccount; walletNotice?: boolean }) {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
   const valid = isAddressLike(input.trim())
@@ -49,7 +52,7 @@ export default function AccountBar({ account }: { account: ViewedAccount }) {
           </button>
         </div>
       ) : (
-        <WalletNotice wallet={account.wallet} />
+        walletNotice && <WalletNotice wallet={account.wallet} />
       )}
 
       {account.mode !== 'watch' && (

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 供應商後台（TASK-FE-A6）：收益與可提領額（指標摘要）＋ 收到的憑證（摺疊詳情）。
+ * 供應商後台（TASK-FE-A6）：收益與可提領額（指標摘要）＋ 收到的憑證（資料表＋明細抽屜）。
  *
  *   前提          GET /providers/{addr}：404＋40402＝未註冊（空狀態，不顯示 0）
  *   收益與餘額    GET /provider/{addr}/balance
@@ -12,9 +12,12 @@
  */
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { BookOpen, Server } from 'lucide-react'
+import { Archive, ArrowUpFromLine, BadgeCheck, Server } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
-import CredentialList from '@/js/components/dashboard/CredentialList'
+import CredentialDetail from '@/js/components/credentials/CredentialDetail'
+import CredentialTable from '@/js/components/credentials/CredentialTable'
+import Drawer from '@/js/components/ui/Drawer'
+import type { Ticket } from '@/libs/api/types'
 import PageHeader from '@/js/components/PageHeader'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import Notice from '@/js/components/status/Notice'
@@ -32,6 +35,7 @@ import {
   formatUsdc,
   hostnameFromEndpoint,
   isZeroAmount,
+  shortAddress,
 } from '@/libs/format'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
 import { useProviderBalance, useProviderMacaroons, useProviderProfile } from '@/libs/hooks/useGatewayQueries'
@@ -48,7 +52,11 @@ export default function ProviderDashboardView() {
   const address = account.address
   const nowSec = useNowSec()
   const [page, setPage] = useState(1)
-  useEffect(() => setPage(1), [address])
+  const [selected, setSelected] = useState<Ticket | null>(null)
+  useEffect(() => {
+    setPage(1)
+    setSelected(null)
+  }, [address])
 
   const profile = useProviderProfile(scope, address)
   const profileView = profile.view
@@ -70,18 +78,29 @@ export default function ProviderDashboardView() {
     settlementGrace: env.status === 'ready' ? env.meta.params.settlementGrace ?? null : null,
   }
   const hasWithdrawable = data !== null && data.withdrawableBalance !== undefined
+  const watch = account.mode === 'watch'
+  const list = credentials.view.state === 'ready' ? credentials.view.data.data : null
+  const current = selected && list ? list.find((t) => t.macaroonId === selected.macaroonId) ?? selected : selected
 
   return (
     <>
       <PageHeader
         eyebrow="供應商"
-        title="供應商後台"
+        title="收益總覽"
         description="收益、可提領金額，以及使用者付給你的憑證。"
         actions={
-          <Link href="/docs/whitepaper#provider" className="btn-secondary">
-            <BookOpen size={16} aria-hidden />
-            供應商整合指南
-          </Link>
+          !watch && (
+            <>
+              <Link href="/provider-dashboard/evidence" className="btn-secondary">
+                <Archive size={16} aria-hidden />
+                備份證據
+              </Link>
+              <Link href="/withdraw?role=provider" className="btn-primary">
+                <ArrowUpFromLine size={16} aria-hidden />
+                提領收益
+              </Link>
+            </>
+          )
         }
       />
 
@@ -97,6 +116,14 @@ export default function ProviderDashboardView() {
               供應商在鏈上對 Registry 質押 USDC 並呼叫 registerProvider 即可上架，不需人工審核。
               註冊後，收益與收到的憑證會顯示在這裡。
             </EmptyState>
+            {!watch && (
+              <div className="flex justify-center border-t border-line px-5 py-4">
+                <Link href="/provider-dashboard/settings" className="btn-primary btn-sm">
+                  <BadgeCheck size={14} aria-hidden />
+                  質押並註冊
+                </Link>
+              </div>
+            )}
           </div>
         )}
 
@@ -191,21 +218,41 @@ export default function ProviderDashboardView() {
         )}
 
         {!notRegistered && (
-          <CredentialList
+          <CredentialTable
             role="provider"
             query={credentials}
-            page={page}
             onPageChange={setPage}
             nowSec={nowSec}
-            params={params}
-            explorer={env.status === 'ready' ? explorerUrl(env.meta.chainId) : null}
+            selectedId={current?.macaroonId ?? null}
+            onSelect={setSelected}
             idleMessage={env.status === 'ready' ? '連接錢包，或唯讀檢視一個供應商地址' : '等待 Gateway 的網路與部署資訊'}
             waiting={loading}
+            title="收到的憑證"
+            description="使用者付給你的憑證；結算後每小時逐筆上鏈。點選查看結算期限與證據。"
           />
         )}
 
         <SyncStatus result={envResult} />
       </div>
+
+      <Drawer
+        open={current !== null}
+        title="憑證明細"
+        subtitle={current ? `來自 ${shortAddress(current.userAddress)}` : undefined}
+        onClose={() => setSelected(null)}
+      >
+        {current && (
+          <CredentialDetail
+            ticket={current}
+            role="provider"
+            nowSec={nowSec}
+            params={params}
+            explorer={env.status === 'ready' ? explorerUrl(env.meta.chainId) : null}
+            env={env}
+            canSign={account.mode === 'wallet'}
+          />
+        )}
+      </Drawer>
     </>
   )
 }

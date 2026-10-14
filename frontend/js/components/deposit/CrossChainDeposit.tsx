@@ -16,7 +16,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowDownToLine, Check, CircleDashed, Loader2, XCircle } from 'lucide-react'
 import { createPublicClient, createWalletClient, custom, http, type Chain } from 'viem'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import SyncStatus from '@/js/components/status/SyncStatus'
 import WalletNotice from '@/js/components/status/WalletNotice'
@@ -558,7 +557,7 @@ export default function CrossChainDeposit() {
   return (
     <>
       <div className="mb-6 space-y-3 empty:hidden">
-        <EnvironmentNotice result={envResult} />
+        {/* 部署環境的提示由入金頁（DepositView）統一顯示 */}
         <WalletNotice wallet={wallet} />
         {disabled && <Notice tone="info">{text.disabled}</Notice>}
         {configQuery.view.state === 'error' && (

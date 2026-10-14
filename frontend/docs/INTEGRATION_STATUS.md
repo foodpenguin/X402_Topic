@@ -381,3 +381,13 @@ cd frontend && NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1 NEXT_PUBLIC_CHA
 
 - 錢包登入相關的驗收（§7.3、§8.4）仍需真實錢包。
 - 交易類功能頁（同鏈入金、出金、Gasless、Zap、供應商註冊、爭議、Exit）尚未提供介面。
+
+## 10. 資金操作頁（2026-10-14 第二輪）
+
+新增出金、Exit、支付爭議、供應商註冊與證據備份、同鏈與 Gasless 入金、Zap、支付憑證與鏈上活動頁，並改為官網／主控台兩種版面。
+頁面、依據、安全設計與驗證結果見 [REDESIGN_2026-10.md §7](REDESIGN_2026-10.md)。
+
+| 狀態 | 說明 |
+|---|---|
+| 已驗證 | 型別檢查、117 項單元測試（含 4 項以後端 eip712.js 交叉核對簽名）、production build；假 Gateway＋真實 Base Sepolia 合約的畫面與鏈上讀取 |
+| 未驗證 | 所有需要錢包簽名的流程；對真實 Gateway 的串接。這些頁面在真實環境驗收前，不應標為完成 |
