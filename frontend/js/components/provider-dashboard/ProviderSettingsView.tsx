@@ -49,10 +49,10 @@ interface RegistryState {
 }
 
 const REGISTER_STEPS: FlowStepDef[] = [
-  { key: 'check', label: '核對合約、最低質押與錢包餘額' },
-  { key: 'approve', label: '授權 Registry 動用質押金額（USDC）' },
-  { key: 'send', label: '送出 registerProvider 交易' },
-  { key: 'sync', label: 'Gateway 同步供應商資料' },
+  { key: 'check', label: '核對合約與餘額' },
+  { key: 'approve', label: '授權質押金額' },
+  { key: 'send', label: '送出註冊交易' },
+  { key: 'sync', label: 'Gateway 同步' },
 ]
 const SIMPLE_STEPS = (label: string): FlowStepDef[] => [
   { key: 'check', label: '核對合約與目前狀態' },
@@ -243,9 +243,8 @@ export default function ProviderSettingsView() {
   return (
     <>
       <PageHeader
-        eyebrow="供應商"
         title="註冊與質押"
-        description="依協議規則質押 USDC 即可上架，不需要人工審核。質押是爭議賠付與風控曝險上限（質押 × 倍數）的依據。"
+        description="質押 USDC 即可上架，不需審核。"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -284,14 +283,14 @@ export default function ProviderSettingsView() {
                       OpenAPI 規格網址（選填）
                     </label>
                     <input id="openapi" className="input font-mono" placeholder="https://api.example.com/openapi.json" value={openapi} onChange={(e) => setOpenapi(e.target.value)} disabled={flow.busy} />
-                    <p className="text-xs text-text-muted">{openapiError ?? '名稱、類別與定價的 metadata 慣例尚未定案（B6），目前只登記網址。'}</p>
+                    {openapiError && <p className="text-xs text-red-700">{openapiError}</p>}
                   </div>
                   <div className="space-y-1.5">
                     <label htmlFor="pubkey" className="label">
                       X25519 公鑰（選填，端對端加密示範用）
                     </label>
                     <input id="pubkey" className="input font-mono" placeholder="0x…（32 bytes）" value={pubKeyText} onChange={(e) => setPubKeyText(e.target.value)} disabled={flow.busy} />
-                    <p className={`text-xs ${pubKey.ok ? 'text-text-muted' : 'text-red-700'}`}>{pubKey.ok ? '註冊後不能更改。E2EE 不屬於核心支付協議。' : pubKey.reason}</p>
+                    <p className={`text-xs ${pubKey.ok ? 'text-text-muted' : 'text-red-700'}`}>{pubKey.ok ? '註冊後不能更改' : pubKey.reason}</p>
                   </div>
                   <AmountField
                     id="stake"
@@ -301,7 +300,7 @@ export default function ProviderSettingsView() {
                     max={s.walletUsdc}
                     maxLabel="錢包全部"
                     error={stakeError}
-                    hint={`錢包中有 ${formatUsdc(s.walletUsdc.toString())} USDC。質押從錢包轉入 Registry，不使用 Vault 餘額。`}
+                    hint={`錢包中有 ${formatUsdc(s.walletUsdc.toString())} USDC`}
                     disabled={flow.busy}
                   />
                   <button
@@ -383,7 +382,7 @@ export default function ProviderSettingsView() {
                     {!cooldownActive ? (
                       <>
                         <p className="text-text-secondary">
-                          發起後立即停止接受新憑證，並進入 7 天冷卻期。期滿、沒有進行中的爭議、且最後一筆鏈上結算的 72 小時爭議窗口已過，才能取回質押。
+                          發起後停止接受新憑證，冷卻 7 天後可取回質押。
                         </p>
                         <button type="button" className="btn-secondary btn-sm" onClick={() => execute('initiate')} disabled={!gate.ok || flow.busy}>
                           <Undo2 size={14} aria-hidden />
@@ -402,7 +401,6 @@ export default function ProviderSettingsView() {
                             <span className="tabular-nums text-ink">{unlockAt ? when(unlockAt, c.nowSec) : '沒有結算紀錄'}</span>
                           </li>
                         </ul>
-                        <p className="text-xs text-text-muted">另需沒有進行中的爭議（由合約檢查）。</p>
                         <button type="button" className="btn-primary btn-sm" onClick={() => execute('complete')} disabled={!gate.ok || flow.busy || !completeReady}>
                           取回質押 {formatUsdc(s.stakeAmount.toString())} USDC
                         </button>
@@ -419,11 +417,6 @@ export default function ProviderSettingsView() {
             <div className="card card-body">
               <p className="mb-3 text-sm font-medium text-ink">進度</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
-            </div>
-            <div className="card card-body space-y-2 text-xs text-text-secondary">
-              <p className="font-medium text-ink">質押的用途</p>
-              <p>爭議退款先由你的 Vault 餘額支付，不足的部分由質押補足（規格 §6.3）。對同一張憑證簽兩個不同金額，會被罰沒質押的 10%。</p>
-              <p>Gateway 依「質押 × 倍數」限制你同時可承接的圈存總額（D6）。</p>
             </div>
           </aside>
         </div>

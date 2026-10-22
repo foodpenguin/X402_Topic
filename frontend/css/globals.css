@@ -38,8 +38,18 @@
 
   /* 主控台版面 */
   --sidebar-w: 240px;
-  --sidebar-w-collapsed: 64px;
+  --sidebar-w-collapsed: 76px;
   --topbar-h: 56px;
+}
+
+/* 錨點連結平滑捲動；頂端固定導覽列不遮住標題。系統要求減少動態時不使用 */
+html {
+  scroll-padding-top: 5.5rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 html,

@@ -29,11 +29,11 @@ import { queryKeys } from '@/libs/query-keys'
 type Address = `0x${string}`
 
 const STEPS = [
-  { key: 'check', label: '核對 Router、USDC 與簽名條件' },
-  { key: 'sign', label: '簽署 USDC 轉帳授權（不需要 gas）' },
+  { key: 'check', label: '核對合約' },
+  { key: 'sign', label: '簽署 USDC 授權（免 gas）' },
   { key: 'submit', label: '交給 Gateway 代送' },
-  { key: 'relay', label: '代送交易上鏈' },
-  { key: 'sync', label: 'Gateway 入帳（Indexer 套用 Deposit 事件）' },
+  { key: 'relay', label: '代送上鏈' },
+  { key: 'sync', label: 'Gateway 入帳' },
 ]
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -202,7 +202,7 @@ export default function GaslessDeposit() {
                 <div className="flex justify-between gap-4">
                   <dt className="text-text-secondary">手續費收款人</dt>
                   <dd className="truncate font-mono text-xs text-text-secondary" title={config.feeRecipient}>
-                    {config.feeRecipient.slice(0, 10)}…（簽進 nonce，他人搶送也拿不到）
+                    {config.feeRecipient.slice(0, 10)}…
                   </dd>
                 </div>
               </dl>
@@ -218,10 +218,6 @@ export default function GaslessDeposit() {
           <p className="mb-3 text-sm font-medium text-ink">進度</p>
           <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
           {request && <p className="mt-3 break-all text-2xs text-text-muted">請求編號 {request.id}</p>}
-        </div>
-        <div className="card card-body space-y-2 text-xs text-text-secondary">
-          <p className="font-medium text-ink">代送失敗或 Gateway 停機時</p>
-          <p>授權沒被使用就什麼都沒發生；過了有效期間會自動失效。你也可以改用錢包自行入金。</p>
         </div>
       </aside>
     </div>

@@ -24,7 +24,12 @@ export default function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-surface/90 backdrop-blur supports-[backdrop-filter]:bg-surface/80">
-      <div className="page flex h-14 items-center gap-6">
+      {/* 文件區比一般頁面寬，頁首跟著對齊 */}
+      <div
+        className={`flex h-14 items-center gap-6 ${
+          pathname.startsWith('/docs') ? 'mx-auto w-full max-w-[100rem] px-4 md:px-8 2xl:px-12' : 'page'
+        }`}
+      >
         <Link href="/" className="shrink-0" aria-label="Settle402 首頁">
           <BrandMark />
         </Link>

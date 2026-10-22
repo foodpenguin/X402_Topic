@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, LogOut, Scale } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, LogOut } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import CredentialDetail from '@/js/components/credentials/CredentialDetail'
 import CredentialTable from '@/js/components/credentials/CredentialTable'
@@ -51,9 +51,7 @@ export default function DashboardView() {
   return (
     <>
       <PageHeader
-        eyebrow="帳戶"
         title="總覽"
-        description="Vault 中的 USDC、最近的支付憑證與鏈上活動。"
         actions={
           !watch && (
             <>
@@ -79,7 +77,7 @@ export default function DashboardView() {
         {activeExit && (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <LogOut size={16} aria-hidden />
-            <span className="flex-1">這個帳戶有進行中的鏈上退出（Exit）。完成或取消前，Gateway 不會為此帳戶簽發新憑證或出金。</span>
+            <span className="flex-1">有進行中的 Exit，暫停簽發與出金。</span>
             <Link href={withWatch('/exit', c.address, watch)} className="font-medium underline underline-offset-2">
               查看 Exit
             </Link>
@@ -98,7 +96,6 @@ export default function DashboardView() {
             idleMessage={c.idleMessage}
             waiting={c.waiting}
             title="最近的支付憑證"
-            description="點選任一列查看時間線與結算。"
             showPagination={false}
             headerAction={
               <Link href={withWatch('/credentials', c.address, watch)} className="btn-ghost btn-sm">
@@ -121,26 +118,7 @@ export default function DashboardView() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <Link href={withWatch('/exit', c.address, watch)} className="card card-interactive card-body group">
-            <p className="flex items-center justify-between text-sm font-medium text-ink">
-              鏈上退出
-              <ArrowRight size={14} className="text-text-muted transition-transform group-hover:translate-x-0.5" aria-hidden />
-            </p>
-            <p className="mt-1 text-xs text-text-muted">Gateway 失聯時，不需要它也能領回餘額。</p>
-          </Link>
-          <Link href={withWatch('/disputes', c.address, watch)} className="card card-interactive card-body group">
-            <p className="flex items-center justify-between text-sm font-medium text-ink">
-              <span className="flex items-center gap-2">
-                <Scale size={15} aria-hidden />
-                支付爭議
-              </span>
-              <ArrowRight size={14} className="text-text-muted transition-transform group-hover:translate-x-0.5" aria-hidden />
-            </p>
-            <p className="mt-1 text-xs text-text-muted">結算上鏈後 72 小時內可提出。</p>
-          </Link>
-          <SyncStatus result={c.envResult} />
-        </div>
+        <SyncStatus result={c.envResult} />
       </div>
 
       <Drawer

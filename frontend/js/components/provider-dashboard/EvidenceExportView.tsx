@@ -10,8 +10,7 @@
  * 查詢需要供應商本人簽署 AuthQuery（macaroonId = "*"）；同一份簽名在 Gateway 的時間窗內用於所有分頁。
  */
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
-import { Archive, Download } from 'lucide-react'
+import { Download } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
@@ -25,9 +24,9 @@ import { useTxFlow } from '@/libs/hooks/useTxFlow'
 import { FlowError } from '@/libs/onchain'
 
 const STEPS = [
-  { key: 'sign', label: '簽署查詢授權（AuthQuery，不涉及資金）' },
-  { key: 'fetch', label: '向 Gateway 取得全部證據（每頁 50 筆）' },
-  { key: 'save', label: '存成本機檔案' },
+  { key: 'sign', label: '簽署查詢授權' },
+  { key: 'fetch', label: '取得全部證據' },
+  { key: 'save', label: '存成檔案' },
 ]
 
 const FILTERS = [
@@ -110,9 +109,8 @@ export default function EvidenceExportView() {
   return (
     <>
       <PageHeader
-        eyebrow="供應商"
         title="結算證據"
-        description="在 Gateway 正常時備份證據；Gateway 失聯時，你仍可在結算期限前憑證據自行送鏈結算。"
+        description="Gateway 失聯時，可憑證據自行結算。"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -143,10 +141,7 @@ export default function EvidenceExportView() {
                   </label>
                 ))}
               </fieldset>
-              <div className="rounded-lg bg-surface-subtle px-4 py-3 text-xs text-text-secondary">
-                每筆證據包含：使用者的 LockAuthorization 簽名、Gateway 圈存附署、你簽的 UsageReport，以及（若有）Gateway 結算附署。
-                檔案只存在你的電腦，請妥善保管；任何取得檔案的人都能代為送出結算，但款項只會進入你的 Vault 帳戶。
-              </div>
+              <p className="text-xs text-text-muted">檔案只存在你的電腦，請妥善保管。</p>
               <button type="button" className="btn-primary" onClick={exportAll} disabled={!gate.ok || flow.busy}>
                 <Download size={16} aria-hidden />
                 {flow.busy ? '處理中…' : '簽名並匯出'}
@@ -158,20 +153,6 @@ export default function EvidenceExportView() {
             <div className="card card-body">
               <p className="mb-3 text-sm font-medium text-ink">進度</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} />
-            </div>
-            <div className="card card-body space-y-2 text-xs text-text-secondary">
-              <p className="flex items-center gap-2 font-medium text-ink">
-                <Archive size={14} aria-hidden />
-                用證據自行結算
-              </p>
-              <p>到期後 2 小時內需附 Gateway 結算附署；2～4 小時之間，只需使用者授權、圈存附署與你的簽名即可自行送鏈。超過 4 小時不能再結算。</p>
-              <p>
-                參考實作：<code className="font-mono">Backend/sdk/provider</code> 會在收到回報時自動保存證據並在期限前自行結算。詳見
-                <Link href="/docs/whitepaper" className="link ml-1">
-                  協議說明
-                </Link>
-                。
-              </p>
             </div>
           </aside>
         </div>

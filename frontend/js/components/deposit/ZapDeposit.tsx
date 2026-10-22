@@ -26,9 +26,9 @@ import { queryKeys } from '@/libs/query-keys'
 type Address = `0x${string}`
 
 const STEPS = [
-  { key: 'check', label: '核對 Router、報價與期限' },
-  { key: 'approve', label: '授權 Router 動用代幣（ETH 不需要）' },
-  { key: 'send', label: '送出 zapAndDeposit 交易' },
+  { key: 'check', label: '核對合約與報價' },
+  { key: 'approve', label: '授權代幣' },
+  { key: 'send', label: '送出交易' },
   { key: 'sync', label: 'Gateway 入帳' },
 ]
 
@@ -216,7 +216,7 @@ export default function ZapDeposit() {
                     <dd className="tabular-nums text-ink">{formatUsdc(quote.amountOut)} USDC</dd>
                   </div>
                   <div className="flex justify-between">
-                    <dt className="text-text-secondary">最少收到（低於即整筆失敗）</dt>
+                    <dt className="text-text-secondary">最少收到</dt>
                     <dd className="font-semibold tabular-nums text-ink">{formatUsdc(quote.minUsdcOut)} USDC</dd>
                   </div>
                   <div className="flex justify-between">
@@ -254,11 +254,6 @@ export default function ZapDeposit() {
         <div className="card card-body">
           <p className="mb-3 text-sm font-medium text-ink">進度</p>
           <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
-        </div>
-        <div className="card card-body space-y-2 text-xs text-text-secondary">
-          <p className="font-medium text-ink">注意</p>
-          <p>池子流動性不足時 Uniswap 只會部分成交，Router 會讓整筆交易失敗、不留下沒用掉的代幣；請改用較小的數量。</p>
-          <p>測試網的池子價格是任意的，報價不代表市場價格。</p>
         </div>
       </aside>
     </div>

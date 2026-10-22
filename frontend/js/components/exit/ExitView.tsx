@@ -11,7 +11,7 @@
  */
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, Hourglass, LogOut, ShieldAlert, X } from 'lucide-react'
+import { CircleCheck, Hourglass, LogOut, X } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
@@ -50,19 +50,19 @@ type Action = 'request' | 'finalize' | 'cancel'
 
 const ACTION_STEPS: Record<Action, { key: string; label: string }[]> = {
   request: [
-    { key: 'check', label: '核對合約與可用餘額' },
-    { key: 'send', label: '送出 requestExit 交易' },
-    { key: 'sync', label: 'Gateway 停止為此帳戶簽發新憑證' },
+    { key: 'check', label: '核對合約與餘額' },
+    { key: 'send', label: '送出 Exit 交易' },
+    { key: 'sync', label: 'Gateway 同步' },
   ],
   finalize: [
-    { key: 'check', label: '確認已到可領取時間' },
-    { key: 'send', label: '送出 finalizeExit 交易（不需要 Gateway）' },
-    { key: 'sync', label: 'Gateway 帳本同步' },
+    { key: 'check', label: '確認可領取' },
+    { key: 'send', label: '送出領取交易' },
+    { key: 'sync', label: 'Gateway 同步' },
   ],
   cancel: [
-    { key: 'check', label: '核對進行中的 Exit' },
-    { key: 'send', label: '送出 cancelExit 交易' },
-    { key: 'sync', label: 'Gateway 恢復簽發' },
+    { key: 'check', label: '核對 Exit' },
+    { key: 'send', label: '送出取消交易' },
+    { key: 'sync', label: 'Gateway 同步' },
   ],
 }
 
@@ -205,9 +205,8 @@ export default function ExitView() {
   return (
     <>
       <PageHeader
-        eyebrow="資金"
         title="鏈上退出（Exit）"
-        description="不需要 Gateway 的退出路徑：發起後等待挑戰期，期滿直接向合約領回 Vault 中的餘額。"
+        description="不經 Gateway，直接向合約領回餘額。"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -305,7 +304,7 @@ export default function ExitView() {
                           onChange={setAmountText}
                           max={ex.available}
                           error={amountError}
-                          hint="不得超過鏈上的可用餘額。發起後到領取前，Gateway 不會為此帳戶簽發新憑證或出金。"
+                          hint="進行中暫停簽發新憑證與出金"
                           disabled={flow.busy}
                         />
                         <button
@@ -378,17 +377,6 @@ export default function ExitView() {
             <div className="card card-body">
               <p className="mb-3 text-sm font-medium text-ink">進度</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
-            </div>
-            <div className="card card-body space-y-2 text-xs text-text-secondary">
-              <p className="flex items-center gap-2 font-medium text-ink">
-                <ShieldAlert size={14} aria-hidden />
-                為什麼要等待
-              </p>
-              <p>
-                發起前簽出的憑證，最晚會在「到期＋4 小時」前結算或失效。Exit 視窗（憑證最長效期＋挑戰期）一定比這更長，
-                所以領取時，你欠供應商的款項不是已經上鏈扣款，就是已經失效，不會被重複計算。
-              </p>
-              <p>挑戰只適用於發起 Exit 之後才簽發、結算期限晚於可領取時間的憑證；被挑戰的金額會留在 Vault。</p>
             </div>
           </aside>
         </div>

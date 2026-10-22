@@ -9,7 +9,7 @@
 |---|---|---|
 | 產品名稱 | **Settle402** | `lang/zh-TW.ts` 的 `brand.name` |
 | 中文副標 | AI 微支付結算協定 | `brand.tagline` |
-| 計畫完整名稱 | 基於區塊鏈之 AI 微支付系統設計：結合 x402 協議與跨鏈即時資金結算機制<br>Design of a Blockchain-Based AI Micropayment System: Integrating the x402 Protocol with Cross-Chain Real-Time Fund Settlement Mechanisms | `project.titleZh`／`titleEn`；顯示於首頁主標下方、每頁頁尾、`/about`、主控台側欄底部 |
+| 計畫完整名稱 | 基於區塊鏈之 AI 微支付系統設計：結合 x402 協議與跨鏈即時資金結算機制<br>Design of a Blockchain-Based AI Micropayment System: Integrating the x402 Protocol with Cross-Chain Real-Time Fund Settlement Mechanisms | `project.titleZh`／`titleEn`；顯示於首頁主標下方、每頁頁尾、`/docs/about`、主控台側欄底部 |
 | 圖示 | **預留位置**（虛線方框），正式圖示完成後只需改 `js/components/brand/BrandIcon.tsx` | 導覽列、側欄、登入頁、頁尾 |
 
 協議本身仍稱 x402；Settle402 是建立在其上的結算服務、合約與介面的名稱。
@@ -20,6 +20,7 @@
 - **品牌色只用在少數地方**：橘色（`brand`）只用於目前所在的導覽與焦點外框。
 - **狀態色只表示狀態**：綠＝完成／已確認；黃＝等待中；紅＝失敗或需要注意；藍＝進行中或唯讀資訊；灰＝中性。
 - **資料誠實**：未知顯示「暫時無法取得」或「—」，不顯示 0；狀態只顯示協議定義的意義，不認得的值顯示「未知」。
+- **文字精簡**：頁面只放操作與判斷需要的文字（金額、期限、限制、錯誤原因）；原理與背景說明放在文件區，不在頁面上重複。
 - **每一步分開呈現**：錢包簽名、Gateway 回應、交易確認、Indexer 同步是不同的事，進度上逐一標示。
 - **數字可對齊**：金額、區塊、筆數使用等寬數字（`tabular-nums`）；地址與雜湊使用等寬字體並可複製。
 
@@ -46,7 +47,7 @@ Inter（英文與數字）、Noto Sans TC（中文）、JetBrains Mono（地址�
 
 | 區域 | 架構 | 說明 |
 |---|---|---|
-| 官網 | N02 頂部橫向導覽 | 產品／供應商／文件／更新紀錄／關於本計畫；右側網路狀態、「進入主控台」、錢包 |
+| 官網 | N02 頂部橫向導覽 | 產品／供應商／文件（關於本計畫與更新紀錄在文件內）；右側網路狀態、「進入主控台」、錢包 |
 | 主控台 | N01 左側固定導覽（可收合為 N04 圖示軌道），手機為 N07 抽屜 | 側欄分「帳戶／資金／供應商」三組；頂列顯示目前位置、網路狀態、錢包 |
 
 | 頁面 | 內頁排列 |
@@ -57,19 +58,20 @@ Inter（英文與數字）、Noto Sans TC（中文）、JetBrains Mono（地址�
 | `/deposit`、`/withdraw`、`/exit`、`/provider-dashboard/settings`、`/provider-dashboard/evidence` | P08 單頁表單＋P09 步驟進度（右側欄） |
 | `/disputes` 支付爭議 | P03 清單＋明細分割 |
 | `/providers` 供應商目錄 | P03 清單＋明細分割 |
-| `/docs/*`、`/about` | P13 文件閱讀型 |
+| `/docs/*`（含關於本計畫、更新紀錄） | P13 文件閱讀型 |
 
 ## 互動
 
 | 互動 | 行為 |
 |---|---|
-| 側欄收合 | 桌面版可收合為 64px 圖示軌道，偏好記在 localStorage；收合後文字仍保留給螢幕閱讀器 |
+| 側欄收合 | 桌面版可收合為 76px 圖示軌道（icon 不縮小，仍為 20px），偏好記在 localStorage；收合後文字仍保留給螢幕閱讀器 |
 | 手機抽屜 | 頂列按鈕開啟；換頁、Esc、點遮罩關閉；開啟時鎖定頁面捲動 |
 | 資料表 | 欄位可排序（只作用於目前這一頁）；列可用滑鼠或鍵盤（Tab＋Enter）開啟明細；過寬時只在表格內捲動 |
 | 明細抽屜 | 右側滑出；Esc 或點遮罩關閉；開啟時焦點移入，關閉後回到原位置 |
 | 步驟進度 | 每一步獨立顯示等待中／進行中／完成／失敗／略過，並附交易連結；失敗時顯示可行的下一步 |
 | 唯讀檢視 | `?address=` 在主控台換頁時保留；所有需要簽名的按鈕停用並說明原因 |
-| 動畫 | 只有抽屜與遮罩的淡入（≤0.2 秒）；`prefers-reduced-motion` 時關閉 |
+| 文件閱讀 | 右側目錄依捲動位置標示目前段落；錨點平滑捲動；頂端與底部有上一篇／下一篇；往下捲後出現「回到頂端」；程式碼區塊有複製按鈕 |
+| 動畫 | 只有抽屜、遮罩與按鈕的淡入（≤0.2 秒）；`prefers-reduced-motion` 時關閉，平滑捲動也停用 |
 
 ## 元件類別（`css/globals.css`）
 
@@ -95,3 +97,4 @@ Inter（英文與數字）、Noto Sans TC（中文）、JetBrains Mono（地址�
 | `js/components/tx/` | `FlowSteps`、`useActionGate`、`AmountField` |
 | `js/components/brand/` | `BrandIcon`、`BrandMark` |
 | `js/components/console/` | `ConsoleShell` |
+| `js/components/docs/` | `DocsLayout`、`DocSection`、`DocTable`、`Code`、`CodeBlock`、`SettlementTimeline` |

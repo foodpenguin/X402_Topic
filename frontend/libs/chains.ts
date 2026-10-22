@@ -24,10 +24,10 @@ const localSource = defineChain({
 const KNOWN_CHAINS: Record<number, KnownChain> = {
   [baseSepolia.id]: { chain: baseSepolia, label: 'Base Sepolia' },
   [base.id]: { chain: base, label: 'Base' },
-  [foundry.id]: { chain: foundry, label: '本機 Anvil' },
+  [foundry.id]: { chain: foundry, label: 'Anvil' },
   // 跨鏈入金的來源鏈：只用於在來源鏈送出燒毀交易，帳戶資料仍以預期鏈為準
   [sepolia.id]: { chain: sepolia, label: 'Ethereum Sepolia' },
-  [localSource.id]: { chain: localSource, label: '本機 Anvil（來源鏈）' },
+  [localSource.id]: { chain: localSource, label: 'Anvil（來源鏈）' },
 }
 
 /**

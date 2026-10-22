@@ -64,19 +64,19 @@ function reasonLabel(reason: string): string {
 }
 
 const OPEN_STEPS = [
-  { key: 'check', label: '核對結算紀錄、爭議窗口與合約' },
-  { key: 'approve', label: '授權 Vault 收取保證金（USDC）' },
-  { key: 'send', label: '送出 openDispute 交易' },
-  { key: 'sync', label: 'Gateway 同步爭議紀錄' },
+  { key: 'check', label: '核對結算與合約' },
+  { key: 'approve', label: '授權保證金' },
+  { key: 'send', label: '送出爭議' },
+  { key: 'sync', label: 'Gateway 同步' },
 ]
 const EVIDENCE_STEPS = [
-  { key: 'check', label: '核對爭議與證據期' },
-  { key: 'send', label: '送出 submitEvidence 交易' },
+  { key: 'check', label: '核對爭議' },
+  { key: 'send', label: '送出證據' },
   { key: 'sync', label: 'Gateway 同步' },
 ]
 const CLOSE_STEPS = [
-  { key: 'check', label: '核對結案條件' },
-  { key: 'send', label: '送出結案交易' },
+  { key: 'check', label: '核對條件' },
+  { key: 'send', label: '送出結案' },
   { key: 'sync', label: 'Gateway 同步' },
 ]
 
@@ -227,7 +227,6 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
                     <input type="radio" name="reason" className="mt-1" checked={reason === r.value} onChange={() => setReason(r.value)} disabled={flow.busy} />
                     <span className="text-sm">
                       <span className="font-medium text-ink">{r.label}</span>
-                      <span className="block text-xs text-text-muted">{r.hint}</span>
                     </span>
                   </label>
                 ))}
@@ -239,7 +238,7 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
                 onChange={setAmountText}
                 max={max}
                 error={amountError}
-                hint={bond !== null ? `保證金 ${formatUsdc(bond.toString())} USDC（由錢包支付，結案後依結果退還或沒收）` : '保證金為 max(0.1 USDC, 爭議金額 × 10%)。'}
+                hint={bond !== null ? `保證金 ${formatUsdc(bond.toString())} USDC` : '保證金：max(0.1 USDC, 金額 × 10%)'}
                 disabled={flow.busy}
               />
               <div className="space-y-1.5">
@@ -255,7 +254,7 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
                   disabled={flow.busy}
                 />
                 <p className="break-all text-xs text-text-muted">
-                  {hash ? `證據雜湊 ${hash}` : '鏈上只保存這段文字的 keccak256 雜湊。請自行保存原文，仲裁時需要出示。'}
+                  {hash ? `證據雜湊 ${hash}` : '只上鏈雜湊，請自行保存原文'}
                 </p>
               </div>
               {gate.notice}
@@ -273,11 +272,6 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
         </div>
         <div className="space-y-4">
           <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
-          <div className="space-y-2 rounded-lg bg-surface-subtle p-3 text-xs text-text-secondary">
-            <p className="font-medium text-ink">之後會發生什麼</p>
-            <p>供應商在證據期內未提交證據：任何人都可觸發全額退款，保證金退還。</p>
-            <p>供應商提交證據：由仲裁者裁決；證據期後 7 天仍未裁決，任何人可觸發逾時結案（不退款、保證金退還，D1）。</p>
-          </div>
         </div>
       </div>
     </section>
@@ -443,7 +437,7 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
                   placeholder="例如：使用者簽署的用量回報與服務紀錄摘要……"
                   disabled={flow.busy}
                 />
-                <p className="break-all text-xs text-text-muted">{hash ? `證據雜湊 ${hash}` : '鏈上只保存雜湊；請自行保存原文。'}</p>
+                <p className="break-all text-xs text-text-muted">{hash ? `證據雜湊 ${hash}` : '只上鏈雜湊，請自行保存原文'}</p>
                 <button type="button" className="btn-primary btn-sm" onClick={() => send('evidence')} disabled={!gate.ok || flow.busy || !hash}>
                   送出證據
                 </button>
@@ -501,9 +495,8 @@ export default function DisputesView() {
   return (
     <>
       <PageHeader
-        eyebrow="資金"
         title="支付爭議"
-        description="對已上鏈結算的款項提出爭議。協議看不到服務內容，證據只以雜湊上鏈，原文由雙方自行保存。"
+        description="結算上鏈後 72 小時內可提出。"
         actions={
           <Link href="/credentials" className="btn-secondary">
             從支付憑證提出爭議
@@ -536,9 +529,7 @@ export default function DisputesView() {
               <QueryFootnote view={list.view} retry={list.retry} />
             </div>
             {data && data.data.length === 0 && (
-              <EmptyState icon={<Scale size={18} />} title="沒有爭議">
-                {side === 'user' ? '你還沒有提出任何爭議。' : '沒有針對此地址（供應商）的爭議。'}
-              </EmptyState>
+              <EmptyState icon={<Scale size={18} />} title="沒有爭議" />
             )}
             {data && data.data.length > 0 && (
               <ul className="divide-y divide-line" role="listbox" aria-label="爭議">
@@ -582,9 +573,7 @@ export default function DisputesView() {
               <DisputeDetailPanel key={selected} id={selected} side={side} />
             ) : (
               <div className="card">
-                <EmptyState icon={<Scale size={18} />} title="選擇一筆爭議查看明細">
-                  要提出新的爭議，請到「支付憑證」選擇一筆已上鏈結算的憑證。
-                </EmptyState>
+                <EmptyState icon={<Scale size={18} />} title="選擇一筆爭議查看明細" />
               </div>
             )}
           </div>

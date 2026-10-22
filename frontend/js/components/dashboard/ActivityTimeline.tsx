@@ -54,7 +54,6 @@ export default function ActivityTimeline({
           <h2 id="activity-title" className="card-title">
             鏈上活動
           </h2>
-          <p className="mt-0.5 text-xs text-text-muted">入金、結算、出金與 Exit；達到 safe finality 後才會列出。</p>
         </div>
       </div>
 
@@ -81,9 +80,7 @@ export default function ActivityTimeline({
       )}
 
       {list && list.data.length === 0 && (
-        <EmptyState icon={<Activity size={18} />} title="還沒有鏈上活動">
-          入金到 Vault 後，第一筆紀錄會在區塊達到 safe finality 後出現。
-        </EmptyState>
+        <EmptyState icon={<Activity size={18} />} title="還沒有鏈上活動" />
       )}
 
       {list && list.data.length > 0 && address && (

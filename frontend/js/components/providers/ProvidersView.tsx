@@ -175,9 +175,8 @@ export default function ProvidersView() {
   return (
     <>
       <PageHeader
-        eyebrow="服務發現"
         title="供應商"
-        description="已在鏈上質押註冊、可接受新憑證的供應商。註冊不需人工審核，質押即上架。"
+        description="已質押註冊、可接受新憑證的供應商。"
       />
       <div className="page space-y-6">
         <div className="space-y-3 empty:hidden">

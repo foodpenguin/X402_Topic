@@ -68,7 +68,7 @@ const config: Config = {
         'porcelain-md': '0 4px 12px rgba(16, 24, 40, 0.08)',
       },
       maxWidth: {
-        page: '72rem',
+        page: '80rem',
       },
     },
   },

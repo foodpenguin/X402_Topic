@@ -1,17 +1,16 @@
 import Link from 'next/link'
 import { ArrowRight, Check, CircleAlert } from 'lucide-react'
-import LiveDeployment from '@/js/components/home/LiveDeployment'
 import { homeText as text } from '@/lang/home'
 import { brand, project } from '@/lang/zh-TW'
 
-/** 首頁：產品說明、即時部署資訊、運作方式、設計原則、使用對象與如實的現況。 */
+/** 首頁：產品說明、實測數據、運作方式、設計原則、使用對象與如實的現況。 */
 export default function HomePage() {
   return (
     <>
       {/* 主視覺 */}
       <section className="border-b border-line bg-surface">
-        <div className="page grid gap-12 py-16 md:py-20 lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-center">
-          <div className="max-w-2xl space-y-6">
+        <div className="page py-16 md:py-20">
+          <div className="max-w-3xl space-y-6">
             <p className="badge-neutral">
               <span className="dot text-emerald-600" aria-hidden />
               {text.hero.eyebrow}
@@ -39,7 +38,6 @@ export default function HomePage() {
               </Link>
             </div>
           </div>
-          <LiveDeployment />
         </div>
       </section>
 

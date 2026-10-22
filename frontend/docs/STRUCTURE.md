@@ -19,7 +19,7 @@
 
 | 版面 | 路由群組 | 外層 | 頁面 |
 |---|---|---|---|
-| 官網（N02 頂部導覽） | `app/(site)/` | `index_html/site-layout.tsx` → `PageShell`（Navbar＋Footer） | `/`、`/providers`、`/docs/*`、`/blog`、`/about`、`/login` |
+| 官網（N02 頂部導覽） | `app/(site)/` | `index_html/site-layout.tsx` → `PageShell`（Navbar＋Footer） | `/`、`/providers`、`/docs/*`（含關於本計畫、更新紀錄）、`/login` |
 | 主控台（N01 左側導覽，手機為 N07 抽屜） | `app/(console)/` | `index_html/console-layout.tsx` → `js/components/console/ConsoleShell.tsx` | 帳戶、資金與供應商功能 |
 
 路由群組的括號不會出現在網址上；兩組各自有 `layout.tsx`，換頁時外層不會重新掛載。
@@ -49,7 +49,7 @@ frontend/
 │   ├── withdraw/、exit/、disputes/
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
-│   ├── docs/、home/、login/、status/
+│   ├── docs/、login/、status/
 ├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts）
 ├── libs/
 │   ├── api/                      # client、errors、types、validate、endpoints、funds（資金與爭議端點）、crosschain
@@ -68,9 +68,9 @@ frontend/
 | URL | 頁面 | 主要元件 |
 |-----|------|----------|
 | `/` | `index_html/home/page.tsx` | 首頁（主標下方顯示計畫完整名稱） |
-| `/about` | `index_html/about/page.tsx` | 關於本計畫（完整名稱、目標、系統組成、預期與實測） |
+| `/docs/about` | `index_html/docs/about/page.tsx` | 關於本計畫（完整名稱、目標、系統組成、預期與實測）；舊網址 `/about` 轉址至此 |
 | `/providers` | `index_html/providers/page.tsx` | `providers/ProvidersView.tsx` |
-| `/docs`、`/docs/*`、`/blog` | `index_html/docs/**`、`index_html/blog/page.tsx` | `docs/DocsLayout.tsx` |
+| `/docs`、`/docs/*`、`/docs/changelog` | `index_html/docs/**` | `docs/DocsLayout.tsx`；更新紀錄的舊網址 `/blog` 轉址至 `/docs/changelog`（`next.config.mjs` 的 `redirects`） |
 | `/login` | `index_html/login/page.tsx` | |
 | `/dashboard` | `index_html/dashboard/page.tsx` | `dashboard/DashboardView.tsx` |
 | `/credentials` | `index_html/credentials/page.tsx` | `credentials/CredentialsView.tsx`（`?role=provider`） |

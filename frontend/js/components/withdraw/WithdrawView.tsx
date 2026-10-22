@@ -42,10 +42,10 @@ const RELAY_TIMEOUT_MS = 10 * 60_000
 
 function steps(delivery: Delivery) {
   return [
-    { key: 'sign', label: '簽署出金申請（WithdrawRequest）' },
-    { key: 'proof', label: 'Gateway 核對餘額並簽出出金憑證' },
-    { key: 'send', label: delivery === 'relay' ? 'Gateway 代送出金交易' : '以錢包送出出金交易' },
-    { key: 'sync', label: 'Gateway 帳本同步（Indexer 套用 Withdrawn 事件）' },
+    { key: 'sign', label: '簽署出金申請' },
+    { key: 'proof', label: 'Gateway 簽出出金憑證' },
+    { key: 'send', label: delivery === 'relay' ? 'Gateway 代送出金交易' : '送出出金交易' },
+    { key: 'sync', label: 'Gateway 同步' },
   ]
 }
 
@@ -221,7 +221,7 @@ export default function WithdrawView() {
 
   return (
     <>
-      <PageHeader eyebrow="資金" title="出金" description="把 Vault 中可用的 USDC 提回你的錢包。需要 Gateway 依鏈上餘額簽出出金憑證。" />
+      <PageHeader title="出金" />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
@@ -268,7 +268,7 @@ export default function WithdrawView() {
                 onChange={setAmountText}
                 max={spendable}
                 error={amountError}
-                hint={minAmount !== null ? `最低 ${formatUsdc(minAmount.toString())} USDC。供應商收入要等逐筆結算上鏈後才能出金。` : null}
+                hint={minAmount !== null ? `最低 ${formatUsdc(minAmount.toString())} USDC` : null}
                 disabled={flow.busy}
               />
 
@@ -278,7 +278,7 @@ export default function WithdrawView() {
                   <input type="radio" name="delivery" className="mt-1" checked={delivery === 'self'} onChange={() => setDelivery('self')} disabled={flow.busy} />
                   <span className="text-sm">
                     <span className="font-medium text-ink">以錢包自行送出</span>
-                    <span className="block text-xs text-text-muted">需要少量 Base Sepolia ETH 支付 gas。</span>
+                    <span className="block text-xs text-text-muted">需要少量 ETH 付 gas</span>
                   </span>
                 </label>
                 <label
@@ -296,8 +296,8 @@ export default function WithdrawView() {
                     <span className="font-medium text-ink">Gateway 免費代送（Gasless）</span>
                     <span className="block text-xs text-text-muted">
                       {relayEnabled
-                        ? '代送者沒有鏈上特權；Vault 會驗證你剛簽的出金申請，款項只會付給你的帳戶。每帳戶每日有次數上限。'
-                        : '此部署未啟用出金代送。'}
+                        ? '免費，每日有次數上限'
+                        : '此部署未啟用'}
                     </span>
                   </span>
                 </label>
@@ -335,16 +335,13 @@ export default function WithdrawView() {
               <p className="mb-3 text-sm font-medium text-ink">進度</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
             </div>
-            <div className="card card-body space-y-2 text-xs text-text-secondary">
-              <p className="font-medium text-ink">Gateway 無法使用時</p>
-              <p>
-                出金需要 Gateway 簽出憑證。Gateway 失聯或拒絕服務時，可以改用{' '}
-                <Link href="/exit" className="link">
-                  鏈上退出（Exit）
-                </Link>
-                ，等待挑戰期後不經 Gateway 領回。
-              </p>
-            </div>
+            <p className="px-1 text-xs text-text-muted">
+              Gateway 無法使用時，可改用{' '}
+              <Link href="/exit" className="link">
+                鏈上退出
+              </Link>
+              。
+            </p>
           </aside>
         </div>
       </div>
