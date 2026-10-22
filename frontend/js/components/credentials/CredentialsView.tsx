@@ -45,9 +45,7 @@ export default function CredentialsView() {
   return (
     <>
       <PageHeader
-        eyebrow="帳戶"
         title="支付憑證"
-        description="每張憑證是一筆有上限、有期限的付款授權。點選任一列查看時間線、上鏈結算與爭議。"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -79,7 +77,6 @@ export default function CredentialsView() {
           idleMessage={c.idleMessage}
           waiting={c.waiting}
           title={role === 'user' ? '我付出的憑證' : '我收到的憑證'}
-          description={role === 'user' ? '依建立時間由新到舊；排序只作用於目前這一頁。' : '使用者付給此地址的憑證；結算後每小時逐筆上鏈。'}
         />
       </div>
 

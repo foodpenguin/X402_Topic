@@ -8,9 +8,6 @@ export default function Footer() {
       <div className="page grid grid-cols-2 gap-8 py-12 md:grid-cols-5">
         <div className="col-span-2 space-y-4">
           <BrandMark withTagline />
-          <p className="max-w-xs text-sm text-text-secondary">
-            給 AI 代理與 API 服務的 USDC 微支付：預存資金、離線驗證憑證、逐筆上鏈結算，並保留不需 Gateway 的鏈上退出路徑。
-          </p>
           <ul className="space-y-1">
             {supportedChains.map((chain) => (
               <li key={chain.name} className="flex items-center gap-2 text-xs text-text-muted">

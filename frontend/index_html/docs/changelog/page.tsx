@@ -3,6 +3,15 @@ import DocsLayout from '@/js/components/docs/DocsLayout'
 /** 更新紀錄。依據：git 歷史、TODO.md §13～§15、IMPLEMENTATION_PROGRESS.md 的各階段交付紀錄。 */
 const ENTRIES = [
   {
+    date: '2026-10-22',
+    title: '介面調整與文件閱讀體驗',
+    items: [
+      '關於本計畫與更新紀錄移入文件區；側欄收合後 icon 維持原尺寸',
+      '頁面說明文字精簡，原理說明集中在文件',
+      '文件加寬，目錄標示目前段落，新增上一篇／下一篇、時間軸圖與 API 範例',
+    ],
+  },
+  {
     date: '2026-10-14',
     title: 'Settle402 主控台與資金操作介面',
     items: [
@@ -68,7 +77,7 @@ export default function ChangelogPage() {
         <ol className="relative">
           {ENTRIES.map((entry, index) => (
             <li key={entry.date + entry.title} className="relative grid gap-2 pb-10 last:pb-0 sm:grid-cols-[8rem_1fr] sm:gap-6">
-              <time className="pt-0.5 font-mono text-sm text-text-muted sm:text-right">{entry.date}</time>
+              <time className="whitespace-nowrap pt-0.5 font-mono text-sm text-text-muted sm:text-right">{entry.date}</time>
               <div className="relative border-l border-line pl-6">
                 <span
                   className={`absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-surface-subtle ${

@@ -85,9 +85,7 @@ export default function ProviderDashboardView() {
   return (
     <>
       <PageHeader
-        eyebrow="供應商"
         title="收益總覽"
-        description="收益、可提領金額，以及使用者付給你的憑證。"
         actions={
           !watch && (
             <>
@@ -113,8 +111,7 @@ export default function ProviderDashboardView() {
         {notRegistered && (
           <div className="card">
             <EmptyState icon={<Server size={18} />} title="此地址尚未註冊為供應商">
-              供應商在鏈上對 Registry 質押 USDC 並呼叫 registerProvider 即可上架，不需人工審核。
-              註冊後，收益與收到的憑證會顯示在這裡。
+              質押註冊後即可上架。
             </EmptyState>
             {!watch && (
               <div className="flex justify-center border-t border-line px-5 py-4">
@@ -175,7 +172,6 @@ export default function ProviderDashboardView() {
                   unit="USDC"
                   emphasis
                   loading={loading && !data}
-                  hint="已上鏈入帳、扣除爭議保留後的金額"
                 />
               </div>
               <Stat
@@ -194,24 +190,20 @@ export default function ProviderDashboardView() {
                 value={data ? formatUsdc(data.totalEarned) : null}
                 unit="USDC"
                 loading={loading && !data}
-                hint="含待上鏈；爭議退款後扣減"
               />
               <Stat
                 label="進行中憑證"
                 value={data ? formatCount(data.activeMacaroons) : null}
                 unit="張"
                 loading={loading && !data}
-                hint="尚未回報用量的憑證"
               />
             </div>
             {data && isZeroAmount(data.disputeReserved) === false && (
               <div className="border-t border-line px-5 py-3 text-xs text-amber-800">
-                爭議保留 {formatUsdc(data.disputeReserved)} USDC：只保留被爭議的金額，其餘仍可提領。
+                爭議保留 {formatUsdc(data.disputeReserved)} USDC
               </div>
             )}
-            <div className="border-t border-line bg-surface-subtle px-5 py-3 text-xs text-text-muted">
-              回報用量後先記為待上鏈收益；Gateway 每小時逐筆上鏈後才計入可提領。Gateway 停止服務時，
-              可在憑證到期後 4 小時內以自己保存的證據直接上鏈結算。
+            <div className="px-5 pb-3 empty:hidden">
               <QueryFootnote view={balance.view} retry={balance.retry} />
             </div>
           </section>
@@ -228,7 +220,6 @@ export default function ProviderDashboardView() {
             idleMessage={env.status === 'ready' ? '連接錢包，或唯讀檢視一個供應商地址' : '等待 Gateway 的網路與部署資訊'}
             waiting={loading}
             title="收到的憑證"
-            description="使用者付給你的憑證；結算後每小時逐筆上鏈。點選查看結算期限與證據。"
           />
         )}
 

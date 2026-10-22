@@ -35,7 +35,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
   if (env.status !== 'ready') {
     return {
       ok: false,
-      notice: <Box icon={<Wallet size={16} />} title="等待 Gateway 的網路與部署資訊">取得部署資訊並核對網路後才能進行資金操作。</Box>,
+      notice: <Box icon={<Wallet size={16} />} title="等待 Gateway 的網路與部署資訊" />,
     }
   }
   if (account.mode === 'watch') {
@@ -51,7 +51,6 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
             </button>
           }
         >
-          這個頁面目前顯示的是其他地址的公開資料。要進行操作，請結束唯讀檢視並使用自己的錢包。
         </Box>
       ),
     }
@@ -80,7 +79,6 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
             </button>
           }
         >
-          這個操作需要由你的錢包簽名。簽名只授權畫面上列出的內容。
         </Box>
       ),
     }

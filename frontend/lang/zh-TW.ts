@@ -18,7 +18,7 @@ export const brand = {
   network: 'Base Sepolia',
 }
 
-/** 計畫的完整名稱：首頁主標下方、頁尾與「關於本計畫」頁都會完整顯示。 */
+/** 計畫的完整名稱：首頁主標下方、頁尾與文件中的「關於本計畫」（/docs/about）都會完整顯示。 */
 export const project = {
   titleZh: '基於區塊鏈之 AI 微支付系統設計：結合 x402 協議與跨鏈即時資金結算機制',
   titleEn:
@@ -30,8 +30,6 @@ export const navLinks = [
   { href: '/', label: '產品' },
   { href: '/providers', label: '供應商' },
   { href: '/docs', label: '文件' },
-  { href: '/blog', label: '更新紀錄' },
-  { href: '/about', label: '關於本計畫' },
 ] as const
 
 export type ConsoleIcon =
@@ -95,8 +93,8 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = {
     { label: '安全與審查', href: '/docs/audit' },
   ],
   計畫: [
-    { label: '關於本計畫', href: '/about' },
-    { label: '更新紀錄', href: '/blog' },
+    { label: '關於本計畫', href: '/docs/about' },
+    { label: '更新紀錄', href: '/docs/changelog' },
     { label: '供應商目錄', href: '/providers' },
   ],
 }

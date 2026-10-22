@@ -4,9 +4,11 @@ import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/Doc
 
 /** 文件概覽。依據：AGENTS.md、Protocol_Spec_v3.md、Provider_Guide_v3.md。 */
 const GUIDES = [
+  { href: '/docs/about', title: '關於本計畫', body: '計畫完整名稱、研究目標、系統組成，以及計畫書預期與實測的對照。' },
   { href: '/docs/whitepaper', title: '協議說明', body: '角色、時間線、簽名、帳本、爭議、Exit 與跨鏈入金的規則。' },
   { href: '/docs/api', title: 'API 參考', body: 'Gateway 的端點、金額格式、錯誤碼與限流。' },
   { href: '/docs/audit', title: '安全與審查', body: '已驗證的項目、內部審查紀錄、信任假設與已知限制。' },
+  { href: '/docs/changelog', title: '更新紀錄', body: '協議、合約、後端與前端的主要里程碑。' },
 ]
 
 export default function DocsPage() {
@@ -23,7 +25,7 @@ export default function DocsPage() {
         ]}
       >
         <DocSection id="guides" title="指南">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {GUIDES.map((guide) => (
               <Link key={guide.href} href={guide.href} className="card card-interactive group p-5">
                 <p className="font-semibold text-ink">{guide.title}</p>

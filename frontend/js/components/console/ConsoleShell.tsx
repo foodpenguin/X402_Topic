@@ -107,10 +107,10 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
                     title={collapsed ? item.label : undefined}
                     className={`group relative flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm transition-colors ${
                       isActive ? 'bg-surface-muted font-medium text-ink' : 'text-text-secondary hover:bg-surface-subtle hover:text-ink'
-                    } ${collapsed ? 'justify-center' : ''}`}
+                    } ${collapsed ? 'mx-auto h-11 w-11 justify-center !px-0' : ''}`}
                   >
                     {isActive && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-brand" aria-hidden />}
-                    <Icon size={17} className={isActive ? 'text-ink' : 'text-text-muted group-hover:text-ink'} aria-hidden />
+                    <Icon size={20} className={`shrink-0 ${isActive ? 'text-ink' : 'text-text-muted group-hover:text-ink'}`} aria-hidden />
                     {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
                   </Link>
                 </li>
@@ -127,7 +127,7 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
   if (collapsed) return null
   return (
     <div className="border-t border-line px-5 py-4">
-      <Link href="/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.titleZh}>
+      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.titleZh}>
         研究計畫原型 · 測試網
         <span className="mt-0.5 block line-clamp-2 text-text-muted/80">{project.titleZh}</span>
       </Link>
@@ -192,7 +192,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
           aria-label={collapsed ? '展開側欄' : '收合側欄'}
           aria-pressed={collapsed}
         >
-          {collapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
+          {collapsed ? <PanelLeftOpen size={20} className="shrink-0" aria-hidden /> : <PanelLeftClose size={18} className="shrink-0" aria-hidden />}
           {!collapsed && '收合'}
         </button>
       </aside>

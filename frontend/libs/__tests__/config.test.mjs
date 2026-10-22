@@ -86,7 +86,7 @@ test('設定：未設定 Privy App ID 只停用登入（警告），不阻擋公
 
 test('鏈：已知鏈的名稱；未知 chainId 不捏造名稱', () => {
   assert.equal(chainDisplayName(84532), 'Base Sepolia')
-  assert.equal(chainDisplayName(31337), '本機 Anvil')
+  assert.equal(chainDisplayName(31337), 'Anvil')
   assert.equal(chainDisplayName(999999), 'chainId 999999')
   assert.equal(chainDisplayName(null), '未知網路')
   assert.equal(getKnownChain(84532)?.id, 84532)

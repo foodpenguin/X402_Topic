@@ -22,10 +22,10 @@ import { queryKeys } from '@/libs/query-keys'
 type Address = `0x${string}`
 
 const STEPS = [
-  { key: 'check', label: '核對合約與錢包餘額' },
-  { key: 'approve', label: '授權 Vault 動用這筆 USDC' },
-  { key: 'send', label: '送出 Vault.deposit 交易' },
-  { key: 'sync', label: 'Gateway 入帳（Indexer 依 safe 區塊套用）' },
+  { key: 'check', label: '核對合約與餘額' },
+  { key: 'approve', label: '授權 USDC' },
+  { key: 'send', label: '送出入金交易' },
+  { key: 'sync', label: 'Gateway 入帳' },
 ]
 
 export default function WalletDeposit() {

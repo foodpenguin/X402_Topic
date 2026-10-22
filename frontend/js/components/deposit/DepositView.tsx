@@ -43,7 +43,7 @@ export default function DepositView() {
 
   return (
     <>
-      <PageHeader eyebrow="資金" title="入金" description="把 USDC 存入 Vault。入帳以鏈上的 Deposit 事件為準，區塊達到 safe finality 後計入可用餘額。" />
+      <PageHeader title="入金" />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />

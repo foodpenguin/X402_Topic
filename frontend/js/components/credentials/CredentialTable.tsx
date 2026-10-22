@@ -150,11 +150,7 @@ export default function CredentialTable({
       )}
 
       {list && list.data.length === 0 && (
-        <EmptyState icon={<TicketIcon size={18} />} title={filter ? '沒有符合條件的憑證' : '還沒有任何憑證'}>
-          {role === 'user'
-            ? '入金後，AI 代理或應用程式向供應商取得憑證時，就會出現在這裡。'
-            : '使用者向你簽發憑證後，就會出現在這裡。'}
-        </EmptyState>
+        <EmptyState icon={<TicketIcon size={18} />} title={filter ? '沒有符合條件的憑證' : '還沒有任何憑證'} />
       )}
 
       {list && rows.length > 0 && (

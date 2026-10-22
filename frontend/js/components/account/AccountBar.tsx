@@ -45,7 +45,6 @@ export default function AccountBar({ account, walletNotice = true }: { account: 
             <AddressAvatar address={account.address as string} size={18} />
             <AddressText address={account.address} />
           </span>
-          <span className="text-xs text-sky-800">只顯示公開資料，不能進行任何需要簽名的操作。</span>
           <button type="button" className="btn-ghost btn-sm ml-auto" onClick={() => account.setWatch(null)}>
             <X size={14} aria-hidden />
             結束唯讀檢視

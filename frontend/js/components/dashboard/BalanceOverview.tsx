@@ -53,7 +53,6 @@ export default function BalanceOverview({
             unit="USDC"
             loading={loading}
             emphasis
-            hint="可用於取得憑證與出金"
           />
         </div>
         <Stat
@@ -68,14 +67,13 @@ export default function BalanceOverview({
           value={data ? formatUsdc(data.spentUnposted) : null}
           unit="USDC"
           loading={loading}
-          hint="每小時逐筆上鏈扣款"
         />
         <Stat
           label="Vault 鏈上餘額"
           value={data ? formatUsdc(data.onChainBalance) ?? '暫時無法取得' : null}
           unit={data && data.onChainBalance !== null ? 'USDC' : undefined}
           loading={loading}
-          hint={total !== null ? `累計 ${formatCount(total)} 張憑證` : '鏈上實際持有的金額'}
+          hint={total !== null ? `累計 ${formatCount(total)} 張憑證` : undefined}
         />
       </div>
 
@@ -99,8 +97,7 @@ export default function BalanceOverview({
         </div>
       )}
 
-      <div className="border-t border-line bg-surface-subtle px-5 py-3 text-xs text-text-muted">
-        鏈上餘額 ＝ 可用 ＋ 圈存中 ＋ 已結算待上鏈 ＋ 出金處理中。入金要等區塊達到 safe finality 才會計入可用餘額。
+      <div className="px-5 pb-3 empty:hidden">
         <QueryFootnote view={view} retry={balance.retry} />
       </div>
     </section>

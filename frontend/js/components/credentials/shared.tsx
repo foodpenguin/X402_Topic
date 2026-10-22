@@ -62,8 +62,8 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 
 export const PHASE_TEXT: Record<string, string> = {
-  active: '使用中：到期前可向供應商呼叫服務',
-  'report-grace': '回報寬限：供應商仍可向 Gateway 回報用量',
-  settling: '結算期：只能上鏈結算，不能再回報',
-  closed: '已過結算期限：不能再結算，未結算的圈存已釋放',
+  active: '使用中',
+  'report-grace': '回報寬限',
+  settling: '結算期（只能上鏈結算）',
+  closed: '已過結算期限',
 }

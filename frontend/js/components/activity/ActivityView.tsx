@@ -21,9 +21,7 @@ export default function ActivityView() {
   return (
     <>
       <PageHeader
-        eyebrow="帳戶"
         title="鏈上活動"
-        description="只列出已由 Indexer 依 safe 區塊套用的鏈上事件。鏈下的圈存與用量回報在「支付憑證」。"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -43,11 +41,6 @@ export default function ActivityView() {
           />
           <aside className="space-y-4">
             <SyncStatus result={c.envResult} />
-            <div className="card card-body space-y-2 text-xs text-text-secondary">
-              <p className="font-medium text-ink">怎麼讀這條時間軸</p>
-              <p>入金與出金是你自己的交易；結算是供應商或 Gateway 代送的逐筆結算，付款人看到扣款總額，供應商看到扣除手續費後的入帳。</p>
-              <p>Exit 是不經 Gateway 的鏈上退出，領回時會出現在這裡。</p>
-            </div>
           </aside>
         </div>
       </div>

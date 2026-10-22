@@ -1,4 +1,5 @@
-import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
+import DocsLayout, { Code, CodeBlock, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
+import { CopyButton } from '@/js/components/ui/primitives'
 
 /**
  * API 參考。依據：Backend/docs/Gateway_interface.yaml（OpenAPI 3.0，v3.0.0）與 API_v3_Frontend_Contract.md。
@@ -89,6 +90,31 @@ const GROUPS: { id: string; title: string; note?: string; endpoints: Endpoint[] 
   },
 ]
 
+/** 範例的欄位與 Backend/src/api/routes/index.js 的實際回應相同；數值僅為示意。 */
+const EXAMPLES = {
+  meta: 'curl -s https://<gateway>/v1/meta',
+  balance: 'curl -s https://<gateway>/v1/user/0x7E5f4552091A69125d5DfCb7b8C2659029395Bdf/balance',
+  balanceResponse: `{
+  "address": "0x7E5f4552091A69125d5DfCb7b8C2659029395Bdf",
+  "availableBalance": "17305000",
+  "lockedBalance": "2500000",
+  "spentUnposted": "420000",
+  "withdrawPending": "0",
+  "bondHeld": "0",
+  "disputeReserved": "0",
+  "totalBalance": "19805000",
+  "onChainBalance": "20225000",
+  "activeMacaroons": 2,
+  "deficit": false,
+  "asOf": { "appliedBlock": 47801180, "updatedAt": "2026-10-14T12:00:00.000Z" }
+}`,
+  withdraw: [
+    'curl -s -X POST https://<gateway>/v1/user/0x7E5f4552091A69125d5DfCb7b8C2659029395Bdf/withdraw \\',
+    "  -H 'Content-Type: application/json' \\",
+    `  -d '{"amount":"1000000","timestamp":1760000000,"signature":"0x…","relay":false}'`,
+  ].join('\n'),
+}
+
 function MethodTag({ method }: { method: Endpoint['method'] }) {
   return (
     <span
@@ -107,7 +133,12 @@ export default function ApiDocsPage() {
       <DocsLayout
         title="API 參考"
         description="Gateway v3 的 HTTP 介面。完整規格見 repo 中的 Backend/docs/Gateway_interface.yaml。"
-        toc={[{ id: 'conventions', label: '慣例' }, ...GROUPS.map((g) => ({ id: g.id, label: g.title })), { id: 'errors', label: '錯誤碼' }]}
+        toc={[
+          { id: 'conventions', label: '慣例' },
+          { id: 'examples', label: '請求範例' },
+          ...GROUPS.map((g) => ({ id: g.id, label: g.title })),
+          { id: 'errors', label: '錯誤碼' },
+        ]}
       >
         <DocSection id="conventions" title="慣例">
           <ul className="list-disc space-y-2 pl-5">
@@ -126,6 +157,13 @@ export default function ApiDocsPage() {
           </ul>
         </DocSection>
 
+        <DocSection id="examples" title="請求範例">
+          <CodeBlock label="讀取部署資訊" code={EXAMPLES.meta} />
+          <CodeBlock label="查詢帳戶餘額" code={EXAMPLES.balance} />
+          <CodeBlock label="回應（金額為 USDC 最小單位字串）" code={EXAMPLES.balanceResponse} />
+          <CodeBlock label="申請出金（signature 為帳戶對 WithdrawRequest 的 EIP-712 簽名）" code={EXAMPLES.withdraw} />
+        </DocSection>
+
         {GROUPS.map((group) => (
           <DocSection key={group.id} id={group.id} title={group.title}>
             {group.note && <p className="text-sm">{group.note}</p>}
@@ -136,6 +174,7 @@ export default function ApiDocsPage() {
                     <span className="flex shrink-0 items-center gap-3 sm:w-[22rem]">
                       <MethodTag method={endpoint.method} />
                       <span className="break-all font-mono text-[0.8125rem] text-ink">{endpoint.path}</span>
+                      <CopyButton value={endpoint.path} label="複製路徑" />
                     </span>
                     <span className="flex-1 text-sm text-text-secondary">{endpoint.desc}</span>
                     {endpoint.auth && <span className="badge-neutral shrink-0">{endpoint.auth}</span>}

@@ -22,26 +22,23 @@ import { isDisputeOpen } from '@/libs/protocol'
 interface Milestone {
   label: string
   at: number | null
-  note: string
 }
 
 function milestones(ticket: Ticket, params: TimeWindowParams): Milestone[] {
   const created = dateFromIso(ticket.createdAt)
   const e = ticket.expiresAt
   return [
-    { label: '簽發', at: created ? Math.floor(created.getTime() / 1000) : null, note: '使用者簽名、Gateway 附署並圈存上限金額' },
-    { label: '到期', at: e, note: '之後不能再用這張憑證呼叫服務' },
+    { label: '簽發', at: created ? Math.floor(created.getTime() / 1000) : null },
+    { label: '到期', at: e },
     {
       label: '回報截止',
-      at: e !== null && params.reportGrace !== null ? e + params.reportGrace : null,
-      note: '供應商最晚在此前向 Gateway 回報用量',
+      at: e !== null && params.reportGrace !== null ? e + params.reportGrace : null
     },
     {
       label: '階段一結束',
-      at: e !== null && params.settlementGrace !== null ? e + params.settlementGrace : null,
-      note: '此前上鏈結算需附 Gateway 結算附署；之後供應商可自行送鏈',
+      at: e !== null && params.settlementGrace !== null ? e + params.settlementGrace : null
     },
-    { label: '結算期限', at: ticket.settleDeadline, note: '之後不能再結算，未結算的圈存全額釋放' },
+    { label: '結算期限', at: ticket.settleDeadline },
   ]
 }
 
@@ -131,7 +128,6 @@ export default function CredentialDetail({
                       {m.at === null ? '—' : when(m.at, nowSec)}
                     </span>
                   </p>
-                  <p className="text-xs text-text-muted">{m.note}</p>
                 </div>
               </li>
             )
@@ -217,17 +213,13 @@ export default function CredentialDetail({
       {!ticket.legacy && (
         <section aria-label="結算證據">
           <h3 className="eyebrow mb-2">結算證據</h3>
-          <p className="mb-3 text-xs text-text-secondary">
-            {role === 'provider'
-              ? 'Gateway 失聯時，你可以用這份證據在結算期限前自行送鏈結算。請在 Gateway 正常時先下載保存。'
-              : '包含你的授權簽名、Gateway 附署與供應商的用量回報，可在爭議或 Exit 挑戰時使用。'}
-          </p>
+          {role === 'provider' && <p className="mb-3 text-xs text-text-secondary">Gateway 失聯時可憑此自行結算，請先下載保存。</p>}
           <button type="button" className="btn-secondary btn-sm" onClick={downloadEvidence} disabled={!canSign || evidenceState.busy}>
             <Download size={14} aria-hidden />
             {evidenceState.busy ? '等待錢包簽名…' : '簽名並下載證據（JSON）'}
           </button>
-          {!canSign && <p className="mt-2 text-xs text-text-muted">需要以這張憑證的使用者或供應商錢包連線（唯讀檢視不能下載）。</p>}
-          {evidenceState.done && <p className="mt-2 text-xs text-emerald-700">已下載。簽名只用於這次查詢，不授權任何資金操作。</p>}
+          {!canSign && <p className="mt-2 text-xs text-text-muted">需要以當事人的錢包連線。</p>}
+          {evidenceState.done && <p className="mt-2 text-xs text-emerald-700">已下載。</p>}
           {evidenceState.error && <p className="mt-2 text-xs text-red-700">{evidenceState.error}</p>}
         </section>
       )}
