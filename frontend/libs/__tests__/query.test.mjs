@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError } from '../api/errors.ts'
-import { toDataView } from '../data-view.ts'
+import { resolveProviderSelection, toDataView } from '../data-view.ts'
 import {
   DISABLED_KEY,
   accountOfQueryKey,
@@ -177,4 +177,20 @@ test('toDataView：有舊資料但更新失敗 → ready 且標示為過期', ()
   assert.equal(view.error, error)
   assert.equal(view.updatedAt, 999)
   assert.equal(view.refreshing, true)
+})
+
+test('供應商頁：分享連結的供應商不在第一頁時直接查詢；格式錯誤顯示找不到，絕不改顯示其他供應商（FP-7）', () => {
+  const listed = [ALICE, BOB]
+  // 在清單中：沿用清單的大小寫
+  assert.deepEqual(resolveProviderSelection(ALICE.toUpperCase().replace('0X', '0x'), listed, ALICE), { kind: 'address', address: ALICE, inList: true })
+  // 不在第一頁：仍選它（由詳情直接查 /providers/{address}），不是清單第一筆
+  const outside = '0x3333333333333333333333333333333333333333'
+  assert.deepEqual(resolveProviderSelection(outside, listed, ALICE), { kind: 'address', address: outside, inList: false })
+  // 清單還沒載入也一樣
+  assert.deepEqual(resolveProviderSelection(outside, null, null), { kind: 'address', address: outside, inList: false })
+  // 格式錯誤
+  assert.deepEqual(resolveProviderSelection('0x12', listed, ALICE), { kind: 'not-found', requested: '0x12' })
+  // 沒有 ?p= 時預設清單第一筆
+  assert.deepEqual(resolveProviderSelection(null, listed, BOB), { kind: 'address', address: BOB, inList: true })
+  assert.deepEqual(resolveProviderSelection('', [], null), { kind: 'none' })
 })

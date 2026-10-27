@@ -55,6 +55,7 @@ export const VAULT_ABI = [
     outputs: [{ type: 'bool' }],
   },
   { type: 'function', name: 'isPaused', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'isSettled', stateMutability: 'view', inputs: [{ name: 'macaroonId', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
   { type: 'function', name: 'getLastSettledAt', stateMutability: 'view', inputs: [address('provider')], outputs: [{ type: 'uint256' }] },
 ] as const
 
@@ -84,6 +85,52 @@ export const EXIT_MANAGER_ABI = [
     ],
   },
   { type: 'function', name: 'getChallengedTotal', stateMutability: 'view', inputs: [uint('exitId')], outputs: [{ type: 'uint256' }] },
+  // ── FIX_PLAN C-1／C-2：挑戰不再扣減 amount；領取 min(amount, 可用餘額 − 未釋放的挑戰上限) ──
+  {
+    type: 'function',
+    name: 'releaseChallenges',
+    stateMutability: 'nonpayable',
+    inputs: [address('account'), { name: 'macaroonIds', type: 'bytes32[]' }],
+    outputs: [{ name: 'released', type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'finalizeExitWithRelease',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'macaroonIds', type: 'bytes32[]' }],
+    outputs: [],
+  },
+  { type: 'function', name: 'getOutstandingChallenged', stateMutability: 'view', inputs: [uint('exitId')], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'getChallengedIds', stateMutability: 'view', inputs: [uint('exitId')], outputs: [{ type: 'bytes32[]' }] },
+  {
+    type: 'function',
+    name: 'getChallengeInfo',
+    stateMutability: 'view',
+    inputs: [uint('exitId'), { name: 'macaroonId', type: 'bytes32' }],
+    outputs: [{ type: 'tuple', components: [uint('cap'), { name: 'settleDeadline', type: 'uint64' }] }],
+  },
+  { type: 'function', name: 'MAX_RELEASE_ITEMS', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'event',
+    name: 'ExitChallengeRecorded',
+    inputs: [
+      { name: 'account', type: 'address', indexed: true },
+      { name: 'exitId', type: 'uint256', indexed: true },
+      { name: 'macaroonId', type: 'bytes32', indexed: true },
+      { name: 'cap', type: 'uint256', indexed: false },
+      { name: 'settleDeadline', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'ChallengeReleased',
+    inputs: [
+      { name: 'account', type: 'address', indexed: true },
+      { name: 'exitId', type: 'uint256', indexed: true },
+      { name: 'macaroonId', type: 'bytes32', indexed: true },
+      { name: 'amount', type: 'uint256', indexed: false },
+    ],
+  },
 ] as const
 
 const PROVIDER_INFO = {
@@ -160,6 +207,39 @@ export const DISPUTE_ABI = [
     inputs: [{ name: 'macaroonId', type: 'bytes32' }],
     outputs: [{ name: 'hasDispute', type: 'bool' }, { name: 'disputeId', type: 'bytes32' }],
   },
+  {
+    // IDispute.DisputeInfo（欄位順序必須與 foundry/src/interface/IDispute.sol 一致）；Gateway 停機時直接讀鏈
+    type: 'function',
+    name: 'getDispute',
+    stateMutability: 'view',
+    inputs: [{ name: 'disputeId', type: 'bytes32' }],
+    outputs: [
+      {
+        name: 'info',
+        type: 'tuple',
+        components: [
+          { name: 'disputeId', type: 'bytes32' },
+          { name: 'macaroonId', type: 'bytes32' },
+          address('user'),
+          address('provider'),
+          { name: 'reason', type: 'uint8' },
+          { name: 'status', type: 'uint8' },
+          uint('disputedAmount'),
+          uint('refundAmount'),
+          uint('slashAmount'),
+          uint('openedAt'),
+          uint('evidenceDeadline'),
+          uint('resolvedAt'),
+          { name: 'userEvidenceHash', type: 'bytes32' },
+          { name: 'providerEvidenceHash', type: 'bytes32' },
+          uint('bond'),
+          uint('paidFromBalance'),
+          uint('paidFromStake'),
+          uint('unpaid'),
+        ],
+      },
+    ],
+  },
 ] as const
 
 const AUTH_TUPLE = {
@@ -179,6 +259,8 @@ const AUTH_TUPLE = {
 export const DEPOSIT_ROUTER_ABI = [
   { type: 'function', name: 'vault', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'usdc', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  // RouterBase.weth（immutable）：Zap 路徑中段唯一允許的代幣，以釘選的 Router 在鏈上讀取，不採信 Gateway 的回報
+  { type: 'function', name: 'weth', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   {
     type: 'function',
     name: 'depositNonce',
@@ -191,7 +273,7 @@ export const DEPOSIT_ROUTER_ABI = [
     name: 'depositWithAuthorization',
     stateMutability: 'nonpayable',
     inputs: [AUTH_TUPLE, address('beneficiary'), uint('fee'), address('feeRecipient'), { name: 'salt', type: 'bytes32' }],
-    outputs: [],
+    outputs: [{ name: 'net', type: 'uint256' }],
   },
   {
     type: 'function',
@@ -207,7 +289,7 @@ export const DEPOSIT_ROUTER_ABI = [
       uint('deadline'),
       address('beneficiary'),
     ],
-    outputs: [],
+    outputs: [{ name: 'usdcOut', type: 'uint256' }],
   },
 ] as const
 
@@ -248,6 +330,7 @@ export const CONTRACT_ERRORS = parseAbi([
   'error Exit__NoActiveExit(address account)',
   'error Exit__NotAuthUser(address authUser, address account)',
   'error Exit__NothingToClaim(address account)',
+  'error Exit__TooManyItems(uint256 count)',
   'error Exit__WrongChain(uint256 chainId)',
   'error Exit__ZeroAddress()',
   'error Exit__ZeroAmount()',

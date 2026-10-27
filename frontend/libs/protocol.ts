@@ -219,6 +219,72 @@ export function exitPhase(status: number | null, claimableAt: number | null, now
   }
 }
 
+/**
+ * 進行中 Exit 的進度（0～100）。只用這次 Exit 自己的 requestedAt 與 claimableAt：
+ * 挑戰期在 Exit 進行中被調整時，已發起的 Exit 可領取時間不變，進度也不能跟著變（F-8）。
+ */
+export function exitProgress(requestedAt: number, claimableAt: number, nowSec: number): number {
+  const span = claimableAt - requestedAt
+  if (!(span > 0)) return nowSec >= claimableAt ? 100 : 0
+  return Math.min(100, Math.max(0, ((nowSec - requestedAt) / span) * 100))
+}
+
+/**
+ * Exit 的挑戰項目（FIX_PLAN C-1／C-2 的新版 ExitManager）：挑戰不再扣減申報金額，只把該圈存的上限記為「未釋放」；
+ * 領取時支付 min(amount, 可用餘額 − 未釋放的挑戰上限)（飽和減法）。項目在鏈上已結算、或已過結算期限時可以釋放。
+ */
+export interface ExitChallengeItem {
+  macaroonId: string
+  cap: bigint
+  settleDeadline: number
+  /** Vault.isSettled(macaroonId) */
+  settled: boolean
+}
+
+/** 可以釋放：已上鏈結算，或鏈上時間已超過結算期限（之後不可能再結算）。 */
+export function isChallengeReleasable(item: ExitChallengeItem, chainNowSec: number): boolean {
+  return item.settled || chainNowSec > item.settleDeadline
+}
+
+export interface ExitClaimPlan {
+  releasable: ExitChallengeItem[]
+  /** 仍可能結算、必須保留的項目 */
+  pending: ExitChallengeItem[]
+  releasableAmount: bigint
+  /** 釋放之後仍未釋放的挑戰上限 */
+  outstandingAfter: bigint
+  /** 預計領回 = min(amount, max(0, 可用餘額 − outstandingAfter)) */
+  payout: bigint
+  /** 要送出的釋放清單，每批不超過 maxItems（合約的 MAX_RELEASE_ITEMS） */
+  chunks: string[][]
+}
+
+/**
+ * 領取計畫。cap 為 0 的項目視為已釋放而略過。預計領回只是畫面上的估算，實際金額以合約計算為準。
+ */
+export function exitClaimPlan(args: {
+  amount: bigint
+  available: bigint
+  outstanding: bigint
+  items: readonly ExitChallengeItem[]
+  chainNowSec: number
+  maxItems: number
+}): ExitClaimPlan {
+  const zero = BigInt(0)
+  const active = args.items.filter((item) => item.cap > zero)
+  const releasable = active.filter((item) => isChallengeReleasable(item, args.chainNowSec))
+  const pending = active.filter((item) => !isChallengeReleasable(item, args.chainNowSec))
+  const releasableAmount = releasable.reduce((sum, item) => sum + item.cap, zero)
+  const outstandingAfter = args.outstanding > releasableAmount ? args.outstanding - releasableAmount : zero
+  const free = args.available > outstandingAfter ? args.available - outstandingAfter : zero
+  const payout = args.amount < free ? args.amount : free
+  const size = Math.max(1, Math.floor(args.maxItems))
+  const ids = releasable.map((item) => item.macaroonId)
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size))
+  return { releasable, pending, releasableAmount, outstandingAfter, payout, chunks }
+}
+
 // ── 供應商（Registry）───────────────────────────────────────────────────────
 
 /** 解質押冷卻 7 天，且須晚於最後一筆鏈上結算的爭議窗口（§2）。 */
@@ -258,6 +324,14 @@ export function requestTimestamp(serverTime: number | null | undefined, fetchedA
     return Math.floor(serverTime + (nowMs - fetchedAtMs) / 1000)
   }
   return Math.floor(nowMs / 1000)
+}
+
+/**
+ * 所有簽名時間戳（AuthQuery、出金申請）的單一入口：以 `/meta` 的 serverTime 與取得時間校正本機時鐘（F-3）。
+ * Gateway 以 SIGNATURE_WINDOW_SECONDS（300 秒）檢查時間戳；電腦時鐘偏差超過這個值時，未校正的簽名一律被拒。
+ */
+export function signatureTimestamp(meta: { serverTime: number | null; fetchedAtMs: number | null } | null | undefined, nowMs: number): number {
+  return requestTimestamp(meta?.serverTime, meta?.fetchedAtMs, nowMs)
 }
 
 // ── 金額輸入（任意小數位）──────────────────────────────────────────────────

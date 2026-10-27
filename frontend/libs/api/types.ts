@@ -65,6 +65,11 @@ export interface Meta {
   timelock: boolean | null
   indexer: MetaIndexer
   serverTime: UnixSeconds | null
+  /**
+   * 瀏覽器取得這份 meta 的時間（毫秒，請求送出與收到回應的中點）；與 serverTime 一起校正本機時鐘（F-3）。
+   * 由 fetchMeta 填入；直接以 parseMeta 解析時為 null。
+   */
+  fetchedAtMs: number | null
 }
 
 export interface AsOf {

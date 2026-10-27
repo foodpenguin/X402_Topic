@@ -3,7 +3,10 @@
  *
  * - 只讀取公開環境變數（NEXT_PUBLIC_*）；這些值會被打包進瀏覽器程式，不可放任何秘密。
  *   Privy App ID 屬於公開識別碼，不是金鑰；Privy App Secret 絕不可出現在前端。
- * - 合約地址不放環境變數，一律由 `GET /meta` 取得（見 libs/environment.ts）。
+ * - 合約地址可由部署者在建置時以 NEXT_PUBLIC_DEPLOYMENT 釘選（FIX_PLAN FP-2、F-2、N-11）。
+ *   有釘選時，`GET /meta` 回報的地址必須與釘選值完全一致，否則停止所有寫入操作；Gateway 停機時，
+ *   Exit、續送已保存的出金憑證與爭議的鏈上操作改用釘選位址與公開 RPC。
+ *   沒有釘選時，合約地址信任 `GET /meta`（畫面會揭露這個前提，見 libs/environment.ts）。
  * - 缺值或格式錯誤不拋例外，而是回傳 issues，由畫面顯示明確的設定錯誤。
  */
 
@@ -24,6 +27,38 @@ export interface RawEnv {
   apiBaseUrl?: string | undefined
   chainId?: string | undefined
   privyAppId?: string | undefined
+  /** NEXT_PUBLIC_DEPLOYMENT（JSON） */
+  deployment?: string | undefined
+}
+
+/** 跨鏈入金（規格 v3 §12）的釘選值；值取自 foundry/deployments/{chainId}.crosschain.json 與 {來源鏈}.source-router.json。 */
+export interface PinnedCrossChain {
+  /** 目標鏈（＝ chainId）的 Solver 合約：燒毀的 mintRecipient 與自行入帳的 settle 對象 */
+  solver: string
+  sourceChainId: number
+  /** 來源鏈的 CCTP domain（向 Circle 查詢證明時使用） */
+  sourceDomain: number
+  sourceTokenMessenger: string
+  /** 來源鏈的 SourceRouter（跨鏈 Gasless／Zap；本前端尚未使用，只做格式檢查） */
+  sourceRouter: string | null
+  /** Circle 證明服務（Iris）；未設定為 null（Gateway 停機時改用指令列取得證明） */
+  irisUrl: string | null
+}
+
+/** 建置時釘選的部署位址（NEXT_PUBLIC_DEPLOYMENT）。 */
+export interface PinnedDeployment {
+  chainId: number
+  vault: string
+  exitManager: string
+  registry: string
+  dispute: string
+  /** DepositRouter（Gasless 與同鏈 Zap）；此部署沒有 Router 時為 null */
+  depositRouter: string | null
+  /** Uniswap QuoterV2：Zap 在瀏覽器獨立估價用；沒有時為 null（正式建置停用 Zap） */
+  quoter: string | null
+  /** WETH：Zap 路徑中段唯一允許的代幣；設定時必須等於釘選 Router 的 weth()（鏈上讀取）。未設定時以 Router 的 weth() 為準 */
+  weth: string | null
+  crosschain: PinnedCrossChain | null
 }
 
 export interface AppConfig {
@@ -35,11 +70,133 @@ export interface AppConfig {
   expectedChainIdIsDefault: boolean
   /** null 代表未設定，登入功能停用（公開資料仍可瀏覽）。 */
   privyAppId: string | null
+  /** 建置時釘選的部署位址；未設定為 null（合約地址信任 `GET /meta`） */
+  deployment: PinnedDeployment | null
   issues: ConfigIssue[]
 }
 
 function clean(value: string | undefined): string {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
+const ZERO_ADDRESS_RE = /^0x0{40}$/
+const DEPLOYMENT_KEY = 'NEXT_PUBLIC_DEPLOYMENT'
+const DEPLOYMENT_FIELDS = [
+  'chainId',
+  'vault',
+  'exitManager',
+  'registry',
+  'dispute',
+  'depositRouter',
+  'quoter',
+  'weth',
+  'solver',
+  'sourceChainId',
+  'sourceDomain',
+  'sourceTokenMessenger',
+  'sourceRouter',
+  'irisUrl',
+]
+const CROSSCHAIN_FIELDS = ['solver', 'sourceChainId', 'sourceDomain', 'sourceTokenMessenger', 'sourceRouter', 'irisUrl']
+
+/**
+ * 解析 NEXT_PUBLIC_DEPLOYMENT。未設定回傳 null 且沒有 issue；格式錯誤回傳 null 與阻擋性錯誤
+ * （釘選寫錯時不能默默退回「信任 /meta」）。
+ */
+export function parseDeploymentPin(
+  text: string | undefined,
+  expectedChainId: number | null
+): { deployment: PinnedDeployment | null; issues: ConfigIssue[] } {
+  const raw = clean(text)
+  if (raw === '') return { deployment: null, issues: [] }
+  const fail = (message: string) => ({
+    deployment: null,
+    issues: [{ level: 'error' as const, key: DEPLOYMENT_KEY, message: `${DEPLOYMENT_KEY} ${message}` }],
+  })
+
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return fail('不是合法的 JSON。')
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return fail('必須是 JSON 物件。')
+  const rec = value as Record<string, unknown>
+
+  const problems: string[] = []
+  const chainId = rec.chainId
+  if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) problems.push('chainId 必須是正整數')
+  else if (expectedChainId !== null && chainId !== expectedChainId) {
+    problems.push(`chainId（${chainId}）與 NEXT_PUBLIC_CHAIN_ID（${expectedChainId}）不同`)
+  }
+  const required = (key: string): string => {
+    const v = rec[key]
+    if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) problems.push(`${key} 必須是非零的合約地址`)
+    return typeof v === 'string' ? v : ''
+  }
+  const optional = (key: string): string | null => {
+    const v = rec[key]
+    if (v === undefined || v === null || v === '') return null
+    if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) problems.push(`${key} 必須是非零的合約地址或省略`)
+    return typeof v === 'string' ? v : null
+  }
+  const vault = required('vault')
+  const exitManager = required('exitManager')
+  const registry = required('registry')
+  const dispute = required('dispute')
+  const depositRouter = optional('depositRouter')
+  const quoter = optional('quoter')
+  const weth = optional('weth')
+
+  let crosschain: PinnedCrossChain | null = null
+  if (CROSSCHAIN_FIELDS.some((key) => rec[key] !== undefined && rec[key] !== null)) {
+    const solver = required('solver')
+    const sourceTokenMessenger = required('sourceTokenMessenger')
+    const sourceRouter = optional('sourceRouter')
+    const sourceChainId = rec.sourceChainId
+    if (typeof sourceChainId !== 'number' || !Number.isSafeInteger(sourceChainId) || sourceChainId <= 0) {
+      problems.push('sourceChainId 必須是正整數')
+    }
+    const sourceDomain = rec.sourceDomain
+    if (typeof sourceDomain !== 'number' || !Number.isSafeInteger(sourceDomain) || sourceDomain < 0) {
+      problems.push('sourceDomain 必須是非負整數')
+    }
+    let irisUrl: string | null = null
+    if (rec.irisUrl !== undefined && rec.irisUrl !== null && rec.irisUrl !== '') {
+      let url: URL | null = null
+      try {
+        url = typeof rec.irisUrl === 'string' ? new URL(rec.irisUrl) : null
+      } catch {
+        url = null
+      }
+      const local = url !== null && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
+      if (!url || !(url.protocol === 'https:' || (local && url.protocol === 'http:')) || url.search !== '' || url.username !== '') {
+        problems.push('irisUrl 必須是 https 網址（不含查詢字串）')
+      } else {
+        irisUrl = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+      }
+    }
+    crosschain = {
+      solver,
+      sourceChainId: sourceChainId as number,
+      sourceDomain: sourceDomain as number,
+      sourceTokenMessenger,
+      sourceRouter,
+      irisUrl,
+    }
+  }
+
+  if (problems.length > 0) return fail(`格式錯誤：${problems.join('；')}。`)
+  const unknown = Object.keys(rec).filter((key) => !DEPLOYMENT_FIELDS.includes(key))
+  const issues: ConfigIssue[] =
+    unknown.length > 0
+      ? [{ level: 'warning', key: DEPLOYMENT_KEY, message: `${DEPLOYMENT_KEY} 有無法辨識的欄位（${unknown.join('、')}），已忽略；請確認沒有拼錯。` }]
+      : []
+  return {
+    deployment: { chainId: chainId as number, vault, exitManager, registry, dispute, depositRouter, quoter, weth, crosschain },
+    issues,
+  }
 }
 
 export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }): AppConfig {
@@ -129,7 +286,19 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
     privyAppId = rawPrivy
   }
 
-  return { apiBaseUrl, apiBaseUrlIsDefault, expectedChainId, expectedChainIdIsDefault, privyAppId, issues }
+  // ── 釘選的部署位址 ───────────────────────────────────────────────────────
+  const pin = parseDeploymentPin(raw.deployment, expectedChainId)
+  issues.push(...pin.issues)
+
+  return {
+    apiBaseUrl,
+    apiBaseUrlIsDefault,
+    expectedChainId,
+    expectedChainIdIsDefault,
+    privyAppId,
+    deployment: pin.deployment,
+    issues,
+  }
 }
 
 export function blockingIssues(config: AppConfig): ConfigIssue[] {
@@ -145,6 +314,7 @@ export const appConfig: AppConfig = parseAppConfig(
     apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
     chainId: process.env.NEXT_PUBLIC_CHAIN_ID,
     privyAppId: process.env.NEXT_PUBLIC_PRIVY_APP_ID,
+    deployment: process.env.NEXT_PUBLIC_DEPLOYMENT,
   },
   { isProduction: process.env.NODE_ENV === 'production' }
 )

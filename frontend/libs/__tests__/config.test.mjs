@@ -124,6 +124,7 @@ test('環境：chainId 與 Gateway 不一致 → chain-mismatch（不寫死 8453
     status: 'chain-mismatch',
     expectedChainId: 84532,
     gatewayChainId: 31337,
+    pinned: null,
   })
   // 把預期鏈設為 31337（本機 anvil）就一致
   assert.equal(deriveEnvironment(goodConfig, { data: meta(), error: null }).status, 'ready')

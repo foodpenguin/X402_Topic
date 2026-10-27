@@ -192,6 +192,7 @@ export function parseMeta(body: unknown, requestId: string | null = null): Meta 
     timelock: governance && typeof governance.timelock === 'boolean' ? governance.timelock : null,
     indexer: parseIndexer(rec.indexer, requestId),
     serverTime: optCount(rec, 'serverTime', requestId),
+    fetchedAtMs: null,
   }
 }
 

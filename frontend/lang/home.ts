@@ -46,13 +46,17 @@ export const homeText = {
   trust: {
     title: '目前狀態與限制',
     body: '研究計畫的測試網部署。',
-    verified: ['核心流程、跨鏈入金、Gasless 與 Zap 已在 Base Sepolia 實跑', '出金、自行結算、Exit、爭議已在測試網驗證', '內部審查發現的問題皆已修正'],
-    limits: ['單一管理者治理，測試網無 timelock', '尚未經第三方安全審計', '跨鏈入金依賴 Circle CCTP'],
+    verified: [
+      '核心流程、跨鏈入金、Gasless 與 Zap 已在 Base Sepolia 以腳本與 SDK 實跑',
+      '出金、自行結算、Exit、爭議已在測試網以腳本與 SDK 驗證',
+      '內部審查的發現已處理或列為限制',
+    ],
+    limits: ['單一管理者治理，測試網無 timelock', '尚未經第三方安全審計', '跨鏈入金依賴 Circle CCTP', '本網站的錢包操作尚未以真實錢包完整驗收'],
     link: '查看安全與審查',
   },
   cta: {
-    title: '用測試網 USDC 試一次完整流程',
-    body: '連接錢包、入金，再到主控台查看每一筆的狀態。',
+    title: '用測試網 USDC 試用',
+    body: '連接錢包、入金，再到主控台查看每一筆的狀態。網站的錢包流程仍在驗收中，請只使用測試網資產。',
     primary: '開始入金',
     secondary: '供應商列表',
   },
