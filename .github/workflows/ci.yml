@@ -1,0 +1,152 @@
+name: CI
+
+# GitHub 只讀 repo 根目錄的 .github/；原本放在 foundry/.github 的 workflow 從未執行（FIX_PLAN N-1）。
+
+permissions: {}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FOUNDRY_VERSION: v1.7.1
+  NODE_VERSION: "22"
+
+jobs:
+  contracts:
+    name: Contracts (forge)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: foundry
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # forge fmt --check 尚未啟用：現有程式碼是否符合 forge fmt 未經確認，先確認再加入，避免 CI 一開始就是紅的。
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test
+        run: forge test
+
+      - name: Storage layout（UUPS 升級門檻，CP-11）
+        run: node scripts/check-storage-layout.js
+
+  backend:
+    name: Backend (ABI, OpenAPI, unit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      # abis:check 比對 foundry/out 的編譯產物
+      - name: forge build
+        working-directory: foundry
+        run: forge build
+
+      - name: npm ci
+        working-directory: Backend
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci # prisma generate 只需要可解析的值，不連線
+        run: npm ci
+
+      - name: npm test
+        working-directory: Backend
+        run: npm test
+
+  backend-integration:
+    name: Backend integration (anvil + PostgreSQL + Redis)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      - name: forge build
+        working-directory: foundry
+        run: forge build
+
+      - name: npm ci
+        working-directory: Backend
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        run: npm ci
+
+      # 與本機相同的測試容器（docker-compose.test.yml）；e07 與 schema 檢查以 docker exec 執行 pg_dump
+      - name: Start PostgreSQL and Redis
+        working-directory: Backend
+        run: npm run test:env:up
+
+      - name: Integration tests
+        working-directory: Backend
+        run: npm run test:int
+
+  frontend:
+    name: Frontend (build, unit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_BASE_URL: https://gateway.invalid/v1
+      NEXT_PUBLIC_CHAIN_ID: "84532"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
