@@ -1,6 +1,7 @@
 # 專案理解筆記與待確認發現（2026-10-27）
 
 > 唯讀盤點的紀錄：閱讀文件與程式，**未修改產品程式、未執行 build／測試、未部署或送交易**。基準 commit `aeaf7e9`。
+> 程式審查結果見 [CODE_REVIEW_2026-10-27.md](CODE_REVIEW_2026-10-27.md)。
 > 規則以 [協議規格 v3](Backend/docs/Protocol_Spec_v3.md) 為準；實作狀態與測試證據以 [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md)、[TODO.md](TODO.md) 為準。
 > 本檔的測試數字轉述自上述文件，本次沒有重跑。
 
