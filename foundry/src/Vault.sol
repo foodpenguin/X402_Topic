@@ -23,8 +23,15 @@ import {X402Types} from "./lib/X402Types.sol";
  *   - 結算扣款：每筆需使用者簽名 + Gateway 圈存附署 + 供應商用量簽名；任何人可代送，不受 pause 影響。
  *   - 出金：Gateway 出金簽署者的 WithdrawProof，受帳戶可用餘額限制。
  *   - Exit：ExitManager 依挑戰期規則放款，不受 pause 影響。
- *   - 沒有任何角色可以在缺少使用者簽名的情況下把使用者餘額轉給他人
+ *   - 在 owner 誠實的前提下，沒有任何角色可以在缺少使用者簽名的情況下把使用者餘額轉給他人
  *     （ROLE_CROSS_CHAIN／ROLE_PAYMENT_GATEWAY 為凍結模組，本階段部署不授予）。
+ *
+ * 信任前提（FIX_PLAN CP-1、CP-2；D17）：`pause()` 不影響逐筆結算與 Exit，但這不等於 owner 無法影響它們。
+ * owner（測試網為單一 EOA、無 timelock）仍可移動資金或阻斷這些路徑：
+ *   - setAuthorizedContract 把 ROLE_DISPUTE／ROLE_EXIT 或凍結角色指派給任意地址（可直接改動或轉出餘額）；
+ *   - Registry.setVault／setDisputeContract 改變質押與罰沒的去向；
+ *   - 更換或撤銷附署者與出金簽署者（撤銷會讓已附署、尚未結算的項目無法上鏈）；
+ *   - UUPS 升級改寫任何規則。
  */
 contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeable, ReentrancyGuard, EIP712Upgradeable {
     using SafeERC20 for IERC20;
@@ -38,6 +45,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     error Vault__InvalidSignature();
     error Vault__RelayConsentInvalid();
     error Vault__RelayConsentExpired(uint256 requestTimestamp);
+    error Vault__RelayConsentFromFuture(uint256 requestTimestamp);
+    error Vault__RelayConsentUsed(bytes32 digest);
     error Vault__DailyLimitExceeded(uint256 dailyUsed, uint256 limit);
     error Vault__Unauthorized(address caller, bytes32 requiredRole);
     error Vault__EmptyBatch();
@@ -61,6 +70,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     uint256 public constant SELF_SETTLE_WINDOW = 2 hours;
     /// @dev 代送出金時，帳戶的出金請求簽名在這段時間內有效（涵蓋 proof 的有效期）
     uint256 public constant RELAY_CONSENT_WINDOW = 2 hours;
+    /// @dev 代送出金的同意可容許的未來時間（秒）；與 Gateway 的 SIGNATURE_WINDOW_SECONDS 一致（FIX_PLAN C-7）
+    uint256 public constant RELAY_CONSENT_MAX_SKEW = 300;
     /// @notice 平台手續費上限（basis points）
     uint256 public constant MAX_SETTLEMENT_FEE_BPS = 1000;
 
@@ -110,6 +121,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     mapping(address => uint256) private _reserved;                   // 爭議保留額（不可出金／Exit；已附署的結算仍可扣款，見 _trySettle）
     mapping(bytes32 => Bond) private _bonds;                         // disputeId → 保證金
     uint256 private _totalBondHeld;
+    // ── 2026-10 新增（只能附加在既有變數之後）──
+    mapping(bytes32 => bool) private _usedRelayConsent;              // 已用過的代送出金同意（FIX_PLAN C-7）
 
     struct Bond {
         address payer;
@@ -207,7 +220,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     /// @notice 代送的供應商出金：任何人可送出，款項仍只付給 `provider` 本人（Gasless 出金）
     /// @dev proof 的型別、nonce 與檢查都與 providerWithdraw 相同，只是帳戶由參數指定而不是 msg.sender。
     ///      自行出金時「帳戶本人送出交易」就是同意；代送時改以帳戶對 WithdrawRequest{account, amount, timestamp} 的簽名為同意
-    ///      （與帳戶向 Gateway 申請出金時簽的是同一份），且只在 RELAY_CONSENT_WINDOW 內有效。
+    ///      （與帳戶向 Gateway 申請出金時簽的是同一份），且只在 RELAY_CONSENT_WINDOW 內有效；
+    ///      時間戳不可晚於區塊時間 RELAY_CONSENT_MAX_SKEW 以上，同一份同意只能用於一次出金。
     ///      因此單有出金簽署金鑰不足以把任何帳戶的餘額推出 Vault：還需要該帳戶近期對同一金額簽過出金請求。
     function providerWithdrawFor(
         address provider,
@@ -239,14 +253,22 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit UserWithdrawn(user, amount, nonce);
     }
 
-    /// @dev 代送出金的同意：帳戶本人對 WithdrawRequest 的簽名（EOA；D12），且簽名時間在視窗內
+    /// @dev 代送出金的同意：帳戶本人對 WithdrawRequest 的簽名（EOA；D12），簽名時間在視窗內，且未用過。
+    ///      未來時間戳的同意會讓視窗從未來才開始計算，等於長期有效，因此只容許時鐘誤差（C-7）。
     function _checkRelayConsent(address account, uint256 amount, uint256 requestTimestamp, bytes calldata accountSignature)
         private
-        view
     {
+        if (requestTimestamp > block.timestamp + RELAY_CONSENT_MAX_SKEW) revert Vault__RelayConsentFromFuture(requestTimestamp);
         if (block.timestamp > requestTimestamp + RELAY_CONSENT_WINDOW) revert Vault__RelayConsentExpired(requestTimestamp);
         bytes32 digest = X402Types.withdrawRequestDigest(account, amount, requestTimestamp, address(this));
         if (account == address(0) || _recover(digest, accountSignature) != account) revert Vault__RelayConsentInvalid();
+        if (_usedRelayConsent[digest]) revert Vault__RelayConsentUsed(digest);
+        _usedRelayConsent[digest] = true;
+    }
+
+    /// @notice 某份代送出金的同意（WithdrawRequest 的 digest）是否已被使用
+    function isRelayConsentUsed(bytes32 digest) external view returns (bool) {
+        return _usedRelayConsent[digest];
     }
 
     /// @notice 國庫出金（僅 owner）

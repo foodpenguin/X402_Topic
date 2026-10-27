@@ -4,7 +4,15 @@
 
 "use strict";
 
+const fs = require("fs");
+const path = require("path");
+const { ethers } = require("ethers");
 const generated = require("./abis.generated.json");
+
+/** ABI 檔的版本：abis.generated.json 內容（LF 換行）的 keccak256。部署腳本寫入 manifest，啟動時核對（FIX_PLAN CP-8） */
+const ABI_VERSION = ethers.keccak256(
+  ethers.toUtf8Bytes(fs.readFileSync(path.join(__dirname, "abis.generated.json"), "utf8").replace(/\r\n/g, "\n"))
+);
 
 // 鏈上 enum 的索引順序（foundry/src/interface/IDispute.sol）
 const DISPUTE_STATUS = ["OPENED", "EVIDENCE_PERIOD", "ARBITRATION", "RESOLVED", "REJECTED", "AUTO_RESOLVED", "TIMED_OUT"];
@@ -73,4 +81,5 @@ module.exports = {
   DISPUTE_RESOLUTION,
   EXIT_STATUS,
   SETTLEMENT_REJECT_REASON,
+  ABI_VERSION,
 };

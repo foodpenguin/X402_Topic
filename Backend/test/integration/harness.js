@@ -120,6 +120,7 @@ function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {
     ...process.env,
     WITHDRAW_SIGNER: w(ROLE.withdrawSigner),
     ATTESTATION_SIGNER: w(ROLE.attestationSigner),
+    ABI_VERSION: require("../../src/chain/abis").ABI_VERSION,
     FOUNDRY_DISABLE_NIGHTLY_WARNING: "1",
   };
   if (challengePeriod) env.CHALLENGE_PERIOD = String(challengePeriod);

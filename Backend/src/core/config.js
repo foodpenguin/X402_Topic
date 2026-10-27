@@ -184,6 +184,8 @@ const config = {
     contracts,
     // manifest 的部署區塊；未使用 manifest 時必須以 INDEXER_START_BLOCK 明確指定（TASK-IX-05）
     deployBlock: manifest ? Number(manifest.deployBlock) : null,
+    // manifest 記錄的後端 ABI 檔雜湊（FIX_PLAN CP-8）；舊 manifest 沒有此欄位時為 null，不核對
+    abiVersion: manifest && manifest.abiVersion && manifest.abiVersion !== "unrecorded" ? manifest.abiVersion : null,
     protocolVersion: "v3",
     usdcDecimals: 6,
   },

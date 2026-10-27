@@ -366,7 +366,12 @@ paths:
                       properties:
                         exitId: { type: string }
                         amount: { $ref: "#/components/schemas/Amount" }
-                        claimable: { $ref: "#/components/schemas/Amount" }
+                        claimable:
+                          allOf: [{ $ref: "#/components/schemas/Amount" }]
+                          description: 顯示用：amount − outstandingChallenged（下限 0）。實際放款 = min(amount, 領取當下可用餘額 − outstandingChallenged)，以鏈上為準
+                        outstandingChallenged:
+                          allOf: [{ $ref: "#/components/schemas/Amount" }]
+                          description: 仍有效的被挑戰上限總和；被挑戰的圈存結算或過了結算期限後，任何人可呼叫 ExitManager.releaseChallenges 釋放
                         requestedAt: { type: integer }
                         claimableAt: { type: integer }
                         status: { type: string, enum: [ACTIVE, FINALIZED, CANCELLED] }

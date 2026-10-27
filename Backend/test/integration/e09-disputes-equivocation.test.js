@@ -238,9 +238,16 @@ test("E9 雙簽：Gateway 拒絕第二個金額並保存兩份簽名；任何人
   // 同金額的兩份回報不是雙簽
   await assert.rejects(() => env.send(asAnyone.slashEquivocation(A, ra.signature, A, ra.signature)));
   await env.send(asAnyone.slashEquivocation(A, ra.signature, Bn, rb.signature));
-  // 每張憑證只罰一次
-  await assert.rejects(() => env.send(asAnyone.slashEquivocation(A, ra.signature, Bn, rb.signature)));
   await env.sync();
+  const stakeMid = (await env.read.registry.getProvider(env.address("provider"))).stakeAmount;
+  const userMid = await env.chainBalance("user");
+  // 每張憑證只罰一次、只補償一次：重複舉證不再 revert（FIX_PLAN C-3），但不會再罰沒或再付款
+  await env.send(asAnyone.slashEquivocation(A, ra.signature, Bn, rb.signature));
+  await env.send(asAnyone.claimEquivocationCompensation(macaroonIdHash));
+  await env.sync();
+  assert.equal((await env.read.registry.getProvider(env.address("provider"))).stakeAmount, stakeMid);
+  assert.equal(await env.chainBalance("user"), userMid);
+  assert.equal(await env.read.dispute.owedEquivocationCompensation(macaroonIdHash), 0n);
 
   const stakeAfter = (await env.read.registry.getProvider(env.address("provider"))).stakeAmount;
   const slashed = stakeBefore / 10n;
@@ -250,7 +257,10 @@ test("E9 雙簽：Gateway 拒絕第二個金額並保存兩份簽名；任何人
   assert.equal(provBefore - (await env.chainBalance("provider")), 2_000000n);
   assert.equal(stakeBefore - stakeAfter, slashed);
   assert.equal((await env.prisma.provider.findUnique({ where: { address: env.address("provider") } })).stakeAmount, stakeAfter);
-  assert.equal(await env.prisma.auditLog.count({ where: { action: "EQUIVOCATION_SLASHED" } }), 1);
+  // 第二次舉證也留下稽核紀錄（罰沒 0、補償 0）；補償只付一次，由 EquivocationCompensated 記錄
+  assert.equal(await env.prisma.auditLog.count({ where: { action: "EQUIVOCATION_SLASHED" } }), 2);
+  assert.equal(await env.prisma.auditLog.count({ where: { action: "EQUIVOCATION_COMPENSATED" } }), 1);
+  assert.equal(await env.prisma.processedEvent.count({ where: { status: "DEAD" } }), 0);
   await env.assertReconciled(assert);
 });
 
@@ -382,4 +392,33 @@ test("E9 曝險上限的並行簽發（FIX_PLAN B-2；放在最後：會用完 p
   const ok = results.filter((r) => r.status === 200);
   assert.equal(ok.length, 1, j(results.map((r) => [r.status, r.body.code])));
   assert.ok(results.filter((r) => r.status !== 200).every((r) => r.body.code === 40050), "the others hit the exposure limit");
+});
+
+test("E9 罰沒到低於 MIN_STAKE（FIX_PLAN N-12；放在 B-2 之後：會停用 provider2）：供應商被下架，Gateway 不再對它簽發", async () => {
+  const provider2 = env.address("provider2");
+  const minStake = await env.read.registry.getMinStake();
+  assert.equal((await env.read.registry.getProvider(provider2)).stakeAmount, minStake, "provider2 staked exactly the minimum");
+
+  // provider2 對同一張憑證簽了兩個金額：任何人可舉證，罰沒質押的 10%
+  const macaroonIdHash = ethers.hexlify(ethers.randomBytes(32));
+  const now = env.clock.nowSec();
+  const a = await env.signReport("provider2", macaroonIdHash, 1_000000n, now);
+  const b = await env.signReport("provider2", macaroonIdHash, 2_000000n, now);
+  const A = { macaroonId: macaroonIdHash, actualAmount: 1_000000n, reportedAt: BigInt(now) };
+  const B = { macaroonId: macaroonIdHash, actualAmount: 2_000000n, reportedAt: BigInt(now) };
+  await env.send(env.contracts(env.wallets.other).dispute.slashEquivocation(A, a.sig, B, b.sig));
+  await env.sync();
+
+  const info = await env.read.registry.getProvider(provider2);
+  assert.equal(info.stakeAmount, minStake - minStake / 10n);
+  assert.equal(info.isActive, false, "deactivated below MIN_STAKE");
+  const row = await env.prisma.provider.findUnique({ where: { address: provider2 } });
+  assert.equal(row.isActive, false);
+  assert.equal(row.stakeAmount, info.stakeAmount);
+
+  // Gateway 不再對下架的供應商簽發（issuanceService 檢查 isActive）
+  const t = await env.issue("user2", "provider2", 1_000000n);
+  assert.equal(t.res.status, 403, j(t.res.body));
+  assert.equal(t.res.body.code, 40020);
+  await env.assertReconciled(assert);
 });

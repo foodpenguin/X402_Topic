@@ -693,6 +693,17 @@ const dispute = {
     });
   },
 
+  // 雙簽補償（FIX_PLAN C-3／C-4）：款項經 Vault.executeDisputeRefund（DisputeRefundExecuted，refId 為 macaroonId）
+  // 與 Registry.compensate（ProviderCompensated）記帳；這裡只留稽核紀錄
+  async EquivocationCompensated(c, a) {
+    await c.audit("EQUIVOCATION_COMPENSATED", {
+      macaroonId: a.macaroonId.toLowerCase(),
+      provider: a.provider,
+      user: a.user,
+      amount: a.amount,
+    });
+  },
+
   EvidencePeriodUpdated: governance,
 };
 
@@ -714,8 +725,30 @@ const exitManager = {
       status: "ACTIVE",
     });
   },
+  // 挑戰不再直接扣減 claimable（FIX_PLAN C-1／C-2）：每筆被挑戰的圈存以 ExitChallengeRecorded 記錄上限，
+  // 結算或過期後以 ChallengeReleased 釋放。remainingClaimable = amount − 仍有效的挑戰（下限 0），僅供顯示。
+  // 同一筆 challenge 交易先發出各筆 ExitChallengeRecorded，最後才是 ExitChallenged。
   async ExitChallenged(c, a) {
     await c.patch("exitRequest", { id: exitId(c, a) }, { claimable: BigInt(a.remainingClaimable) });
+  },
+  async ExitChallengeRecorded(c, a) {
+    const row = await c.tx.exitRequest.findUnique({ where: { id: exitId(c, a) }, select: { outstandingChallenged: true } });
+    if (!row) throw new PermanentEventError(`exitRequest not found: ${exitId(c, a)}`);
+    await c.patch("exitRequest", { id: exitId(c, a) }, { outstandingChallenged: row.outstandingChallenged + BigInt(a.cap) });
+  },
+  async ChallengeReleased(c, a) {
+    const row = await c.tx.exitRequest.findUnique({ where: { id: exitId(c, a) }, select: { amount: true, outstandingChallenged: true } });
+    if (!row) throw new PermanentEventError(`exitRequest not found: ${exitId(c, a)}`);
+    const released = BigInt(a.amount);
+    if (released > row.outstandingChallenged) {
+      // 鏡像漏了某筆 ExitChallengeRecorded：不把差額截成 0 掩蓋，改為停止套用並留下死信
+      throw new PermanentEventError(`release ${released} exceeds mirrored outstanding ${row.outstandingChallenged} for ${exitId(c, a)}`);
+    }
+    const outstanding = row.outstandingChallenged - released;
+    await c.patch("exitRequest", { id: exitId(c, a) }, {
+      outstandingChallenged: outstanding,
+      claimable: outstanding >= row.amount ? 0n : row.amount - outstanding,
+    });
   },
   async ExitFinalized(c, a) {
     await c.patch("exitRequest", { id: exitId(c, a) }, { status: "FINALIZED", payout: BigInt(a.payout) });
@@ -828,4 +861,7 @@ async function revert(tx, record) {
   }
 }
 
-module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, resetInterfaces, contractNameOf };
+// 測試用：確認每個合約事件都有處理方式（沒有的事件會被當成死信，並以 '*' 暫停全部帳戶）
+const _handlerTable = { HANDLERS, COMMON, IGNORED };
+
+module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, resetInterfaces, contractNameOf, _handlerTable };

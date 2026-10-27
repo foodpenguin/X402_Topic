@@ -440,4 +440,181 @@ contract ExitManagerTest is TestSetup {
         exitManager.finalizeExit();
         assertEq(usdc.balanceOf(address(vault)), vault.getUserBalance(user1) + vault.getTreasuryBalance());
     }
+
+    // ── FIX_PLAN C-1／C-2：挑戰只在領取時保留一次，已結算或已過期的挑戰可以釋放 ──
+
+    function _ids(bytes32 a) internal pure returns (bytes32[] memory ids) {
+        ids = new bytes32[](1);
+        ids[0] = a;
+    }
+
+    /// @dev C-1：部分 Exit 被挑戰時，挑戰額不再同時扣減申報額與可用餘額。
+    ///      修正前：餘額 100、申報 50、挑戰 30 → 付 min(50 − 30, 100 − 30) = 20。
+    function test_C1_partialExit_challengeNotSubtractedTwice() public {
+        vm.prank(user1);
+        exitManager.requestExit(50e6);
+        _challenge(_liveAuth(keccak256("c1"), 30e6));
+        assertEq(exitManager.getExit(user1).claimable, 20e6, "display: amount minus outstanding");
+        assertEq(exitManager.getOutstandingChallenged(exitManager.getExit(user1).exitId), 30e6);
+
+        vm.warp(block.timestamp + EXIT_WINDOW);
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        exitManager.finalizeExit();
+        assertEq(usdc.balanceOf(user1) - before, 50e6, "min(50, 100 - 30)");
+        assertEq(vault.getUserBalance(user1), 50e6);
+    }
+
+    /// @dev C-2：被挑戰的圈存在領取前上鏈結算後，釋放挑戰，已扣款的債務不再重複保留。
+    ///      修正前：申報 100、挑戰 30、之後結算 30 → 付 min(70, 70 − 30) = 40。
+    function test_C2_challengedThenSettled_releaseAvoidsDoubleCount() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("c2"), 30e6);
+        _challenge(auth);
+        (uint256 applied,) = _post(_makeItem(auth, 30e6));
+        assertEq(applied, 1);
+        assertEq(vault.getAvailableBalance(user1), 70e6);
+
+        vm.warp(block.timestamp + EXIT_WINDOW);
+        uint256 exitId = exitManager.getExit(user1).exitId;
+        vm.expectEmit(true, true, true, true, address(exitManager));
+        emit IExitManager.ChallengeReleased(user1, exitId, auth.macaroonId, 30e6);
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        exitManager.finalizeExitWithRelease(_ids(auth.macaroonId));
+        assertEq(usdc.balanceOf(user1) - before, 70e6, "everything left after the settled debt");
+        assertEq(vault.getUserBalance(user1), 0);
+        assertEq(exitManager.getOutstandingChallenged(exitId), 0);
+    }
+
+    /// @dev 任何人可釋放（例如 Gateway 的挑戰服務）；本人之後以 finalizeExit 領取
+    function test_C2_releaseByAnyone_thenFinalize() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("c2b"), 30e6);
+        _challenge(auth);
+        _post(_makeItem(auth, 10e6)); // 實際只用了 10
+        vm.prank(relayer);
+        assertEq(exitManager.releaseChallenges(user1, _ids(auth.macaroonId)), 30e6);
+        assertEq(exitManager.getExit(user1).claimable, 100e6);
+        vm.warp(block.timestamp + EXIT_WINDOW);
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        exitManager.finalizeExit();
+        assertEq(usdc.balanceOf(user1) - before, 90e6);
+    }
+
+    /// @dev 被挑戰的圈存一直沒結算、結算期限也過了：債務消滅，釋放後全額領取
+    function test_release_afterSettleDeadline_fullPayout() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("expired"), 30e6);
+        _challenge(auth);
+        uint256 deadline = auth.expiresAt + vault.SETTLEMENT_GRACE() + vault.SELF_SETTLE_WINDOW();
+        assertEq(exitManager.getChallengeInfo(exitManager.getExit(user1).exitId, auth.macaroonId).settleDeadline, deadline);
+
+        vm.warp(deadline);
+        // 期限當下仍可結算：不能釋放
+        assertEq(exitManager.releaseChallenges(user1, _ids(auth.macaroonId)), 0);
+        vm.warp(deadline + 1);
+        assertEq(exitManager.releaseChallenges(user1, _ids(auth.macaroonId)), 30e6);
+        // 重複釋放無作用
+        assertEq(exitManager.releaseChallenges(user1, _ids(auth.macaroonId)), 0);
+
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        exitManager.finalizeExit();
+        assertEq(usdc.balanceOf(user1) - before, 100e6);
+    }
+
+    /// @dev 仍可能結算的挑戰不能被釋放：上限照樣留在 Vault
+    function test_release_noop_whileStillSettleable() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("live"), 30e6);
+        _challenge(auth);
+        vm.warp(block.timestamp + EXIT_WINDOW);
+        assertEq(exitManager.releaseChallenges(user1, _ids(auth.macaroonId)), 0);
+        // 沒被挑戰的 ID 也無作用
+        assertEq(exitManager.releaseChallenges(user1, _ids(keccak256("never"))), 0);
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        exitManager.finalizeExitWithRelease(_ids(auth.macaroonId));
+        assertEq(usdc.balanceOf(user1) - before, 70e6);
+        assertEq(vault.getUserBalance(user1), 30e6, "the cap stays in the Vault");
+    }
+
+    /// @dev 被挑戰的上限大於領取當下的餘額：飽和減法，沒有可領取時回 NothingToClaim（不是算術溢位）
+    function test_finalize_outstandingAboveBalance_saturates() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        _challenge(_liveAuth(keccak256("big"), 90e6));
+        _settle(keccak256("other"), 30e6, 30e6); // 發起前的另一筆債務上鏈：餘額 70 < 被挑戰的 90
+        vm.warp(block.timestamp + EXIT_WINDOW);
+        vm.prank(user1);
+        vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__NothingToClaim.selector, user1));
+        exitManager.finalizeExit();
+    }
+
+    function test_release_revert_noActiveExit_andTooMany() public {
+        vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__NoActiveExit.selector, user1));
+        exitManager.releaseChallenges(user1, _ids(keccak256("x")));
+        vm.prank(user1);
+        exitManager.requestExit(10e6);
+        bytes32[] memory many = new bytes32[](exitManager.MAX_RELEASE_ITEMS() + 1);
+        vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__TooManyItems.selector, many.length));
+        exitManager.releaseChallenges(user1, many);
+    }
+
+    function test_challengedIds_recorded() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        _challenge(_liveAuth(keccak256("a"), 10e6));
+        _challenge(_liveAuth(keccak256("b"), 5e6));
+        _challenge(_liveAuth(keccak256("a"), 10e6)); // 冪等
+        bytes32[] memory ids = exitManager.getChallengedIds(exitManager.getExit(user1).exitId);
+        assertEq(ids.length, 2);
+        assertEq(ids[0], keccak256("a"));
+        assertEq(ids[1], keccak256("b"));
+        assertEq(exitManager.getChallengedTotal(exitManager.getExit(user1).exitId), 15e6);
+    }
+
+    /// @dev 不變量（fuzz）：任何順序的挑戰、結算、釋放與領取，放款不超過「可用餘額 − 仍有效的挑戰」，
+    ///      也不超過申報額；全額 Exit 且沒有結算時，結果與修正前相同（餘額 − 挑戰）。
+    function testFuzz_exitPayoutBound(uint96 amountSeed, uint96 capSeed, uint8 settleSeed, bool release, bool expire) public {
+        uint256 bal = vault.getAvailableBalance(user1);
+        uint256 amount = bound(uint256(amountSeed), 1, bal);
+        uint256 cap = bound(uint256(capSeed), 1, bal);
+        vm.prank(user1);
+        exitManager.requestExit(amount);
+        X402Types.LockAuthorization memory auth = _liveAuth(keccak256("fz"), cap);
+        _challenge(auth);
+        uint256 settled = settleSeed % 3 == 0 ? 0 : bound(uint256(settleSeed), 1, cap);
+        if (settled != 0) _post(_makeItem(auth, settled));
+
+        uint256 deadline = auth.expiresAt + vault.SETTLEMENT_GRACE() + vault.SELF_SETTLE_WINDOW();
+        vm.warp(expire ? deadline + 1 : block.timestamp + EXIT_WINDOW);
+        if (release) exitManager.releaseChallenges(user1, _ids(auth.macaroonId));
+
+        uint256 exitId = exitManager.getExit(user1).exitId;
+        uint256 available = vault.getAvailableBalance(user1);
+        uint256 outstanding = exitManager.getOutstandingChallenged(exitId);
+        uint256 free = available > outstanding ? available - outstanding : 0;
+        uint256 expected = amount < free ? amount : free;
+        uint256 before = usdc.balanceOf(user1);
+        vm.prank(user1);
+        if (expected == 0) {
+            vm.expectRevert(abi.encodeWithSelector(ExitManager.Exit__NothingToClaim.selector, user1));
+            exitManager.finalizeExit();
+            return;
+        }
+        exitManager.finalizeExit();
+        uint256 paid = usdc.balanceOf(user1) - before;
+        assertEq(paid, expected);
+        assertLe(paid, amount);
+        // 仍有效的挑戰上限沒有被帶走
+        assertGe(vault.getUserBalance(user1), outstanding < available ? outstanding : available);
+        if (settled == 0 && !release && amount == bal) assertEq(paid, bal > cap ? bal - cap : 0);
+    }
 }

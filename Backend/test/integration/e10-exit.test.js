@@ -170,12 +170,44 @@ test("E10 鏡像落後時簽發的 600 筆圈存：分頁分批全部挑戰，�
   const mirror = await env.prisma.exitRequest.findFirst({ where: { account: user2 } });
   assert.equal(mirror.claimable, 0n);
   assert.equal(mirror.lastError, null);
+  // 鏡像記錄每筆被挑戰的上限（ExitChallengeRecorded；FIX_PLAN C-1／C-2）
+  assert.equal(mirror.outstandingChallenged, BigInt(N) * cap);
+  assert.equal(await env.read.exitManager.getOutstandingChallenged(onChainExit.exitId), BigInt(N) * cap);
   const r2 = await env.workers.exitChallenger.runOnce();
   assert.equal(r2.challenged, 0, "idempotent across runs");
 
-  // 可領取時間到了：沒有可領金額（全部被保留）；使用者可取消後之後再發起
+  // 可領取時間到了：被挑戰的圈存仍可能結算，沒有可領金額（全部被保留）
   await env.warp(5 * 3600);
   await assert.rejects(() => env.send(em.finalizeExit()));
   assert.equal(await env.chainBalance("user2"), 6_000000n, "funds stay in the Vault backing the challenged credentials");
-  await env.send(em.cancelExit());
+
+  // 過了這些圈存的結算期限：債務已消滅，挑戰可以釋放（C-2）。Gateway 也把過期的圈存放回可用餘額
+  await env.warp(3600);
+  for (;;) {
+    const ex = await env.workers.expiry.runOnce();
+    assert.equal(ex.chainUnknown, false);
+    if (ex.expired === 0) break;
+  }
+  const ids = [...(await env.read.exitManager.getChallengedIds(onChainExit.exitId))];
+  assert.equal(ids.length, N);
+  // 每次最多釋放 MAX_RELEASE_ITEMS（500）筆：先釋放一批，最後一批與領取同一筆交易
+  await env.send(env.contracts(env.wallets.other).exitManager.releaseChallenges(user2, ids.slice(0, 500)));
+  await env.sync();
+  const partial = await env.prisma.exitRequest.findFirst({ where: { account: user2 } });
+  assert.equal(partial.outstandingChallenged, 100n * cap);
+  assert.equal(partial.claimable, 6_000000n - 100n * cap);
+
+  const before = await env.read.usdc.balanceOf(user2);
+  await env.send(em.finalizeExitWithRelease(ids.slice(500)));
+  assert.equal((await env.read.usdc.balanceOf(user2)) - before, 6_000000n, "full amount once every challenge is released");
+  await env.sync();
+  const done = await env.prisma.exitRequest.findFirst({ where: { account: user2 } });
+  assert.equal(done.status, "FINALIZED");
+  assert.equal(done.payout, 6_000000n);
+  assert.equal(done.outstandingChallenged, 0n);
+  assert.equal(await env.prisma.processedEvent.count({ where: { status: "DEAD" } }), 0);
+  const acct = await env.account("user2");
+  assert.equal(acct.locked, 0n);
+  assert.equal(acct.available, 0n);
+  await env.assertReconciled(assert);
 });

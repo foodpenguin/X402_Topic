@@ -489,6 +489,7 @@ router.get(
         exitId: e.exitId.toString(),
         amount: e.amount.toString(),
         claimable: e.claimable.toString(),
+        outstandingChallenged: e.outstandingChallenged.toString(),
         requestedAt: _unix(e.requestedAt),
         claimableAt: _unix(e.claimableAt),
         status: e.status,
@@ -528,7 +529,9 @@ router.get(
     if (!p || p.chainId !== config.chain.chainId) throw new ApiError("PROVIDER_NOT_FOUND");
     const [account, activeDisputeCount] = await Promise.all([
       _readAccount(addr),
-      prisma.dispute.count({ where: { providerAddress: addr, status: { in: ["OPENED", "EVIDENCE_PERIOD", "ARBITRATION"] } } }),
+      // 合約只寫入 EVIDENCE_PERIOD 與各種結案狀態（OPENED、ARBITRATION 是保留值，仲裁期以時間判定）；
+      // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期（FIX_PLAN CP-13）
+      prisma.dispute.count({ where: { providerAddress: addr, status: "EVIDENCE_PERIOD" } }),
     ]);
     res.json({
       ..._serializeProvider(p),

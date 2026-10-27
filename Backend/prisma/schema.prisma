@@ -1,21 +1,23 @@
 // schema.prisma
-// X402 AI Cross-chain Micropayment System — 完整資料庫 Schema
-// 版本: v2.0 (2026-07-16)
+// X402 AI Cross-chain Micropayment System — 資料庫 Schema（協議 v3；規格見 docs/Protocol_Spec_v3.md）
 //
-// v2.0 變更（純支付介面 + 免審核 + 免信任，見 docs/X402_Interface_Design.md §4）:
-//   - MacaroonTicket 新增 userLockSignature / gatewayAttestation / lockNonce
-//     → 爭議與 v2 Exit 挑戰的證據，**簽發當下即存，事後不可補**
-//   - MacaroonTicket 新增 settlementBatchId → 結算入帳歸屬
-//   - 新 Model SettlementBatch → 每小時 postSettlementBatch() 的審計記錄
-//   - Provider.syncedFromChain → 免審核原則：建檔只能來自 Indexer 鏈上事件
-//   - Provider.pubKey 改選填 → 資料層出協議，E2EE 降為 metadata
-//   - DisputeReason 收窄為可客觀裁決的兩項（OVERCHARGE / SERVICE_NOT_DELIVERED）
+// v3（D8）：PostgreSQL 是鏈下帳本的權威來源，Redis 只是可重建的投影。
+//   - 資金異動一律以 LedgerEntry 的雙邊分錄記錄（opKey 冪等；重組以反向分錄撤銷），Account 是各桶餘額的彙總（§7）。
+//   - 鏈上事件經 Indexer 寫入（ProcessedEvent 冪等、IndexerState 分開記錄掃描進度與套用進度、死信不標示為同步完成）。
+//   - 逐筆結算（D13）：MacaroonTicket ↔ SettlementTx／SettlementTxItem；出金 Withdrawal；Exit、爭議、跨鏈、Gasless 代送各有鏡像表。
+//   - 風控與對帳：RelayBudget、ReconciliationHold、ReconciliationRun（FIX_PLAN 階段 2）。
 //
-// 使用方式:
-//   1. 確保 .env 中 DATABASE_URL 指向正確的 PostgreSQL 資料庫
-//   2. npx prisma migrate dev --name init  (建立資料庫 + 初始 migration)
-//   3. 手動執行 migrations/001_check_constraints.sql (CHECK 約束 + GIN 索引)
-//   4. npx prisma generate (產生 Prisma Client)
+// 保留的 v2 舊表與欄位（FIX_PLAN F5）：v3 程式不讀寫，保留是因為既有部署的歷史資料與遷移證據不得遺棄（AGENTS.md「遷移須保留…歷史證據」）。
+//   - SettlementBatch、IndexerCursor、SolverIntent：v2 的批次結算、掃描水位與舊跨鏈墊付紀錄；只由 scripts/migrate-v3.js 讀取以遷移。
+//   - TreasuryLedger、BalanceSnapshot：v2 的國庫明細與 Redis 對帳快照；v3 改以 LedgerEntry 與 ReconciliationRun 取代。
+//   - User.availableBalance、Provider.pendingBalance 等 v2 餘額欄位：見 migrations/0002_v3_ledger。
+//   刪除前須先確認所有環境都已完成遷移並另行封存，不能在一般遷移中順手移除。
+//
+// 使用方式：
+//   1. DATABASE_URL 指向 PostgreSQL。
+//   2. npx prisma migrate deploy（依序套用 prisma/migrations/ 下的遷移；不要用 migrate dev 重建既有環境）。
+//   3. npx prisma generate。
+//   既有的 v2 資料庫另需執行 scripts/migrate-v3.js 回填（見 migrations/0002_v3_ledger 的說明）。
 
 generator client {
   provider = "prisma-client-js"
@@ -808,7 +810,8 @@ model ExitRequest {
   exitId        BigInt
   account       String   @db.VarChar(42)
   amount        BigInt   @db.BigInt
-  claimable     BigInt   @db.BigInt
+  claimable     BigInt   @db.BigInt                 // 顯示用：amount − outstandingChallenged（下限 0）；實際放款另受可用餘額限制
+  outstandingChallenged BigInt @default(0) @db.BigInt // 仍有效的被挑戰上限總和（ExitChallengeRecorded − ChallengeReleased；C-1／C-2）
   requestedAt   DateTime @db.Timestamptz(3)
   claimableAt   DateTime @db.Timestamptz(3)
   status        ExitRequestStatus @default(ACTIVE)
