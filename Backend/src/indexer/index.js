@@ -158,8 +158,10 @@ async function handleReorg(prisma, provider) {
   const chainId = config.chain.chainId;
   const last = await prisma.indexedBlock.findFirst({ where: { chainId }, orderBy: { number: "desc" } });
   if (!last) return null;
+  // RPC 回傳 null（節點落後、負載平衡到另一個節點）是「不知道」，不是雜湊不符：這一輪不撤銷任何事件，下一輪再試（FIX_PLAN B-3）
   const tip = await provider.getBlock(Number(last.number));
-  if (tip && tip.hash === last.hash) return null;
+  if (!tip) throw new Error(`rpc: block ${last.number} unavailable (the node returned null); not treating it as a reorg`);
+  if (tip.hash === last.hash) return null;
 
   const stored = await prisma.indexedBlock.findMany({
     where: { chainId },
@@ -169,7 +171,9 @@ async function handleReorg(prisma, provider) {
   let ancestor = null;
   for (const b of stored) {
     const onChain = await provider.getBlock(Number(b.number));
-    if (onChain && onChain.hash === b.hash) {
+    // 祖先搜尋途中拿不到區塊同樣中止：略過它可能把共同祖先找得太早，撤銷不該撤銷的事件
+    if (!onChain) throw new Error(`rpc: block ${b.number} unavailable while searching for the common ancestor; retrying next round`);
+    if (onChain.hash === b.hash) {
       ancestor = b.number;
       break;
     }
@@ -227,8 +231,10 @@ async function tick() {
     const ancestor = await handleReorg(prisma, provider);
     if (ancestor !== null) state = await prisma.indexerState.findUnique({ where: { id: state.id } });
   } catch (e) {
-    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: `reorg: ${e.message}`.slice(0, 500) } });
-    log("alert", "reorg handling failed", { error: e.message });
+    // 拿不到區塊是 RPC 的問題（下一輪再試）；其餘是重組處理本身失敗（例如深度超過保存範圍），需要人工處理
+    const rpc = /^rpc: /.test(e.message);
+    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: (rpc ? e.message : `reorg: ${e.message}`).slice(0, 500) } });
+    log(rpc ? "error" : "alert", rpc ? "block unavailable during reorg check; retrying next round" : "reorg handling failed", { error: e.message });
     return { idle: true, error: e.message };
   }
 

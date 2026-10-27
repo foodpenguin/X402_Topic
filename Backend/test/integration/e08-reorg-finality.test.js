@@ -68,7 +68,7 @@ test("E8 入金、結算、爭議退款所在的區塊被重組：全部撤銷�
   const appliedOnA = await env.prisma.processedEvent.count({ where: { status: "APPLIED" } });
 
   // ── 重組：回到分叉點，改走分支 B ──
-  await env.provider.send("evm_revert", [snap]);
+  await env.reorg(snap);
   env.clock.setOffsetSeconds(clockBase);
   await env.mintAndDeposit("user2", 2_000000n);
   await env.sync();
@@ -121,13 +121,16 @@ test("E8 連續重組（撤銷後再載回先前的鏈狀態）：帳本仍與�
   assert.equal((await env.account("user")).available, before + 1_000000n);
   const stateBefore = await env.provider.send("anvil_dumpState", []);
 
-  await env.provider.send("evm_revert", [snap]);
+  await env.reorg(snap);
   await env.mine(3);
   await env.sync();
   assert.equal((await env.account("user")).available, before, "deposit reverted");
 
-  // 再載回含入金的原鏈狀態
+  // 再載回含入金的原鏈狀態；新分支長過已索引的高度（真實的鏈在重組後繼續長高，見 env.reorg）
+  const tip = await env.provider.getBlockNumber();
   await env.provider.send("anvil_loadState", [stateBefore]);
+  const loaded = await env.provider.getBlockNumber();
+  if (tip >= loaded) await env.mine(tip - loaded + 1);
   await env.sync();
   const now = (await env.account("user")).available;
   const chain = await env.chainBalance("user");
@@ -172,6 +175,43 @@ test("E8 safe 區塊不可用：Indexer 停在原地並回報 degraded，不降�
   assert.equal((await env.account("user")).available, before.available + 3_000000n);
   const meta2 = await env.api("GET", "/meta");
   assert.equal(meta2.body.indexer.status, "synced");
+  await env.assertReconciled(assert);
+});
+
+test("E8 RPC 對已索引的區塊回傳 null（節點落後、負載平衡）：當成未知、不撤銷任何事件；恢復後照常同步（FIX_PLAN B-3）", async () => {
+  await env.mintAndDeposit("user", 1_000000n);
+  await env.sync();
+  await env.assertReconciled(assert);
+  const before = {
+    reverted: await env.prisma.processedEvent.count({ where: { status: "REVERTED" } }),
+    applied: await env.prisma.processedEvent.count({ where: { status: "APPLIED" } }),
+    reorgs: (await env.prisma.indexerState.findFirst()).reorgCount,
+    user: (await env.account("user")).available,
+  };
+  const last = await env.prisma.indexedBlock.findFirst({ orderBy: { number: "desc" } });
+  // 最後索引的區塊與它之前的幾個，前 6 次查詢都回傳 null
+  const hidden = new Set([0n, 1n, 2n].map((d) => ethers.toQuantity(last.number - d)));
+  env.faults.rules.push({ method: "eth_getBlockByNumber", match: (p) => hidden.has(p[0]), mode: "null", times: 6 });
+  await env.mine(2);
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await env.indexer.tick();
+      assert.match(String(r.error), /^rpc: block \d+ unavailable/, j(r));
+      const st = await env.prisma.indexerState.findFirst();
+      assert.match(st.lastError, /^rpc: /);
+      assert.equal(st.reorgCount, before.reorgs, "not counted as a reorg");
+    }
+    assert.equal(await env.prisma.processedEvent.count({ where: { status: "REVERTED" } }), before.reverted, "nothing was reverted");
+    assert.equal((await env.account("user")).available, before.user, "balances unchanged");
+  } finally {
+    env.faults.rules.length = 0;
+  }
+  await env.sync();
+  const st = await env.prisma.indexerState.findFirst();
+  assert.equal(st.lastError, null);
+  assert.equal(st.reorgCount, before.reorgs);
+  assert.equal(await env.prisma.processedEvent.count({ where: { status: "REVERTED" } }), before.reverted);
+  assert.ok((await env.prisma.processedEvent.count({ where: { status: "APPLIED" } })) >= before.applied);
   await env.assertReconciled(assert);
 });
 

@@ -45,9 +45,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // ── helpers ─────────────────────────────────
 
-function _pagination(req, defaultSize = 20) {
+function _pagination(req, defaultSize = 20, maxSize = 100) {
   const page = Math.min(100000, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
-  const pageSize = Math.min(100, Math.max(1, Number.parseInt(req.query.pageSize, 10) || defaultSize));
+  const pageSize = Math.min(maxSize, Math.max(1, Number.parseInt(req.query.pageSize, 10) || defaultSize));
   return { page, pageSize, skip: (page - 1) * pageSize, take: pageSize };
 }
 
@@ -305,7 +305,28 @@ router.get(
   })
 );
 
-/** 整批匯出：供應商備份自己的證據以便 Gateway 失聯時自行結算；AuthQuery.macaroonId = "*" */
+/** 證據匯出的游標：上一頁最後一列的 (createdAt, macaroonId)；以 base64url 的 JSON 傳遞，內容不是秘密 */
+function _encodeCursor(t) {
+  return Buffer.from(JSON.stringify({ t: t.createdAt.toISOString(), m: t.macaroonId }), "utf8").toString("base64url");
+}
+function _decodeCursor(text) {
+  try {
+    const c = JSON.parse(Buffer.from(String(text), "base64url").toString("utf8"));
+    const t = new Date(c.t);
+    if (typeof c.t !== "string" || Number.isNaN(t.getTime()) || typeof c.m !== "string" || !UUID_RE.test(c.m)) throw new Error("bad");
+    return { createdAt: t, macaroonId: c.m };
+  } catch {
+    throw new ApiError("BAD_REQUEST", "invalid cursor");
+  }
+}
+
+/**
+ * 整批匯出：供應商備份自己的證據以便 Gateway 失聯時自行結算；AuthQuery.macaroonId = "*"
+ * - onChainStatus 可用逗號分隔多個值（例如 QUEUED,SENDING：等待上鏈與交易在途，Gateway 停機時最需要的兩種）
+ * - 帶 cursor（空字串為第一頁）時以 (createdAt, macaroonId) 的游標分頁，回應帶 nextCursor（null 表示沒有下一頁）：
+ *   匯出期間有憑證新增或狀態改變時，offset 分頁會漏掉或重複，游標不會（FIX_PLAN F-4）。不帶 cursor 時維持頁碼分頁
+ * - 每頁最多 200 筆（減少頁數；AuthQuery 簽名的時間窗只有 SIGNATURE_WINDOW_SECONDS）
+ */
 router.get(
   "/provider/:address/evidence",
   validateAddressParam,
@@ -313,7 +334,7 @@ router.get(
   requireAuthQuery(() => "*"),
   asyncRoute(async (req, res) => {
     if (req.authAccount !== req.params.address) throw new ApiError("FORBIDDEN");
-    const { page, pageSize, skip, take } = _pagination(req, 50);
+    const { page, pageSize, skip, take } = _pagination(req, 50, 200);
     const where = {
       providerAddress: req.params.address,
       chainId: config.chain.chainId,
@@ -321,17 +342,27 @@ router.get(
       settleDeadline: { not: null },
     };
     if (req.query.onChainStatus) {
-      if (!ONCHAIN_STATUSES.includes(String(req.query.onChainStatus))) throw new ApiError("BAD_REQUEST", "Unknown onChainStatus");
-      where.onChainStatus = String(req.query.onChainStatus);
+      const wanted = [...new Set(String(req.query.onChainStatus).split(",").map((x) => x.trim()))];
+      if (wanted.length === 0 || wanted.some((x) => !ONCHAIN_STATUSES.includes(x))) throw new ApiError("BAD_REQUEST", "Unknown onChainStatus");
+      where.onChainStatus = { in: wanted };
     }
     if (req.query.since) {
       const since = Number(req.query.since);
       if (!Number.isSafeInteger(since) || since < 0 || since > 4102444800) throw new ApiError("BAD_REQUEST", "since must be unix seconds");
       where.createdAt = { gte: new Date(since * 1000) };
     }
+    const cursorMode = req.query.cursor !== undefined;
+    const after = cursorMode && req.query.cursor !== "" ? _decodeCursor(req.query.cursor) : null;
+    const pageWhere = after
+      ? { AND: [where, { OR: [{ createdAt: { gt: after.createdAt } }, { createdAt: after.createdAt, macaroonId: { gt: after.macaroonId } }] }] }
+      : where;
     const prisma = getPrisma();
     const [rows, total] = await Promise.all([
-      prisma.macaroonTicket.findMany({ where, orderBy: { createdAt: "asc" }, skip, take }),
+      prisma.macaroonTicket.findMany({
+        where: pageWhere,
+        orderBy: [{ createdAt: "asc" }, { macaroonId: "asc" }],
+        ...(cursorMode ? { take } : { skip, take }),
+      }),
       prisma.macaroonTicket.count({ where }),
     ]);
     res.json({
@@ -341,7 +372,8 @@ router.get(
         onChainStatus: t.onChainStatus,
         evidence: credential.buildEvidence({ chainId: config.chain.chainId, vault: config.chain.contracts.vault, ticket: t }),
       })),
-      pagination: _pageMeta(page, pageSize, total),
+      pagination: _pageMeta(cursorMode ? 1 : page, pageSize, total),
+      ...(cursorMode ? { nextCursor: rows.length === take ? _encodeCursor(rows[rows.length - 1]) : null } : {}),
     });
   })
 );

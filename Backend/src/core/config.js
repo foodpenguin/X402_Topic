@@ -200,7 +200,8 @@ const config = {
 
   settlement: {
     intervalMs: int("SETTLEMENT_INTERVAL_MS", 60 * 60 * 1000), // 每小時（D19）
-    // 單筆交易的項目數上限。實測每筆約 78k gas（forge test_gas_batchSizes），50 筆約 3.9M。
+    // 單筆交易的項目數上限。EXP-3 實測每筆 87k（同一對帳戶）～137k gas（各不相同）、calldata 約 1 KB；
+    // 50 筆約 4.4M～6.9M gas、50 KB。啟動時檢查不超過單筆交易的 gas 與大小上限（見 validate）。
     batchSize: int("SETTLEMENT_BATCH_SIZE", 50),
     maxBatchesPerRun: int("SETTLEMENT_MAX_BATCHES_PER_RUN", 40),
     txTimeoutMs: int("SETTLEMENT_TX_TIMEOUT_MS", 120000),
@@ -383,6 +384,12 @@ const config = {
  * 啟動時驗證 — 依進程角色檢查所需設定是否齊全
  * @param {'api'|'worker'|'indexer'|'script'} role
  */
+// 結算批次的上限（N-3）：每筆最壞情況的 gas 與 calldata 長度，以及低於 Base 單筆交易上限、留出餘裕的交易上限
+const SETTLEMENT_ITEM_MAX_GAS = 137000;
+const SETTLEMENT_ITEM_MAX_BYTES = 1000;
+const SETTLEMENT_TX_MAX_GAS = 14000000;
+const SETTLEMENT_TX_MAX_BYTES = 100000;
+
 function validate(role) {
   const missing = [];
 
@@ -446,6 +453,15 @@ function validate(role) {
     if (!(g.maxGasPriceGwei >= 0) || !(g.sourceMaxGasPriceGwei >= 0)) throw new Error("GASLESS_*_MAX_GAS_PRICE_GWEI 必須為非負數");
   }
   if (config.zap.feeTiers.some((f) => !Number.isInteger(f) || f <= 0 || f >= 1000000)) throw new Error("ZAP_FEE_TIERS 格式錯誤");
+
+  // 結算批次不得超過單筆交易的上限（FIX_PLAN N-3）：Base 的單筆交易 gas 上限 16,777,216、交易池約 128 KiB。
+  // 以每筆最壞情況 137k gas、1 KB 估算，留出估算誤差：一批超過上限時整批送不出去，積壓的憑證會一路逼近結算期限
+  const b = config.settlement.batchSize;
+  if (!Number.isInteger(b) || b < 1) throw new Error("SETTLEMENT_BATCH_SIZE 至少為 1");
+  if (b * SETTLEMENT_ITEM_MAX_GAS + 21000 > SETTLEMENT_TX_MAX_GAS || b * SETTLEMENT_ITEM_MAX_BYTES > SETTLEMENT_TX_MAX_BYTES) {
+    const max = Math.min(Math.floor((SETTLEMENT_TX_MAX_GAS - 21000) / SETTLEMENT_ITEM_MAX_GAS), Math.floor(SETTLEMENT_TX_MAX_BYTES / SETTLEMENT_ITEM_MAX_BYTES));
+    throw new Error(`SETTLEMENT_BATCH_SIZE (${b}) 超過單筆交易的 gas 或大小上限；最多 ${max}`);
+  }
 
   // 金鑰不得共用（任何環境；單鑰洩漏不得導致全部權限失守）
   const keys = [

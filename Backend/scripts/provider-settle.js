@@ -17,7 +17,11 @@
 //   PROVIDER_KEY   供應商私鑰。用於付 gas；使用 --from-payment 時也用來簽 UsageReport。
 //                  （送出者不必是供應商本人，任何有 gas 的帳戶都可代送已簽好的證據。）
 //
-// <file.json> 可以是單一證據包、證據包陣列，或 { data: [{ evidence }] }（整批匯出的格式）。
+// <file.json> 可以是單一證據包、證據包陣列、{ data: [{ evidence }] }（Gateway 的整批匯出）、
+// { items: [{ evidence }] }（前端的整批匯出檔）或 { ticket, evidence }（單張下載）；格式見 sdk/provider/evidence.js。
+//
+// 項目多時依交易的 gas 與大小上限分成多筆交易、期限早的先送（Base 的單筆交易約 120 筆就會超過上限）。
+// 交易等待逾時後會以同一個 nonce 提高手續費重送，最多等 --max-wait-minutes（預設 30）分鐘。
 //
 // 時間規則（由合約強制，本腳本只是事先檢查並說明）：
 //   now ≤ expiresAt + SETTLEMENT_GRACE              需要 Gateway 結算附署
@@ -32,19 +36,14 @@ const { ethers } = require("ethers");
 
 // 結算邏輯在 sdk/（供應商端的參考實作；不依賴 Gateway 的程式）
 const credential = require("../sdk/common/credential");
-const { selfSettle } = require("../sdk/provider/settle");
+const { selfSettle, memoryPendingTx } = require("../sdk/provider/settle");
+const { loadEvidenceFile } = require("../sdk/provider/evidence");
 
 const VAULT_ABI = require(path.join(__dirname, "..", "src", "chain", "abis.generated.json")).Vault;
 
 function arg(name) {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
-}
-
-function loadEvidence(file) {
-  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  const list = Array.isArray(raw) ? raw : Array.isArray(raw.data) ? raw.data : [raw];
-  return list.map((x) => x.evidence || x);
 }
 
 /** 由收到的 PaymentPayload 與自簽的用量回報組出證據包（從未向 Gateway 回報的憑證） */
@@ -76,11 +75,32 @@ async function main() {
   const { chainId } = await provider.getNetwork();
   const wallet = new ethers.Wallet(process.env.PROVIDER_KEY, provider);
 
-  const evidences = evidenceFile ? loadEvidence(evidenceFile) : [await fromPayment(paymentFile, arg("--amount"), wallet, Number(chainId))];
+  const evidences = evidenceFile ? loadEvidenceFile(evidenceFile) : [await fromPayment(paymentFile, arg("--amount"), wallet, Number(chainId))];
   if (evidences.length === 0) throw new Error("no evidence found");
-  const out = await selfSettle({ wallet, evidences, dryRun, vaultAbi: VAULT_ABI });
-  console.log(JSON.stringify(out, null, 2));
-  process.exit(dryRun || out.posted === 0 || (out.applied === out.posted && out.rejected.length === 0) ? 0 : 1);
+
+  // 交易還在途（等待逾時）時繼續等、必要時提高手續費；同一個在途紀錄只存在這個行程裡
+  const pendingTx = memoryPendingTx();
+  const until = Date.now() + Number(arg("--max-wait-minutes") || 30) * 60_000;
+  const all = { txs: [], rejected: [] };
+  let out;
+  for (;;) {
+    out = await selfSettle({ wallet, evidences, dryRun, vaultAbi: VAULT_ABI, pendingTx });
+    all.txs.push(...out.txs);
+    all.rejected.push(...out.rejected);
+    const more = out.pending || out.items.some((i) => /waiting for the previous batch|not sent this round/.test(i.reason || ""));
+    if (dryRun || !more || Date.now() > until) break;
+  }
+  // 最後一次呼叫的 items 反映每張憑證的最終狀態；txs 與 rejected 累計所有呼叫
+  out.txs = all.txs;
+  out.rejected = all.rejected;
+  out.posted = all.txs.reduce((n, x) => n + x.items.length, 0) || out.posted;
+  out.applied = all.txs.reduce((n, x) => n + x.applied, 0);
+  out.tx = all.txs.length ? all.txs[all.txs.length - 1].hash : null;
+  console.log(JSON.stringify(out, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2));
+  // 送不出去、RPC 錯誤：這次沒有完成，非零結束讓呼叫端知道要再試
+  const failed = out.items.some((i) => /^(could not send|rpc |gas estimation failed)/.test(i.reason || ""));
+  const ok = dryRun || (!out.pending && !failed && (out.posted === 0 || (out.applied === out.posted && out.rejected.length === 0)));
+  process.exit(ok ? 0 : 1);
 }
 
 main().catch((e) => {

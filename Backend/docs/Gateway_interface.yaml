@@ -218,16 +218,25 @@ paths:
     get:
       tags: [settlement]
       summary: 供應商整批匯出自己的結算證據
-      description: 需 `AuthQuery{account = address, macaroonId = "*", timestamp}` 簽名。
+      description: |
+        需 `AuthQuery{account = address, macaroonId = "*", timestamp}` 簽名。
+        帶 `cursor`（第一頁為空字串）時以 (createdAt, macaroonId) 的游標分頁，回應帶 `nextCursor`；
+        匯出期間有憑證新增或狀態改變時不漏不重。不帶 `cursor` 時以頁碼分頁（相容舊版）。每頁最多 200 筆。
       parameters:
         - { $ref: "#/components/parameters/AddressPath" }
         - { $ref: "#/components/parameters/AuthAccount" }
         - { $ref: "#/components/parameters/AuthTimestamp" }
         - { $ref: "#/components/parameters/AuthSignature" }
         - { name: since, in: query, schema: { type: integer }, description: Unix 秒；只回傳此後建立的憑證 }
-        - { name: onChainStatus, in: query, schema: { $ref: "#/components/schemas/OnChainStatus" } }
+        - name: onChainStatus
+          in: query
+          description: 一個或以逗號分隔的多個 OnChainStatus（例如 `QUEUED,SENDING`）
+          schema: { type: string, example: "QUEUED,SENDING" }
+        - { name: cursor, in: query, schema: { type: string }, description: 上一頁回應的 nextCursor；第一頁為空字串 }
         - { $ref: "#/components/parameters/Page" }
-        - { $ref: "#/components/parameters/PageSize" }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
       responses:
         "200":
           description: OK
@@ -246,6 +255,11 @@ paths:
                         onChainStatus: { $ref: "#/components/schemas/OnChainStatus" }
                         evidence: { $ref: "#/components/schemas/Evidence" }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+                  nextCursor:
+                    type: string
+                    nullable: true
+                    description: 只在請求帶 cursor 時出現；null 表示沒有下一頁
+        "400": { description: 未知的 onChainStatus 或無效的 cursor }
         "401": { description: 缺少或無效的 AuthQuery 簽名 }
         "403": { description: 簽署者不是該供應商 }
 

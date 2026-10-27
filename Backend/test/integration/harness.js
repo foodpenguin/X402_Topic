@@ -442,6 +442,17 @@ function helpers(env) {
       await provider.send("anvil_mine", [ethers.toQuantity(n)]);
     },
 
+    /**
+     * 模擬重組：回到快照，新分支再長過原本的高度（真實的鏈在重組後繼續長高）。
+     * 只回到較短的高度時，RPC 對已索引的高度回傳 null；Indexer 把它當成「不知道」而等待，不會撤銷（FIX_PLAN B-3）。
+     */
+    async reorg(snapshot) {
+      const tip = await provider.getBlockNumber();
+      await provider.send("evm_revert", [snapshot]);
+      const now = await provider.getBlockNumber();
+      if (tip >= now) await provider.send("anvil_mine", [ethers.toQuantity(tip - now + 1)]);
+    },
+
     /** 同時推進鏈上時間與 Gateway 時鐘 */
     async warp(seconds) {
       await provider.send("evm_increaseTime", [seconds]);

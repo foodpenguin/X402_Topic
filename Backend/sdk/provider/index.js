@@ -29,10 +29,13 @@ const credential = require("../common/credential");
 const session = require("../common/session");
 const e2ee = require("../common/e2ee");
 const { MemoryStore, FileStore, StoreConflict } = require("./store");
-const { selfSettle, SKIP } = require("./settle");
+const { selfSettle, SKIP, DEFAULTS: SETTLE_DEFAULTS } = require("./settle");
 const { ALREADY_SETTLED, DEADLINE_PASSED } = SKIP;
 
 const H = t.HEADERS;
+const SETTLE_TX_KIND = "self-settle-tx";
+// 不再改變的會話狀態：已在鏈上結算、已逾期
+const TERMINAL = new Set(["SETTLED_ONCHAIN", "LAPSED"]);
 
 function readBody(req, limit) {
   if (Buffer.isBuffer(req.rawBody)) return Promise.resolve(req.rawBody);
@@ -76,7 +79,8 @@ function readBody(req, limit) {
  * @param {object} [o.autoSettle]                 期限前自動自行結算（由 reporter 的巡檢執行）。省略時不會自動送鏈，必須自己呼叫 settleOnChain
  * @param {import('ethers').Signer} o.autoSettle.wallet        付 gas 的帳戶（已連上 RPC）；不必是供應商本人
  * @param {number} [o.autoSettle.delaySeconds=60]              寬限期結束後多久開始送（寬限期內留給 Gateway）
- * @param {number} [o.autoSettle.retrySeconds=300]             沒送成或結果未知時，多久後再試
+ * @param {number} [o.autoSettle.retrySeconds=300]             沒送成或結果未知時，多久後再試（必須大於等待收據的逾時）
+ * @param {object} [o.autoSettle.limits]                       覆寫 settle.js 的 DEFAULTS（每批 gas／位元組上限、等待逾時、提高手續費的時機與上限）
  * @param {{grace:number, selfSettleWindow:number}} [o.autoSettle.windows]  結算寬限期與自行結算時段（秒）；省略時讀鏈上的 Vault
  * @param {()=>number} [o.now]                    Unix 秒；測試用
  */
@@ -100,12 +104,50 @@ function createProvider(o) {
   if (autoSettle && !(autoSettle.wallet && autoSettle.wallet.provider)) throw new Error("autoSettle.wallet is required (a signer connected to an RPC; it pays the gas)");
   const settleDelay = autoSettle?.delaySeconds ?? 60;
   const settleRetry = autoSettle?.retrySeconds ?? 300;
+  const settleLimits = autoSettle?.limits || {};
+  // 送出後等待收據的時間必須短於認領期限：否則還在等的時候，認領就過期、被下一輪（或另一個行程）重新認領再送一次
+  if (autoSettle && Number(settleLimits.waitTimeoutMs ?? SETTLE_DEFAULTS.waitTimeoutMs) >= settleRetry * 1000) {
+    throw new Error("autoSettle.retrySeconds must be longer than the receipt wait timeout (limits.waitTimeoutMs)");
+  }
   const doSelfSettle = o.selfSettle || selfSettle; // 測試可替換
   const maxBody = o.maxBodyBytes ?? 1024 * 1024;
   const handlerTimeoutMs = o.handlerTimeoutMs ?? 60000;
   const e2eePublicKey = o.e2eePrivateKey ? e2ee.publicKeyOf(o.e2eePrivateKey) : null;
   const log = o.logger || (() => {});
   const priceOf = async (req) => BigInt(typeof o.price === "function" ? await o.price(req) : o.price);
+
+  /**
+   * 自行結算的在途交易紀錄（settle.js 的 pendingTx 介面），保存在同一個 store：行程重啟或另一個共用 store 的行程
+   * 都能接續同一筆交易（查收據、以同一個 nonce 提高手續費），不會在等待時另送一筆。每個付 gas 的帳戶一筆。
+   * 以版本號比較後寫入；store 沒有刪除，結案時寫入 cleared。
+   */
+  /** 付 gas 帳戶的地址（測試注入的替身可能沒有 getAddress） */
+  async function _addressOf(signer) {
+    return signer && typeof signer.getAddress === "function" ? signer.getAddress() : null;
+  }
+
+  function _pendingTxStore(gasAddress) {
+    const id = ethers.id(`x402:self-settle-tx:${ctx.chainId}:${ctx.vault.toLowerCase()}:${gasAddress.toLowerCase()}`);
+    let seen = 0;
+    return {
+      async load() {
+        const r = await store.get(id);
+        seen = r ? r._v || 0 : 0;
+        return r && !r.cleared ? r : null;
+      },
+      async save(rec) {
+        const next = { ...rec, kind: SETTLE_TX_KIND, _v: seen };
+        await store.put(id, next);
+        seen = next._v;
+        rec._v = seen;
+      },
+      async clear() {
+        const next = { kind: SETTLE_TX_KIND, cleared: true, clearedAt: now(), _v: seen };
+        await store.put(id, next);
+        seen = next._v;
+      },
+    };
+  }
 
   // 每個會話一條佇列
   const locks = new Map();
@@ -537,7 +579,8 @@ function createProvider(o) {
         const ok = await _report(draft);
         s = await _update(id, (cur) => {
           for (const k of ["evidence", "reportResult", "lastReportError", "reportRejected"]) if (draft[k] !== undefined) cur[k] = draft[k];
-          cur.status = ok ? "REPORTED" : "SELF_SETTLE"; // 沒送成時證據已在本地；Gateway 恢復後 tick() 會再試
+          // 另一個共用 store 的行程可能已把它標為終態（已在鏈上結算或已逾期）：不改回待結算（FIX_PLAN B-7）
+          if (!TERMINAL.has(cur.status)) cur.status = ok ? "REPORTED" : "SELF_SETTLE"; // 沒送成時證據已在本地；Gateway 恢復後 tick() 會再試
         });
       }
       return s;
@@ -558,10 +601,29 @@ function createProvider(o) {
     }
   }
 
-  /** 巡一輪：該回報的會話回報，之前沒送成的重送 */
+  /** store 裡的會話紀錄（排除自行結算的在途交易紀錄） */
+  async function sessions() {
+    return (await store.list()).filter((r) => r && r.kind !== SETTLE_TX_KIND);
+  }
+
+  /**
+   * 巡一輪：該回報的會話回報，之前沒送成的重送。上一輪還沒結束時略過這一輪（FIX_PLAN B-4）：
+   * 自行結算可能在等收據，重入會讓同一批憑證被重新認領、再送一次。
+   */
+  let ticking = false;
   async function tick() {
+    if (ticking) return { skipped: true };
+    ticking = true;
+    try {
+      return await _tick();
+    } finally {
+      ticking = false;
+    }
+  }
+
+  async function _tick() {
     const out = { closed: 0, reported: 0, pending: 0 };
-    for (const s of await store.list()) {
+    for (const s of await sessions()) {
       const t0 = now();
       // 到期前、閒置過久，或剩餘額度已不足以再服務一次
       const exhausted = s.calls > 0 && BigInt(s.maxCap) - BigInt(s.used) < BigInt(s.lastPrice || "0");
@@ -606,7 +668,7 @@ function createProvider(o) {
     const t0 = now();
     const pending = (s) => (s.status === "SELF_SETTLE" || s.status === "REPORTED") && !!s.evidence && BigInt(s.evidence.report.actualAmount) > 0n;
     const idle = (s) => !(s.settleAttemptAt && t0 - s.settleAttemptAt < settleRetry);
-    const due = (await store.list()).filter((s) => pending(s) && idle(s) && t0 >= Number(s.expiresAt) + grace + settleDelay);
+    const due = (await sessions()).filter((s) => pending(s) && idle(s) && t0 >= Number(s.expiresAt) + grace + settleDelay);
     const mine = new Set();
     for (const s of due) {
       let claimed = false;
@@ -618,6 +680,10 @@ function createProvider(o) {
       );
       if (claimed) mine.add(s.macaroonId);
     }
+    // 上一輪留下的在途交易：即使這一輪沒有新認領的憑證，也要先查收據、必要時提高手續費
+    const gasAddress = await _addressOf(autoSettle.wallet);
+    const inflight = gasAddress ? await _pendingTxStore(gasAddress).load() : null;
+    if (inflight) for (const id of inflight.items) mine.add(id.toLowerCase());
     if (mine.size === 0) return out;
     const r = await settleOnChain(autoSettle.wallet, { only: mine });
     out.posted = r.posted;
@@ -625,7 +691,9 @@ function createProvider(o) {
     out.tx = r.tx;
     out.alreadySettled = r.items.filter((i) => i.reason === ALREADY_SETTLED).length;
     out.lapsed = r.items.filter((i) => i.reason === DEADLINE_PASSED).length;
-    if (r.posted > 0) log("info", "self-settled on-chain", { tx: r.tx, posted: r.posted, applied: r.applied, rejected: r.rejected });
+    if (r.pending) out.pending = r.pending.hash;
+    if (r.posted > 0) log("info", "self-settled on-chain", { tx: r.tx, txs: (r.txs || []).map((x) => x.hash), posted: r.posted, applied: r.applied, rejected: r.rejected });
+    if (r.pending) log("info", "self-settle transaction still pending; will check again next round", { tx: r.pending.hash, items: r.pending.items.length });
     return out;
   }
 
@@ -648,7 +716,7 @@ function createProvider(o) {
    * 後者也要納入：Gateway 接受回報後若一直沒有送上鏈，供應商必須在結算期限前自己送，否則這筆收入就沒了。
    */
   async function pendingEvidence() {
-    return (await store.list())
+    return (await sessions())
       .filter((s) => (s.status === "SELF_SETTLE" || s.status === "REPORTED") && s.evidence && BigInt(s.evidence.report.actualAmount) > 0n)
       .map((s) => s.evidence);
   }
@@ -663,20 +731,29 @@ function createProvider(o) {
     const ids = only ? new Set([...only].map((x) => x.toLowerCase())) : null;
     const evidences = (await pendingEvidence()).filter((e) => !ids || ids.has(e.macaroonId.toLowerCase()));
     if (evidences.length === 0) return { posted: 0, applied: 0, items: [], rejected: [], tx: null };
-    const result = await doSelfSettle({ wallet: gasWallet, evidences, dryRun });
+    const gasAddress = dryRun ? null : await _addressOf(gasWallet);
+    const pendingTx = gasAddress ? _pendingTxStore(gasAddress) : undefined;
+    const result = await doSelfSettle({ wallet: gasWallet, evidences, dryRun, pendingTx, limits: settleLimits });
     if (!dryRun) {
       const rejected = new Set(result.rejected.map((r) => r.macaroonId.toLowerCase()));
       for (const item of result.items) {
         const mid = item.macaroonId.toLowerCase();
-        // 這次送上鏈的，或鏈上本來就已結算的（例如 Gateway 已送）
-        const settled = (item.action === "post" && result.applied > 0 && !rejected.has(mid)) || item.reason === ALREADY_SETTLED;
+        // 這次送上鏈並套用的（逐筆依事件判定；舊版的注入函式沒有 applied 欄位時依整體結果判定），或鏈上本來就已結算的
+        const posted = item.applied === true || (item.applied === undefined && item.action === "post" && result.applied > 0 && !rejected.has(mid));
+        const settled = posted || item.reason === ALREADY_SETTLED;
         // 鏈上沒有結算紀錄，結算期限也過了：這筆款項收不到了。標記後不再重試
         const lapsed = item.reason === DEADLINE_PASSED;
-        if (!settled && !lapsed) continue;
+        // 交易還在途：延長認領，免得在等收據的時候被重新認領、再送一次
+        const inFlight = item.action === "pending";
+        if (!settled && !lapsed && !inFlight) continue;
         await withLock(mid, () =>
           _update(mid, (cur) => {
+            if (inFlight) {
+              if (!TERMINAL.has(cur.status)) cur.settleAttemptAt = now();
+              return;
+            }
             cur.status = settled ? "SETTLED_ONCHAIN" : "LAPSED";
-            if (settled && item.action === "post") cur.settleTx = result.tx;
+            if (posted) cur.settleTx = item.tx || result.tx;
           })
         );
         if (lapsed) log("error", "settlement deadline passed without an on-chain settlement; the amount is lost", { macaroonId: mid });

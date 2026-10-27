@@ -261,7 +261,7 @@ test("E2EE：竄改、換脈絡（憑證、序號、路徑、方法）、錯誤�
 
 const http = require("http");
 const os = require("os");
-const { createProvider, FileStore, MemoryStore } = require("../../sdk/provider");
+const { createProvider, FileStore, MemoryStore, StoreConflict } = require("../../sdk/provider");
 
 const PRICE = 50000n;
 const P = "/v1/work";
@@ -671,4 +671,138 @@ test("FileStore：多個行程搶同一把鎖時不會出錯，也不會同時�
     )
   );
   assert.deepEqual([done, maxInside], [240, 1]);
+});
+
+// ── FIX_PLAN B-4、B-7、B-6／N-5 的回歸 ─────────────────────────────
+
+test("供應商：巡檢不重入——上一輪還在等收據時，新的一輪略過，同一批憑證只送一次", async () => {
+  const store = new FileStore(tmpStore());
+  const clock = { t: NOW };
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const calls = [];
+  // 送鏈的替身：第一次呼叫一直等到測試放行（模擬交易卡在交易池）
+  const selfSettle = async ({ evidences }) => {
+    calls.push(evidences.map((e) => e.macaroonId));
+    await gate;
+    return { items: evidences.map((e) => ({ macaroonId: e.macaroonId, action: "post", reason: null, applied: true, tx: "0xabc" })), posted: evidences.length, applied: evidences.length, rejected: [], tx: "0xabc", txs: [], pending: null };
+  };
+  const p1 = await startProvider(store, { now: () => clock.t, selfSettle, autoSettle: { wallet: { provider: {} }, windows: WINDOWS, retrySeconds: 300 } });
+  try {
+    const c = await client("auto-settle-reentry");
+    assert.equal((await c.call(p1.url)).status, 200);
+    await p1.prov.close(c.id);
+    clock.t = EXPIRES + WINDOWS.grace + 60;
+    const first = p1.prov.reporter.tick();
+    await new Promise((r) => setTimeout(r, 50));
+    // 認領過期之後的輪次也一樣：上一輪沒結束就不進入
+    for (const dt of [10, 400, 1000]) {
+      clock.t += dt;
+      assert.deepEqual(await p1.prov.reporter.tick(), { skipped: true });
+    }
+    release();
+    await first;
+    assert.equal(calls.length, 1, "sent once");
+    assert.equal((await store.get(c.id)).status, "SETTLED_ONCHAIN");
+  } finally {
+    await p1.close();
+  }
+});
+
+test("供應商：close() 不會把另一個行程寫入的終態（SETTLED_ONCHAIN、LAPSED）改回待結算", async () => {
+  for (const final of ["SETTLED_ONCHAIN", "LAPSED"]) {
+    const store = new FileStore(tmpStore());
+    let id;
+    // 回報 Gateway 的這段時間裡，共用 store 的另一個行程把這張憑證結案；之後 Gateway 回應失敗
+    const fetchFake = async () => {
+      const rec = await store.get(id);
+      rec.status = final;
+      await store.put(id, rec);
+      throw new Error("gateway unreachable");
+    };
+    const p1 = await startProvider(store, { gatewayUrl: "http://gateway.invalid/v1", fetch: fetchFake });
+    try {
+      const c = await client("terminal-" + final);
+      id = c.id;
+      assert.equal((await c.call(p1.url)).status, 200);
+      const out = await p1.prov.close(c.id);
+      assert.equal(out.status, final);
+      assert.equal((await store.get(c.id)).status, final, "the retry of the report does not revert the final state");
+    } finally {
+      await p1.close();
+    }
+  }
+});
+
+test("供應商：autoSettle 的認領期限必須長於等待收據的逾時", () => {
+  const base = { wallet: provider, chainId: CHAIN_ID, vault: VAULT, usdc: USDC, rpc: null, price: PRICE, allowMemoryStore: true };
+  assert.throws(() => createProvider({ ...base, autoSettle: { wallet: { provider: {} }, retrySeconds: 60, limits: { waitTimeoutMs: 60_000 } } }), /retrySeconds must be longer/);
+  assert.ok(createProvider({ ...base, autoSettle: { wallet: { provider: {} }, retrySeconds: 300 } }));
+});
+
+test("FileStore：持有者崩潰留下的過期鎖，多個等待者同時清除時仍只有一個進入臨界區（300 次）", async () => {
+  const dir = tmpStore();
+  const STALE = 40;
+  const stores = Array.from({ length: 8 }, () => new FileStore(dir, { staleLockMs: STALE, lockTimeoutMs: 5000, logger: () => {} }));
+  let violations = 0;
+  for (let trial = 0; trial < 300; trial++) {
+    const id = ethers.id("stale-" + trial);
+    const lock = path.join(dir, `${id}.lock`);
+    // 崩潰的持有者：鎖檔還在，mtime 已超過過期時間
+    fs.writeFileSync(lock, "dead-holder");
+    const old = new Date(Date.now() - 10 * STALE);
+    fs.utimesSync(lock, old, old);
+    let inside = 0;
+    let maxInside = 0;
+    await Promise.all(
+      stores.map((s) =>
+        s._withLock(id, async () => {
+          inside++;
+          maxInside = Math.max(maxInside, inside);
+          await new Promise((r) => setTimeout(r, 2));
+          inside--;
+        })
+      )
+    );
+    if (maxInside !== 1) violations++;
+    assert.equal(fs.existsSync(lock), false, "the lock is released");
+  }
+  assert.equal(violations, 0, `${violations} of 300 trials had two holders inside at once`);
+});
+
+test("FileStore：同一個基準版本的 put 只有一個成功（比較後寫入在搶鎖時仍成立）", async () => {
+  const dir = tmpStore();
+  const stores = Array.from({ length: 8 }, () => new FileStore(dir, { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} }));
+  const id = ethers.id("cas");
+  await stores[0].put(id, { n: 0 });
+  const base = await stores[0].get(id);
+  for (let trial = 0; trial < 50; trial++) {
+    const cur = await stores[0].get(id);
+    // 每輪從崩潰者留下的過期鎖開始
+    const lock = path.join(dir, `${id}.lock`);
+    fs.writeFileSync(lock, "dead-holder");
+    const old = new Date(Date.now() - 1000);
+    fs.utimesSync(lock, old, old);
+    const results = await Promise.allSettled(stores.map((s, i) => s.put(id, { ...cur, n: trial * 10 + i })));
+    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, `trial ${trial}`);
+    assert.ok(results.filter((r) => r.status === "rejected").every((r) => r.reason instanceof StoreConflict));
+  }
+  assert.equal((await stores[0].get(id))._v, base._v + 50);
+});
+
+test("FileStore：等待上限必須大於過期時間；只刪除自己的鎖；持有期間更新 mtime", async () => {
+  assert.throws(() => new FileStore(tmpStore(), { lockTimeoutMs: 1000, staleLockMs: 30000 }), /lockTimeoutMs must be longer/);
+  const dir = tmpStore();
+  const s = new FileStore(dir, { staleLockMs: 3000, lockTimeoutMs: 6000, logger: () => {} });
+  const id = ethers.id("heartbeat");
+  const lock = path.join(dir, `${id}.lock`);
+  let firstMtime;
+  await s._withLock(id, async () => {
+    firstMtime = fs.statSync(lock).mtimeMs;
+    await new Promise((r) => setTimeout(r, 1300)); // 心跳間隔 = staleLockMs / 3 = 1 秒
+    assert.ok(fs.statSync(lock).mtimeMs > firstMtime, "the holder refreshes its lock while inside");
+    // 別人的鎖（例如被判定過期後由別人取得）：釋放時不刪
+    fs.writeFileSync(lock, "someone-else");
+  });
+  assert.equal(fs.readFileSync(lock, "utf8"), "someone-else");
 });

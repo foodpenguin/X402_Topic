@@ -65,6 +65,23 @@ PROVIDER_KEY=0x… node scripts/provider-settle.js --rpc $RPC_URL --from-payment
 
 腳本只需要 RPC 與付 gas 的金鑰，不依賴 Gateway 的任何服務。加 `--dry-run` 只模擬。
 
+`--evidence` 接受的檔案格式（讀檔邏輯在 `sdk/provider/evidence.js`，自己的程式也可以直接使用 `loadEvidenceFile`）：
+
+| 來源 | 形狀 |
+|---|---|
+| 前端「結算證據」頁的整批匯出 | `{ format: "settle402-evidence-export-v1", chainId, vault, totalItems, complete, items: [{ macaroonId, status, onChainStatus, evidence }] }`；檔頭的 `chainId`、`vault` 必須與每一筆一致 |
+| `GET /v1/provider/{address}/evidence` 的回應 | `{ data: [{ evidence }], pagination, nextCursor? }` |
+| 單張下載、`GET /v1/macaroons/{id}/evidence` 的回應 | `{ ticket, evidence }` |
+| 回報回應的 `evidence`、自己保存的證據包 | 單一證據包，或證據包的陣列 |
+
+整批匯出時請用游標分頁（`cursor=` 開始、之後帶回應的 `nextCursor`，每頁最多 200 筆），並把 `onChainStatus` 設為 `QUEUED,SENDING`：
+交易在途或結果未知（`SENDING`）的憑證，正是 Gateway 停機時最需要的證據。前端匯出的檔案 `complete` 為 `false` 時代表沒有取完，請重新匯出。
+
+項目很多時（Gateway 長時間停機），腳本依交易的上限分成多筆交易：單筆交易有 gas 上限（Base 為 16,777,216）與大小上限（約 128 KiB），
+每筆項目約 1 KB、87k～137k gas，約 120～145 筆就送不出去。預設每批不超過 14,000,000 gas 與 100,000 bytes，期限早的先送，逐批送出、逐批等待。
+交易卡在交易池時，腳本先簽名並保存原始交易再廣播，等待逾時後以同一個 nonce、提高手續費（每次至少 +20%，最多第一版的 5 倍）重送，
+最多等 `--max-wait-minutes`（預設 30）分鐘。付 gas 的帳戶需要支援簽名交易（例如 ethers 的 `Wallet`）。
+
 你承擔的風險（D22）：若一筆已回報的款項在 `E + 4h` 前始終無法上鏈（例如使用者鏈上餘額不足），
 Gateway 會在期限後沖銷該筆鏈下收入。Gateway 以圈存、Exit 挑戰與曝險上限降低這個情況，但不是鏈上保證。
 
@@ -116,6 +133,9 @@ provider.reporter.start();      // 憑證到期前自動回報用量；有設定
   `examples/provider-server.js` 預設開啟（`AUTO_SETTLE=0` 關閉；`SETTLE_KEY` 指定付 gas 的金鑰）。
 - 自動結算的限制：供應商的行程必須在自行結算時段（2 小時）內至少執行一次巡檢；整段時間都沒有執行的話，該憑證會被標為 `LAPSED` 並記一筆錯誤日誌。
   送出失敗或結果未知時 5 分鐘後重試；多個行程共用 store 時同一張憑證只有一個行程送。與 Gateway 同時送出時，後到的那筆被合約以 `ALREADY_SETTLED` 拒絕，只多付 gas。
+  同一個付 gas 的帳戶一次只有一筆在途的批次；在途的交易保存在 store 中，巡檢時先查收據，等了 3 分鐘仍未上鏈就以同一個 nonce 提高手續費。
+  巡檢不會重入：上一輪還在等收據時，新的一輪直接略過。`autoSettle.retrySeconds`（認領期限）必須長於等待收據的逾時（`autoSettle.limits.waitTimeoutMs`，預設 60 秒）。
+- FileStore 的鎖：持有期間定期更新鎖檔的 mtime，只有崩潰的持有者留下的鎖會在 30 秒後過期並被清除；等待上限（預設 45 秒）大於過期時間。
 - 回應會先緩衝再送出（票根要簽完整的內容），不支援串流回應。
 - 中介層不檢查服務內容；4xx／5xx 的回應不計費。
 
