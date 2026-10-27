@@ -15,6 +15,7 @@ const { config } = require("../core/config");
 const { ApiError } = require("../core/errors");
 const { getPrisma, audit } = require("../core/db");
 const gasless = require("./index");
+const { rateLimiter } = require("../redis");
 
 const { KIND } = gasless;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -255,6 +256,7 @@ async function _submitTransfer(kind, body, requestId) {
   }
   if (recovered === null) throw new ApiError("CHAIN_UNAVAILABLE");
   if (recovered !== from) throw new ApiError("INVALID_SIGNATURE");
+  await rateLimiter.assertVerified("gasless_submit", recovered); // 以簽名者本人限流（BP-5）
   Object.assign(params, { v: sig.v, r: sig.r, s: sig.s });
 
   const prisma = getPrisma();
@@ -279,12 +281,19 @@ async function _submitTransfer(kind, body, requestId) {
   if (balance < amount) throw new ApiError("INSUFFICIENT_WALLET_BALANCE", undefined, { balance: balance.toString() });
 
   if (existing) {
-    const r = await prisma.relayRequest.updateMany({
-      where: { id: existing.id, status: "FAILED" },
-      data: { status: "QUEUED", attempts: 0, lastError: null, txHash: null, sentAt: null, lastCheckedAt: null, fromBlock: BigInt(head.number) },
+    // 重新排入與新的請求走同一條檢查（FIX_PLAN B-10）：同一帳戶串行化，且不得超過排隊上限
+    const count = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `relay:${from}`);
+      const pending = await tx.relayRequest.count({ where: { account: from, status: { in: PENDING } } });
+      if (pending >= g.maxPendingPerAccount) throw new ApiError("RELAY_LIMIT_REACHED", "Too many relay requests are still pending for this account");
+      const r = await tx.relayRequest.updateMany({
+        where: { id: existing.id, status: "FAILED" },
+        data: { status: "QUEUED", attempts: 0, lastError: null, txHash: null, sentAt: null, lastCheckedAt: null, fromBlock: BigInt(head.number) },
+      });
+      return r.count;
     });
     const row = await prisma.relayRequest.findUnique({ where: { id: existing.id } });
-    return { ...(await _serializeMany(prisma, [row]))[0], replay: true, requeued: r.count > 0 };
+    return { ...(await _serializeMany(prisma, [row]))[0], replay: true, requeued: count > 0 };
   }
 
   let row;
@@ -350,9 +359,10 @@ async function enqueueWithdraw(tx, w, consent, requestId) {
   if (recent >= config.gasless.withdrawDailyLimit) {
     throw new ApiError("RELAY_LIMIT_REACHED", "Free relayed withdrawals for this account are used up for today; request the proof without relay and send it yourself");
   }
-  // 全部帳戶合計的上限：免費代送花的是 Gateway 的 gas，帳戶可以無限建立
-  const total = await tx.relayRequest.count({ where: { kind: KIND.WITHDRAW, createdAt: { gt: since } } });
-  if (total >= config.gasless.withdrawGlobalDailyLimit) {
+  // 全部帳戶合計的上限：免費代送花的是 Gateway 的 gas，帳戶可以無限建立。
+  // 以每日一列的計數原子遞增（FIX_PLAN B-9）：呼叫端只鎖了這個帳戶的列，不同帳戶並行時「先數再建」會一起通過
+  const day = utcDay(new Date());
+  if (!(await takeBudget(tx, w.chainId, KIND.WITHDRAW, day, config.gasless.withdrawGlobalDailyLimit))) {
     throw new ApiError("RELAY_LIMIT_REACHED", "The free relay budget of this gateway is used up for today; request the proof without relay and send it yourself");
   }
   const row = await tx.relayRequest.create({
@@ -368,6 +378,7 @@ async function enqueueWithdraw(tx, w, consent, requestId) {
       params: { role: w.role, requestTimestamp: String(consent.timestamp), requestSignature: consent.signature },
       withdrawalId: w.id,
       fromBlock: 0n,
+      budgetDay: new Date(`${day}T00:00:00Z`),
     },
   });
   await audit(tx, {
@@ -382,6 +393,48 @@ async function enqueueWithdraw(tx, w, consent, requestId) {
   return row;
 }
 
+/** UTC 日期（YYYY-MM-DD）：全體免費名額以 UTC 日計 */
+function utcDay(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * 原子地佔用一個名額：當天的列不存在時建立（used = 1），存在且未達上限時加一；已達上限時沒有回傳列。
+ * @returns {Promise<boolean>}
+ */
+async function takeBudget(tx, chainId, kind, day, limit) {
+  if (!(limit > 0)) return false;
+  const rows = await tx.$queryRawUnsafe(
+    `INSERT INTO "RelayBudget" ("chainId", "kind", "day", "used", "updatedAt") VALUES ($1, $2, $3::date, 1, now())
+     ON CONFLICT ("chainId", "kind", "day") DO UPDATE SET "used" = "RelayBudget"."used" + 1, "updatedAt" = now()
+     WHERE "RelayBudget"."used" < $4
+     RETURNING "used"`,
+    chainId,
+    kind,
+    day,
+    limit
+  );
+  return rows.length === 1;
+}
+
+/**
+ * 請求最後沒有上鏈（FAILED、EXPIRED、CANCELLED）時退回名額；以 budgetRefunded 保證只退一次。
+ * 必須與把請求改成終態的更新在同一個 PG 交易內呼叫。
+ */
+async function refundBudget(tx, r) {
+  if (r.kind !== KIND.WITHDRAW) return false;
+  const flagged = await tx.relayRequest.updateMany({ where: { id: r.id, budgetRefunded: false, budgetDay: { not: null } }, data: { budgetRefunded: true } });
+  if (flagged.count !== 1) return false;
+  const row = await tx.relayRequest.findUnique({ where: { id: r.id }, select: { chainId: true, budgetDay: true } });
+  await tx.$executeRawUnsafe(
+    `UPDATE "RelayBudget" SET "used" = "used" - 1, "updatedAt" = now() WHERE "chainId" = $1 AND "kind" = $2 AND "day" = $3::date AND "used" > 0`,
+    row.chainId,
+    KIND.WITHDRAW,
+    utcDay(row.budgetDay)
+  );
+  return true;
+}
+
 function relayView(row) {
   return row ? { requestId: row.id, status: row.status, txHash: row.txHash } : null;
 }
@@ -392,4 +445,4 @@ function metaSection() {
   return { enabled: g.enabled, deposit: g.deposit, burn: g.burn, withdraw: g.withdraw };
 }
 
-module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection };
+module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection, refundBudget };

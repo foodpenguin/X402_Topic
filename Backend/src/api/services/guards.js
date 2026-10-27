@@ -5,12 +5,13 @@
 
 const { config } = require("../../core/config");
 const { ApiError } = require("../../core/errors");
-const { stateId } = require("../../indexer/status");
+const { stateId, indexerHealth } = require("../../indexer/status");
 
 /**
  * 帳戶可否進行新的資金操作：
  *   - 可用餘額為負（鏈上事實與鏈下帳不符，待對帳）→ 停止
  *   - 有尚未處理的事件缺口（死信）涉及此地址 → 停止（規格 v3 §10）
+ *   - 對帳發現的資金差異尚未解除（帳本高於鏈上，或無法讀取鏈上餘額）→ 停止
  */
 async function assertAccountOperable(tx, address, account) {
   await assertIndexerLive(tx);
@@ -21,6 +22,13 @@ async function assertAccountOperable(tx, address, account) {
     address
   );
   if (gaps.length > 0) throw new ApiError("SYNC_DEGRADED");
+  // 對帳發現帳本高於鏈上（或無法讀取鏈上餘額，帳戶為 '*'）且尚未解除（FIX_PLAN BP-1）：
+  // 這時簽發的圈存附署可能對應鏈上不存在的資金，風險落在供應商身上
+  const hold = await tx.reconciliationHold.findFirst({
+    where: { chainId: config.chain.chainId, clearedAt: null, account: { in: [address, "*"] } },
+    select: { kind: true, account: true },
+  });
+  if (hold) throw new ApiError("RECONCILIATION_HOLD", undefined, { reason: hold.kind, scope: hold.account === "*" ? "all" : "account" });
 }
 
 /**
@@ -29,8 +37,8 @@ async function assertAccountOperable(tx, address, account) {
  */
 async function assertIndexerLive(tx) {
   const state = await tx.indexerState.findUnique({ where: { id: stateId() } });
-  const fresh = state && Date.now() - state.updatedAt.getTime() <= config.indexer.staleMs;
-  if (!fresh || state.lastError) {
+  // 與 /meta 的狀態用同一個判斷（indexerHealth）：/meta 顯示 synced 時這裡不會阻擋，反之亦然
+  if (indexerHealth(state).blocksFundOps) {
     throw new ApiError("SYNC_DEGRADED", "Indexer is not keeping up with the chain; fund operations are paused");
   }
 }
@@ -48,8 +56,13 @@ async function assertNoActiveExit(tx, address) {
  * 供應商曝險上限（D6，Gateway 風控）：
  *   未上鏈的應收（圈存中上限 + 已回報未上鏈）不得超過 質押 × 倍數。
  * 這是風控措施，不是鏈上保證；倍數為公開設定（/meta 可查）。
+ *
+ * 加總之前先取得這個供應商的交易層級 advisory lock（FIX_PLAN B-2）：簽發只鎖使用者的帳戶列，
+ * 不同使用者並行簽發給同一個供應商時，各自讀到的加總都不含對方，會一起通過上限。
+ * 只有簽發會取這把鎖，順序固定為「使用者列鎖 → 供應商 advisory lock」，不會與其他路徑形成死結。
  */
 async function assertProviderExposure(tx, provider, newCap) {
+  await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `exposure:${config.chain.chainId}:${provider.address}`);
   const rows = await tx.$queryRawUnsafe(
     `SELECT
        COALESCE(SUM(CASE WHEN "status" = 'LOCKED' THEN "maxCapAmount" ELSE 0 END), 0)::text AS locked,

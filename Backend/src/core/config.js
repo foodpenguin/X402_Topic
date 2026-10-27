@@ -205,8 +205,18 @@ const config = {
     batchSize: int("SETTLEMENT_BATCH_SIZE", 50),
     maxBatchesPerRun: int("SETTLEMENT_MAX_BATCHES_PER_RUN", 40),
     txTimeoutMs: int("SETTLEMENT_TX_TIMEOUT_MS", 120000),
+    // 在途交易等了這麼久仍未上鏈：以同一個 nonce 提高手續費重簽（每次至少 +feeBumpPercent%，不超過第一版的 maxFeeMultiplier 倍；N-13）
+    feeBumpAfterMs: int("SETTLEMENT_FEE_BUMP_AFTER_MS", 10 * 60 * 1000),
+    feeBumpPercent: int("SETTLEMENT_FEE_BUMP_PERCENT", 20),
+    maxFeeMultiplier: int("SETTLEMENT_MAX_FEE_MULTIPLIER", 5),
     // 交易已結案但項目仍停在 SENDING 超過此時間，且鏈上確認無紀錄時，放回佇列（例如該區塊被重組）
     stuckSweepMs: int("SETTLEMENT_STUCK_SWEEP_MS", 120000),
+  },
+
+  // 告警（FIX_PLAN BP-6）：level "alert" 的事件另外 POST 到這個網址；同一類每 throttleSeconds 秒最多一次。未設定時只寫日誌
+  alerts: {
+    webhookUrl: optional("ALERT_WEBHOOK_URL", "") || null,
+    throttleSeconds: int("ALERT_THROTTLE_SECONDS", 300),
   },
 
   withdraw: {
@@ -239,6 +249,8 @@ const config = {
     outboxMaxRetry: int("OUTBOX_MAX_RETRY", 8),
     expiryCronMs: int("EXPIRY_CRON_MS", 60 * 1000),
     reclaimCronMs: int("RECLAIM_CRON_MS", 60 * 1000),
+    // 到期與回收掃描每頁的列數（以游標往後掃，見 expiryCron／reclaimCron）
+    scanBatchSize: int("WORKER_SCAN_BATCH_SIZE", 200),
     reconciliationMs: int("RECONCILIATION_MS", 10 * 60 * 1000),
     exitChallengerMs: int("EXIT_CHALLENGER_MS", 30 * 1000),
     // 行程啟動後多久跑各個 worker 的第一輪（之後依各自的間隔）。不等滿一個間隔：每小時的結算在重啟後要先處理累積的項目
@@ -453,6 +465,17 @@ function validate(role) {
     if (!(g.maxGasPriceGwei >= 0) || !(g.sourceMaxGasPriceGwei >= 0)) throw new Error("GASLESS_*_MAX_GAS_PRICE_GWEI 必須為非負數");
   }
   if (config.zap.feeTiers.some((f) => !Number.isInteger(f) || f <= 0 || f >= 1000000)) throw new Error("ZAP_FEE_TIERS 格式錯誤");
+
+  if (config.alerts.webhookUrl) {
+    let u = null;
+    try {
+      u = new URL(config.alerts.webhookUrl);
+    } catch {
+      u = null;
+    }
+    const local = u && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+    if (!u || !(u.protocol === "https:" || (local && u.protocol === "http:"))) throw new Error("ALERT_WEBHOOK_URL 必須是 https 網址（本機可用 http）");
+  }
 
   // 結算批次不得超過單筆交易的上限（FIX_PLAN N-3）：Base 的單筆交易 gas 上限 16,777,216、交易池約 128 KiB。
   // 以每筆最壞情況 137k gas、1 KB 估算，留出估算誤差：一批超過上限時整批送不出去，積壓的憑證會一路逼近結算期限

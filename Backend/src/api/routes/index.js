@@ -1103,7 +1103,7 @@ router.get(
       conflictingTickets: conflicts,
       outboxLagSeconds: oldestOutbox ? Math.floor((Date.now() - oldestOutbox.createdAt.getTime()) / 1000) : 0,
       indexer: await indexerStatus.getStatus(prisma),
-      lastReconciliation: reconciliation.lastResult(),
+      lastReconciliation: await reconciliation.lastPersisted(prisma),
     });
   })
 );

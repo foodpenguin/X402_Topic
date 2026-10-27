@@ -23,6 +23,7 @@ const credential = require("../../core/credential");
 const signer = require("../../signer");
 const chain = require("../../chain");
 const guards = require("./guards");
+const { rateLimiter } = require("../../redis");
 
 const TX_OPTS = { timeout: 15000, maxWait: 5000 };
 const MAX_INT8 = 9223372036854775807n; // 金額與 nonce 存於 PostgreSQL BIGINT
@@ -163,6 +164,7 @@ async function issue({ lockAuthorization, userSignature, allowUnprepared = false
     throw new ApiError("INVALID_LOCK_AUTH");
   }
   if (recovered !== auth.user) throw new ApiError("INVALID_LOCK_AUTH", "Signature does not match authorization.user");
+  await rateLimiter.assertVerified(allowUnprepared ? "x402_settle" : "auth_macaroon", recovered); // 以簽名者本人限流（BP-5）
 
   const nowSec = clock.nowSec();
   const expiresAtSec = Number(auth.expiresAt);

@@ -33,6 +33,7 @@ const { getPrisma } = require("../core/db");
 const { makeLoop, withSender, log } = require("./loop");
 const chain = require("../chain");
 const gasless = require("../gasless");
+const service = require("../gasless/service");
 
 const { KIND } = gasless;
 const BATCH = 25;
@@ -62,10 +63,17 @@ async function touch(prisma, r, data = {}) {
   return res.count > 0;
 }
 
+// 沒有在鏈上生效的終態：免費代送出金的名額退回（FIX_PLAN B-9）
+const NO_EFFECT = new Set(["FAILED", "EXPIRED", "CANCELLED"]);
+
 async function finish(prisma, r, status, data = {}) {
-  const res = await prisma.relayRequest.updateMany({ where: { id: r.id, status: { in: OPEN } }, data: { status, lastCheckedAt: new Date(), ...data } });
-  if (res.count > 0) log("info", "gasless-relayer", `request ${status.toLowerCase()}`, { id: r.id, kind: r.kind, txHash: data.txHash ?? r.txHash });
-  return res.count > 0;
+  const changed = await prisma.$transaction(async (tx) => {
+    const res = await tx.relayRequest.updateMany({ where: { id: r.id, status: { in: OPEN } }, data: { status, lastCheckedAt: new Date(), ...data } });
+    if (res.count > 0 && NO_EFFECT.has(status)) await service.refundBudget(tx, r);
+    return res.count > 0;
+  });
+  if (changed) log("info", "gasless-relayer", `request ${status.toLowerCase()}`, { id: r.id, kind: r.kind, txHash: data.txHash ?? r.txHash });
+  return changed;
 }
 
 const confirm = (prisma, r, d) =>

@@ -18,6 +18,7 @@ const { getPrisma, disconnect, serializeBigInt } = require("../core/db");
 const chain = require("../chain");
 const handlers = require("./handlers");
 const { assertLedgerMatchesDeployment } = require("../core/deployment");
+const alerts = require("../core/alerts");
 
 const TX_OPTS = { timeout: 30000, maxWait: 10000 };
 
@@ -29,6 +30,7 @@ function log(level, msg, extra = {}) {
   const line = JSON.stringify(serializeBigInt({ level, component: "indexer", msg, ...extra }));
   if (level === "error" || level === "alert") console.error(line);
   else console.log(line);
+  if (level === "alert") alerts.notify(`indexer:${msg}`, { level, component: "indexer", msg, ...extra }); // BP-6；不等待
 }
 
 async function ensureState(prisma) {
@@ -74,13 +76,14 @@ async function processLog(prisma, rawLog, header) {
   // 重試時必須沿用本次嘗試的世代（gen）：重組後再次出現的事件，其舊世代的 opKey 已被使用
   let genUsed = 0;
   const markDead = async (error) => {
-    // 只有 Vault 事件會改變帳本。無法解碼的 Vault 事件不知道涉及誰："*" 使所有帳戶的資金操作停止
-    // （guards.assertAccountOperable）。無法解碼的其他合約事件不阻擋任何帳戶。
+    // 無法解碼的事件不知道涉及誰："*" 使所有帳戶的資金操作停止（guards.assertAccountOperable）。
+    // 不只 Vault：ExitManager、Registry、Dispute 的事件雖然不改變帳本，Gateway 卻依它們的鏡像判斷能否簽發
+    // （例如 ExitRequested 解碼失敗時，Gateway 看不到這筆 Exit 而繼續簽發；FIX_PLAN BP-8）。
     // 可解碼的事件以其中出現的地址為受影響帳戶（例如 Exit 的鏡像缺漏時，該帳戶不得繼續簽發）。
     // Solver 合約例外：它的事件只是跨鏈流程的鏡像，入帳與否完全由 Vault 的事件決定；
     // 而且事件中的受益人由送出交易的人任意指定，不能讓它成為阻擋他人資金操作的手段。
     const contractName = handlers.contractNameOf(rawLog.address);
-    const unknownAccounts = contractName === "vault" ? ["*"] : [];
+    const unknownAccounts = contractName === "solver" ? [] : ["*"];
     const deadAccounts = (d) => (contractName === "solver" ? [] : d.accounts);
     const data = {
       ...base,

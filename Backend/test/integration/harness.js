@@ -147,6 +147,7 @@ function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {
 //          "forward-then-drop"  轉送給 anvil 執行後中斷連線（已執行但回應遺失）
 //          "error"              不轉送，回傳 JSON-RPC 錯誤
 //          "null"               不轉送，回傳 result: null（例如節點不支援某區塊標籤）
+//          "result"             不轉送，回傳 rule.result（值，或以 params 計算的函式）：模擬節點回傳特定的鏈上狀態
 async function startRpcProxy(targetUrl) {
   const faults = { down: false, rules: [], log: [] };
   // 上游回應非 200（公開 RPC 節流時的 429 等）時拋出，由外層把同樣的狀態碼回給用戶端：
@@ -180,6 +181,7 @@ async function startRpcProxy(targetUrl) {
             drop = true;
           } else if (rule.mode === "error") out.push({ jsonrpc: "2.0", id: call.id, error: { code: -32000, message: rule.message || "injected failure" } });
           else if (rule.mode === "null") out.push({ jsonrpc: "2.0", id: call.id, result: null });
+          else if (rule.mode === "result") out.push({ jsonrpc: "2.0", id: call.id, result: typeof rule.result === "function" ? rule.result(call.params || []) : rule.result });
         }
         if (drop) return req.socket.destroy();
         res.writeHead(200, { "content-type": "application/json" });

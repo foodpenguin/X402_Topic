@@ -696,6 +696,7 @@ model SettlementTx {
   txNonce      Int
   txHash       String   @unique
   rawTx        String                              // 已簽名交易，供原樣重送
+  replacements Json     @default("[]")             // 同一個 nonce、提高手續費重簽的版本：[{txHash, rawTx, signedAt, maxFeePerGas}]（N-13）
   itemCount    Int
   appliedCount Int?
   skippedCount Int?
@@ -1035,6 +1036,8 @@ model RelayRequest {
   lastCheckedAt DateTime?   @db.Timestamptz(3)
   sentAt        DateTime?   @db.Timestamptz(3)
   confirmedAt   DateTime?   @db.Timestamptz(3)
+  budgetDay     DateTime?   @db.Date                // WITHDRAW：佔用的是哪一天的全體免費名額（RelayBudget）
+  budgetRefunded Boolean    @default(false)         // 最後沒有上鏈時已退回名額（只退一次）
   createdAt     DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime    @updatedAt @db.Timestamptz(3)
 
@@ -1043,4 +1046,37 @@ model RelayRequest {
   @@index([status, finalized])
   @@index([account, createdAt])
   @@index([txHash])
+}
+
+/// 免費代送的全體每日名額（FIX_PLAN B-9）：以 INSERT … ON CONFLICT DO UPDATE … WHERE used < 上限 原子遞增
+model RelayBudget {
+  chainId   Int
+  kind      String                                  // WITHDRAW
+  day       DateTime @db.Date                       // UTC 日期
+  used      Int      @default(0)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@id([chainId, kind, day])
+}
+
+/// 對帳發現的資金差異（FIX_PLAN BP-1）：未解除時，受影響帳戶（'*' 為全部）的簽發與出金回 RECONCILIATION_HOLD
+/// 同一帳戶、同一種原因只有一筆未解除者（migration 0007 的部分唯一索引）
+model ReconciliationHold {
+  id         String    @id @default(uuid()) @db.Uuid
+  chainId    Int
+  account    String    @db.VarChar(42)              // 地址，或 '*'（無法讀取鏈上餘額時）
+  kind       String                                 // LEDGER_ABOVE_CHAIN｜CHAIN_UNKNOWN
+  detail     Json
+  detectedAt DateTime  @default(now()) @db.Timestamptz(3)
+  clearedAt  DateTime? @db.Timestamptz(3)
+
+  @@index([chainId, account, clearedAt])
+}
+
+/// 最近一次對帳的結果（FIX_PLAN BP-2）：對帳在 worker 行程執行，API 從這裡讀
+model ReconciliationRun {
+  id        String   @id                            // "{chainId}:{vault 地址小寫}"
+  chainId   Int
+  lastRunAt DateTime @db.Timestamptz(3)
+  result    Json
 }

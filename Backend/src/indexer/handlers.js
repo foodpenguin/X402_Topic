@@ -14,6 +14,7 @@
 "use strict";
 
 const { ethers } = require("ethers");
+const alerts = require("../core/alerts");
 const { config } = require("../core/config");
 const { audit, serializeBigInt } = require("../core/db");
 const ledger = require("../core/ledger");
@@ -207,19 +208,17 @@ class Ctx {
   }
 
   alert(type, extra = {}) {
-    console.error(
-      JSON.stringify(
-        serializeBigInt({
-          level: "alert",
-          type,
-          event: this.ev.name,
-          txHash: this.ev.txHash,
-          logIndex: this.ev.logIndex,
-          blockNumber: this.ev.blockNumber,
-          ...extra,
-        })
-      )
-    );
+    const event = serializeBigInt({
+      level: "alert",
+      type,
+      event: this.ev.name,
+      txHash: this.ev.txHash,
+      logIndex: this.ev.logIndex,
+      blockNumber: this.ev.blockNumber,
+      ...extra,
+    });
+    console.error(JSON.stringify(event));
+    alerts.notify(`handler:${type}`, event); // BP-6；不等待
   }
 
   async audit(action, details, targetId = null, targetType = null) {
@@ -432,6 +431,9 @@ const vault = {
     // Exit 繞過 Gateway：直接自可用餘額扣除；不足時保留為負值並由 guards 停止該帳戶
     await c.ledger("exit", [{ address: account, bucket: B.AVAILABLE, delta: -amount }]);
     await recordTx(c, "EXIT", { account, gross: amount });
+    // 放款超過帳本的可用餘額：當下就告警（規格 §7；FIX_PLAN BP-4），不等 10 分鐘一次的對帳
+    const acct = await c.tx.account.findUnique({ where: { address: account }, select: { available: true } });
+    if (acct && acct.available < 0n) c.alert("exit_payout_exceeds_ledger", { account, amount, available: acct.available });
   },
 
   async DisputeRefundExecuted(c, a) {

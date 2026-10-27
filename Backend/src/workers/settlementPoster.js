@@ -61,16 +61,82 @@ function parseReceipt(receipt) {
   return { applied, rejected };
 }
 
+/** 交易的所有版本：原始交易與以同一個 nonce 提高手續費重簽的版本（N-13），依簽名時間排序 */
+function versionsOf(stx) {
+  return [{ txHash: stx.txHash, rawTx: stx.rawTx, signedAt: stx.createdAt.toISOString() }, ...(Array.isArray(stx.replacements) ? stx.replacements : [])];
+}
+
 /**
- * 判定一筆未結案的交易。
+ * 以同一個 nonce、提高手續費重簽並廣播（N-13）。先保存再廣播；以 updatedAt 比較後寫入，
+ * 另一個行程同時提高時只有一方成功（失敗的一方不廣播）。
+ * @returns {Promise<boolean>} 是否送出新版本
+ */
+async function bumpFee(prisma, stx, versions) {
+  const provider = chain.getProvider();
+  const sender = signer.getSender(provider);
+  const latest = ethers.Transaction.from(versions[versions.length - 1].rawTx);
+  const first = ethers.Transaction.from(stx.rawTx);
+  if (latest.maxFeePerGas === null) return false; // 非 EIP-1559 的交易（不會出現：送出時固定 type 2）
+  const market = await provider.getFeeData();
+  const pct = BigInt(100 + config.settlement.feeBumpPercent);
+  const up = (v) => (BigInt(v) * pct + 99n) / 100n;
+  const cap = first.maxFeePerGas * BigInt(config.settlement.maxFeeMultiplier);
+  let maxFee = up(latest.maxFeePerGas);
+  let tip = up(latest.maxPriorityFeePerGas ?? 0n);
+  if (market.maxFeePerGas != null && market.maxFeePerGas > maxFee) maxFee = market.maxFeePerGas;
+  if (market.maxPriorityFeePerGas != null && market.maxPriorityFeePerGas > tip) tip = market.maxPriorityFeePerGas;
+  if (maxFee > cap) maxFee = cap;
+  if (tip > maxFee) tip = maxFee;
+  if (maxFee <= latest.maxFeePerGas) {
+    log("alert", "settlement", "tx still pending at the fee cap; not bumping further", { txHash: stx.txHash, maxFeePerGas: latest.maxFeePerGas });
+    return false;
+  }
+  const rawTx = await sender.signTransaction({
+    type: 2,
+    chainId: config.chain.chainId,
+    nonce: latest.nonce,
+    to: latest.to,
+    data: latest.data,
+    gasLimit: latest.gasLimit,
+    maxFeePerGas: maxFee,
+    maxPriorityFeePerGas: tip,
+  });
+  const txHash = ethers.keccak256(rawTx);
+  const next = [...(Array.isArray(stx.replacements) ? stx.replacements : []), { txHash, rawTx, signedAt: new Date().toISOString(), maxFeePerGas: maxFee.toString() }];
+  const saved = await prisma.settlementTx.updateMany({ where: { id: stx.id, updatedAt: stx.updatedAt, status: { in: ["PENDING", "SENDING"] } }, data: { replacements: next } });
+  if (saved.count !== 1) return false;
+  try {
+    await provider.broadcastTransaction(rawTx);
+  } catch (e) {
+    log("error", "settlement", "broadcast of the fee-bumped version failed; will retry", { txHash, error: e.shortMessage || e.message });
+  }
+  log("info", "settlement", "tx pending too long; re-signed with the same nonce and a higher fee", {
+    originalTxHash: stx.txHash,
+    txHash,
+    nonce: latest.nonce,
+    maxFeePerGas: maxFee,
+  });
+  return true;
+}
+
+/**
+ * 判定一筆未結案的交易。任何一個版本有收據即結案。
  * @returns {Promise<'mined'|'dropped'|'pending'>}
  */
 async function reconcileTx(prisma, stx) {
   const provider = chain.getProvider();
-  let receipt;
+  const versions = versionsOf(stx);
+  let receipt = null;
+  let mined = null;
   let nextNonce;
   try {
-    receipt = await provider.getTransactionReceipt(stx.txHash);
+    for (const v of versions) {
+      receipt = await provider.getTransactionReceipt(v.txHash);
+      if (receipt) {
+        mined = v;
+        break;
+      }
+    }
     if (!receipt) nextNonce = await provider.getTransactionCount(stx.fromAddress, "latest");
   } catch (e) {
     log("error", "settlement", "cannot determine tx outcome; keeping it in flight", { txHash: stx.txHash, error: e.message });
@@ -89,6 +155,8 @@ async function reconcileTx(prisma, stx) {
           blockNumber: BigInt(receipt.blockNumber),
           minedAt: new Date(),
           error: receipt.status === 1 ? null : "transaction reverted",
+          // 上鏈的是重簽的版本時，以它為這筆交易的雜湊；其餘版本留作紀錄
+          ...(mined.txHash !== stx.txHash ? { txHash: mined.txHash, rawTx: mined.rawTx, replacements: versions.filter((v) => v.txHash !== mined.txHash) } : {}),
         },
       });
       const items = await tx.settlementTxItem.findMany({ where: { settlementTxId: stx.id }, include: { ticket: true } });
@@ -106,7 +174,7 @@ async function reconcileTx(prisma, stx) {
       }
     });
     log("info", "settlement", "tx mined", {
-      txHash: stx.txHash,
+      txHash: mined.txHash,
       status: receipt.status,
       applied: applied.size,
       rejected: rejected.size,
@@ -129,13 +197,23 @@ async function reconcileTx(prisma, stx) {
     return "dropped";
   }
 
-  // 尚未被納入：原樣重送同一筆已簽名交易（相同 hash，不會產生第二筆扣款）
+  // 最新的版本等了 feeBumpAfterMs 仍未上鏈：以同一個 nonce 提高手續費重簽（只重送同一筆，手續費上漲時會一直卡到結算期限）
+  const latest = versions[versions.length - 1];
+  if (stx.status === "SENDING" && Date.now() - new Date(latest.signedAt).getTime() > config.settlement.feeBumpAfterMs) {
+    try {
+      if (await bumpFee(prisma, stx, versions)) return "pending";
+    } catch (e) {
+      log("error", "settlement", "fee bump failed; will retry", { txHash: stx.txHash, error: e.shortMessage || e.message });
+    }
+  }
+
+  // 尚未被納入：原樣重送最新的已簽名版本（相同 hash，不會產生第二筆扣款）
   const age = Date.now() - (stx.sentAt || stx.createdAt).getTime();
   if (stx.status === "PENDING" || age > config.settlement.txTimeoutMs) {
     try {
-      await provider.broadcastTransaction(stx.rawTx);
+      await provider.broadcastTransaction(latest.rawTx);
     } catch (e) {
-      log("error", "settlement", "rebroadcast failed; will retry", { txHash: stx.txHash, error: e.shortMessage || e.message });
+      log("error", "settlement", "rebroadcast failed; will retry", { txHash: latest.txHash, error: e.shortMessage || e.message });
     }
     await prisma.settlementTx.update({ where: { id: stx.id }, data: { status: "SENDING", sentAt: new Date() } });
   }

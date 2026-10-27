@@ -346,3 +346,40 @@ test("E9 回歸：身兼付款人的供應商被爭議保留後，先前已附�
   assert.equal(wd.status, 402);
   await env.assertReconciled(assert);
 });
+
+test("E9 曝險上限的並行簽發（FIX_PLAN B-2；放在最後：會用完 provider2 的額度）：上限只剩一筆的額度時，10 個不同使用者同時簽發，恰好 1 筆成功", async () => {
+  const provider2 = env.address("provider2");
+  const limit = 100_000000n * 10n; // provider2 質押 100 USDC × 10
+  const row = await env.prisma.$queryRawUnsafe(
+    `SELECT COALESCE(SUM(CASE WHEN "status" = 'LOCKED' THEN "maxCapAmount" ELSE 0 END), 0)::text AS locked,
+            COALESCE(SUM(CASE WHEN "status" = 'SETTLED' AND "onChainStatus" IN ('QUEUED','SENDING') THEN COALESCE("actualAmount", 0) ELSE 0 END), 0)::text AS unposted
+       FROM "MacaroonTicket" WHERE "providerAddress" = $1 AND "status" IN ('LOCKED','SETTLED') AND "settleDeadline" IS NOT NULL`,
+    provider2
+  );
+  const remaining = limit - BigInt(row[0].locked) - BigInt(row[0].unposted);
+  assert.ok(remaining > 0n);
+
+  // 10 個新的使用者，各自入金足夠的額度
+  const owner = env.contracts(env.wallets.owner);
+  const users = Array.from({ length: 10 }, () => ethers.Wallet.createRandom().connect(env.provider));
+  for (const w of users) {
+    await env.provider.send("anvil_setBalance", [w.address, ethers.toQuantity(ethers.parseEther("1"))]);
+    await env.send(owner.usdc.mint(w.address, remaining));
+    const c = env.contracts(w);
+    await env.send(c.usdc.approve(env.manifest.contracts.vault, remaining));
+    await env.send(c.vault.deposit(remaining));
+  }
+  await env.sync();
+
+  const prepared = [];
+  for (const w of users) {
+    const prep = await env.api("POST", "/auth/macaroon/prepare", { userAddress: w.address, providerAddress: provider2, maxCapAmount: String(remaining), ttlSeconds: 600 });
+    assert.equal(prep.status, 200, j(prep.body));
+    const td = prep.body.typedData;
+    prepared.push({ lockAuthorization: prep.body.lockAuthorization, userSignature: await w.signTypedData(td.domain, td.types, td.message) });
+  }
+  const results = await Promise.all(prepared.map((b) => env.api("POST", "/auth/macaroon", b)));
+  const ok = results.filter((r) => r.status === 200);
+  assert.equal(ok.length, 1, j(results.map((r) => [r.status, r.body.code])));
+  assert.ok(results.filter((r) => r.status !== 200).every((r) => r.body.code === 40050), "the others hit the exposure limit");
+});

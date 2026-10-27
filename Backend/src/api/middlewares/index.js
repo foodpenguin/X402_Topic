@@ -51,6 +51,8 @@ function cors(req, res, next) {
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, _next) {
   if (err instanceof ApiError) {
+    // 服務層的限流（以已驗證的地址；BP-5）把等待秒數放在 meta：與中介層一樣帶 Retry-After
+    if (err.key === "RATE_LIMITED" && err.meta && err.meta.retryAfter) res.set("Retry-After", String(err.meta.retryAfter));
     return res.status(err.status).json(err.toJSON(req.id));
   }
   if (err && err.type === "entity.parse.failed") {
@@ -71,6 +73,8 @@ function errorHandler(err, req, res, _next) {
  * 速率限制（Redis 固定窗口）
  *
  * 鍵：有合法地址時同時以地址與來源 IP（較高的總量上限）限流；否則只用來源 IP。
+ * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束。
+ * 需要簽名的寫入端點在驗簽之後另以已驗證的地址限流一次（redis.rateLimiter.assertVerified；BP-5）。
  * IP 取自 req.ip —— 只有設定 TRUST_PROXY 時才會採信 X-Forwarded-For。
  * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 503，避免在沒有濫用防護下簽發。
  */

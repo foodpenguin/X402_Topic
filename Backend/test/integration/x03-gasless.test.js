@@ -729,3 +729,81 @@ test("結束時：周邊合約不留資金，沒有未結案的請求，三方�
   // 代送沒有寫過帳本：帳本的每一筆入帳都對得到 Vault 的事件（由對帳確認）
   await env.assertReconciled(assert);
 });
+
+// ── FIX_PLAN B-9、B-10 的回歸 ─────────────────────────────
+
+test("全體每日免費名額（B-9）：不同帳戶並行請求時恰好用完；沒有上鏈的請求退回名額且只退一次", async () => {
+  const names = ["other", "provider2", "arbiter"];
+  for (const n of names) await env.mintAndDeposit(n, USDC(5));
+  await env.sync();
+  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const budget = async () => (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
+  const original = env.config.gasless.withdrawGlobalDailyLimit;
+  env.config.gasless.withdrawGlobalDailyLimit = (await budget()) + 1;
+  try {
+    // 三個不同帳戶同時要求代送：只剩一個名額
+    const res = await Promise.all(names.map((n) => withdraw(n, "user", USDC(1), { relay: true })));
+    const ok = res.filter((r) => r.status === 200);
+    assert.equal(ok.length, 1, j(res.map((r) => [r.status, r.body.code])));
+    assert.ok(res.filter((r) => r.status !== 200).every((r) => r.body.code === 42902));
+    const used = await budget();
+    assert.equal(used, env.config.gasless.withdrawGlobalDailyLimit);
+
+    // 那一筆代送失敗（Vault 暫停，重試到上限）→ FAILED，名額退回
+    const owner = env.contracts(env.wallets.owner).vault;
+    await env.send(owner.pause());
+    try {
+      for (let i = 0; i < 3; i++) await gw.runOnce();
+    } finally {
+      await env.send(owner.unpause());
+    }
+    const r = await env.prisma.relayRequest.findUnique({ where: { id: ok[0].body.relay.requestId } });
+    assert.deepEqual([r.status, r.budgetRefunded], ["FAILED", true]);
+    assert.equal(await budget(), used - 1, "refunded");
+    await gw.runOnce();
+    assert.equal(await budget(), used - 1, "refunded once");
+
+    // 退回的名額可以再用
+    const loser = names[res.findIndex((x) => x.status !== 200)];
+    const again = await withdraw(loser, "user", USDC(1), { relay: true });
+    assert.equal(again.status, 200, j(again.body));
+    assert.equal(await budget(), used);
+  } finally {
+    env.config.gasless.withdrawGlobalDailyLimit = original;
+  }
+});
+
+test("FAILED 的請求重新送件（B-10）：與新的請求一樣受排隊上限限制", async () => {
+  const amount = USDC(3);
+  const fee = USDC(0.02);
+  await mintDest("user2", amount);
+  const usdcAsUser2 = new ethers.Contract(cfg.deposit.usdc, TRANSFER_ABI, env.wallets.user2);
+  const failing = await signDeposit("user2", { amount, fee });
+  const first = await env.api("POST", "/gasless/deposit", failing.body);
+  assert.equal(first.status, 200, j(first.body));
+  // 把錢包裡的 USDC 全部轉走（之前的測試可能留有餘額）：模擬時 revert
+  await env.send(usdcAsUser2.transfer(env.address("owner"), await destUsdc().balanceOf(env.address("user2"))));
+  for (let i = 0; i < 3; i++) await gw.runOnce();
+  assert.equal((await request(first.body.id)).status, "FAILED");
+
+  // 帳戶已有上限數量的待處理請求
+  const max = env.config.gasless.maxPendingPerAccount;
+  await mintDest("user2", amount * BigInt(max + 1));
+  const queued = [];
+  for (let i = 0; i < max; i++) {
+    const s = await signDeposit("user2", { amount, fee });
+    const r = await env.api("POST", "/gasless/deposit", s.body);
+    assert.equal(r.status, 200, j(r.body));
+    queued.push(r.body.id);
+  }
+  const requeue = await env.api("POST", "/gasless/deposit", failing.body);
+  assert.deepEqual([requeue.status, requeue.body.code], [429, 42902], j(requeue.body));
+  assert.equal((await request(first.body.id)).status, "FAILED", "not requeued past the limit");
+
+  // 處理完後可以重新排入
+  assert.equal((await gw.runOnce()).confirmed, max);
+  const later = await env.api("POST", "/gasless/deposit", failing.body);
+  assert.deepEqual([later.status, later.body.requeued], [200, true], j(later.body));
+  assert.equal((await gw.runOnce()).confirmed, 1);
+  await env.sync();
+});
