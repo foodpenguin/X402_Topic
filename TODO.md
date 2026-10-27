@@ -275,6 +275,9 @@
 - [x] 由 PG 分錄／快照重建 balance、holds、pending、去重所需狀態及 Exit 凍結；使用可驗證的重建版本和切換方法。
 - [x] 固定鏈上區塊對帳，解釋尚未上鏈／未同步的合法差額；只自動修復 Redis 投影，不用它反向覆寫 PG 或鏈上事實。
 - [x] 驗收：已有歷史消費、進行中爭議／出金／Exit 的 fixture 重建前後相同；腳本可重跑，未知差異會告警並阻擋不安全操作。
+  > 2026-10-27 更正（FIX_PLAN BP-1、B-8）：此項原本勾選時，鏈上與 PG 不符只告警、不阻擋。現在「帳本高於鏈上」的帳戶寫入 `ReconciliationHold`，
+  > 在解除前停止簽發與出金（`RECONCILIATION_HOLD`，40909）；無法讀取鏈上餘額時以 `'*'` 全部停止（決策 D-h）；對帳快照以 REPEATABLE READ
+  > 對齊 scannedBlock，Indexer 一輪的中途不比對。證據：`Backend/test/integration/e13-risk-controls.test.js`（本機 anvil）。
 
 ### TASK-IX-03 — L2 safe 與重組恢復
 
@@ -311,6 +314,9 @@
 - [x] 對出金簽名請求建立具期限的原子防重放，鍵使用 canonical message digest／nonce，避免 compact／標準簽名繞過；Redis 不可用時寫入 fail closed。
 - [x] 定義重試是返回同一結果還是拒絕，避免失敗請求永久耗盡合法重試；和 BE-05 的持久 nonce／交易紀錄協調。
 - [x] 以驗證後身份作限流，避免可偽造地址繞過；清除未實際驗證的 batchSignature 要求，admin key 比對改為安全固定時間方式。
+  > 2026-10-27 更正（FIX_PLAN BP-5）：此項原本勾選時，中介層用的是**未驗證**的地址加來源 IP 總量上限，只是緩解。現在簽發（`auth_macaroon`、`x402_settle`）、
+  > 出金與 Gasless 送出在簽名驗證通過後另以 `rateLimiter.assertVerified(routeId, 已驗證地址)` 限流；中介層的未驗證限流保留為第一道總量上限。
+  > 其餘只讀端點仍以 IP／未驗證參數限流（不涉及資金）。
 - [x] 保持既有公開讀取；證據下載、管理與寫入接口按各自授權保護，不把 D18 擴大解讀。
 - [x] 驗收：重送、換簽名編碼、偽造地址、並行請求與 cache 故障不繞過規則；429 可被前端理解且能合理重試。
 
@@ -472,7 +478,9 @@
 依賴：TASK-FE-A3、TASK-IX-01、TASK-IX-05、TASK-TST-01。檔案：`frontend/index_html/providers/page.tsx`、`js/data/providers.ts`、對應文案。
 對照：既有卡片 → `GET /v1/providers` → Registry／Indexer Provider 投影。
 
-- [x] 移除頁面對 mockProviders 的業務依賴；名稱顯示有效 endpoint hostname 及縮寫地址，tags 有值才顯示，不捏造名稱／分類。
+- [ ] 移除頁面對 mockProviders 的業務依賴；名稱顯示有效 endpoint hostname 及縮寫地址，tags 有值才顯示，不捏造名稱／分類。
+  > 2026-10-27 改回未勾（FIX_PLAN FP-8）：mock 依賴已移除、名稱與地址照常顯示，但後端沒有任何寫入 `tags` 的來源（Registry 沒有此欄位），
+  > 因此決定**不顯示**標籤，而不是「有值才顯示」。要顯示標籤需先有 B6 Provider metadata 的規格與安全抓取。
 - [x] 價格欄改「質押」並按 USDC 格式顯示，鏈取實際 chainId；isActive 表示註冊／支付可用狀態，不宣稱服務端健康或人工審核。
 - [x] 保留既有卡片與版面；若僅顯示前 24 筆，正確提示總數及顯示範圍，不以新分頁頁面擴張範圍。空清單與失敗分開，錯誤不得回退 mock。
 - [ ] 驗收：鏈上註冊、罰沒、停用後，在 Indexer 同步加一個輪詢週期內反映；無錢包也能查詢，壞 URL 不致整頁崩潰。
@@ -531,7 +539,10 @@
 依賴：TASK-IX-02、TASK-IX-03、TASK-BE-12、TASK-BE-14。檔案：workers／Indexer metrics、維運配置與 runbook（新增／調整）。
 
 - [ ] 本階段：建立可被實際接收的告警，涵蓋 Indexer lag／gaps、Outbox 死信、未知交易、對帳差額、Exit／仲裁 deadline、治理變更與結算積壓。
+  > 2026-10-27（FIX_PLAN BP-6）：已有接收端：`ALERT_WEBHOOK_URL`（`src/core/alerts.js`，依 `ALERT_THROTTLE_SECONDS` 節流），涵蓋 worker／Indexer 的 alert 級日誌、
+  > 對帳差額與暫停、Exit 放款超過帳本、出金滑動窗（改存 Redis，多行程共享、重啟不歸零）。Exit／仲裁 deadline 的主動提醒與治理事件的讀取 API 仍未做，此項維持未勾。
 - [x] 本階段：提供死信查詢／安全重放工具、RPC 故障判斷、Redis AOF／備份設定、PG 備份與恢復演練；設定明確告警與恢復條件。
+  > 2026-10-27 更正（FIX_PLAN BP-6）：此項勾選時「告警」只是 `console.error` 的 JSON、沒有接收端；接收端見上一項的說明。
 - [ ] 主網門檻：HA、備援 RPC、權限隔離、容量與 RPO／RTO 指標，演練切換過程不降級 finality 或重送資金效果。
 - [ ] 驗收：刻意製造停擺／死信／差額能收到可追查告警，修復後回復正常；備份實際還原並對帳，不只確認檔案存在。
 
@@ -597,6 +608,10 @@
 ## 11. 後續階段清單（不混入本階段前端驗收）
 
 以下是保留的產品工作，均未開始，並不因「採納推薦」自動取得實作授權。
+
+> 2026-10-27 註（FIX_PLAN「文件過時」）：下列前四項的頁面已在 2026-10-14 的前端改版中實作（同鏈與 Gasless 入金、Zap、出金、供應商註冊、
+> 支付爭議、Exit、支付憑證與鏈上活動頁；見 [前端改版說明 §7](frontend/docs/REDESIGN_2026-10.md)），其中的「依賴」說明保留為歷史紀錄。
+> 這些頁面只有 mock／單元測試與建置驗證，**尚未以真實錢包在測試網走過**，因此不勾選。
 
 - [ ] **前端入金／使用者出金**（2026-10-04：跨鏈入金頁 `/deposit` 已實作，見 §14；同鏈入金與出金頁仍未做）：新增必要 approve／deposit／proof／withdraw 操作及狀態，依賴 BE-05／10、SC-07、完整帳本與 Indexer。原頁面沒有入口，另行安排。
 - [ ] **前端 Provider 註冊／更新／解質押／出金**：處理 stake、冷卻與爭議保留；依賴 SC-03、BE-17 及 Registry 真實狀態。
@@ -770,3 +785,47 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變。新增 /ga
 - 計畫書的兩項預期沒有照原樣成立：跨鏈入金 10 秒內可用（實測 22～33 秒到 Vault 入帳）、批次結算節省 90%（要一張憑證涵蓋約 14～22 次以上的呼叫）。見評估報告 §1。
 
 待使用者決定：是否執行 EXP-6；前端何時串接 Gasless 與 Zap（契約見 `API_v3_Frontend_Contract.md`）；是否提交與開 PR。
+
+## 16. 交付紀錄：依審查與修正規劃修正三層（2026-10-27）
+
+範圍：[FIX_PLAN_2026-10-27.md](FIX_PLAN_2026-10-27.md) 的階段 0～4（審查原文見 [CODE_REVIEW_2026-10-27.md](CODE_REVIEW_2026-10-27.md)）。
+決策 D-a～D-i 採規劃的建議選項；D-a（C-8 手續費與爭議退款）在 `settlementFeeBps > 0` 前才需要實作，本次未改。
+**本次沒有部署、沒有送出任何測試網交易**：合約修正（階段 3）要在測試網重新部署後才生效（規劃 §7.6），之前測試網上的仍是舊合約。
+
+```text
+任務 ID／負責人：FIX_PLAN 階段 0～4／Claude
+狀態：本機驗證完成；測試網重新部署與重跑（§7.6）未執行
+基準 commit：ea119c5（規劃）；分支 claude/lucid-thompson-gnaym6
+API／ABI／簽名／schema 相容性：簽名型別不變。ABI 新增 ExitManager.releaseChallenges／finalizeExitWithRelease／getOutstandingChallenged／
+  getChallengeInfo／getChallengedIds 與事件 ExitChallengeRecorded、ChallengeReleased；Dispute.claimEquivocationCompensation／
+  owedEquivocationCompensation／getProvenLowerAmount／getDisputeRefunded／previewResolution 與事件 EquivocationCompensated；
+  Vault.isRelayConsentUsed、RELAY_CONSENT_MAX_SKEW。ExitChallenged.remainingClaimable 的語意改為 amount − 仍有效的挑戰。
+  新狀態變數都附加在既有變數之後（check-storage-layout）。migration 0007、0008 只新增資料表與有預設值的欄位。
+  API：/provider/{address}/evidence 增加 cursor／nextCursor 與多值 onChainStatus；/user/{address}/exit 增加 outstandingChallenged；新錯誤碼 40909。
+歷史資料與未完成義務處理：測試網依 D21 重新部署（§7.6 的舊部署收尾步驟）；舊 manifest 若無 abiVersion，Gateway 不核對。
+```
+
+| 階段 | 項目 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|------|
+| 0 | C-12／CP-14 OZ submodule、N-1 根目錄 CI、N-2、package.json、README | 完成 | commit 41dae98；以 v5.6.1 編譯的 ABI 與 layout 與既有相同 | CI 尚未在 GitHub 上實際跑過；`forge fmt --check` 未啟用（41 個檔案不符） |
+| 1 | B-1／N-3 自行結算分批、B-4／B-7、B-6／N-5、FP-1 讀檔器、F-4／F-7 游標、B-3 | 完成（本機） | commit 7824c12；unit `selfsettle`、`sdk`；整合 e12（區塊上限 3M 下 61 張分多筆上鏈）、e08 | 沒有在測試網上重現「中斷跨過寬限期」 |
+| 2 | B-2、B-9／B-10、B-8／BP-1、BP-2／4／5／6／7、BP-8、N-4、B-5、N-13 | 完成（本機） | commit 5f40409；e13（9 項）、e09、x03 | 告警接收端只有 webhook；B-5 的回歸測試在舊程式上也會通過（舊程式每頁固定 200） |
+| 1、2 前端 | FP-1～3、FP-7～10、F-1～9、N-6～11 | 完成（單元與建置） | commit d6dc5ed；`npm test` 170、tsc、build；兩輪獨立審查 | 沒有以真實錢包走過；Gateway 停機模式未對真實 Gateway 驗證 |
+| 3 | C-1／C-2、C-3／C-4／CP-5／CP-6、C-6、C-7、C-11、CP-7、CP-8、CP-12、CP-13、N-12 | 完成（本機） | commit 596b91d；forge 315 通過；e09（含 N-12）、e10（600 筆挑戰分批釋放後全額領取） | **未部署**；C-9 實測最多省 1.8%，依規劃不做；CP-12 的 Vault 凍結入口保留（三份 manifest 的凍結角色皆為零地址），測試網資料庫的歷史 `FROZEN_MODULE_BALANCE_ADJUSTED` 稽核紀錄未查（本機無此資料庫） |
+| 4 | CP-1、CP-2、CP-9、FP-4～6、FP-9、文件過時、TODO 勾選更正、F5 | 完成 | CP-1／CP-2／CP-9 與 F5 在 commit 596b91d（與合約同檔）；FP-4～6、FP-9 在 d6dc5ed；TODO 更正與本節在其後的文件 commit。CP-9 以 chainId 1 的 anvil 確認缺少參數時部署失敗 | — |
+| 5 | C-5、C-8、CP-3、CP-4、CP-10、CP-11、BP-9～14、FP-11～18 | 未開始 | — | 主網門檻與待決策事項，依規劃 §9 |
+
+驗證命令與結果（本機；不是測試網）：
+
+| 命令 | 結果 |
+|------|------|
+| `cd foundry && forge test` | 315 通過、4 略過（fork 測試需要 RPC） |
+| `cd foundry && node scripts/check-storage-layout.js` | 五個合約與快照一致（Vault、Dispute、ExitManager 只附加新變數） |
+| `cd Backend && npm test` | ABI、OpenAPI 一致；單元 64 通過 |
+| `cd Backend && npm run test:int` | 135／136 通過；E7 需要 `docker exec pg_dump`，本環境沒有 Docker daemon（以本機 PostgreSQL 16 與 Redis 代替 docker-compose） |
+| `cd frontend && npm test && npx tsc --noEmit && npm run build` | 170／170；通過；通過 |
+
+Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（本環境不允許執行 foundryup 安裝腳本）。
+
+待執行：規劃 §7.6 的測試網重新部署（舊部署收尾、新資料庫、t01～t06 與 t03 定時情境重跑、至少 3 小時運轉並刻意停掉 Gateway 超過寬限期）；
+前端以真實錢包在測試網走過入出金、Exit（含釋放挑戰）、爭議與證據匯出。
