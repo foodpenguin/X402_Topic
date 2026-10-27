@@ -1,7 +1,7 @@
 # 專案理解筆記與待確認發現（2026-10-27）
 
 > 唯讀盤點的紀錄：閱讀文件與程式，**未修改產品程式、未執行 build／測試、未部署或送交易**。基準 commit `aeaf7e9`。
-> 程式審查結果見 [CODE_REVIEW_2026-10-27.md](CODE_REVIEW_2026-10-27.md)。
+> 程式審查結果見 [CODE_REVIEW_2026-10-27.md](CODE_REVIEW_2026-10-27.md)。修正規劃與核對結果見 [FIX_PLAN_2026-10-27.md](FIX_PLAN_2026-10-27.md)。
 > 規則以 [協議規格 v3](Backend/docs/Protocol_Spec_v3.md) 為準；實作狀態與測試證據以 [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md)、[TODO.md](TODO.md) 為準。
 > 本檔的測試數字轉述自上述文件，本次沒有重跑。
 
@@ -25,7 +25,7 @@ Gateway 不配合時，供應商可在寬限期後自行送鏈結算，使用者
 - **憑證**：名稱沿用 macaroon，實際是 x402 v2 PaymentPayload（ECDSA 使用者簽名＋Gateway 對同一 digest 的附署），沒有 HMAC／caveat。
 - **時間線（E = expiresAt）**：E+15m 回報期限；E+2h 前結算需 Gateway 結算附署（階段一）；E+2h～E+4h 供應商可自行送鏈（階段二）；E+4h 後不可再結算。
 - **爭議**：結算上鏈後 72h 內；保證金 `max(0.1 USDC, 10%)` 由錢包支付；證據期 1～7 天；仲裁逾時 7 天不退款、退保證金；退款順序為供應商 Vault 餘額 → 質押 → `unpaid`；雙簽罰沒質押的 10%。
-- **Exit**：`claimableAt = requestedAt + 1h + challengePeriod`（> 4h）；領取 `min(申報額, 可用餘額 − 已挑戰總額)`；結算與 Exit 不受 pause。
+- **Exit**：`claimableAt = requestedAt + 1h + challengePeriod`（> 4h）；領取 `min(claimable, 可用餘額 − 已挑戰總額)`，其中 `claimable` 是申報額再扣掉挑戰金額（挑戰被扣兩次，部分 Exit 會短付，見審查 C-1、C-2）；結算與 Exit 不受 pause。
 - **帳本**：PG 權威，六個分桶，唯一 `opKey` 冪等，鏈上事件鍵含 blockHash，重組以反向分錄撤銷；Redis 只是可重建投影與限流。
 - **Indexer**：只用 `safe`，不降級為 `latest`；`scannedBlock` 與 `appliedBlock` 分開；死信／停滯／赤字時停止簽發與出金。
 
