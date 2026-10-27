@@ -337,9 +337,12 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         if (_challenged[exitId][macaroonId]) return 0;
         _challenged[exitId][macaroonId] = true;
         if (cap == 0) return 0; // 上限為 0 的圈存不構成債務
-        _challengeInfo[exitId][macaroonId] = ChallengeInfo({cap: cap, settleDeadline: uint64(settleDeadline)});
+        // expiresAt ≤ uint64.max 的授權 Vault 仍可結算，但加上結算期限後可能超過 uint64：截到上限（實質上永不過期，
+        // 只能在結算後釋放），不可直接轉型——轉型會繞回過去的時間，讓仍可能結算的債務被立即釋放
+        uint64 deadline = settleDeadline > type(uint64).max ? type(uint64).max : uint64(settleDeadline);
+        _challengeInfo[exitId][macaroonId] = ChallengeInfo({cap: cap, settleDeadline: deadline});
         _challengedIds[exitId].push(macaroonId);
-        emit ExitChallengeRecorded(account, exitId, macaroonId, cap, settleDeadline);
+        emit ExitChallengeRecorded(account, exitId, macaroonId, cap, deadline);
         return cap;
     }
 

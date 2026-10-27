@@ -306,6 +306,8 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     ///        - 罰沒每個（憑證、簽署者）只做一次；已罰過不再 revert。簽署者未註冊（或已解質押）時略過罰沒，仍記下較低金額。
     ///        - 憑證已上鏈且沒有進行中的爭議時，順便補償使用者（不 revert：尚未上鏈、爭議進行中或應補為 0 時略過，之後以
     ///          claimEquivocationCompensation 領取）。舉證不會因為爭議進行中而失敗，罰沒也不會等爭議結案。
+    ///        - 先補償、再罰沒（與 _close 相同）：罰沒以補償後的質押計算，受害的使用者優先於國庫。
+    ///          （憑證尚未上鏈時無從補償，罰沒當下完成；之後的補償由餘額與剩下的質押支付。）
     function slashEquivocation(
         X402Types.UsageReport calldata reportA,
         bytes calldata sigA,
@@ -331,12 +333,12 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
             proven.amount = lower;
         }
 
+        uint256 compensation = _tryCompensate(macaroonId, provider);
         uint256 slashAmount;
         if (!_equivocationPunished[key] && _registry.isRegistered(provider)) {
             _equivocationPunished[key] = true;
             slashAmount = _slashForEquivocation(macaroonId, provider, keccak256(abi.encode(sigA, sigB)));
         }
-        uint256 compensation = _tryCompensate(macaroonId, provider);
 
         emit EquivocationSlashed(macaroonId, provider, slashAmount, compensation, msg.sender);
     }

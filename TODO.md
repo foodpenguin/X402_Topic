@@ -811,7 +811,7 @@ API／ABI／簽名／schema 相容性：簽名型別不變。ABI 新增 ExitMana
 | 1 | B-1／N-3 自行結算分批、B-4／B-7、B-6／N-5、FP-1 讀檔器、F-4／F-7 游標、B-3 | 完成（本機） | commit 7824c12；unit `selfsettle`、`sdk`；整合 e12（區塊上限 3M 下 61 張分多筆上鏈）、e08 | 沒有在測試網上重現「中斷跨過寬限期」 |
 | 2 | B-2、B-9／B-10、B-8／BP-1、BP-2／4／5／6／7、BP-8、N-4、B-5、N-13 | 完成（本機） | commit 5f40409；e13（9 項）、e09、x03 | 告警接收端只有 webhook；B-5 的回歸測試在舊程式上也會通過（舊程式每頁固定 200） |
 | 1、2 前端 | FP-1～3、FP-7～10、F-1～9、N-6～11 | 完成（單元與建置） | commit d6dc5ed；`npm test` 170、tsc、build；兩輪獨立審查 | 沒有以真實錢包走過；Gateway 停機模式未對真實 Gateway 驗證 |
-| 3 | C-1／C-2、C-3／C-4／CP-5／CP-6、C-6、C-7、C-11、CP-7、CP-8、CP-12、CP-13、N-12 | 完成（本機） | commit 596b91d；forge 315 通過；e09（含 N-12）、e10（600 筆挑戰分批釋放後全額領取） | **未部署**；C-9 實測最多省 1.8%，依規劃不做；CP-12 的 Vault 凍結入口保留（三份 manifest 的凍結角色皆為零地址），測試網資料庫的歷史 `FROZEN_MODULE_BALANCE_ADJUSTED` 稽核紀錄未查（本機無此資料庫） |
+| 3 | C-1／C-2、C-3／C-4／CP-5／CP-6、C-6、C-7、C-11、CP-7、CP-8、CP-12、CP-13、N-12 | 完成（本機） | commit 596b91d，以及獨立審查後的修正（雙簽先補償再罰沒；挑戰的結算期限超過 uint64 時截到上限，兩項回歸測試在修正前失敗）；forge 317 通過；e09（含 N-12）、e10（600 筆挑戰分批釋放後全額領取） | **未部署**；C-9 實測最多省 1.8%，依規劃不做；CP-12 的 Vault 凍結入口保留（三份 manifest 的凍結角色皆為零地址），測試網資料庫的歷史 `FROZEN_MODULE_BALANCE_ADJUSTED` 稽核紀錄未查（本機無此資料庫） |
 | 4 | CP-1、CP-2、CP-9、FP-4～6、FP-9、文件過時、TODO 勾選更正、F5 | 完成 | CP-1／CP-2／CP-9 與 F5 在 commit 596b91d（與合約同檔）；FP-4～6、FP-9 在 d6dc5ed；TODO 更正與本節在其後的文件 commit。CP-9 以 chainId 1 的 anvil 確認缺少參數時部署失敗 | — |
 | 5 | C-5、C-8、CP-3、CP-4、CP-10、CP-11、BP-9～14、FP-11～18 | 未開始 | — | 主網門檻與待決策事項，依規劃 §9 |
 
@@ -819,7 +819,7 @@ API／ABI／簽名／schema 相容性：簽名型別不變。ABI 新增 ExitMana
 
 | 命令 | 結果 |
 |------|------|
-| `cd foundry && forge test` | 315 通過、4 略過（fork 測試需要 RPC） |
+| `cd foundry && forge test` | 317 通過、4 略過（fork 測試需要 RPC） |
 | `cd foundry && node scripts/check-storage-layout.js` | 五個合約與快照一致（Vault、Dispute、ExitManager 只附加新變數） |
 | `cd Backend && npm test` | ABI、OpenAPI 一致；單元 64 通過 |
 | `cd Backend && npm run test:int` | 135／136 通過；E7 需要 `docker exec pg_dump`，本環境沒有 Docker daemon（以本機 PostgreSQL 16 與 Redis 代替 docker-compose） |
@@ -829,3 +829,4 @@ Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（
 
 待執行：規劃 §7.6 的測試網重新部署（舊部署收尾、新資料庫、t01～t06 與 t03 定時情境重跑、至少 3 小時運轉並刻意停掉 Gateway 超過寬限期）；
 前端以真實錢包在測試網走過入出金、Exit（含釋放挑戰）、爭議與證據匯出。
+主網若以 UUPS 原地升級套用階段 3，須先處理進行中 Exit 的舊挑戰與已結案爭議的退款紀錄（規格 §6.4「升級限制」）。

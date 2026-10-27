@@ -184,6 +184,8 @@ mapping(bytes32 macaroonId => SettlementRecord)
   - 罰沒每個（`macaroonId`、簽署者）只做一次：質押的 10%（不超過 `maxSlashBps`）進國庫。簽署者未註冊或已解質押時不罰沒，仍記錄較低金額。
     重複舉證不 revert，只更新較低金額並嘗試補償。
   - 以「不 revert」的方式嘗試補償：憑證尚未上鏈、有進行中的爭議或應補為 0 時略過，不影響罰沒。
+    **先補償、再罰沒**（與 §6.2 的 `_close` 相同）：罰沒以補償後的質押計算，受害的使用者優先於國庫。
+    憑證尚未上鏈時無從補償，罰沒當下完成，之後的補償由供應商的 Vault 餘額與剩下的質押支付。
 - `claimEquivocationCompensation(macaroonId)` 任何人可呼叫（款項付給該筆結算的使用者）：需要該憑證已上鏈結算、結算的供應商就是已證明雙簽的簽署者，
   且沒有進行中的爭議（爭議結案後再領）。
 - 應補 = `record.amount − provenLower − 爭議已退款 − 已補償`（下限 0），大於 0 才付款。支付順序與爭議相同：
@@ -192,6 +194,12 @@ mapping(bytes32 macaroonId => SettlementRecord)
   `max(0, record.amount − provenLower − 爭議已退款)`；使用者由爭議退款與雙簽補償取回的總額不超過 `record.amount`。
   不對爭議退款另設 `record.amount − provenLower` 的上限（那會限制正當的全額退款）。
 - 舉證可以在憑證上鏈前提交（C-3）：罰沒當下完成；供應商之後以較大的金額自行送鏈時，任何人呼叫 `claimEquivocationCompensation` 即可補償。
+- 已知行為：補償與爭議共用 `record.amount − 已補償` 的額度。第三方先呼叫 `claimEquivocationCompensation` 時，使用者以原金額開爭議會因超過可爭議額而 revert，
+  改以較低的金額重開即可，不會損失款項。重複舉證會再發出一次 `EquivocationSlashed`（罰沒 0），只增加稽核紀錄。
+
+**升級限制（主網 UUPS）**：2026-10 版的 Exit 釋放（§3）與雙簽補償是以新部署為前提（測試網依 D21 重新部署）。若在主網以原地升級套用，
+升級當下進行中的 Exit 的舊挑戰不在 `outstanding` 內、已結案爭議的退款不在「爭議已退款」內，必須先完成資料遷移或加上保護，
+或確認升級時沒有進行中的 Exit 與相關的已結案爭議。
 
 **質押遞減（N-12）**：被罰沒到低於 `MIN_STAKE` 的供應商會被下架（`isActive = false`），Gateway 不再對它簽發新憑證；
 它仍可收取已完成工作的款項（已簽發、已附署的憑證照常結算），這是設計目標。每次罰沒以當下質押的 10% 計算，

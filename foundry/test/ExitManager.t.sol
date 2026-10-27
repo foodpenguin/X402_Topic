@@ -617,4 +617,25 @@ contract ExitManagerTest is TestSetup {
         assertGe(vault.getUserBalance(user1), outstanding < available ? outstanding : available);
         if (settled == 0 && !release && amount == bal) assertEq(paid, bal > cap ? bal - cap : 0);
     }
+
+    /// @dev 審查發現（uint64 截斷）：expiresAt 在 uint64 內（Vault 仍可結算）但加上結算期限後超過 uint64。
+    ///      修正前：轉型繞回過去的時間，任何人可立即釋放這筆仍可能結算的挑戰，Exit 全額領走後供應商的結算失敗。
+    function test_review_settleDeadlineBeyondUint64_notReleasableUntilSettled() public {
+        vm.prank(user1);
+        exitManager.requestExit(100e6);
+        uint256 exitId = exitManager.getExit(user1).exitId;
+        X402Types.LockAuthorization memory auth = _makeLockAuth(keccak256("far"), 60e6);
+        auth.expiresAt = uint256(type(uint64).max) - 1;
+        _challenge(auth);
+        assertEq(exitManager.getOutstandingChallenged(exitId), 60e6);
+        assertEq(exitManager.getChallengeInfo(exitId, auth.macaroonId).settleDeadline, type(uint64).max, "clamped, not wrapped");
+
+        // 仍可能結算：不能釋放，領取時保留上限
+        vm.prank(relayer);
+        assertEq(exitManager.releaseChallenges(user1, _ids(auth.macaroonId)), 0);
+        vm.warp(exitManager.getExit(user1).claimableAt);
+        vm.prank(user1);
+        exitManager.finalizeExit();
+        assertEq(vault.getUserBalance(user1), 60e6, "the challenged cap stays in the Vault");
+    }
 }

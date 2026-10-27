@@ -767,4 +767,23 @@ contract DisputeTest is TestSetup {
         assertEq(d.slashAmount, 0);
         assertEq(d.unpaid, 40e6 - stake);
     }
+
+    /// @dev 審查發現（先罰沒後補償）：供應商已提光 Vault 餘額時，補償由質押支付，必須先於罰沒。
+    ///      修正前：先罰質押的 10% 進國庫，使用者只拿到 900（應補 999），剩下 99 沒有擔保。
+    function test_review_compensationBeforeSlash_userPaidFirst() public {
+        X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 1000e6), 1000e6);
+        _drainProvider();
+        assertEq(vault.getUserBalance(provider1), 0);
+
+        uint256 treasuryBefore = vault.getTreasuryBalance();
+        uint256 userBefore = vault.getUserBalance(user1);
+        X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
+        dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
+
+        assertEq(vault.getUserBalance(user1) - userBefore, 999e6, "user fully compensated from stake first");
+        assertEq(dispute.owedEquivocationCompensation(M1), 0);
+        // 罰沒以補償後剩下的 1 USDC 質押計算：10%
+        assertEq(vault.getTreasuryBalance() - treasuryBefore, 0.1e6);
+        assertEq(registry.getProvider(provider1).stakeAmount, 0.9e6);
+    }
 }
