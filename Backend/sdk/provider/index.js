@@ -693,7 +693,10 @@ function createProvider(o) {
     out.lapsed = r.items.filter((i) => i.reason === DEADLINE_PASSED).length;
     if (r.pending) out.pending = r.pending.hash;
     if (r.posted > 0) log("info", "self-settled on-chain", { tx: r.tx, txs: (r.txs || []).map((x) => x.hash), posted: r.posted, applied: r.applied, rejected: r.rejected });
-    if (r.pending) log("info", "self-settle transaction still pending; will check again next round", { tx: r.pending.hash, items: r.pending.items.length });
+    if (r.pending) log("info", "self-settle transaction still pending; will check again next round", { tx: r.pending.hash, items: r.pending.items.length, lastError: r.pending.lastError || undefined });
+    // 手續費到上限、替換交易被節點拒絕（審查 R-3）：交易仍在途，但可能要人處理（提高上限或補足 gas）
+    for (const a of r.alerts || []) log("warn", `self-settle: ${a.type}`, a);
+    if (r.alerts && r.alerts.length) out.alerts = r.alerts;
     return out;
   }
 

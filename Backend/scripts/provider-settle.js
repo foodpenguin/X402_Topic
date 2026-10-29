@@ -22,6 +22,7 @@
 //
 // 項目多時依交易的 gas 與大小上限分成多筆交易、期限早的先送（Base 的單筆交易約 120 筆就會超過上限）。
 // 交易等待逾時後會以同一個 nonce 提高手續費重送，最多等 --max-wait-minutes（預設 30）分鐘。
+// 每輪之間有間隔（5 秒起、加倍到 60 秒）；連續 --max-rpc-errors（預設 5）輪都遇到 RPC 錯誤就以非零狀態結束（審查 R-7）。
 //
 // 時間規則（由合約強制，本腳本只是事先檢查並說明）：
 //   now ≤ expiresAt + SETTLEMENT_GRACE              需要 Gateway 結算附署
@@ -60,6 +61,49 @@ async function fromPayment(file, amount, wallet, chainId) {
   return credential.buildEvidence(pp, { chainId, vault }, signed, null);
 }
 
+// RPC 層的失敗（連線、預檢、估算、送不出去）：這一輪沒有進展
+const RPC_REASON = /^(rpc unavailable|rpc error|gas estimation failed|could not send|not sent this round \(rpc)/;
+
+/**
+ * 重試迴圈（審查 R-7）：呼叫 run() 直到沒有在途或待送的批次、逾時，或連續的 RPC 錯誤超過上限。
+ * 每輪之間等待 initialDelayMs，之後加倍到 maxDelayMs；有交易上鏈（有進展）時間隔與錯誤計數重新開始。
+ * @returns {Promise<{out:object|null, all:{txs:object[], rejected:object[]}, rounds:number, ok:boolean|null, reason:string, error?:string}>}
+ */
+async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), nowMs = Date.now, maxWaitMs = 30 * 60_000, maxRpcErrors = 5, initialDelayMs = 5_000, maxDelayMs = 60_000, dryRun = false }) {
+  const until = nowMs() + maxWaitMs;
+  const all = { txs: [], rejected: [] };
+  let out = null;
+  let rounds = 0;
+  let rpcErrors = 0;
+  let delay = initialDelayMs;
+  let error;
+  for (;;) {
+    rounds++;
+    let rpcFailed = false;
+    try {
+      out = await run();
+      all.txs.push(...out.txs);
+      all.rejected.push(...out.rejected);
+      rpcFailed = out.txs.length === 0 && out.items.some((i) => RPC_REASON.test(i.reason || ""));
+      if (out.txs.length > 0) {
+        delay = initialDelayMs;
+        rpcErrors = 0;
+      }
+    } catch (e) {
+      rpcFailed = true;
+      error = String(e.shortMessage || e.message).replace(/https?:\/\/\S+/g, "<url>");
+    }
+    if (rpcFailed && ++rpcErrors >= maxRpcErrors) return { out, all, rounds, ok: false, reason: "rpc-errors", error };
+    if (!rpcFailed) rpcErrors = 0;
+    if (dryRun && out) return { out, all, rounds, ok: null, reason: "done" };
+    const more = !out || out.pending || rpcFailed || out.items.some((i) => /waiting for the previous batch|not sent this round/.test(i.reason || ""));
+    if (!more) return { out, all, rounds, ok: null, reason: "done" };
+    if (nowMs() + delay > until) return { out, all, rounds, ok: null, reason: "timeout", error };
+    await sleep(delay);
+    delay = Math.min(delay * 2, maxDelayMs);
+  }
+}
+
 async function main() {
   const rpc = arg("--rpc");
   const evidenceFile = arg("--evidence");
@@ -80,16 +124,18 @@ async function main() {
 
   // 交易還在途（等待逾時）時繼續等、必要時提高手續費；同一個在途紀錄只存在這個行程裡
   const pendingTx = memoryPendingTx();
-  const until = Date.now() + Number(arg("--max-wait-minutes") || 30) * 60_000;
-  const all = { txs: [], rejected: [] };
-  let out;
-  for (;;) {
-    out = await selfSettle({ wallet, evidences, dryRun, vaultAbi: VAULT_ABI, pendingTx });
-    all.txs.push(...out.txs);
-    all.rejected.push(...out.rejected);
-    const more = out.pending || out.items.some((i) => /waiting for the previous batch|not sent this round/.test(i.reason || ""));
-    if (dryRun || !more || Date.now() > until) break;
+  const loop = await settleUntilDone({
+    run: () => selfSettle({ wallet, evidences, dryRun, vaultAbi: VAULT_ABI, pendingTx }),
+    maxWaitMs: Number(arg("--max-wait-minutes") || 30) * 60_000,
+    maxRpcErrors: Number(arg("--max-rpc-errors") || 5),
+    dryRun,
+  });
+  const { out, all } = loop;
+  if (!out) {
+    console.error(JSON.stringify({ error: loop.error || "rpc unavailable", rounds: loop.rounds, reason: loop.reason }));
+    process.exit(1);
   }
+  if (loop.reason === "rpc-errors") out.stopped = { reason: "too many consecutive rpc errors", rounds: loop.rounds, error: loop.error };
   // 最後一次呼叫的 items 反映每張憑證的最終狀態；txs 與 rejected 累計所有呼叫
   out.txs = all.txs;
   out.rejected = all.rejected;
@@ -98,12 +144,16 @@ async function main() {
   out.tx = all.txs.length ? all.txs[all.txs.length - 1].hash : null;
   console.log(JSON.stringify(out, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2));
   // 送不出去、RPC 錯誤：這次沒有完成，非零結束讓呼叫端知道要再試
-  const failed = out.items.some((i) => /^(could not send|rpc |gas estimation failed)/.test(i.reason || ""));
+  const failed = loop.reason === "rpc-errors" || out.items.some((i) => /^(could not send|rpc |gas estimation failed)/.test(i.reason || ""));
   const ok = dryRun || (!out.pending && !failed && (out.posted === 0 || (out.applied === out.posted && out.rejected.length === 0)));
   process.exit(ok ? 0 : 1);
 }
 
-main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((e) => {
+    console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+    process.exit(1);
+  });
+}
+
+module.exports = { settleUntilDone };

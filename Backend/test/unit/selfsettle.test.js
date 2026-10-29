@@ -36,20 +36,34 @@ const IFACE = new ethers.Interface([
 /**
  * 鏈的替身：記住已結算的 macaroonId；estimateGas 超過 maxItems 筆就以節點的錯誤訊息拒絕（模擬單筆交易的 gas 上限）。
  * mine：廣播後是否立即上鏈（false = 留在交易池，直到 mineAll() 或手續費高於 minFee）
+ * strict：以節點的交易池規則回應——同一筆已在池中回 "already known"；同一個 nonce 的替換交易
+ *         maxFee 與 tip 都必須至少高 replacePct%（geth／op-geth 為 10%），否則回 REPLACEMENT_UNDERPRICED
  */
-function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 0n } = {}) {
+function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 0n, strict = false, replacePct = 10n } = {}) {
   const settled = new Set();
   const receipts = new Map();
   const pool = new Map(); // nonce → tx
   const broadcasts = [];
   let confirmed = 0; // 已上鏈的 nonce 數
   let feeNow = 1_000_000_000n;
+  let failNext = 0;
   const chain = {
     settled,
     broadcasts,
     pool,
     setFee(v) {
       feeNow = v;
+    },
+    setMinFee(v) {
+      minFee = v;
+    },
+    /** 節點把交易移出交易池（重啟、池滿、手續費過低被淘汰） */
+    evict() {
+      pool.clear();
+    },
+    /** 接下來 n 次廣播以連線錯誤失敗（請求沒有送達節點） */
+    failBroadcasts(n) {
+      failNext = n;
     },
     mineAll() {
       for (const [n, tx] of [...pool.entries()].sort((a, b) => a[0] - b[0])) {
@@ -88,8 +102,26 @@ function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 
     },
     async broadcastTransaction(raw) {
       const tx = ethers.Transaction.from(raw);
-      broadcasts.push({ hash: tx.hash, nonce: tx.nonce, maxFeePerGas: tx.maxFeePerGas, bytes: (tx.data.length - 2) / 2, items: IFACE.decodeFunctionData("postSettlement", tx.data)[0].length });
+      if (failNext > 0) {
+        failNext--;
+        throw Object.assign(new Error("connection reset"), { code: "NETWORK_ERROR" });
+      }
+      const entry = { hash: tx.hash, nonce: tx.nonce, maxFeePerGas: tx.maxFeePerGas, tip: tx.maxPriorityFeePerGas, bytes: (tx.data.length - 2) / 2, items: IFACE.decodeFunctionData("postSettlement", tx.data)[0].length };
+      broadcasts.push(entry);
       if (tx.nonce < confirmed) throw Object.assign(new Error("nonce too low"), { code: "NONCE_EXPIRED" });
+      const old = pool.get(tx.nonce);
+      if (strict && old && old.hash === tx.hash) {
+        entry.result = "already known";
+        throw new Error("already known");
+      }
+      if (strict && old) {
+        const min = (v) => (BigInt(v) * (100n + replacePct) + 99n) / 100n;
+        if (tx.maxFeePerGas < min(old.maxFeePerGas) || tx.maxPriorityFeePerGas < min(old.maxPriorityFeePerGas)) {
+          entry.result = "underpriced";
+          throw Object.assign(new Error("replacement transaction underpriced"), { code: "REPLACEMENT_UNDERPRICED" });
+        }
+      }
+      entry.result = "accepted";
       pool.set(tx.nonce, tx); // 同一個 nonce 的新版本取代舊版本
       if (mine || tx.maxFeePerGas >= minFee) chain.mineAll();
       return { hash: tx.hash };
@@ -209,22 +241,24 @@ test("自行結算：等待逾時保留在途紀錄、不送下一批；之後�
   assert.equal(saved.versions.length, 1, "the raw transaction was saved before broadcasting");
   assert.equal(saved.versions[0].hash, chain.broadcasts[0].hash);
 
-  // 第二次（還沒到提高手續費的時間）：只查收據、不重簽，也不送新的批次
+  // 第二次（還沒到提高手續費的時間）：只查收據並重送同一筆（R-1），不重簽，也不送新的批次
   const r2 = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs, sleep, limits });
   assert.ok(r2.pending);
-  assert.equal(chain.broadcasts.length, 1);
+  const hashes = () => [...new Set(chain.broadcasts.map((b) => b.hash))];
+  assert.deepEqual(hashes(), [saved.versions[0].hash], "only the same signed transaction was (re)broadcast");
 
   // 時間過了 bumpAfterSeconds：以同一個 nonce、至少 +20% 的手續費重簽；行情 2 gwei 以上 → 上鏈
   clock += 120_000;
   chain.setFee(2_000_000_000n);
   const r3 = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs, sleep, limits });
   assert.equal(r3.pending, null, JSON.stringify(r3.pending));
-  const [first, bump] = chain.broadcasts;
+  const distinct = hashes().map((h) => chain.broadcasts.find((b) => b.hash === h));
+  const [first, bump] = distinct;
   assert.equal(bump.nonce, first.nonce, "the replacement uses the same nonce");
   assert.ok(bump.maxFeePerGas >= (first.maxFeePerGas * 120n) / 100n, "at least +20%");
   assert.equal(chain.settled.size, 8, "the bumped batch and then the second batch were mined");
   assert.equal(r3.applied, 8);
-  assert.equal(chain.broadcasts.length, 3, "first, its replacement, then the second batch; nothing sent twice");
+  assert.equal(distinct.length, 3, "first, its replacement, then the second batch; no other transaction was signed");
   assert.equal(await pendingTx.load(), null);
 });
 
@@ -256,6 +290,141 @@ test("自行結算：已結算與逾期的項目不送，原因可供 store 標�
   assert.equal(by[evs[2].macaroonId].reason, SKIP.DEADLINE_PASSED);
   assert.equal(by[evs[1].macaroonId].applied, true);
   assert.equal(chain.broadcasts.length, 1);
+});
+
+// ── 審查後修正 R-1、R-3、R-10 ──────────────────────────────
+
+function testClock() {
+  let clock = 1_000_000;
+  return {
+    nowMs: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    advance: (ms) => {
+      clock += ms;
+    },
+  };
+}
+
+test("R-1：第一次廣播失敗（請求沒送達節點）時保留簽好的交易，之後重送同一筆並結案，不另簽新交易", async () => {
+  const chain = fakeChain({ strict: true });
+  const evs = await evidences(3, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  chain.failBroadcasts(1);
+  let total = 0;
+  let saved = null;
+  for (let round = 0; round < 2 && total < 3; round++) {
+    const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep });
+    total += r.applied;
+    saved = saved || (await pendingTx.load());
+  }
+  assert.equal(total, 3, "settled after the broadcast was retried");
+  assert.equal(chain.settled.size, 3);
+  assert.ok(chain.broadcasts.length >= 1);
+  assert.equal(new Set(chain.broadcasts.map((b) => b.hash)).size, 1, "the saved transaction itself was rebroadcast; nothing new was signed");
+  assert.equal(await pendingTx.load(), null);
+});
+
+test("R-1：手續費已到上限、交易被移出交易池：每一輪重送最後被節點接受的版本，重新進入交易池後結案", async () => {
+  const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
+  const evs = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const limits = { waitTimeoutMs: 5_000, bumpAfterSeconds: 60, maxFeeMultiplier: 2n };
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
+  await run();
+  for (let i = 0; i < 6; i++) {
+    c.advance(60_000);
+    await run();
+  }
+  const rec = await pendingTx.load();
+  const last = rec.versions[rec.versions.length - 1];
+  assert.equal(BigInt(last.maxFeePerGas), BigInt(rec.versions[0].maxFeePerGas) * 2n, "at the fee cap");
+
+  // 節點把交易丟出交易池；行情回落，重新進池的交易可以被打包
+  chain.evict();
+  chain.setMinFee(0n);
+  c.advance(60_000);
+  const r = await run();
+  assert.equal(r.pending, null, JSON.stringify(r.pending));
+  assert.equal(r.applied, 2);
+  assert.equal(chain.broadcasts[chain.broadcasts.length - 1].hash, last.hash, "the last accepted version was rebroadcast; no new version");
+  assert.equal(await pendingTx.load(), null);
+});
+
+test("R-3：接近上限時，新版本的 maxFee 或 tip 不到前一版 +10% 就不建立（節點會拒絕），發出警示並重送前一版", async () => {
+  const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
+  const evs = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const limits = { waitTimeoutMs: 5_000, bumpAfterSeconds: 60, maxFeeMultiplier: 2n };
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
+  await run(); // 第一版：1 gwei
+  chain.setFee(1_850_000_000n); // 行情漲到 1.85 gwei
+  c.advance(60_000);
+  await run(); // 第二版跟上行情：1.85 gwei
+  c.advance(60_000);
+  const r = await run(); // +20% = 2.22 gwei 被截到上限 2 gwei，只比前一版高 8.1%
+  const rec = await pendingTx.load();
+  assert.equal(rec.versions.length, 2, "no replacement below +10% was created");
+  assert.ok(chain.broadcasts.every((b) => b.result !== "underpriced"), "never broadcast a replacement the node rejects");
+  assert.ok((r.alerts || []).some((a) => a.type === "fee_cap_reached"), JSON.stringify(r.alerts));
+  assert.equal(chain.broadcasts[chain.broadcasts.length - 1].hash, rec.versions[1].hash, "the round rebroadcast the last accepted version");
+});
+
+test("R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕替換時，該版本標為被拒並警示，重送改用前一個被接受的版本", async () => {
+  // 這個節點要求替換交易至少 +25%（高於 SDK 每次提高的 20%）
+  const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n, replacePct: 25n });
+  const evs = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const limits = { waitTimeoutMs: 5_000, bumpAfterSeconds: 60 };
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
+  await run();
+  c.advance(60_000);
+  const r = await run();
+  const rec = await pendingTx.load();
+  assert.equal(rec.versions.length, 2);
+  assert.equal(rec.versions[0].status, "accepted");
+  assert.equal(rec.versions[1].status, "underpriced");
+  assert.ok((r.alerts || []).some((a) => a.type === "replacement_underpriced"), JSON.stringify(r.alerts));
+
+  // 下一輪（還沒到再提高的時間）：重送跳過被拒的版本，改送先前被接受的那一版
+  c.advance(30_000);
+  const before = chain.broadcasts.length;
+  await run();
+  const resent = chain.broadcasts.slice(before).map((b) => b.hash);
+  assert.ok(resent.length >= 1);
+  assert.ok(resent.every((h) => h === rec.versions[0].hash), "the rejected version is not rebroadcast");
+
+  // 再下一次提高以最新的版本為基準（+20% 再 +20% = +44%），這次節點接受；行情允許後上鏈
+  c.advance(60_000);
+  chain.setMinFee(0n);
+  const r2 = await run();
+  assert.equal(r2.applied, 2, JSON.stringify(r2.items));
+  assert.equal(await pendingTx.load(), null);
+});
+
+test("R-10：依位元組上限切批時每筆只編碼一次（累加長度），結果與整批編碼的長度相同", async () => {
+  let encodedItems = 0;
+  class CountingInterface extends ethers.Interface {
+    encodeFunctionData(fragment, values) {
+      const name = typeof fragment === "string" ? fragment : fragment.name;
+      if (name === "postSettlement" || name.startsWith("postSettlement(")) encodedItems += values[0].length;
+      return super.encodeFunctionData(fragment, values);
+    }
+  }
+  const chain = fakeChain({ maxItems: 1000 });
+  const n = 60;
+  const evs = await evidences(n, chain.now);
+  const out = await selfSettle({ wallet: chain.wallet, evidences: evs, sleep: noSleep, vaultAbi: new CountingInterface(IFACE.fragments), limits: { maxTxBytes: 20_000 } });
+  assert.equal(out.applied, n);
+  assert.ok(chain.broadcasts.length > 1, "split by size");
+  assert.ok(chain.broadcasts.every((b) => b.bytes <= 20_000), JSON.stringify(chain.broadcasts.map((b) => b.bytes)));
+  // 預檢模擬（每筆 1 次）、切批（每筆 1 次）、估算與簽名（每批 2 次）：總共約 4n；逐筆重編整批是 n²/2
+  assert.ok(encodedItems <= 5 * n, `encoded ${encodedItems} items for ${n} credentials`);
 });
 
 // ── 證據檔（FP-1）──────────────────────────────────────────
