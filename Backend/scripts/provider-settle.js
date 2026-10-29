@@ -38,6 +38,7 @@ const { ethers } = require("ethers");
 // 結算邏輯在 sdk/（供應商端的參考實作；不依賴 Gateway 的程式）
 const credential = require("../sdk/common/credential");
 const { selfSettle, memoryPendingTx } = require("../sdk/provider/settle");
+const txpool = require("../sdk/common/txpool");
 const { loadEvidenceFile } = require("../sdk/provider/evidence");
 
 const VAULT_ABI = require(path.join(__dirname, "..", "src", "chain", "abis.generated.json")).Vault;
@@ -61,12 +62,13 @@ async function fromPayment(file, amount, wallet, chainId) {
   return credential.buildEvidence(pp, { chainId, vault }, signed, null);
 }
 
-// RPC 層的失敗（連線、預檢、估算、送不出去）：這一輪沒有進展
-const RPC_REASON = /^(rpc unavailable|rpc error|gas estimation failed|could not send|not sent this round \(rpc)/;
-
 /**
  * 重試迴圈（審查 R-7）：呼叫 run() 直到沒有在途或待送的批次、逾時，或連續的 RPC 錯誤超過上限。
- * 每輪之間等待 initialDelayMs，之後加倍到 maxDelayMs；有交易上鏈（有進展）時間隔與錯誤計數重新開始。
+ * 每輪之間等待 initialDelayMs，之後加倍到 maxDelayMs；有交易上鏈（有進展）時間隔重新開始。
+ *   - 一輪是否「遇到 RPC 錯誤」以 selfSettle 回報的 out.rpcErrors 判斷（第二輪審查 S-7），不比對原因字串：
+ *     交易在途時查收據、查 nonce、重送的錯誤不會出現在各筆的原因裡。
+ *   - run() 拋出的錯誤：只有連線、逾時、限流這類（sdk/common/txpool.js 的 retryable）才當成 RPC 錯誤重試；
+ *     證據與設定的錯誤（INVALID_EVIDENCE：鏈不符、缺 authorization、混了不同 Vault）與其他錯誤立即結束（S-6）。
  * @returns {Promise<{out:object|null, all:{txs:object[], rejected:object[]}, rounds:number, ok:boolean|null, reason:string, error?:string}>}
  */
 async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), nowMs = Date.now, maxWaitMs = 30 * 60_000, maxRpcErrors = 5, initialDelayMs = 5_000, maxDelayMs = 60_000, dryRun = false }) {
@@ -84,17 +86,18 @@ async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTime
       out = await run();
       all.txs.push(...out.txs);
       all.rejected.push(...out.rejected);
-      rpcFailed = out.txs.length === 0 && out.items.some((i) => RPC_REASON.test(i.reason || ""));
-      if (out.txs.length > 0) {
-        delay = initialDelayMs;
-        rpcErrors = 0;
-      }
+      const progressed = out.txs.length > 0;
+      if (progressed) delay = initialDelayMs;
+      rpcFailed = !progressed && (out.rpcErrors || 0) > 0;
     } catch (e) {
-      rpcFailed = true;
       error = String(e.shortMessage || e.message).replace(/https?:\/\/\S+/g, "<url>");
+      if (e.code === "INVALID_EVIDENCE") return { out, all, rounds, ok: false, reason: "invalid-evidence", error };
+      if (txpool.classifyBroadcastError(e) !== "retryable") return { out, all, rounds, ok: false, reason: "error", error };
+      rpcFailed = true;
     }
-    if (rpcFailed && ++rpcErrors >= maxRpcErrors) return { out, all, rounds, ok: false, reason: "rpc-errors", error };
-    if (!rpcFailed) rpcErrors = 0;
+    if (rpcFailed) {
+      if (++rpcErrors >= maxRpcErrors) return { out, all, rounds, ok: false, reason: "rpc-errors", error };
+    } else rpcErrors = 0;
     if (dryRun && out) return { out, all, rounds, ok: null, reason: "done" };
     const more = !out || out.pending || rpcFailed || out.items.some((i) => /waiting for the previous batch|not sent this round/.test(i.reason || ""));
     if (!more) return { out, all, rounds, ok: null, reason: "done" };
@@ -131,7 +134,8 @@ async function main() {
     dryRun,
   });
   const { out, all } = loop;
-  if (!out) {
+  if (!out || loop.reason === "invalid-evidence" || loop.reason === "error") {
+    // 證據或設定錯誤、其他非 RPC 的錯誤：顯示原始訊息並以非零結束
     console.error(JSON.stringify({ error: loop.error || "rpc unavailable", rounds: loop.rounds, reason: loop.reason }));
     process.exit(1);
   }

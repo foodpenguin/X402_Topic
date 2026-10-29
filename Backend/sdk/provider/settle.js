@@ -23,6 +23,7 @@
 
 const { ethers } = require("ethers");
 const { toSettlementItem } = require("../common/credential");
+const txpool = require("../common/txpool");
 
 const VAULT_ABI = [
   "function SETTLEMENT_GRACE() view returns (uint256)",
@@ -61,14 +62,13 @@ const DEFAULTS = {
   bumpAfterSeconds: 180, // 在途交易等了這麼久仍未上鏈，才提高手續費
   feeBumpPercent: 20, // 每次至少提高的百分比（節點要求替換交易至少 +10%）
   maxFeeMultiplier: 5n, // 手續費上限：第一版的倍數
+  maxRejections: 5, // 節點連續明確拒絕在途交易這麼多次（連線錯誤不計）就放棄它，讓各筆重新預檢（第二輪審查 S-1）
+  abandonMarginSeconds: 900, // 被拒且批次中最早的結算期限只剩這麼多秒時，不等滿 maxRejections 就放棄
   pollMs: 1_000,
 };
 
-// 節點替換交易的最低漲幅（geth／op-geth 的 txpool price bump 為 10%）
-const MIN_REPLACEMENT_PCT = 10n;
-
+const errText = txpool.errText;
 const isGasLimitError = (e) => /gas required exceeds|exceeds (block )?gas limit|exceeds allowance|out of gas|intrinsic gas too high|oversized data|tx size|too large/i.test(errText(e));
-const errText = (e) => String((e && (e.shortMessage || e.message)) || e) + " " + String(e?.info?.error?.message || e?.error?.message || "");
 const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 記憶體版的在途紀錄（腳本用）；SDK 以持久的 store 實作同一個介面，行程重啟後能接續 */
@@ -103,21 +103,28 @@ function memoryPendingTx() {
  *   txs：這次呼叫上鏈的每一批 {hash, items, applied, rejected, status}
  *   pending：呼叫結束時仍在途的交易 {hash, nonce, items}，沒有時為 null
  */
+/** 證據或設定本身的錯誤：重試不會改變結果（第二輪審查 S-6），code 為 INVALID_EVIDENCE */
+function evidenceError(message) {
+  return Object.assign(new Error(message), { code: "INVALID_EVIDENCE" });
+}
+
 async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pendingTx, limits = {}, nowMs = Date.now, sleep = sleepDefault }) {
-  if (!evidences || evidences.length === 0) throw new Error("no evidence found");
+  if (!evidences || evidences.length === 0) throw evidenceError("no evidence found");
   const L = { ...DEFAULTS, ...limits };
   const provider = wallet.provider;
   const { chainId } = await provider.getNetwork();
   const vaultAddr = evidences[0].vault;
   for (const e of evidences) {
-    if (!e || typeof e !== "object" || !e.authorization) throw new Error(`evidence ${e?.macaroonId ?? "?"} has no authorization (not an x402-evidence-v3 bundle)`);
-    if (Number(e.chainId) !== Number(chainId)) throw new Error(`evidence is for chain ${e.chainId}, RPC is chain ${chainId}`);
-    if (ethers.getAddress(e.vault) !== ethers.getAddress(vaultAddr)) throw new Error("evidence bundles refer to different vaults");
+    if (!e || typeof e !== "object" || !e.authorization) throw evidenceError(`evidence ${e?.macaroonId ?? "?"} has no authorization (not an x402-evidence-v3 bundle)`);
+    if (Number(e.chainId) !== Number(chainId)) throw evidenceError(`evidence is for chain ${e.chainId}, RPC is chain ${chainId}`);
+    if (ethers.getAddress(e.vault) !== ethers.getAddress(vaultAddr)) throw evidenceError("evidence bundles refer to different vaults");
   }
 
   const vault = new ethers.Contract(vaultAddr, vaultAbi || VAULT_ABI, wallet);
   const store = pendingTx || memoryPendingTx();
-  const out = { vault: vaultAddr, chainId: Number(chainId), dryRun, items: [], posted: 0, tx: null, txs: [], applied: 0, rejected: [], pending: null, alerts: [] };
+  // rpcErrors：這一輪遇到的 RPC 錯誤次數（連線、逾時、限流；含在途交易的查詢與重送），呼叫端可據以判斷是否該停止（第二輪審查 S-7）
+  // chainNow：這一輪讀到的鏈上時間（秒）；讀不到時為 null
+  const out = { vault: vaultAddr, chainId: Number(chainId), dryRun, items: [], posted: 0, tx: null, txs: [], applied: 0, rejected: [], pending: null, alerts: [], rpcErrors: 0, chainNow: null };
   const byId = new Map(); // macaroonId（小寫）→ out.items 的列
 
   const setItem = (id, row) => {
@@ -134,6 +141,12 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   // ── 1. 先處理上次留下的在途交易（dryRun 不動它）─────────────────────────
   const inflight = dryRun ? null : await store.load();
   if (inflight) {
+    // 放棄一直被拒的交易時需要鏈上時間（與結算期限比較）；讀不到時只依拒絕次數判斷
+    try {
+      out.chainNow = BigInt((await provider.getBlock("latest")).timestamp);
+    } catch {
+      out.rpcErrors++;
+    }
     const done = await _resolveInflight({ provider, wallet, vault, store, rec: inflight, out, setItem, L, nowMs, sleep });
     if (!done) {
       // 仍在途：這一輪不送新的批次（同一個帳戶一次只有一筆在途）。在途的項目標為 pending，其餘留到下一輪
@@ -152,7 +165,9 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
     grace = g;
     selfWindow = w;
     now = BigInt(head.timestamp);
+    out.chainNow = now;
   } catch (e) {
+    out.rpcErrors++;
     for (const ev of evidences) if (!byId.has(ev.macaroonId.toLowerCase())) setItem(ev.macaroonId, { action: "skip", reason: `rpc unavailable; retry later (${_short(e)})` });
     return _finish(out);
   }
@@ -176,6 +191,7 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
         if (applied !== 1n) skip = "simulation: item would be rejected (check signatures and the user's on-chain balance)";
       }
     } catch (err) {
+      out.rpcErrors++;
       skip = `rpc error during precheck; retry later (${_short(err)})`;
     }
     if (skip) setItem(id, { action: "skip", reason: skip });
@@ -225,6 +241,7 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
         }
         for (const c of batch) setItem(c.id, { action: "skip", reason: `gas estimation failed; retry later (${_short(e)})` });
         if (!(isGasLimitError(e) || e?.code === "CALL_EXCEPTION")) {
+          out.rpcErrors++;
           _skipRest(byteBatches.slice(bi + 1), queue, setItem, "not sent this round (rpc error during gas estimation)");
           return _finish(out);
         }
@@ -237,8 +254,11 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
       }
       let sent;
       try {
-        sent = await _signAndSend({ provider, wallet, vault, store, batch, gas, L, nowMs, out });
+        // 批次中最早的結算期限：快到期且一直被拒時放棄在途交易用（S-1）
+        const settleBy = batch.reduce((m, c) => (c.expiresAt < m ? c.expiresAt : m), batch[0].expiresAt) + grace + selfWindow;
+        sent = await _signAndSend({ provider, wallet, vault, store, batch, gas, L, nowMs, out, settleBy });
       } catch (e) {
+        out.rpcErrors++;
         for (const c of batch) setItem(c.id, { action: "skip", reason: `could not send; retry later (${_short(e)})` });
         // 送不出去多半是帳戶層面的問題（餘額、nonce、RPC）：後面的批次這一輪也不送
         _skipRest(byteBatches.slice(bi + 1), queue, setItem, "not sent this round (an earlier batch could not be sent)");
@@ -247,6 +267,11 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
       for (const c of batch) setItem(c.id, { action: "pending", reason: "transaction in flight", tx: sent.hash });
       // 第一次廣播沒有送達節點時（broadcastError），_resolveInflight 會先重送保存的這一筆
       const done = await _resolveInflight({ provider, wallet, vault, store, rec: sent, out, setItem, L, nowMs, sleep, justBroadcast: !sent.broadcastError });
+      if (sent.abandoned) {
+        // 節點明確拒絕（例如付 gas 的帳戶沒有餘額）：後面的批次這一輪也會被拒，留到下一輪重新預檢
+        _skipRest(byteBatches.slice(bi + 1), queue, setItem, "not sent this round (the node rejected the previous batch)");
+        return _finish(out);
+      }
       if (!done) {
         // 等待逾時：保留在途紀錄，後面的批次留到下一次呼叫
         _skipRest(byteBatches.slice(bi + 1), queue, setItem, "waiting for the previous batch to be mined");
@@ -293,8 +318,9 @@ async function _fees(provider) {
 /**
  * 簽名 → 保存 → 廣播。保存失敗就不廣播（廣播了卻沒有紀錄，之後無法以同一個 nonce 替換）。
  * 廣播失敗不拋錯：紀錄已保存，交易仍可能在別的節點上；回傳的 rec.broadcastError 讓呼叫端先重送（審查 R-1）。
+ * @param {bigint|null} settleBy  批次中最早的結算期限（Unix 秒）；用於「快到期且一直被拒時放棄」（第二輪審查 S-1）
  */
-async function _signAndSend({ provider, wallet, vault, store, batch, gas, L, nowMs, out }) {
+async function _signAndSend({ provider, wallet, vault, store, batch, gas, L, nowMs, out, settleBy }) {
   const from = await wallet.getAddress();
   const nonce = await provider.getTransactionCount(from, "pending");
   const { chainId } = await provider.getNetwork();
@@ -318,19 +344,15 @@ async function _signAndSend({ provider, wallet, vault, store, batch, gas, L, now
     data,
     gasLimit: gasLimit.toString(),
     items: batch.map((c) => c.id),
+    settleBy: settleBy != null ? settleBy.toString() : null,
+    rejections: 0, // 節點明確拒絕的連續次數（連線錯誤不計）
     versions: [_version(hash, raw, fees, nowMs())],
     createdAt: nowMs(),
   };
   await store.save(rec);
   const v = rec.versions[0];
-  try {
-    v.status = await _broadcast(provider, raw);
-    if (v.status === "underpriced") _alert(out, "replacement_underpriced", { hash, nonce });
-  } catch (e) {
-    v.status = "unsent";
-    v.lastError = _short(e);
-    rec.broadcastError = v.lastError;
-  }
+  const st = await _send(provider, rec, v, out);
+  if (st === "error") rec.broadcastError = v.lastError;
   await store.save(rec).catch(() => {}); // 只更新廣播結果；失敗時下一輪仍會重送
   rec.hash = hash;
   return rec;
@@ -340,96 +362,86 @@ function _version(hash, raw, fees, at) {
   return {
     hash,
     raw,
-    status: null, // accepted（節點接受或已在池中）｜underpriced（替換被拒）｜nonce-used｜unsent（沒有送達節點）
-    type: fees.type,
+    status: null, // accepted（節點接受或已在池中）｜underpriced（替換交易建立後第一次廣播就被拒）｜nonce-used｜unsent（沒有得到節點的接受）
     maxFeePerGas: fees.maxFeePerGas != null ? fees.maxFeePerGas.toString() : null,
     maxPriorityFeePerGas: fees.maxPriorityFeePerGas != null ? fees.maxPriorityFeePerGas.toString() : null,
     gasPrice: fees.gasPrice != null ? fees.gasPrice.toString() : null,
+    type: fees.type,
     sentAt: at,
   };
 }
 
-const RE_UNDERPRICED = /replacement transaction underpriced|replacement fee too low|REPLACEMENT_UNDERPRICED/i;
-const RE_KNOWN = /already known|known transaction|already imported|already in (the )?(mem)?pool/i;
-const RE_NONCE_USED = /nonce too low|nonce has already been used|NONCE_EXPIRED/i;
+const _rejected = (v) => v.status === "underpriced";
 
 /**
- * 廣播已簽交易。回傳 accepted（節點接受，或交易已在池中）、nonce-used（nonce 已被用掉：結果由收據判定）、
- * underpriced（替換交易的手續費不足，節點拒絕）；其他錯誤（連線、逾時、節點的其他拒絕）拋出。
+ * 廣播一個版本並記錄結果（不拋錯）：
+ *   accepted／nonce-used → 記在版本上；明確拒絕的次數歸零
+ *   underpriced          → 回傳 "underpriced"（是否標記由呼叫端決定：只有新建立的替換交易才標記，S-4）
+ *   連線、逾時、限流     → 回傳 "error"，out.rpcErrors 加一（S-7）；不計入明確拒絕
+ *   節點明確拒絕         → 回傳 "error"，rec.rejections 加一（S-1）；付 gas 的帳戶餘額不足另發 insufficient_funds
  */
-async function _broadcast(provider, raw) {
+async function _send(provider, rec, v, out) {
+  let st;
   try {
-    await provider.broadcastTransaction(raw);
-    return "accepted";
+    st = await txpool.broadcast(provider, v.raw);
   } catch (e) {
-    const t = errText(e) + " " + (e.code || "");
-    if (RE_UNDERPRICED.test(t)) return "underpriced";
-    if (RE_KNOWN.test(t)) return "accepted";
-    if (RE_NONCE_USED.test(t)) return "nonce-used";
-    throw e;
+    const kind = e.txpool || txpool.classifyBroadcastError(e);
+    v.lastError = _short(e);
+    if (v.status == null) v.status = "unsent";
+    if (kind === "retryable") {
+      if (out) out.rpcErrors++;
+    } else {
+      rec.rejections = (rec.rejections || 0) + 1;
+      rec.lastRejection = v.lastError;
+      if (kind === "insufficient-funds") {
+        _alert(out, "insufficient_funds", { hash: v.hash, nonce: rec.nonce, from: rec.from, reason: `gas account ${rec.from} has insufficient funds to pay for the settlement transaction (${v.lastError})` });
+      }
+    }
+    return "error";
   }
+  if (st === "underpriced") return st;
+  v.status = st;
+  v.lastError = null;
+  rec.rejections = 0;
+  return st;
 }
 
 /**
- * 重新廣播（審查 R-1）：從最新的版本往回，略過已被節點以 underpriced 拒絕者，送出第一個能送的版本。
- * 全部都被標為 underpriced 時仍送最新的一筆（節點的交易池可能已經改變）。
- * @returns {Promise<"accepted"|"nonce-used"|"error">}
+ * 重新廣播（審查 R-1；第二輪審查 S-4）：只送手續費最高、而且沒有被明確拒絕的版本。
+ * 送不出去（連線錯誤、被拒）或回 underpriced 時就停止，不往下退回較低手續費的版本：
+ *   - underpriced 代表池中已有手續費不低於它的同 nonce 交易（通常是我們自己更高的版本），不代表這個版本無效，不標記。
+ *   - 連線錯誤時較低的版本一樣送不到；被拒的原因（例如餘額不足）也一樣。
+ * @returns {Promise<"accepted"|"nonce-used"|"underpriced"|"error">}
  */
 async function _rebroadcast({ provider, store, rec, out }) {
-  let changed = false;
-  let result = "error";
-  const order = rec.versions.map((v, i) => i).reverse();
-  let candidates = order.filter((i) => rec.versions[i].status !== "underpriced");
-  if (candidates.length === 0) candidates = [order[0]];
-  for (const i of candidates) {
-    const v = rec.versions[i];
-    let st;
-    try {
-      st = await _broadcast(provider, v.raw);
-    } catch (e) {
-      const msg = _short(e);
-      if (v.lastError !== msg) {
-        v.lastError = msg;
-        changed = true;
-      }
-      continue; // 送不到節點：試較早的版本（同樣可能失敗；下一輪再重送）
-    }
-    if (st === "underpriced") {
-      if (v.status !== "underpriced") _alert(out, "replacement_underpriced", { hash: v.hash, nonce: rec.nonce });
-      v.status = "underpriced";
-      changed = true;
-      continue;
-    }
-    if (v.status !== st) {
-      v.status = st;
-      changed = true;
-    }
-    result = st;
-    break;
-  }
-  if (changed) await store.save(rec).catch(() => {}); // 只是記錄廣播結果；另一個行程同時更新時以它的為準
-  return result;
+  const v = txpool.liveVersion(rec.versions, _rejected);
+  const st = await _send(provider, rec, v, out);
+  await store.save(rec).catch(() => {}); // 只是記錄廣播結果；另一個行程同時更新時以它的為準
+  return st;
 }
 
 /**
  * 判定在途交易：任何一個版本有收據就結案；nonce 已被別的交易用掉而沒有收據時放棄這筆（項目下次重新預檢）；
- * 等夠久仍未上鏈時以同一個 nonce 提高手續費重簽。
+ * 等夠久仍未上鏈時以同一個 nonce 提高手續費重簽；節點一直明確拒絕時放棄（S-1）。
  * @returns {Promise<boolean>} true = 已結案（紀錄已清除），false = 仍在途
  */
 async function _resolveInflight({ provider, wallet, vault, store, rec, out, setItem, L, nowMs, sleep, justBroadcast = false }) {
   const deadline = nowMs() + Number(L.waitTimeoutMs);
   let bumpedThisCall = false;
   let rebroadcastDone = justBroadcast; // 剛送出的交易這一輪不必再重送
-  for (;;) {
-    let receipt = null;
+  const findReceipt = async () => {
     for (const v of rec.versions) {
       try {
-        receipt = await provider.getTransactionReceipt(v.hash);
+        const receipt = await provider.getTransactionReceipt(v.hash);
+        if (receipt) return receipt;
       } catch {
-        receipt = null; // RPC 錯誤：當作還不知道
+        out.rpcErrors++; // RPC 錯誤：當作還不知道
       }
-      if (receipt) break;
     }
+    return null;
+  };
+  for (;;) {
+    const receipt = await findReceipt();
     if (receipt) {
       _applyReceipt(vault, rec, receipt, out, setItem);
       await store.clear();
@@ -441,15 +453,12 @@ async function _resolveInflight({ provider, wallet, vault, store, rec, out, setI
     try {
       latest = await provider.getTransactionCount(rec.from, "latest");
     } catch {
+      out.rpcErrors++;
       latest = null;
     }
     if (latest !== null && latest > rec.nonce) {
       // 再查一次收據，避免節點之間的延遲把剛上鏈的交易誤判為被取代
-      let again = null;
-      for (const v of rec.versions) {
-        again = await provider.getTransactionReceipt(v.hash).catch(() => null);
-        if (again) break;
-      }
+      const again = await findReceipt();
       if (again) {
         _applyReceipt(vault, rec, again, out, setItem);
         await store.clear();
@@ -460,85 +469,98 @@ async function _resolveInflight({ provider, wallet, vault, store, rec, out, setI
       return true;
     }
 
-    // 每一輪重送一次最新的可用版本（審查 R-1）：第一次廣播沒送達、或交易被移出交易池時，靠這一步重新進入交易池
+    // 每一輪重送一次最高的可用版本（審查 R-1）：第一次廣播沒送達、或交易被移出交易池時，靠這一步重新進入交易池
     if (!rebroadcastDone) {
       rebroadcastDone = true;
       const st = await _rebroadcast({ provider, store, rec, out });
       if (st === "accepted" || st === "nonce-used") continue; // 立刻再查一次收據
     }
 
-    // 等夠久仍未上鏈：以同一個 nonce 提高手續費（每次呼叫最多一次）
-    const lastV = rec.versions[rec.versions.length - 1];
-    if (!bumpedThisCall && nowMs() - lastV.sentAt >= Number(L.bumpAfterSeconds) * 1000) {
+    // 節點一直明確拒絕這筆交易（S-1）：nonce 確定沒有被用掉時才放棄（latest 讀得到且不大於這筆的 nonce），
+    // 清除在途紀錄，讓各筆憑證下一輪重新預檢並分批。快到結算期限時不等滿門檻
+    const reason = _abandonReason(rec, L, out.chainNow);
+    if (reason && latest !== null && latest <= rec.nonce) {
+      for (const id of rec.items) setItem(id, { action: "skip", reason: `in-flight transaction abandoned (${reason}); will re-check next round` });
+      _alert(out, "inflight_abandoned", { hash: txpool.liveVersion(rec.versions, _rejected).hash, nonce: rec.nonce, items: rec.items.length, reason, lastError: rec.lastRejection || null });
+      await store.clear();
+      rec.abandoned = true;
+      return true;
+    }
+
+    // 等夠久仍未上鏈：以同一個 nonce 提高手續費（每次呼叫最多一次）。
+    // 計時與基準都以最後一個沒有被拒的版本為準（S-5）：被拒的替換交易不會讓下一次提高再等一輪
+    const live = txpool.liveVersion(rec.versions, _rejected);
+    if (!bumpedThisCall && nowMs() - live.sentAt >= Number(L.bumpAfterSeconds) * 1000) {
       bumpedThisCall = true;
       // 另一個共用 store 的行程同時提高手續費時，保存會因版本衝突失敗：這一輪不提高，留給它
       const bumped = await _bump({ provider, wallet, store, rec, L, nowMs, out }).catch(() => "failed");
-      if (bumped === "blocked") _alert(out, "fee_cap_reached", { hash: lastV.hash, nonce: rec.nonce, maxFeePerGas: lastV.maxFeePerGas, gasPrice: lastV.gasPrice });
+      if (bumped === "blocked") _alert(out, "fee_cap_reached", { hash: live.hash, nonce: rec.nonce, maxFeePerGas: live.maxFeePerGas, gasPrice: live.gasPrice });
       if (bumped === "bumped") continue; // 立刻再查一次（新版本可能很快上鏈）
+      if (bumped === "rejected") {
+        // 節點拒絕這個替換：這一輪仍重送先前被接受的版本（S-5）
+        await _rebroadcast({ provider, store, rec, out });
+      }
     }
 
     if (nowMs() >= deadline) {
-      const live = [...rec.versions].reverse().find((v) => v.status !== "underpriced") || lastV;
-      out.pending = { hash: live.hash, nonce: rec.nonce, items: [...rec.items], versions: rec.versions.length, lastError: live.lastError || null };
+      const cur = txpool.liveVersion(rec.versions, _rejected);
+      out.pending = { hash: cur.hash, nonce: rec.nonce, items: [...rec.items], versions: rec.versions.length, lastError: cur.lastError || null, rejections: rec.rejections || 0 };
       return false;
     }
     await sleep(Math.min(Number(L.pollMs), Math.max(0, deadline - nowMs())));
   }
 }
 
+/** 是否該放棄一直被節點明確拒絕的在途交易（S-1）；null = 不放棄 */
+function _abandonReason(rec, L, chainNow) {
+  const n = rec.rejections || 0;
+  if (n === 0) return null;
+  if (n >= Number(L.maxRejections)) return `rejected ${n} times by the node`;
+  if (rec.settleBy != null && chainNow != null && BigInt(rec.settleBy) - BigInt(chainNow) <= BigInt(L.abandonMarginSeconds)) {
+    return `rejected by the node and the earliest settlement deadline is within ${L.abandonMarginSeconds}s`;
+  }
+  return null;
+}
+
 /**
  * 以同一個 nonce 提高手續費重簽：至少 +feeBumpPercent，也不低於目前的行情；不超過第一版的 maxFeeMultiplier 倍。
- * 新版本的 maxFee 與 tip（legacy 為 gasPrice）都必須至少比前一版高 MIN_REPLACEMENT_PCT（審查 R-3）：
- * 被上限截住而做不到時不建立新版本（節點只會以 underpriced 拒絕它），回傳 "blocked"。
- * @returns {Promise<"bumped"|"blocked"|"failed">}
+ * 規則與 Gateway 相同（sdk/common/txpool.js，第二輪審查 S-9）：
+ *   - 基準是最後一個沒有被節點拒絕的版本（S-5）；maxFee 與 tip 都必須至少比它高 10%（審查 R-3），做不到回傳 "blocked"。
+ *   - 算出來的交易與既有的某個版本相同（例如行情沒變、上一個被拒的版本）時不再建立，回傳 "duplicate"。
+ *   - 新版本第一次廣播就被以 underpriced 拒絕時標為被拒，回傳 "rejected"。
+ * @returns {Promise<"bumped"|"blocked"|"duplicate"|"rejected"|"failed">}
  */
 async function _bump({ provider, wallet, store, rec, L, nowMs, out }) {
   const first = rec.versions[0];
-  const last = rec.versions[rec.versions.length - 1]; // 前一版（即使被節點拒絕，新版本也以它為基準往上加）
-  const pct = BigInt(100 + Number(L.feeBumpPercent));
-  const up = (v) => (BigInt(v) * pct + 99n) / 100n;
-  const minNext = (v) => (BigInt(v) * (100n + MIN_REPLACEMENT_PCT) + 99n) / 100n;
+  const base = txpool.liveVersion(rec.versions, _rejected);
   let market;
   try {
     market = await _fees(provider);
   } catch {
+    out.rpcErrors++;
     return "failed";
   }
-  let fees;
-  if (last.type === 2) {
-    const cap = BigInt(first.maxFeePerGas) * BigInt(L.maxFeeMultiplier);
-    let maxFee = up(last.maxFeePerGas);
-    let tip = up(last.maxPriorityFeePerGas);
-    if (market.type === 2 && market.maxFeePerGas > maxFee) maxFee = market.maxFeePerGas;
-    if (market.type === 2 && market.maxPriorityFeePerGas > tip) tip = market.maxPriorityFeePerGas;
-    if (maxFee > cap) maxFee = cap;
-    if (tip > maxFee) tip = maxFee;
-    if (maxFee < minNext(last.maxFeePerGas) || tip < minNext(last.maxPriorityFeePerGas)) return "blocked";
-    fees = { type: 2, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
-  } else {
-    const cap = BigInt(first.gasPrice) * BigInt(L.maxFeeMultiplier);
-    let price = up(last.gasPrice);
-    if (market.type === 0 && market.gasPrice > price) price = market.gasPrice;
-    if (price > cap) price = cap;
-    if (price < minNext(last.gasPrice)) return "blocked";
-    fees = { type: 0, gasPrice: price };
-  }
+  const cap = BigInt(first.type === 2 ? first.maxFeePerGas : first.gasPrice) * BigInt(L.maxFeeMultiplier);
+  const fees = txpool.replacementFees(
+    { type: base.type, maxFeePerGas: base.maxFeePerGas, maxPriorityFeePerGas: base.maxPriorityFeePerGas, gasPrice: base.gasPrice },
+    market.type === base.type ? market : {},
+    { bumpPct: L.feeBumpPercent, cap }
+  );
+  if (!fees) return "blocked";
   const tx = { to: rec.to, data: rec.data, nonce: rec.nonce, gasLimit: BigInt(rec.gasLimit), chainId: rec.chainId, ...fees };
   const raw = await wallet.signTransaction(tx);
   const hash = ethers.keccak256(raw);
+  if (rec.versions.some((v) => v.hash === hash)) return "duplicate";
   const v = _version(hash, raw, fees, nowMs());
   rec.versions.push(v);
   await store.save(rec); // 先保存再廣播
-  try {
-    v.status = await _broadcast(provider, raw);
-    if (v.status === "underpriced") _alert(out, "replacement_underpriced", { hash, nonce: rec.nonce });
-  } catch (e) {
-    // 廣播失敗：新版本已保存，下一輪查收據時一併查它並重送；舊版本仍可能上鏈
-    v.status = "unsent";
-    v.lastError = _short(e);
+  const st = await _send(provider, rec, v, out);
+  if (st === "underpriced") {
+    v.status = "underpriced"; // 新建立的替換交易第一次廣播就被拒：它沒進過交易池，節點保留的是先前的版本
+    _alert(out, "replacement_underpriced", { hash, nonce: rec.nonce });
   }
   await store.save(rec).catch(() => {});
-  return "bumped";
+  return st === "underpriced" ? "rejected" : "bumped";
 }
 
 function _applyReceipt(vault, rec, receipt, out, setItem) {

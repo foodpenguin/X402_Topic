@@ -47,6 +47,8 @@ function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 
   let confirmed = 0; // 已上鏈的 nonce 數
   let feeNow = 1_000_000_000n;
   let failNext = 0;
+  let reject = null; // { left, message, code }：節點明確拒絕（不是連線問題）
+  const failHashes = new Map(); // hash → 剩餘的連線錯誤次數
   const chain = {
     settled,
     broadcasts,
@@ -65,6 +67,15 @@ function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 
     failBroadcasts(n) {
       failNext = n;
     },
+    /** 接下來 n 次廣播被節點明確拒絕（例如付 gas 的帳戶餘額不足）；n = 0 取消 */
+    rejectBroadcasts(n, message = "insufficient funds for gas * price + value", code = "INSUFFICIENT_FUNDS") {
+      reject = n > 0 ? { left: n, message, code } : null;
+    },
+    /** 這筆交易接下來 n 次廣播以連線錯誤失敗 */
+    failHash(hash, n) {
+      failHashes.set(hash, n);
+    },
+    rejectedCount: 0,
     mineAll() {
       for (const [n, tx] of [...pool.entries()].sort((a, b) => a[0] - b[0])) {
         if (n === confirmed) _mine(tx);
@@ -105,6 +116,15 @@ function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 
       if (failNext > 0) {
         failNext--;
         throw Object.assign(new Error("connection reset"), { code: "NETWORK_ERROR" });
+      }
+      if ((failHashes.get(tx.hash) || 0) > 0) {
+        failHashes.set(tx.hash, failHashes.get(tx.hash) - 1);
+        throw Object.assign(new Error("request timeout"), { code: "TIMEOUT" });
+      }
+      if (reject && reject.left > 0) {
+        reject.left--;
+        chain.rejectedCount++;
+        throw Object.assign(new Error(reject.message), { code: reject.code });
       }
       const entry = { hash: tx.hash, nonce: tx.nonce, maxFeePerGas: tx.maxFeePerGas, tip: tx.maxPriorityFeePerGas, bytes: (tx.data.length - 2) / 2, items: IFACE.decodeFunctionData("postSettlement", tx.data)[0].length };
       broadcasts.push(entry);
@@ -399,8 +419,9 @@ test("R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕替換時，該版本標為�
   assert.ok(resent.length >= 1);
   assert.ok(resent.every((h) => h === rec.versions[0].hash), "the rejected version is not rebroadcast");
 
-  // 再下一次提高以最新的版本為基準（+20% 再 +20% = +44%），這次節點接受；行情允許後上鏈
-  c.advance(60_000);
+  // 被拒的版本不作為下一次提高的基準（第二輪審查 S-5，與 Gateway 相同）：行情漲到 1.3 gwei 後，新版本跟上行情（≥ 先前被接受版本的 +25%），
+  // 這次節點接受；行情允許後上鏈。計時也以被接受的版本為準，不必再等一個 bumpAfterSeconds
+  chain.setFee(1_300_000_000n);
   chain.setMinFee(0n);
   const r2 = await run();
   assert.equal(r2.applied, 2, JSON.stringify(r2.items));
@@ -425,6 +446,113 @@ test("R-10：依位元組上限切批時每筆只編碼一次（累加長度）�
   assert.ok(chain.broadcasts.every((b) => b.bytes <= 20_000), JSON.stringify(chain.broadcasts.map((b) => b.bytes)));
   // 預檢模擬（每筆 1 次）、切批（每筆 1 次）、估算與簽名（每批 2 次）：總共約 4n；逐筆重編整批是 n²/2
   assert.ok(encodedItems <= 5 * n, `encoded ${encodedItems} items for ${n} credentials`);
+});
+
+// ── 第二輪審查 S-1、S-4 ─────────────────────────────────────
+
+test("S-1：節點一直明確拒絕這筆交易（付 gas 的帳戶沒有餘額）：達到門檻且 nonce 未被用掉時放棄在途紀錄並警示；補足後下一輪重新組批送出", async () => {
+  const chain = fakeChain({ strict: true });
+  const evs = await evidences(3, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const limits = { waitTimeoutMs: 2_000, maxRejections: 3 };
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
+  chain.rejectBroadcasts(1000);
+  const alerts = [];
+  for (let round = 0; round < 3 && (round === 0 || (await pendingTx.load())); round++) {
+    const r = await run();
+    alerts.push(...r.alerts);
+    c.advance(10_000);
+  }
+  assert.equal(await pendingTx.load(), null, "the in-flight record was abandoned");
+  assert.ok(chain.rejectedCount >= 3);
+  const abandoned = alerts.find((a) => a.type === "inflight_abandoned");
+  assert.ok(abandoned, JSON.stringify(alerts));
+  assert.match(abandoned.reason, /rejected 3 times/);
+  const funds = alerts.find((a) => a.type === "insufficient_funds");
+  assert.ok(funds, "an explicit alert for the gas account");
+  assert.match(funds.reason, /insufficient funds/i);
+
+  // 帳戶補足 gas：下一輪重新預檢、重新組批並送出
+  chain.rejectBroadcasts(0);
+  const r = await run();
+  assert.equal(r.applied, 3, JSON.stringify(r.items));
+  assert.equal(await pendingTx.load(), null);
+});
+
+test("S-1：連線錯誤（沒有得到節點的判斷）不會觸發放棄", async () => {
+  const chain = fakeChain({ strict: true });
+  const evs = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const limits = { waitTimeoutMs: 2_000, maxRejections: 2 };
+  chain.failBroadcasts(1000);
+  const alerts = [];
+  for (let round = 0; round < 6; round++) {
+    const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
+    alerts.push(...r.alerts);
+    c.advance(10_000);
+  }
+  assert.ok(await pendingTx.load(), "still in flight");
+  assert.ok(!alerts.some((a) => a.type === "inflight_abandoned"), JSON.stringify(alerts));
+});
+
+test("S-1：被明確拒絕、且批次中最早的結算期限只剩不到安全邊際時立即放棄（不等滿門檻），讓各筆重新預檢", async () => {
+  const chain = fakeChain({ strict: true });
+  // 結算期限只剩 7140 − 4000 = 3140 秒，安全邊際設為 3600 秒
+  const evs = await evidences(2, chain.now, [4000, 4000]);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "invalid transaction: exceeds the configured cap", "UNKNOWN_ERROR");
+  const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 2_000, maxRejections: 100, abandonMarginSeconds: 3600 } });
+  assert.equal(await pendingTx.load(), null);
+  const a = (r.alerts || []).find((x) => x.type === "inflight_abandoned");
+  assert.ok(a, JSON.stringify(r.alerts));
+  assert.match(a.reason, /deadline/);
+  assert.ok(r.items.every((i) => /abandoned/.test(i.reason || "")), JSON.stringify(r.items));
+});
+
+test("S-1：同一輪的批次被放棄後，後面的批次這一輪不再送（同樣會被拒），留到下一輪重新預檢", async () => {
+  const chain = fakeChain({ strict: true, maxItems: 2 });
+  const evs = await evidences(6, chain.now, [4000, 4000, 4000, 4000, 4000, 4000]); // 三批，期限都在安全邊際內
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "insufficient funds for gas * price + value", "INSUFFICIENT_FUNDS");
+  const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 2_000, abandonMarginSeconds: 3600 } });
+  assert.equal(r.alerts.filter((x) => x.type === "inflight_abandoned").length, 1, "only the first batch was signed and abandoned");
+  assert.equal(r.items.filter((i) => /not sent this round \(the node rejected/.test(i.reason || "")).length, 4);
+  assert.equal(await pendingTx.load(), null);
+});
+
+test("S-4：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；v1 不會因 underpriced 被永久排除，下一輪仍重送 v2", async () => {
+  const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
+  const evs = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const limits = { waitTimeoutMs: 2_000, bumpAfterSeconds: 60 };
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
+  await run(); // v1
+  c.advance(60_000);
+  await run(); // v2（+20%，進入交易池）
+  let rec = await pendingTx.load();
+  assert.equal(rec.versions.length, 2);
+  const [v1, v2] = rec.versions;
+
+  // 還沒到再提高的時間；這一輪 v2 的重送遇到逾時
+  chain.failHash(v2.hash, 1);
+  c.advance(10_000);
+  const before = chain.broadcasts.length;
+  const r = await run();
+  rec = await pendingTx.load();
+  assert.notEqual(rec.versions[0].status, "underpriced", "v1 is not permanently excluded");
+  assert.ok(chain.broadcasts.slice(before).every((b) => b.hash !== v1.hash), "did not fall back to the lower-fee version");
+  assert.equal(r.pending.hash, v2.hash, "pending points at the highest live version");
+
+  // 下一輪：仍重送 v2
+  c.advance(10_000);
+  const before2 = chain.broadcasts.length;
+  await run();
+  assert.equal(chain.broadcasts[before2].hash, v2.hash);
 });
 
 // ── 證據檔（FP-1）──────────────────────────────────────────

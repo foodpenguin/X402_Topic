@@ -82,7 +82,14 @@ PROVIDER_KEY=0x… node scripts/provider-settle.js --rpc $RPC_URL --from-payment
 交易卡在交易池時，腳本先簽名並保存原始交易再廣播，等待逾時後以同一個 nonce、提高手續費（每次至少 +20%，最多第一版的 5 倍）重送，
 最多等 `--max-wait-minutes`（預設 30）分鐘。每一輪都會重送最新一個沒有被節點拒絕的版本（第一次廣播失敗、或交易被移出交易池時靠這一步重新進池）；
 提高到上限後若新版本已不足前一版 +10%（節點替換交易的最低要求），就不再建立新版本，結果的 `alerts` 會出現 `fee_cap_reached`。
-每輪之間的間隔由 5 秒起加倍到 60 秒；連續 `--max-rpc-errors`（預設 5）輪都遇到 RPC 錯誤時以非零狀態結束。付 gas 的帳戶需要支援簽名交易（例如 ethers 的 `Wallet`）。
+每輪之間的間隔由 5 秒起加倍到 60 秒；連續 `--max-rpc-errors`（預設 5）輪都遇到 RPC 錯誤時以非零狀態結束
+（以 `selfSettle` 回報的 `rpcErrors` 計數，包含在途交易的查收據、查 nonce 與重送）。證據或設定的錯誤（鏈不符、缺 authorization、
+混了不同 Vault 的證據）不重試，立即以非零結束並顯示原始訊息。
+
+節點明確拒絕在途的交易（不是連線、逾時或限流）時，連續 `limits.maxRejections`（預設 5）次、或被拒且批次中最早的結算期限只剩
+`limits.abandonMarginSeconds`（預設 900 秒）以內時，放棄這筆在途紀錄（只在 nonce 確定沒有被用掉時），結果的 `alerts` 出現
+`inflight_abandoned`，各筆憑證在下一輪重新預檢並分批。付 gas 的帳戶餘額不足時另有 `insufficient_funds`，`reason` 會寫明是哪個帳戶。
+這兩個設定是 `selfSettle({ limits })` 與 `autoSettle.limits` 的選項，不是環境變數。付 gas 的帳戶需要支援簽名交易（例如 ethers 的 `Wallet`）。
 
 你承擔的風險（D22）：若一筆已回報的款項在 `E + 4h` 前始終無法上鏈（例如使用者鏈上餘額不足），
 Gateway 會在期限後沖銷該筆鏈下收入。Gateway 以圈存、Exit 挑戰與曝險上限降低這個情況，但不是鏈上保證。
@@ -136,7 +143,8 @@ provider.reporter.start();      // 憑證到期前自動回報用量；有設定
 - 自動結算的限制：供應商的行程必須在自行結算時段（2 小時）內至少執行一次巡檢；整段時間都沒有執行的話，該憑證會被標為 `LAPSED` 並記一筆錯誤日誌。
   送出失敗或結果未知時 5 分鐘後重試；多個行程共用 store 時同一張憑證只有一個行程送。與 Gateway 同時送出時，後到的那筆被合約以 `ALREADY_SETTLED` 拒絕，只多付 gas。
   同一個付 gas 的帳戶一次只有一筆在途的批次；在途的交易保存在 store 中，巡檢時先查收據並重送最新一個沒有被節點拒絕的版本，等了 3 分鐘仍未上鏈就以同一個 nonce 提高手續費
-  （maxFee 與 tip 都至少比前一版高 10%，做不到時改以 `warn` 記錄 `self-settle: fee_cap_reached`）。
+  （maxFee 與 tip 都至少比前一版高 10%，做不到時改以 `warn` 記錄 `self-settle: fee_cap_reached`）。重送只送手續費最高、沒有被節點拒絕的版本；
+  提高手續費的基準與計時起點也是這個版本。節點一直明確拒絕時依上一段的規則放棄並記錄 `self-settle: inflight_abandoned`。
   巡檢不會重入：上一輪還在等收據時，新的一輪直接略過。`autoSettle.retrySeconds`（認領期限）必須長於等待收據的逾時（`autoSettle.limits.waitTimeoutMs`，預設 60 秒）。
 - FileStore 的鎖：持有期間定期更新鎖檔的 mtime，只有崩潰的持有者留下的鎖會在 30 秒後過期並被清除；等待上限（預設 45 秒）大於過期時間。
 - 回應會先緩衝再送出（票根要簽完整的內容），不支援串流回應。

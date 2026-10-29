@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
 process.env.DATABASE_URL ||= "postgresql://unused:unused@127.0.0.1:1/unused";
 const { settleUntilDone } = require("../../scripts/provider-settle");
 
-const rpcDown = () => ({ items: [{ macaroonId: "0x01", action: "skip", reason: "rpc unavailable; retry later (connection reset)" }], txs: [], rejected: [], pending: null, posted: 0, applied: 0 });
+const rpcDown = () => ({ items: [{ macaroonId: "0x01", action: "skip", reason: "rpc unavailable; retry later (connection reset)" }], txs: [], rejected: [], pending: null, posted: 0, applied: 0, rpcErrors: 1 });
 const inFlight = () => ({ items: [{ macaroonId: "0x01", action: "pending", reason: "transaction in flight" }], txs: [], rejected: [], pending: { hash: "0xaa", items: ["0x01"] }, posted: 0, applied: 0 });
 
 test("R-7：每輪之間有間隔，由 5 秒起加倍到 60 秒", async () => {
@@ -56,4 +56,69 @@ test("R-7：連續的 RPC 錯誤超過上限就停止並回報失敗；有進展
   });
   assert.equal(calls, 3);
   assert.equal(r2.reason, "rpc-errors");
+});
+
+// ── 第二輪審查 S-6、S-7 ─────────────────────────────────────
+
+const { ethers } = require("ethers");
+const { selfSettle, memoryPendingTx } = require("../../sdk/provider/settle");
+
+const VAULT = ethers.getAddress("0x" + "0".repeat(38) + "c3");
+const netDown = () => Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8545"), { code: "NETWORK_ERROR" });
+/** RPC 完全斷線的錢包：只有已快取的 chainId 讀得到（ethers 的 provider 偵測過網路後會快取） */
+function downWallet(chainId = 84532) {
+  const signer = ethers.Wallet.createRandom();
+  const provider = {
+    getNetwork: async () => ({ chainId: BigInt(chainId) }),
+    getBlock: async () => Promise.reject(netDown()),
+    getFeeData: async () => Promise.reject(netDown()),
+    getTransactionCount: async () => Promise.reject(netDown()),
+    getTransactionReceipt: async () => Promise.reject(netDown()),
+    broadcastTransaction: async () => Promise.reject(netDown()),
+  };
+  return { provider, getAddress: async () => signer.address, signTransaction: (tx) => signer.signTransaction(tx), call: async () => Promise.reject(netDown()), estimateGas: async () => Promise.reject(netDown()), signer };
+}
+const evidence = (chainId) => ({ version: "x402-evidence-v3", chainId, vault: VAULT, macaroonId: ethers.id("m"), authorization: { expiresAt: "1800000000" }, report: { actualAmount: "1" } });
+
+test("S-6：證據與設定的錯誤（鏈不符）立即以非零結束並顯示原始訊息，不當成 RPC 錯誤重試", async () => {
+  const wallet = downWallet(84532);
+  const sleeps = [];
+  const r = await settleUntilDone({
+    run: () => selfSettle({ wallet, evidences: [evidence(1)] }),
+    sleep: async (ms) => void sleeps.push(ms),
+    nowMs: () => 0,
+    maxWaitMs: 30 * 60_000,
+    maxRpcErrors: 5,
+  });
+  assert.equal(r.rounds, 1, "no retry");
+  assert.deepEqual(sleeps, []);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, "invalid-evidence");
+  assert.match(r.error, /evidence is for chain 1, RPC is chain 84532/);
+});
+
+test("S-7：交易在途而 RPC 完全斷線時，selfSettle 回報這一輪的 RPC 錯誤次數，腳本在 --max-rpc-errors 輪內結束", async () => {
+  const wallet = downWallet(84532);
+  // 上一次留下的在途交易
+  const pendingTx = memoryPendingTx();
+  const raw = await wallet.signTransaction({ to: VAULT, data: "0x", nonce: 3, gasLimit: 100000n, chainId: 84532, type: 2, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n });
+  await pendingTx.save({ kind: "self-settle-tx", from: await wallet.getAddress(), chainId: 84532, nonce: 3, to: VAULT, data: "0x", gasLimit: "100000", items: [ethers.id("m")], versions: [{ hash: ethers.keccak256(raw), raw, type: 2, maxFeePerGas: "1", maxPriorityFeePerGas: "1", gasPrice: null, sentAt: 0, status: "accepted" }], createdAt: 0 });
+  let clock = 0;
+  const outs = [];
+  const r = await settleUntilDone({
+    run: async () => {
+      const o = await selfSettle({ wallet, evidences: [evidence(84532)], pendingTx, nowMs: () => clock, sleep: async (ms) => void (clock += ms), limits: { waitTimeoutMs: 1_000 } });
+      outs.push(o);
+      return o;
+    },
+    sleep: async (ms) => void (clock += ms),
+    nowMs: () => clock,
+    maxWaitMs: 30 * 60_000,
+    maxRpcErrors: 3,
+  });
+  assert.ok(outs[0].pending, "the transaction is still in flight");
+  assert.ok(outs[0].rpcErrors > 0, "the round reports its rpc errors");
+  assert.equal(r.reason, "rpc-errors");
+  assert.equal(r.rounds, 3);
+  assert.equal(r.ok, false);
 });
