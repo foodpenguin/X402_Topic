@@ -126,11 +126,45 @@ node scripts/dead-letters.js retry <id>     # 排除原因後
 無法解碼的事件表示合約與 ABI 不符：`npm run abis:gen` 後重試。
 演練：`e06-indexer-gaps-scale.test.js`。
 
-### 4.4 結算交易結果未知
-`SettlementTx.status = SENDING` 代表已保存簽名交易、結果尚未判明。代送 worker 每輪以收據與送出者 nonce 判定：
-有收據 → `MINED`；同一 nonce 已被其他交易使用且無收據 → `DROPPED` 並把項目放回佇列；其餘 → 逾時後原樣重送同一筆交易。
-判明前不送新批次。不需要人工介入；不要手動把項目改回 `QUEUED`。
-演練：`e04-unknown-broadcast.test.js`。
+### 4.4 結算或代送交易卡住、結果未知（規格 §17）
+
+結算代送（`SettlementTx`）、Gasless 代送（`RelayRequest`）與供應商的自行結算都依同一套規則處理已廣播的交易；判明前不送新批次，
+**不需要、也不要手動把項目改回 `QUEUED` 或改交易的狀態**。資金只依鏈上判定（`macaroonId` 去重、授權與出金 nonce 只能用一次），
+規則保證重送、加價或另一個版本上鏈都不會重複扣款。
+
+**怎麼看**：`SettlementTx.txState`（`RelayRequest.txState` 相同格式）保存這筆交易的所有已簽版本與每一次廣播的結果：
+
+```sql
+SELECT id, status, "txNonce", "txHash", error, "sentAt", "txRev",
+       jsonb_array_length("txState"->'versions') AS versions,
+       "txState"->'rejections' AS rejections, "txState"->'absentSince' AS absent_since, "txState"->'nonceUsedSince' AS nonce_used_since
+FROM "SettlementTx" WHERE status IN ('PENDING','SENDING') ORDER BY "txNonce";
+-- 最高版本最近幾次廣播的結果
+SELECT v->>'hash' AS hash, v->>'maxFeePerGas' AS max_fee, b->>'result' AS result, b->>'error' AS error, b->>'count' AS count, to_timestamp((b->>'last')::bigint/1000) AS last
+FROM "SettlementTx" s, jsonb_array_elements(s."txState"->'versions') v, jsonb_array_elements(v->'broadcasts') b
+WHERE s.id = '<id>';
+```
+
+| 看到的狀況（`broadcasts[].result`、日誌） | 原因 | 系統的處理 | 需要人做的事 |
+|---|---|---|---|
+| `retryable` 連續出現 | RPC 連不上、逾時、限流 | 每一輪重試 | 檢查 `RPC_URL` 的可用性與額度 |
+| `replacement-underpriced` | 池中已有同一個 nonce、手續費不低於它的交易（自己的高版本或同一把金鑰的其他交易） | 正常；照常等待，到時間再以最高版本為基準加價 | 若是同一把金鑰的其他交易（不該發生），找出來源；同一把金鑰只應由一個 Gateway 部署使用 |
+| `below-minimum` 與 `below_minimum_price` 告警 | 手續費低於節點的最低價格（base fee 上漲、交易池滿） | 立即加價（受上限與加價間隔限制） | 持續出現時檢查 `SETTLEMENT_MAX_FEE_MULTIPLIER` 是否太低 |
+| `fee_cap_reached` 告警（每筆交易一次） | 手續費已到上限（第一版的 `SETTLEMENT_MAX_FEE_MULTIPLIER` 倍），不再加價 | 每輪重送最高版本，等行情回落 | 行情長期高於上限時，提高上限後重啟 workers（下一次加價即使用新上限） |
+| `insufficient-funds` 與 `settlement sender cannot pay for gas` 告警 | 送出者（或代送者）沒有足夠的原生代幣 | 繼續重試，不會因此放棄 | 補足 gas；下一輪自動送出 |
+| `rejected` 連續出現 | 節點明確拒絕（例如 gas 上限、RPC 的手續費上限） | 連續 `SETTLEMENT_MAX_REJECTIONS` 次、或最早的結算期限只剩 `SETTLEMENT_ABANDON_MARGIN_SECONDS`，而且 nonce 未用、相隔 `SETTLEMENT_ABSENT_RECHECK_MS` 的兩次檢查都不在交易池時放棄：標為 `DROPPED`（`error` 以 `abandoned:` 開頭），項目回到佇列重新預檢 | 依 `error` 的訊息排除原因（例如 RPC 節點的 `--rpc.txfeecap`） |
+| `nonceUsedSince` 有值、狀態仍是 `SENDING` | nonce 已被用掉而查不到收據：可能是節點的收據落後，或被同一把金鑰的其他交易取代 | 等 `SETTLEMENT_REPLACED_GRACE_MS` 後再查一次收據；仍沒有才標為 `DROPPED`（`nonce consumed by another transaction`）並放回佇列 | 不需要；若常發生，檢查是否有其他程式使用同一把金鑰 |
+| 有版本在交易池、但一直被拒 | 負載平衡後面不同的節點看到不同的交易池 | 不放棄（規則 4），照常加價 | 確認 RPC 是否指到一致的節點群 |
+
+Gasless 代送不加價（成本由使用者簽名的手續費支付）；其餘判定相同，設定為 `GASLESS_REBROADCAST_MS`、`GASLESS_REPLACED_GRACE_MS`、
+`GASLESS_MAX_REJECTIONS`、`GASLESS_ABANDON_MARGIN_SECONDS`、`GASLESS_ABSENT_RECHECK_MS`。代送交易被放棄時依「沒有在鏈上生效」處理
+（嘗試次數加一、清除交易欄位，回到 `QUEUED` 或 `FAILED`）。出金 proof 已回收時，代送者等寬限期過後再查一次收據才結案：
+有收據（即使執行失敗）記為 `gasSpent`、不退免費名額；確定被取代才退。
+
+多個 Gateway worker 同時處理同一筆交易時，`txRev` 比較後寫入：只有一方能建立新版本或結案，另一方重新讀取後重新判定。
+
+演練：`e04-unknown-broadcast.test.js`、`e14-txpool-real-node.test.js`（anvil 的真實交易池：base fee 上漲、替換被拒、被移出交易池、nonce 被取代、
+節點收據落後、持續被拒而放棄、兩個 worker 同時加價、代送出金的回收分支）。
 
 ### 4.5 RPC 不支援 `safe` 或暫時不可用
 Indexer 停在原地並回報 `degraded`；到期釋放、出金回收也停止；簽發與出金回 `50302`／`50301`。
@@ -210,7 +244,7 @@ USDC 的 `DOMAIN_SEPARATOR` 可由 name／version／chainId 重建；啟用出�
 | 項目 | 處置 |
 |---|---|
 | 代送者錢包的原生代幣（兩條鏈） | 不足時請求停在 `QUEUED`／`SENT` 並出現 `relayer cannot pay gas` 告警；補充後自動繼續 |
-| `RelayRequest` 長時間停在 `SENT` | 交易在途或被丟棄；代送者會原樣重播。持續不上鏈時檢查 gas 價格與該金鑰的 nonce 是否被其他交易卡住 |
+| `RelayRequest` 長時間停在 `SENT` | 交易在途或被丟棄；代送者每 `GASLESS_REBROADCAST_MS` 原樣重播。看 `txState` 的廣播結果判斷原因（見 §4.4 的表）；持續不上鏈時檢查 gas 價格與該金鑰的 nonce 是否被其他交易卡住 |
 | `confirmed relay transaction was reorged out` 告警 | 已自動退回重送；確認之後有新的交易上鏈 |
 | `FAILED` 比例升高 | 多半是使用者在送件後把錢轉走或自行使用授權；持續升高時調高手續費下限或暫停受理 |
 | 免費出金代送的用量 | 受 `GASLESS_WITHDRAW_DAILY_LIMIT`（每帳戶）與 `GASLESS_WITHDRAW_GLOBAL_DAILY_LIMIT`（全體）限制 |

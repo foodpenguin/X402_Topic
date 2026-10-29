@@ -918,3 +918,99 @@ S-1 新增的設定是 SDK 的 `limits.maxRejections`、`limits.abandonMarginSec
 | `cd foundry` | 沒有修改合約，本輪未重跑 forge（上一輪 317 通過、4 略過） |
 
 另：修改途中跑過一次整套（中途換了 SDK 的程式，不計入驗收）為 142／142。
+
+### 16.5 第三輪：交易重送與加價的重新設計（T-1～T-10，2026-10-29）
+
+依第三輪審查，這一輪不再逐條修補：先把規則寫進 [協議規格 §17](Backend/docs/Protocol_Spec_v3.md)，實作成單一模組，三個呼叫端都改用它，
+再以 anvil 的真實交易池驗證。沒有修改合約（`foundry/src`）。
+
+**設計摘要**
+
+- `Backend/sdk/common/txpool.js`：純函式的狀態機。`step(紀錄, 這一輪的觀察, 參數) → { action, record, alerts }`；觀察包括 nonce、各版本的收據、
+  （需要時）是否在交易池與手續費行情、本輪廣播的結果；動作只有 close、rebroadcast、bump、replaced、abandon、wait（與要求額外觀察的 need）。不呼叫 RPC、不讀時鐘。
+  節點回應的分類也只在這裡（`classifyBroadcastError`，§17.3 的表）。
+- `Backend/sdk/common/txrunner.js`：一輪「先查 nonce、再查收據 → 狀態機 → 執行 → 比較後寫回」；寫入衝突時重新讀取、重新判定，保存失敗的新版本不廣播。
+- 在途紀錄保存同一個 nonce 的所有已簽版本（hash、原始交易、手續費、簽名時間、每次廣播的分類與節點訊息），只增不刪。
+  SDK 存在 `pendingTx` store（`_v` 比較後寫入）；Gateway 存在新欄位 `SettlementTx.txState`／`txRev`、`RelayRequest.txState`／`txRev`（migration 0010；
+  既有的列沒有 txState 時由舊欄位組出，不需要搬移）。
+- 三個呼叫端改為「觀察 → 狀態機 → 執行」並刪除各自的分支：SDK 的 `_resolveInflight`／`_bump`／`_rebroadcast`／`_send`；Gateway 的 `bumpFee`／
+  `markReplacement`／`findReceipt` 與 `sendBatch` 的直接廣播；Gasless 代送 `settleSent` 與 proof 已回收分支的「被取代」判定。Gateway 引用 sdk 的模組，sdk 不引用 `src`。
+- `scripts/provider-settle.js`：每張憑證都有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）才以 0 結束；等待超過上限 3、連續 RPC 錯誤 4（Provider_Guide §4）。
+- 前端 Exit 頁：所有鏈上讀取同一個區塊；節點沒有那個區塊時退到 head − 2，再退到 latest 並提示；逐筆讀取同時最多 4 個 eth_call。
+
+**與規則的差異或詮釋（理由）**
+
+1. 規則 2「每一輪重送」：同一個版本兩次廣播至少相隔 `rebroadcastMs`（預設 15 秒）。SDK 與 Gateway 的等待迴圈每 0.5～1 秒一輪，每輪都廣播會被公開 RPC 限流。
+2. 規則 4 的「明確拒絕達到 N 次」以**連續**計（節點接受或回 already known 時歸零），與第二輪 S-1 相同；期限條件成立時不要求拒絕次數（依原文的「或」）。
+3. 規則 7 的「被拒的加價」定義為：最後一個版本是加價版本、廣播過、從沒被接受、而且被節點拒絕過。只有這時「低於最低價格」的立即加價才要等滿間隔；計時一律從最後一個版本的建立時間起算。
+4. reth 的 `txpool is full` 歸為「低於節點最低價格」（它涵蓋交易池滿被擠掉；我們每個帳戶只有一筆在途，不會是帳戶過多）。無法辨認的錯誤歸為「其他明確拒絕」（只滿足放棄的三個條件之一）。
+5. Gasless 代送不加價（`bump: false`；成本由使用者簽名的手續費支付，過高的 gas 由 `GASLESS_MAX_GAS_PRICE_GWEI` 暫停送出）；proof 已回收的分支不重送、不放棄，只判定結果。
+6. anvil 1.7.1 的替換規則與 geth／reth 不同：只要 maxFee 嚴格較高就接受（`crates/anvil/src/eth/pool/transactions.rs`），沒有 +10%。所以情境 B 用「池中已有同 nonce、手續費更高的交易」
+   取得 anvil 真實的 `replacement transaction underpriced`；「+10% 以內被拒」只在單元測試以 geth／reth 的規則驗證。
+7. `SettlementTx.txHash` 的唯一性改為只限在途的列：放棄（nonce 未用）後重新預檢組出的交易可能與放棄的那一筆逐位元組相同（同項目、同 nonce、同行情），原本的唯一索引會讓它永遠送不出去（e14 E 發現）。
+8. 規則 5 的寬限期讓 Gateway 判定 DROPPED 至少要兩輪；`sendBatch` 的等待迴圈內兩輪相隔 0.5 秒，之外是每小時一輪（D19），最多晚一小時把項目放回佇列。
+
+**T 項目的處理**
+
+| T | 怎麼處理 | 測試 | 修正前 |
+|---|---|---|---|
+| T-1 被拒一次後以較舊的版本為基準，算出重複的交易並停止加價 | 規則 1：基準是簽過的手續費最高的版本（`highestVersion`），新版本一定比所有既有版本高 ≥10% | e14「B SDK（T-1）」「B Gateway（T-1）」；單元「規則 1：T-1 基準是…」「規則 1：新版本的雜湊不會與既有版本重複」 | e14 兩項失敗（版本停在 2 個）；單元測試針對新的函式，舊程式沒有這個 API |
+| T-2 放棄後腳本以 0 結束 | 迴圈只在所有項目 `final` 時結束；結束狀態 0／1／2／3／4 | 單元「T-2：在途交易被放棄後不結束…」「T-2：等待超過上限…（3）」「T-2：結束狀態…」；e11 的 s2 改為斷言結束狀態 3 | 前兩項在舊腳本上失敗（只跑 1 輪就 done）；第三項舊腳本沒有 `exitCodeOf` |
+| T-3 `transaction underpriced` 被當成替換價格不足 | 分類分開；替換價格不足先比對；每個類別對應有出處的字串 | 單元「規則 3（T-3）…」「規則 3：每一筆有出處的真實節點字串…」（34 筆）；e14「B2 SDK（T-3）」「B2 Gateway（T-3）」（注入 reth 字串） | e14 兩項失敗（沒有立即加價）；舊的分類函式把它歸為 underpriced |
+| T-4 放棄時沒有考慮仍在交易池的版本 | 規則 4：nonce 未用＋兩次相隔的檢查所有版本都不在池中＋拒絕或期限 | e14「E SDK」「E2 SDK（T-4）」「E Gateway」「E2 Gateway（T-4）」「E3 SDK」（餘額不足不計入）；單元 RULE4 十列、「S-1：期限已近但版本仍在交易池時不放棄」 | E SDK、E2 SDK、E3 SDK、E Gateway 失敗（舊 SDK 版本仍在池中就放棄、餘額不足也放棄；舊 Gateway 從不放棄）；E2 Gateway 舊程式也通過 |
+| T-5 代送出金的回收分支沒有寬限期與第二次收據查詢 | 規則 5：所有呼叫端都用 `step` 的同一個判定；回收分支在寬限期內回 pending | e14「G …（T-5）」；也見「D／D2 SDK」「D／D2 Gateway」；x03 S-2 依寬限期改為兩輪；單元 RULE5 六列 | e14 G 失敗（收據落後時退回名額）；D、D2 的 SDK 與 Gateway 共四項失敗（立即判定被取代／DROPPED） |
+| T-6 Gateway 被拒的加價每一輪都建立新版本 | 規則 7：計時從最後一個版本的建立時間起算；每輪最多一個新版本 | e14「T-6 SDK」「T-6 Gateway」（行情在被拒之後上漲）；單元 RULE7 七列 | e14 兩項失敗（被拒之後立刻又建立新版本） |
+| T-7 Exit 頁釘選的區塊在落後的公開 RPC 上讀不到 | 整組改讀 head − 2；仍失敗讀 latest 並提示「資料可能不在同一個區塊」 | 前端「T-7：…（header not found／block not found: …／unknown block）」三項、「head − 2 也沒有時改讀 latest…」、「其他錯誤…不觸發退回」 | 舊模組沒有這個函式；以舊的 `readChallengeItems` 重現：落後的節點上直接拋出 `header not found`（頁面顯示讀取失敗） |
+| T-8 只有項目釘在同一個區塊 | `readExitSnapshot`：Exit、視窗、可用餘額、挑戰上限與清單、MAX_RELEASE_ITEMS、項目與鏈上時間都在同一個區塊 | 前端「T-8：…都以同一個區塊讀取」 | 舊程式的 `ExitView.readExitState` 以 latest 讀取這些欄位（52a7edc 的 `ExitView.tsx`）；測試針對新的函式 |
+| T-9 `markReplacement` 的寫入衝突後重送被拒的版本 | 規則 6：衝突就重新讀取、重新判定；版本不再有「被拒」標記，重送一律是最高版本 | e14「F SDK（T-9）」「F Gateway（T-9）」；單元「規則 6（T-9）：新版本保存失敗…不廣播」「規則 6：寫入衝突用完重試…」 | F SDK 失敗（兩個行程都看到收據時，後清除的一方拋出 STORE_CONFLICT）；F Gateway 舊程式也通過 |
+| T-10 逐筆讀取同時 20 個 eth_call | 所有呼叫排成一列，同時最多 4 個 | 前端「T-10：沒有 Multicall3…最多 4 個」「T-10：某一批合併呼叫失敗…」 | 舊模組實測同時 20 個；第二輪的測試本身斷言「≤ 20」，已改寫 |
+
+**真實節點的情境（`Backend/test/integration/e14-txpool-real-node.test.js`，anvil 1.7.1，關閉自動出塊）**
+
+| 情境 | 供應商 SDK | Gateway | 修正前（同一份測試在 52a7edc 的程式上） |
+|---|---|---|---|
+| A base fee 上漲、版本被移出交易池 → 加價 → 只有一個版本上鏈 | 通過 | 通過 | 兩者皆通過 |
+| B 替換被 anvil 以 `replacement transaction underpriced` 拒絕 → 之後以最高版本為基準（T-1） | 通過 | 通過 | 兩者皆失敗 |
+| B2 重送得到 reth 的 `transaction underpriced`（注入）→ 立即加價（T-3） | 通過 | 通過 | 兩者皆失敗 |
+| C 最高版本從交易池消失 → 重送最高版本 → 上鏈 | 通過 | 通過 | 兩者皆通過 |
+| D nonce 被同一把金鑰的另一筆交易用掉 → 寬限期後才判定、項目重新預檢、不重複付款 | 通過 | 通過 | 兩者皆失敗 |
+| D2 自己的版本已上鏈但收據落後 → 寬限期內不判定被取代 | 通過 | 通過 | 兩者皆失敗 |
+| E 持續明確拒絕（anvil 的 `intrinsic gas too high -- tx.gas_limit > env.block.gas_limit`）、兩次都不在池中 → 放棄 → 下一批上鏈 | 通過 | 通過 | 兩者皆失敗 |
+| E2 一直被拒（注入 reth 的 `exceeds block gas limit`／`tx fee … exceeds the configured cap`）但版本在池中 → 不放棄（T-4） | 通過 | 通過 | SDK 失敗；Gateway 通過（舊 Gateway 不會放棄） |
+| E3 付 gas 的帳戶沒有 ETH（anvil 的 `Insufficient funds for gas * price + value`）→ 告警、不放棄、補足後上鏈 | 通過 | — | 失敗 |
+| F 兩個行程共用紀錄、同時判定要加價 → 只有一個新版本、只有一筆上鏈（T-9） | 通過 | 通過 | SDK 失敗；Gateway 通過 |
+| T-6 被拒的加價之後行情上漲 → 仍等滿間隔 | 通過 | 通過 | 兩者皆失敗 |
+| G 代送出金的交易上鏈但 revert，proof 回收時收據落後 → 寬限期後查到收據：EXPIRED、`gasSpent`、不退名額（T-5） | — | 通過 | 失敗 |
+
+合計：新程式 22／22 通過；修正前的程式 16 項失敗、6 項通過（A×2、C×2、E2 Gateway、F Gateway）。要求在舊程式上失敗的 B、D、E（SDK 與 Gateway 各一）全部失敗。
+注入的字串都取自 `Backend/test/fixtures/node-errors.js`（reth v2.5.2——Base 公開端點 `web3_clientVersion` 回報的版本——的
+`crates/rpc/rpc-eth-types/src/error/mod.rs`；geth v1.17.10 的 `core/txpool/errors.go`、`core/error.go`、`core/txpool/validation.go`、`internal/ethapi/api.go`；
+op-geth v1.101702.3 的同名檔案；nitro v3.12.2 的 `execution/gethexec/sequencer.go`；anvil 1.7.1 的實測回應）。
+
+**改寫或刪除的替身測試**
+
+| 測試 | 處理 | 原因 |
+|---|---|---|
+| `test/unit/settlement-poster.test.js`（R-3 兩項、S-4、S-5） | 刪除（誤併入 commit d3681b3） | 替身節點沒有交易池查詢、nonce 固定；S-4／S-5 斷言「重送最後一個被接受的版本」「被拒的版本不是加價的基準」，與規則 1、2 相反。改由狀態機的表格測試與 e14 的 Gateway 情境涵蓋 |
+| selfsettle「R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕替換時，該版本標為被拒…重送改用前一個被接受的版本」 | 刪除 | 與規則 1、2 相反；對真實節點重送較低的版本只會得到 underpriced。e14 B 涵蓋 |
+| selfsettle「S-1：節點一直明確拒絕（付 gas 的帳戶沒有餘額）…放棄」 | 刪除 | 餘額不足不計入放棄（§17.3）。e14 E3 以 anvil 的真實回應涵蓋 |
+| selfsettle「S-1：…最早的結算期限只剩不到安全邊際時立即放棄」 | 改寫 | 放棄要求兩次相隔的檢查都不在交易池；錯誤字串改用 geth 的 `tx fee (…) exceeds the configured cap (…)` |
+| selfsettle「S-1：期限已近但版本仍在交易池時不放棄」 | 新增 | T-4 的替身版本 |
+| selfsettle「S-1：同一輪的批次被放棄後，後面的批次這一輪不再送」 | 改寫 | 拒絕原因由餘額不足改為 reth 的 `exceeds block gas limit` |
+| selfsettle「S-4」 | 改寫 | 不再有 `status` 標記；斷言重送的是最高版本、廣播結果有記錄 |
+| selfsettle「等待逾時保留在途紀錄…」 | 改寫斷言 | 等待期間依規則 2 重送同一筆，斷言改為「只有一筆交易」 |
+| 替身鏈 `fakeChain` | 新增 `getTransaction` | 規則 4 需要查詢是否在交易池 |
+| `test/unit/txpool.test.js`（S-9 三項） | 改寫為表格測試（46 項） | 舊的測試斷言 `transaction underpriced` 屬於 underpriced（T-3）；`broadcast()` 已移除 |
+| e04「逾時後重送同一筆」 | 改寫 | 重送的間隔改由 `SETTLEMENT_REBROADCAST_MS` 控制 |
+| e04「被同 nonce 的其他交易替換」、x03 S-2 | 改寫 | 規則 5：第一輪只記下時間，下一輪才判定 |
+| e11「沒有結算附署者不能送」 | 改寫 | 這張憑證不是最終結果：`--max-wait-minutes 0`、斷言結束狀態 3 |
+| 前端 exit-read「S-8：…同時處理 10 個項目」 | 改寫為 T-10 | 原本斷言最多 20 個呼叫同時進行，正是 T-10 |
+
+**限制與未驗證**
+
+- 沒有在公開測試網或主網送任何交易；reth、geth、nitro 的回應以原始碼中的字串注入驗證，只有 anvil 的回應是實測。Base 的公開端點只做了 `web3_clientVersion` 的唯讀查詢。
+- anvil 沒有 +10% 的替換規則，也不會回 `transaction underpriced`、`txpool is full`、priority fee 下限；這些只以注入或替身驗證。
+- 放棄會重用未用掉的 nonce。被放棄的版本若其實還在別的節點的交易池而之後上鏈，重送的批次會變成「被取代」、項目重新預檢後以 `ALREADY_SETTLED` 略過：不會重複付款，但多付一筆 gas。
+- Gasless 代送跨行程時只有在途紀錄以版本號比較後寫入；既有的「兩個行程同時把 QUEUED 改成 SENT」不是原子的（§13.5：同一把金鑰只應由一個行程使用）。
+- 單元測試針對新的純函式，無法在舊程式上執行；修正前的行為以 e14 與上表的重現（T-7、T-10）為準。
+- commit 順序：e14（0e6e4d4）在實作（7689a2f）之前，兩者之間的 commit 上 e14 會失敗；`settlement-poster.test.js` 的刪除誤併入規格的 commit（d3681b3）。依「不做 reset」沒有改寫歷史。
