@@ -271,6 +271,7 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
 - 交易狀態機：`PENDING → SENDING（已保存簽名交易、hash、nonce）→ MINED | DROPPED`。廣播後任何錯誤都保留 `SENDING`，
   由對帳以收據與 `getSettlement(macaroonId)` 判定；判明前不重組、不沖銷。因鏈上以 `macaroonId` 去重，重送同一項目不會重複扣款。
 - 每筆項目以鏈上事件 `SettlementItemApplied`／`Rejected` 結案；供應商自行送鏈的項目同樣由 Indexer 識別。
+- 交易的重送、加價、放棄與「被取代」的判定依 §17（與供應商 SDK、Gasless 代送共用同一套規則）。
 
 ## 10. Indexer 進度語意與 `/meta`
 
@@ -489,7 +490,8 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 3. 未知（RPC 錯誤等）：不改狀態。
 
 送出的方式是先簽名並保存交易、再廣播。廣播的回應遺失或等不到確認時，請求停在 `SENT` 並帶著交易雜湊；之後只會原樣重播同一筆已簽交易。
-只有代送者帳戶的 nonce 已被別的交易用掉、而這筆交易沒有收據時，才重新建立交易。
+只有代送者帳戶的 nonce 已被別的交易用掉、而這筆交易沒有收據（依 §17 規則 5：寬限期後再查一次收據）時，才重新建立交易。
+重送、節點回應的分類、放棄與被取代的判定依 §17；代送不加價。
 
 | 狀態 | 意義 |
 |---|---|
@@ -586,3 +588,108 @@ HTTP 標頭：`PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE` 依 
 
 限制：只保護內容，不隱藏後設資料（大小、時間、端點、付款人與收款人、金額）；不取代 TLS；供應商的長期私鑰外洩時，錄下的請求與對應的回應都能被解開；
 目前的 Registry 只在註冊時設定公鑰，更換需要重新註冊。
+
+## 17. 交易的送出、重送、加價與放棄（共用規則）
+
+> 2026-10-29（第三輪審查 T-1～T-10）。供應商自行結算（`sdk/provider/settle.js`）、Gateway 的結算代送（`src/workers/settlementPoster.js`）
+> 與 Gasless 代送（`src/workers/gaslessRelayer.js`）都依本節處理已簽名的交易。規則只實作在 `Backend/sdk/common/txpool.js`
+>（純函式的狀態機，不呼叫 RPC）；`Backend/sdk/common/txrunner.js` 收集觀察、交給狀態機決定、執行動作並寫回紀錄。
+> Gateway 引用這兩個 sdk 模組；sdk 不引用 `Backend/src`。
+
+### 17.1 在途紀錄
+
+同一個付 gas 的帳戶、同一個 nonce 的所有已簽版本保存在一筆在途紀錄：
+
+| 欄位 | 說明 |
+|---|---|
+| `nonce` | 這筆交易的 nonce |
+| `versions[]` | 每個已簽版本：`hash`、`raw`（原始交易）、手續費（`maxFeePerGas`、`maxPriorityFeePerGas`，或 legacy 的 `gasPrice`）、`signedAt`、`broadcasts[]`（每一次廣播的分類結果與節點訊息；同一個結果連續出現時合併成一筆，記次數、第一次與最後一次的時間）。**只增不刪** |
+| `rejections` | 連續的「其他明確拒絕」次數（節點接受或回 already known 時歸零） |
+| `belowMinimum` | 「低於節點最低價格」的累計次數（告警與觀察用） |
+| `capAlerted` | 已發出「已達手續費上限」告警（每筆在途紀錄只發一次） |
+| `absentSince` | 第一次觀察到「nonce 未用、所有版本都不在交易池」的時間（規則 4 的第一次檢查） |
+| `nonceUsedSince` | 第一次觀察到「nonce 已用、所有版本都沒有收據」的時間（規則 5 的寬限起點） |
+| `settleBy` | 項目中最早的期限（Unix 秒：結算期限或授權期限）；規則 4 使用，沒有時為 null |
+
+紀錄另有版本號（SDK store 的 `_v`；資料表的 `txRev`），用於比較後寫入（規則 6）。
+
+**一輪**＝收集一次觀察 → 狀態機決定 → 執行動作（可能接連幾個，例如先重送、再依結果加價）→ 寫回紀錄。觀察的順序固定：
+nonce（`getTransactionCount(from, "latest")`）→ 各版本的收據 →（狀態機要求時）各版本是否在交易池（`eth_getTransactionByHash` 不是 null）
+→（狀態機要求時）目前的手續費行情。先讀 nonce 再查收據：若 nonce 是被我們自己的某個版本用掉的，查收據時它一定已經上鏈。
+
+### 17.2 規則
+
+1. **加價的基準是簽過的手續費最高的版本**（不論它是否被節點拒絕）。下一個版本的 maxFee 與 tip 都必須 ≥ 基準 ×（1 + bump%），也 ≥ 目前行情，
+   再截到上限（第一版的 `maxFeeMultiplier` 倍）。截到上限後 maxFee 或 tip 達不到基準的 +10%（節點替換交易的最低要求）時不建立新版本，
+   並對這筆在途紀錄發出一次「已達手續費上限」告警（`fee_cap_reached`）。新版本一律先保存再廣播（T-1）。
+2. **每一輪重送手續費最高的版本**（同一個版本兩次廣播至少間隔 `rebroadcastMs`，避免公開 RPC 限流）。節點回 `replacement transaction underpriced`
+   是正常的（池中已有同一個 nonce、手續費不低於它的交易），不標記、不排除；任何版本都不會被永久排除。
+3. **節點回應的分類只在 `txpool.js`**（17.3）。「替換價格不足」與「低於節點最低價格」是兩條不同的規則（T-3）。
+4. **放棄**只有在以下全部成立時才可以：
+   - nonce 沒有被用掉：`getTransactionCount(latest) ≤ nonce`；
+   - 沒有任何版本在交易池：相隔至少 `absentRecheckMs` 的兩次檢查，所有版本的 `eth_getTransactionByHash` 都是 null（T-4）；
+   - 連續的明確拒絕達到 `maxRejections` 次，或項目中最早的期限只剩 `abandonMarginSeconds` 以內。
+
+   放棄時清除在途紀錄並告警，項目在下一輪重新預檢。任何一個版本仍在交易池時不放棄，照常加價。
+5. **被取代**（nonce 已用、所有版本都沒有收據）：第一次觀察到時只記下時間並等待；經過至少 `replacedGraceMs`、而且之後一輪再查所有版本的收據仍沒有時，
+   才判定被取代。供應商 SDK、Gateway 的結算、Gasless 代送，以及代送出金在 proof 已回收時的結案分支，都用同一個判定（T-5）。
+6. **多個行程共用的紀錄以版本號比較後寫入（CAS）**。寫入失敗代表別的行程已更新：重新讀取、重新判定，不依舊的資料行動；新版本保存失敗時不廣播它（T-9）。
+7. **每一輪最多建立一個新版本**。加價的計時一律從「最後一個版本的建立時間」起算，等滿 `bumpAfterMs`；
+   本輪的廣播得到「低於節點最低價格」時可以不等計時立即加價，但最後一個版本本身就是被節點拒絕的加價版本時，仍要等滿 `bumpAfterMs`（T-6）。
+
+### 17.3 節點回應的分類
+
+Base 的節點是 reth（2026-10-29 以公開端點 `https://mainnet.base.org`、`https://sepolia.base.org` 查詢 `web3_clientVersion`，兩者皆為
+`reth/v2.5.2-7134be3/x86_64-unknown-linux-gnu/base/v1.5.0`），所以以 reth 的字串為主，同時保留 geth 系（geth、op-geth、Arbitrum nitro）與 anvil 的字串。
+每個字串的原文、來源檔案與版本見 `Backend/test/fixtures/node-errors.js`（原始碼位置或 anvil 1.7.1 的實測回應），單元測試逐筆核對分類。
+
+| 類別 | 代表字串 | 處理 |
+|---|---|---|
+| `accepted` | 廣播成功 | 連續拒絕次數歸零 |
+| `retryable` 可重試的連線錯誤 | 連線失敗、逾時、HTTP 429、5xx（ethers 的 `NETWORK_ERROR`、`TIMEOUT`、`SERVER_ERROR`）；geth `out of capacity`、`account limit exceeded`；nitro `sequencer temporarily not available` | 下一輪重試；計入 `rpcErrors`；不計入放棄 |
+| `known` 已在交易池 | reth／geth `already known`；anvil `transaction already imported` | 視為接受 |
+| `nonce-used` nonce 太低 | reth／geth `nonce too low: next nonce N, tx nonce M`；anvil `nonce too low` | 以收據判定（規則 5） |
+| `replacement-underpriced` 替換價格不足 | reth／geth／anvil `replacement transaction underpriced` | 正常（規則 2） |
+| `below-minimum` 低於節點最低價格 | reth `transaction underpriced`、`transaction priority fee below minimum required priority fee N`、`txpool is full`；geth `transaction underpriced`（交易池已滿且這筆最便宜）、`transaction gas price below minimum: gas tip cap X, minimum needed Y`；anvil 與 nitro sequencer 送交易時的 `max fee per gas less than block base fee`（字串即 geth `core/error.go` 的 `ErrFeeCapTooLow`，reth 同字串） | 依規則 1 立即加價（受規則 7 限制）；計數並告警 |
+| `insufficient-funds` 付 gas 的帳戶餘額不足 | reth `insufficient funds for gas * price + value: have B want C`；geth `insufficient funds for gas * price + value: balance B, tx cost C, overshot D`；anvil `Insufficient funds for gas * price + value` | 告警並寫明帳戶與原因；繼續重試；不計入放棄 |
+| `rejected` 其他明確拒絕 | 例：reth／geth `exceeds block gas limit`；reth `tx fee (X wei) exceeds the configured cap (Y wei)`；geth `tx fee (X ether) exceeds the configured cap (Y ether)`；anvil `intrinsic gas too high -- tx.gas_limit > env.block.gas_limit` | 計入放棄（規則 4） |
+
+- 比對順序：`replacement transaction underpriced` 先於 `transaction underpriced`（後者是前者的子字串）。
+- ethers v6 會把部分節點錯誤改包成自己的代碼與訊息（`REPLACEMENT_UNDERPRICED`、`NONCE_EXPIRED`、`INSUFFICIENT_FUNDS`）；分類同時看節點的原始訊息與這些代碼。
+- reth 的 `txpool is full` 涵蓋「交易池已滿、這筆被擠掉」與「同一個帳戶的交易太多」。我們每個帳戶同時只有一筆在途，所以歸為價格問題；加價無效時仍受上限與規則 7 約束。
+- 無法辨認的錯誤歸為 `rejected`：它只讓放棄的條件之一成立，nonce 未用與「所有版本兩次都不在交易池」仍要同時成立。
+- anvil 1.7.1 的替換規則與 geth／reth 不同：只要新版本的 maxFee **嚴格大於**池中同 nonce 的交易就接受，沒有 +10% 的要求
+  （`crates/anvil/src/eth/pool/transactions.rs`）。所以「+10% 以內被拒」只能以代理注入 reth／geth 的字串驗證；anvil 的
+  `replacement transaction underpriced` 在池中已有不低於它的同 nonce 交易時出現。
+
+### 17.4 狀態機
+
+`txpool.step(record, observation, policy) → { action, record, alerts }`。純函式：同樣的輸入得到同樣的輸出，不讀時鐘、不呼叫 RPC。
+
+observation：`now`、`chainNow`、`nonce`（null 為未知）、找到的收據、所有收據是否都查得到、`pool`（各版本是否在交易池；需要時才有）、
+`market`（手續費行情；需要時才有）、本輪廣播的結果、本輪是否已建立新版本。
+
+依序判斷：
+
+1. 任何版本有收據 → `close`。
+2. nonce 已用、沒有收據：收據查詢有錯誤 → `wait`；第一次觀察 → 記下 `nonceUsedSince`，`wait`；寬限期滿 → `replaced`。
+3. nonce 未用，且「連續拒絕達到上限」或「期限已近」→ 需要 `pool`：任何版本在池中 → 清除 `absentSince`；全部不在 → 第一次記下 `absentSince`，
+   已相隔 `absentRecheckMs` → `abandon`。
+4. 本輪尚未廣播，且最高版本距上次廣播已滿 `rebroadcastMs` → `rebroadcast`（最高版本）。
+5. 加價到期（規則 1、7）→ 需要 `market`；算得出新的手續費 → `bump`；否則第一次發 `fee_cap_reached` 後 `wait`。
+6. 其餘 → `wait`。
+
+`need`：需要額外的觀察（`pool`、`market`）時回傳，由執行端收集後再呼叫一次。執行端的動作只有 `close`、`replaced`、`abandon`、`rebroadcast`、`bump`、`wait`。
+
+### 17.5 各呼叫端
+
+| | 供應商 SDK | Gateway 結算代送 | Gasless 代送 |
+|---|---|---|---|
+| 紀錄保存處 | `pendingTx` store（SDK 的 store 以 `_v` 比較後寫入；`provider-settle.js` 為行程內記憶體） | `SettlementTx.txState`（JSON）與 `txRev` | `RelayRequest.txState` 與 `txRev` |
+| 加價 | 有（`limits.bumpAfterSeconds`、`feeBumpPercent`、`maxFeeMultiplier`） | 有（`SETTLEMENT_FEE_BUMP_AFTER_MS`、`SETTLEMENT_FEE_BUMP_PERCENT`、`SETTLEMENT_MAX_FEE_MULTIPLIER`） | 無：代送的成本由使用者簽名的手續費支付，gas 價格過高時暫停送出（§13.5） |
+| 放棄後 | 項目下一輪重新預檢 | 交易標為 `DROPPED`（`error` 註明原因），項目回到 `QUEUED` | 依「沒有在鏈上生效」處理：嘗試次數加一、清除交易欄位，回到 `QUEUED` 或 `FAILED` |
+| 被取代後 | 項目下一輪重新預檢 | `DROPPED`，項目回到 `QUEUED` | 清除交易欄位、回到 `QUEUED`；出金的 proof 已回收時以 `EXPIRED` 結案並退回免費名額 |
+| 其他參數 | `limits.maxRejections`、`abandonMarginSeconds`、`replacedGraceMs`、`absentRecheckMs`、`rebroadcastMs` | `SETTLEMENT_MAX_REJECTIONS`、`SETTLEMENT_ABANDON_MARGIN_SECONDS`、`SETTLEMENT_REPLACED_GRACE_MS`、`SETTLEMENT_ABSENT_RECHECK_MS`、`SETTLEMENT_REBROADCAST_MS` | `GASLESS_MAX_REJECTIONS`、`GASLESS_ABANDON_MARGIN_SECONDS`、`GASLESS_REPLACED_GRACE_MS`、`GASLESS_ABSENT_RECHECK_MS`、`GASLESS_REBROADCAST_MS` |
+
+不論哪一種結果，資金都只依鏈上判定：結算以 `macaroonId` 去重（`ALREADY_SETTLED`），代送的授權與出金 nonce 在鏈上只能使用一次。
+放棄或被取代的版本即使之後在別的節點上鏈，也只會讓重送的項目被略過，不會重複扣款或入帳。
