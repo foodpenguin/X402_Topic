@@ -64,21 +64,24 @@ async function touch(prisma, r, data = {}) {
 }
 
 // 沒有在鏈上生效的終態（FIX_PLAN B-9）：只有在「沒有任何交易上鏈」時才退回免費代送出金的名額（審查 R-4；規劃 5.2）。
-//   - 有交易被打包（gasSpent，即使執行失敗）：Gateway 已付 gas，不退。
+//   - 有交易被打包（gasSpent，即使執行失敗）：Gateway 已付 gas，不退（由 refundBudget 的條件把關）。
 //   - 結案時仍有已廣播、結果未判明的交易（SENT 且有 txHash）：可能已上鏈，不退。
-//   - 從未廣播（模擬即失敗、期限到了還沒送），或確認被取代而沒有收據（settleSent 已清掉 txHash）：退一次。
+//   - 從未廣播（模擬即失敗、期限到了還沒送），或呼叫端已確認被取代而沒有收據（data 清掉 txHash）：退一次。
+// 判斷依據是在同一個交易內以 SELECT … FOR UPDATE 鎖住的那一列（第二輪審查 S-3）：另一個行程不能在讀取與更新之間把請求改成 SENT 並廣播
+//（它的更新會等到這邊結案，之後因為已是終態而更新不到，也就不會廣播）。
 const NO_EFFECT = new Set(["FAILED", "EXPIRED", "CANCELLED"]);
 
 async function finish(prisma, r, status, data = {}) {
   const changed = await prisma.$transaction(async (tx) => {
-    const cur = await tx.relayRequest.findUnique({ where: { id: r.id }, select: { status: true, txHash: true, gasSpent: true } });
-    const res = await tx.relayRequest.updateMany({ where: { id: r.id, status: { in: OPEN } }, data: { status, lastCheckedAt: new Date(), ...data } });
-    if (res.count > 0 && NO_EFFECT.has(status) && cur) {
-      const spent = cur.gasSpent || data.gasSpent === true;
-      const unresolved = cur.status === "SENT" && !!cur.txHash && data.gasSpent !== true;
-      if (!spent && !unresolved) await service.refundBudget(tx, r);
+    const [cur] = await tx.$queryRawUnsafe(`SELECT "status"::text AS "status", "txHash" FROM "RelayRequest" WHERE "id" = $1::uuid FOR UPDATE`, r.id);
+    if (!cur || !OPEN.includes(cur.status)) return false; // 已由別的行程結案
+    await tx.relayRequest.update({ where: { id: r.id }, data: { status, lastCheckedAt: new Date(), ...data } });
+    if (NO_EFFECT.has(status)) {
+      const txAfter = "txHash" in data ? data.txHash : cur.txHash;
+      const unresolved = cur.status === "SENT" && !!txAfter;
+      if (!unresolved) await service.refundBudget(tx, r); // gasSpent 為 true 時 refundBudget 不退（S-10）
     }
-    return res.count > 0;
+    return true;
   });
   if (changed) log("info", "gasless-relayer", `request ${status.toLowerCase()}`, { id: r.id, kind: r.kind, txHash: data.txHash ?? r.txHash });
   return changed;
@@ -137,7 +140,8 @@ async function settleSent(prisma, r, provider, relayerAddress) {
     if (count > r.txNonce) {
       if (r.sentAt && Date.now() - r.sentAt.getTime() < REPLACED_GRACE_MS) return "pending";
       await touch(prisma, r, { status: "QUEUED", txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null, lastError: "previous transaction was replaced or dropped" });
-      return "pending";
+      // 已判定「被取代且沒有收據」：呼叫端在同一輪繼續判斷（期限已過就結案並依規則退名額），不停在 pending（第二輪審查 S-2）
+      return "replaced";
     }
   }
   // 仍在途（或從未送達節點）：原樣重播同一筆已簽交易。節點回「已知」之類的錯誤可以忽略
@@ -250,7 +254,11 @@ async function processTransfer(prisma, r, parked) {
   if (used) return resolveConsumed(prisma, r);
 
   const relayer = gasless.getRelayer(r.kind);
-  const sent = await settleSent(prisma, r, t.provider, relayer.address);
+  let sent = await settleSent(prisma, r, t.provider, relayer.address);
+  if (sent === "replaced") {
+    r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
+    sent = null;
+  }
   if (sent) return sent;
   if (BigInt(head.timestamp) >= r.validBefore) {
     await finish(prisma, r, "EXPIRED", { lastError: "authorization expired before it could be relayed" });
@@ -302,7 +310,27 @@ async function processWithdraw(prisma, r, parked) {
   // Indexer 已依 Withdrawn 事件銷帳（依 finality），或 reclaimCron 已在 finality 確認未使用後回收
   if (w.status === "USED") return confirm(prisma, r, { txHash: w.txHash, rawTx: null, finalized: true, external: !!w.txHash && w.txHash !== r.txHash });
   if (w.status === "RECLAIMED") {
-    await finish(prisma, r, "EXPIRED", { lastError: "proof expired unused and was reclaimed" });
+    // 結案前先判定在途的交易（第二輪審查 S-2）。不重送：proof 已過期，上鏈也只會 revert
+    const data = { lastError: "proof expired unused and was reclaimed" };
+    if (r.status === "SENT" && r.txHash) {
+      const provider = chain.getProvider();
+      let receipt;
+      let count = null;
+      try {
+        receipt = await provider.getTransactionReceipt(r.txHash);
+        if (!receipt && r.txNonce !== null && r.txNonce !== undefined) count = await provider.getTransactionCount(gasless.getRelayer(KIND.WITHDRAW).address, "latest");
+      } catch {
+        return "unknown";
+      }
+      if (receipt) {
+        Object.assign(data, { gasSpent: true, lastError: `${data.lastError}; the relay transaction was mined and reverted` });
+      } else if (count !== null && count > r.txNonce) {
+        // 被取代且沒有收據：什麼都沒上鏈
+        Object.assign(data, { txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null, lastError: `${data.lastError}; the relay transaction was replaced or dropped` });
+      }
+      // 其餘（交易可能仍在交易池）：結果未判明，不退名額
+    }
+    await finish(prisma, r, "EXPIRED", data);
     return "expired";
   }
 
@@ -313,7 +341,11 @@ async function processWithdraw(prisma, r, parked) {
   if (used) return resolveWithdrawUsed(prisma, r);
 
   const relayer = gasless.getRelayer(KIND.WITHDRAW);
-  const sent = await settleSent(prisma, r, chain.getProvider(), relayer.address);
+  let sent = await settleSent(prisma, r, chain.getProvider(), relayer.address);
+  if (sent === "replaced") {
+    r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
+    sent = null;
+  }
   if (sent) return sent;
   if (BigInt(head.timestamp) >= r.validBefore) {
     await finish(prisma, r, "EXPIRED", { lastError: "proof expired before it could be relayed" });
@@ -442,4 +474,4 @@ async function runOnce() {
 
 const loop = makeLoop("gaslessRelayer", () => config.gasless.pollMs, runOnce);
 
-module.exports = { ...loop, runOnce, verifyFinality };
+module.exports = { ...loop, runOnce, verifyFinality, _test: { finish } };

@@ -25,10 +25,15 @@ const show = (v) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toSt
 function fakeNode({ market = { maxFeePerGas: 1n * GWEI, maxPriorityFeePerGas: GWEI / 10n }, replacePct = 10n } = {}) {
   const pool = new Map();
   const broadcasts = [];
+  const failHashes = new Map();
   return {
     pool,
     broadcasts,
     market,
+    /** 這筆交易接下來 n 次廣播以逾時失敗（沒有得到節點的判斷） */
+    failHash(hash, n) {
+      failHashes.set(hash, n);
+    },
     async getFeeData() {
       return { ...this.market, gasPrice: this.market.maxFeePerGas };
     },
@@ -42,6 +47,11 @@ function fakeNode({ market = { maxFeePerGas: 1n * GWEI, maxPriorityFeePerGas: GW
       const tx = ethers.Transaction.from(raw);
       const entry = { hash: tx.hash, maxFeePerGas: tx.maxFeePerGas, tip: tx.maxPriorityFeePerGas };
       broadcasts.push(entry);
+      if ((failHashes.get(tx.hash) || 0) > 0) {
+        failHashes.set(tx.hash, failHashes.get(tx.hash) - 1);
+        entry.result = "timeout";
+        throw Object.assign(new Error("request timeout"), { code: "TIMEOUT" });
+      }
       const old = pool.get(tx.nonce);
       if (old && old.hash === tx.hash) {
         entry.result = "known";
@@ -159,9 +169,81 @@ test("R-3（Gateway）：節點以 REPLACEMENT_UNDERPRICED 拒絕時記下該版
   assert.ok(logs.some((l) => /"level":"alert"/.test(l) && /underpriced/.test(l)), logs.join("\n"));
 
   // 下一輪（還沒到再提高的時間）：重送跳過被拒的版本，送先前被接受的原始交易
-  config.settlement.feeBumpAfterMs = 3_600_000;
+  config.settlement.feeBumpAfterMs = 24 * 3_600_000; // 與一小時前的簽名時間保持明確的距離
   node.broadcasts.length = 0;
+  row.sentAt = old; // 過了重送的間隔（SETTLEMENT_TX_TIMEOUT_MS）
   await poster.reconcileTx(prisma, { ...row });
   assert.ok(node.broadcasts.length >= 1);
   assert.ok(node.broadcasts.every((b) => b.hash === v1.txHash), show(node.broadcasts));
 });
+
+// ── 第二輪審查 S-4、S-5 ─────────────────────────────────────
+
+test("S-4（Gateway）：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；v1 不會因 underpriced 被永久排除，下一輪仍重送 v2", async () => {
+  const node = fakeNode();
+  chain.getProvider = () => node;
+  config.settlement.feeBumpAfterMs = 24 * 3_600_000; // 這兩輪不提高手續費，只重送（與一小時前的簽名時間保持明確的距離）
+  const v0 = await signVersion(1n * GWEI, GWEI / 10n);
+  const v1 = await signVersion(1_200_000_000n, 120_000_000n);
+  const v2 = await signVersion(1_440_000_000n, 144_000_000n);
+  await node.broadcastTransaction(v0.rawTx);
+  await node.broadcastTransaction(v1.rawTx);
+  await node.broadcastTransaction(v2.rawTx); // 池中是 v2
+  node.broadcasts.length = 0;
+  const old = new Date(Date.now() - 3_600_000);
+  const row = {
+    id: 3,
+    status: "SENDING",
+    txHash: v0.txHash,
+    rawTx: v0.rawTx,
+    txNonce: 7,
+    fromAddress: sender.address,
+    createdAt: old,
+    sentAt: old,
+    updatedAt: old,
+    replacements: [
+      { ...v1, signedAt: old.toISOString(), maxFeePerGas: "1200000000" },
+      { ...v2, signedAt: old.toISOString(), maxFeePerGas: "1440000000" },
+    ],
+  };
+  const prisma = fakePrisma(row);
+  node.failHash(v2.txHash, 1);
+  await poster.reconcileTx(prisma, { ...row });
+  assert.ok(row.replacements.every((r) => r.status !== "underpriced"), show(row.replacements.map((r) => r.status)));
+  assert.ok(node.broadcasts.every((b) => b.hash === v2.txHash), "did not fall back to a lower-fee version: " + show(node.broadcasts));
+
+  node.broadcasts.length = 0;
+  row.sentAt = old; // 過了重送的間隔（SETTLEMENT_TX_TIMEOUT_MS）
+  await poster.reconcileTx(prisma, { ...row });
+  assert.ok(node.broadcasts.length >= 1, "rebroadcast happened");
+  assert.equal(node.broadcasts[0].hash, v2.txHash, "the next round rebroadcasts v2");
+});
+
+test("S-5（Gateway）：替換被以 underpriced 拒絕時，這一輪實際重送先前被接受的版本；被拒的版本不是下一次提高的基準，也不會讓下一次提高再等一輪", async () => {
+  const node = fakeNode({ replacePct: 25n }); // 這個節點要求替換交易至少 +25%
+  chain.getProvider = () => node;
+  config.settlement.feeBumpAfterMs = 10 * 60_000;
+  const v1 = await signVersion(1n * GWEI, GWEI / 10n);
+  await node.broadcastTransaction(v1.rawTx);
+  node.broadcasts.length = 0;
+  const old = new Date(Date.now() - 3_600_000);
+  const row = { id: 4, status: "SENDING", txHash: v1.txHash, rawTx: v1.rawTx, txNonce: 7, fromAddress: sender.address, createdAt: old, sentAt: old, updatedAt: old, replacements: [] };
+  const prisma = fakePrisma(row);
+
+  // 第一輪：+20% 被拒 → 這一輪仍重送 v1（日誌寫的就是實際做的事）
+  await poster.reconcileTx(prisma, { ...row });
+  assert.equal(row.replacements.length, 1);
+  assert.equal(row.replacements[0].status, "underpriced");
+  const afterBump = node.broadcasts.slice(node.broadcasts.findIndex((b) => b.result === "underpriced") + 1);
+  assert.ok(afterBump.some((b) => b.hash === v1.txHash), "v1 was rebroadcast in the same round: " + show(node.broadcasts));
+
+  // 緊接著的下一輪：行情漲到 1.3 gwei。計時與基準都以 v1（一小時前簽的）為準，不必再等 10 分鐘；新版本由 v1 計算（1.3，不是 1.2 × 1.2）
+  node.market = { maxFeePerGas: 1_300_000_000n, maxPriorityFeePerGas: 130_000_000n };
+  await poster.reconcileTx(prisma, { ...row });
+  assert.equal(row.replacements.length, 2, "bumped again without waiting another feeBumpAfterMs");
+  const v3 = row.replacements[1];
+  assert.equal(v3.maxFeePerGas, "1300000000");
+  assert.notEqual(v3.status, "underpriced");
+  assert.equal(node.pool.get(7).hash, v3.txHash, "the node accepted it");
+});
+
