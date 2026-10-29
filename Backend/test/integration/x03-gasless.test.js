@@ -842,13 +842,16 @@ test("R-4 代送出金的交易上鏈但執行失敗（Gateway 已付 gas）：�
 test("R-5 代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MAX_SKEW − 60 秒（Vault 只容許 300 秒）；不代送的請求照原本的窗口", async () => {
   await env.mintAndDeposit("provider2", USDC(5));
   await env.sync();
+  const relaysBefore = await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } });
+  const withdrawalsBefore = await env.prisma.withdrawal.count({ where: { account: env.address("provider2") } });
   // +290 秒：在 SIGNATURE_WINDOW_SECONDS（300）內，但送上鏈時很可能已超過 Vault 的 300 秒（區塊時間落後於伺服器時鐘）
   const far = await withdraw("provider2", "user", USDC(1), { relay: true }, env.clock.nowSec() + 290);
   assert.equal(far.status, 400, j(far.body));
   assert.equal(far.body.code, 40052);
   assert.match(far.body.message, /future/i);
   assert.equal(far.body.maxFutureSeconds, 240);
-  assert.equal(await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } }), 0, "no relay request, no proof");
+  assert.equal(await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } }), relaysBefore, "no relay request");
+  assert.equal(await env.prisma.withdrawal.count({ where: { account: env.address("provider2") } }), withdrawalsBefore, "no proof was signed");
 
   // 安全邊際內的代送請求照常受理
   const near = await withdraw("provider2", "user", USDC(1), { relay: true }, env.clock.nowSec() + 230);
