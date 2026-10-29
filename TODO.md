@@ -873,3 +873,35 @@ Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（
 已改為比較前後差，x03 整檔 23／23，之後重跑整套 140／140。
 
 仍未驗證：公開測試網上的行為（交易被移出交易池、替換規則、Multicall3、Vault 暫停時的代送）；合約修正仍待 §7.6 重新部署。
+
+### 16.3 第二輪審查後修正（S-0～S-10，2026-10-29）
+
+對 R-1～R-10 修正（36493bb～04dde0f）的審查與本機重跑找到 S-0～S-10。每項修正都先寫回歸測試、在修正前的程式上確認失敗，再修正。
+**本次沒有修改合約**（`foundry/` 無變更）、沒有部署、沒有送出任何測試網或主網交易。
+
+**S-0 的原因**：`e13-risk-controls.test.js`「E13 /meta 與資金操作對 Indexer 健康的判斷一致」以資料庫的時鐘寫入 `updatedAt = now() − 1 小時`，
+而產品以 Gateway 行程的 `Date.now()` 判斷停滯（`Date.now() − updatedAt > INDEXER_STALE_MS`；正式環境的 `updatedAt` 由 Prisma 的 `@updatedAt`
+以同一種時鐘寫入）。測試環境的 `INDEXER_STALE_MS` 恰好是 1 小時（`harness.js`），所以兩邊的差只剩寫入到讀取之間的幾毫秒，
+再加上 `timestamptz(3)` 的捨入與 `now()` 取交易開始時間：本機量測這個餘裕在 −1.00～+5.00 毫秒之間，可能為負。資料庫的時鐘只要比 Node 快幾毫秒
+（例如 Docker Desktop 的 VM），就判為未停滯、回報 synced。
+證據：以 `NODE_OPTIONS=--require <把 Date.now 減 20 毫秒的預載檔>` 執行舊測試（模擬資料庫時鐘較快），必定在同一個斷言失敗；不偏移時通過。
+餘裕的量測方式：以 pg 連線反覆執行 `SELECT clock_timestamp(), (now() - interval '1 hour')::timestamptz(3)`，與 Node 的 `Date.now()` 比較。產品本身沒有混用時鐘（Indexer 寫入與 Gateway 判斷都用行程的時鐘），
+所以修的是測試：以產品判斷時用的時鐘、依設定的門檻設定 `updatedAt`（門檻內 1 分鐘 → synced、門檻外 1 分鐘 → 非 synced），沒有放寬斷言、重試或 sleep。
+修正後在時鐘偏移 0、±20 毫秒、±5 秒下都通過；單獨執行連續 10 次通過。
+
+| S | 狀態 | 修正 | 證據（回歸測試） | 修正前 | 未完成／限制 |
+|---|------|------|------------------|--------|------|
+| S-0（高） | 完成 | 見上：測試改用產品的時鐘並與門檻保持明確距離 | e13「E13 /meta 與資金操作對 Indexer 健康的判斷一致」；單獨 10／10；整套 2 次 | 失敗（時鐘偏移 20 毫秒時必定失敗；原報告 3 次失敗 2 次） | 原報告的環境未能取得；以時鐘偏移重現 |
+| S-1（中） | 完成 | SDK 區分可重試（連線、逾時、限流）與節點明確拒絕；明確拒絕連續 `maxRejections`（預設 5）次、或被拒且最早的結算期限只剩 `abandonMarginSeconds`（預設 900）以內，且 nonce 確定未被用掉時，放棄在途紀錄並發 `inflight_abandoned`；餘額不足另發 `insufficient_funds`（reason 寫明帳戶）；放棄後這一輪不再送後面的批次 | `selfsettle.test.js`「S-1：節點一直明確拒絕…」「S-1：被明確拒絕、且…安全邊際…」「S-1：同一輪的批次被放棄後…」 | 失敗（不放棄） | 「S-1：連線錯誤不會觸發放棄」在修正前也通過（守住不誤放棄） |
+| S-2（中） | 完成 | `settleSent` 判定「被取代且沒有收據」後讓同一輪繼續判斷（到期就結束並依規則退名額）；`RECLAIMED` 分支結案前先判定在途交易（不重送過期的 proof）：被取代沒有收據 → 退一次；有收據 → 不退；仍可能在池中 → 不退 | x03「S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易用掉…」 | 失敗（未退名額） | — |
+| S-3（中） | 完成 | `finish` 在同一個交易內以 `SELECT … FOR UPDATE` 鎖住該列後判斷；另一個行程的 SENT 更新會等到結案後因終態而更新不到（不會廣播） | x03「S-3 判斷要不要退名額時鎖住該列…」（以 Proxy 在第一次讀取後讓另一個行程更新） | 失敗（另一個行程改成 SENT 後仍退了名額） | — |
+| S-4（中） | 完成 | Gateway 與 SDK 的重送只送手續費最高、沒有被明確拒絕的版本；送不出去或回 underpriced 時不往下退回，也不標記較低的版本；更正錯誤的註解 | `settlement-poster.test.js`「S-4（Gateway）…」；`selfsettle.test.js`「S-4：…」 | 失敗（v1 被標為 underpriced） | — |
+| S-5（低） | 完成 | Gateway 的替換被拒時，這一輪實際重送先前被接受的版本；被拒的版本不作為下一次提高的基準與計時起點；與基準算出相同交易時不重複建立。SDK 採同一套規則 | `settlement-poster.test.js`「S-5（Gateway）…」；`selfsettle.test.js`「R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕…」（改為行情上漲後由被接受的版本提高、不必再等一輪） | 失敗（這一輪沒有重送；下一次提高要再等 feeBumpAfterMs） | 節點要求的替換漲幅高於 `feeBumpPercent` 而行情不變時，不會再提高（等行情或上限改變；geth／op-geth 為 10%，預設 20%） |
+| S-6（低） | 完成 | 證據與設定的錯誤（`INVALID_EVIDENCE`）與其他非連線類錯誤立即以非零結束並顯示原始訊息；只有連線、逾時、限流才重試 | `provider-settle-script.test.js`「S-6：證據與設定的錯誤（鏈不符）立即以非零結束…」 | 失敗（重試 5 輪後誤報 rpc-errors） | — |
+| S-7（低） | 完成 | `selfSettle` 的結果帶出這一輪的 `rpcErrors`（含在途交易的查收據、查 nonce、重送）；腳本以它累計，不比對原因字串 | `provider-settle-script.test.js`「S-7：交易在途而 RPC 完全斷線時…」 | 失敗（一路等到逾時） | — |
+| S-8（低） | 完成 | 所有批次與逐筆補讀以同一個 blockNumber 讀取（ExitView 傳入讀到的區塊）；只把失敗的那一批改成逐筆；逐筆時兩個呼叫並行、同時 10 個項目；`hasMulticall` 依 chainId 快取 | `frontend/libs/__tests__/exit-read.test.mjs` 的四項 S-8 | 失敗（4 項） | Base Sepolia 上的 Multicall3 仍未實測 |
+| S-9（低） | 完成 | 節點錯誤的分類、+10% 替換規則、替換手續費計算與「最後一個沒被拒的版本」抽成 `sdk/common/txpool.js`；Gateway 引用 sdk（sdk 不引用 src 的單元測試仍通過） | `txpool.test.js` 三項（含「Gateway 與 SDK 都使用共用的規則」） | 失敗（模組不存在） | — |
+| S-10（低） | 完成 | provider-settle.js 的 rpcErrors 只在一處重置（S-7 改寫）；`finish` 不再重複判斷 gasSpent，由 `refundBudget` 的條件把關（S-3 改寫） | 由 S-3、S-7 的測試涵蓋 | — | — |
+
+S-1 新增的設定是 SDK 的 `limits.maxRejections`、`limits.abandonMarginSeconds`（`selfSettle` 與 `autoSettle.limits` 的選項），不是環境變數，
+已寫入 `Backend/docs/Provider_Guide_v3.md`；`Backend/.env.example` 是 Gateway 的設定，沒有對應的項目，不需修改。
