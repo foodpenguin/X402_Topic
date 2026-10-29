@@ -72,6 +72,25 @@
 依 §1 建立**新的資料庫**。不可沿用舊資料庫：啟動檢查會因 `IndexerState` 屬於另一個部署而拒絕啟動。
 Redis 以 Vault 地址為命名空間，自動分開。舊部署的未了結義務同 §2 步驟 2：在舊部署上以結算或 Exit 了結。
 
+### 3.1 主網：以 UUPS 升級既有部署（阻擋項，尚未有可用的程序）
+
+測試網依 D21 一律重新部署（本節不適用）。主網若要以 UUPS 原地升級套用 2026-10 的合約修正（FIX_PLAN 階段 3），
+`check-storage-layout.js` 通過只代表 storage 不會錯位，**不代表升級後的邏輯會正確處理升級前就存在的資料**：
+
+| 合約 | 升級前的資料 | 升級後的邏輯 | 不處理的後果 |
+|---|---|---|---|
+| ExitManager | 進行中 Exit 的挑戰只記在 `_challengedTotal`、`claimable`；`_challenged` 已為 true | `_finalize` 只看 `_outstandingChallenged`（從 0 開始），同一 macaroonId 不能再挑戰 | 仍可能結算的債務不再保留，Exit 領取時多付；之後供應商的結算因餘額不足被拒 |
+| Dispute | 已結案爭議的退款 | 雙簽補償以 `_disputeRefunded`（從 0 開始）扣除已退款 | 使用者由爭議退款加雙簽補償取回的總額可能超過結算額 |
+
+升級前必須完成其中一項，並在主網演練通過；**未完成就不得升級（阻擋項）**：
+
+1. 資料遷移：以 `reinitializer` 函式（只能由 owner／timelock 呼叫一次）依鏈上事件重建 `_outstandingChallenged`、`_challengeInfo`、`_challengedIds`
+   與 `_disputeRefunded`，並以對帳腳本核對；或
+2. 相容邏輯：新邏輯同時讀舊的計數（例如 `exitId` 早於升級時以舊公式處理）；或
+3. 前置條件：升級當下沒有進行中的 Exit，且沒有可能再收到雙簽補償的已結案爭議，並在升級交易前於鏈上確認。
+
+追蹤：`TODO.md` TASK-SC-12；背景：FIX_PLAN §7.6 第 5 點、協議規格 §6.4「升級限制」。
+
 ## 4. 恢復程序
 
 ### 4.1 Redis 資料遺失或不一致

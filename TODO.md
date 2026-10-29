@@ -516,6 +516,14 @@
 - [ ] 主網門檻：部署並驗證 timelock ≥ 實際 Exit 窗口＋2 小時寬限，驗證治理交接／緊急路徑無旁路；決定的多簽／兩步 owner 交接策略須演練。
 - [ ] 驗收：測試網明確揭露治理信任且變更可見；主網子項未完成就保留未完成，不以測試網豁免勾掉整項主網要求。
 
+### TASK-SC-12 — 主網 UUPS 升級的資料遷移（2026-10-29 審查 R-8；主網阻擋項）
+
+依賴：TASK-SC-08、FIX_PLAN 階段 3（596b91d、9ce1d5e）。檔案：`foundry/src/ExitManager.sol`、`Dispute.sol`（reinitializer 或相容邏輯）、升級腳本與演練紀錄、`Backend/docs/Runbook_v3_Cutover.md` §3.1。
+
+- [ ] 決定作法：資料遷移（reinitializer 依事件重建 `_outstandingChallenged`、`_challengeInfo`、`_challengedIds`、`_disputeRefunded`）、相容邏輯，或升級前置條件（沒有進行中的 Exit 與相關的已結案爭議）。
+- [ ] 實作並以 fork 或測試網演練：升級前建立進行中的 Exit（含挑戰）與已結案的爭議，升級後領取與雙簽補償的金額與升級前規則一致、不多付。
+- [ ] 驗收：未完成前不得以 UUPS 升級主網既有部署；測試網依 D21 重新部署，不以本項豁免。
+
 ### TASK-BE-13 — 簽名金鑰與角色分離
 
 依賴：TASK-SC-02、TASK-BE-16。檔案：`Backend/src/signer/index.js`、`core/config.js`、密鑰設定與輪替 runbook。
@@ -830,3 +838,23 @@ Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（
 待執行：規劃 §7.6 的測試網重新部署（舊部署收尾、新資料庫、t01～t06 與 t03 定時情境重跑、至少 3 小時運轉並刻意停掉 Gateway 超過寬限期）；
 前端以真實錢包在測試網走過入出金、Exit（含釋放挑戰）、爭議與證據匯出。
 主網若以 UUPS 原地升級套用階段 3，須先處理進行中 Exit 的舊挑戰與已結案爭議的退款紀錄（規格 §6.4「升級限制」）。
+
+### 16.1 審查後修正（R-1～R-10，2026-10-29）
+
+對整個分支（41dae98～9ce1d5e）的審查找到 R-1～R-10。每項修正都先寫回歸測試，在修正前的程式上確認失敗，再修正。
+**本次沒有修改合約**（`foundry/` 無變更）、沒有部署、沒有送出任何測試網或主網交易。
+
+| R | 狀態 | 修正 | 證據（回歸測試） | 修正前 | 未完成／限制 |
+|---|------|------|------------------|--------|------|
+| R-1（高） | 完成（本機） | SDK 自行結算每一輪重送最新一個沒有被節點拒絕的在途版本；第一次廣播失敗時同一次呼叫先重送；already known、nonce too low 視為正常 | `selfsettle.test.js`：「R-1：第一次廣播失敗…」「R-1：手續費已到上限、交易被移出交易池…」 | 失敗（0／3 結算；仍在途） | 替身節點；沒有在公開測試網重現交易被移出交易池 |
+| R-2（中） | 完成（本機） | `EquivocationSlashed` 只在簽名者等於 ticket 的供應商時標 conflict，其他只寫稽核（`signerIsTicketProvider`） | e09「R-2 任何人以自己的金鑰對別人的憑證簽兩份回報…」 | 失敗（conflict 被設為 true） | 其他 `conflict: true` 的寫入來自鏈上結算紀錄（供應商即 rec.provider），已核對不受影響 |
+| R-3（中） | 完成（本機） | Gateway `bumpFee` 與 SDK `_bump`：maxFee 與 tip 都必須 ≥ 前一版 × 1.10，做不到不建立新版本並發 alert；REPLACEMENT_UNDERPRICED 記為 underpriced，重送改用較早被接受的版本 | `settlement-poster.test.js` 兩項；`selfsettle.test.js` 兩項 R-3 | 失敗（建立了 +8% 的版本；沒有 underpriced 紀錄） | 節點以替身模擬（+10%／+25% 的替換規則）；anvil 的交易池規則未測 |
+| R-4（中） | 完成（本機） | 免費代送名額只在沒有任何交易上鏈時退回：新增 `RelayRequest.gasSpent`（migration 0009）；有收據（即使執行失敗）或結果未判明時不退 | x03「R-4 代送出金的交易上鏈但執行失敗…」；「從未廣播退一次」由既有的 B-9 測試涵蓋 | 失敗（budgetRefunded 為 true） | 遷移前就在進行中、曾有交易上鏈後 revert 的請求無法回溯判定（只影響名額計數） |
+| R-5（中） | 完成（本機） | `relay: true` 的出金請求，時間戳不得晚於伺服器時間 + 240 秒（Vault 300 − 60）；回 40052 並帶 `maxFutureSeconds`；`SIGNATURE_WINDOW_SECONDS` > 300 時啟動警告；啟動核對比對 Vault 的 `RELAY_CONSENT_MAX_SKEW` | x03「R-5 代送出金的時間戳…」 | 失敗（+290 秒被受理） | 合約不改（依要求） |
+| R-6（中） | 完成（本機） | `reconcileTx` 在 nonce 已被用掉時，判為 DROPPED 之前再查一次所有版本的收據 | e04「R-6 判定結果時第一次查不到收據…」（RPC 代理讓第一次查詢回 null） | 失敗（判為 DROPPED） | — |
+| R-7（低） | 完成 | `provider-settle.js` 的重試迴圈改為 `settleUntilDone`：5 秒起加倍到 60 秒；連續 `--max-rpc-errors`（預設 5）輪 RPC 錯誤即以非零結束 | `provider-settle-script.test.js` 兩項 | 失敗（舊腳本在 require 時就執行 main，迴圈不可測，也沒有間隔） | — |
+| R-8（中，文件） | 完成（文件） | FIX_PLAN §7.6 第 5 點、Runbook §3.1、TASK-SC-12：主網 UUPS 升級前必須補資料遷移或相容邏輯，否則為阻擋項 | 文件 | — | 遷移本身未實作（TASK-SC-12 未勾） |
+| R-9（低） | 完成（單元） | 前端 Exit 頁以 Multicall3 每 100 個項目合併讀取；沒有 Multicall3 或失敗時逐筆讀取、同時最多 4 個 | `frontend/libs/__tests__/exit-read.test.mjs` 兩項 | 失敗（模組不存在；舊程式每項兩次讀取、同時 10 個） | Base Sepolia 上的 Multicall3 未實測 |
+| R-10（低） | 完成 | SDK 依位元組切批改為逐筆累加 ABI 編碼長度 | `selfsettle.test.js`「R-10：…每筆只編碼一次」 | 失敗（60 筆編碼了 865 筆次） | — |
+
+驗證命令與結果（本機；Docker 測試環境以 `npm run test:env:up` 啟動）：見下方「16.2」。
