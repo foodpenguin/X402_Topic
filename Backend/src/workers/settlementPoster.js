@@ -16,6 +16,9 @@
 //   - 有未判明的交易時不送新批次。
 //   - 項目是否入帳只由鏈上事件（Indexer）決定；本 worker 不寫帳本。
 //   - 重新排入的項目即使先前其實已上鏈也安全：合約以 macaroonId 去重（ALREADY_SETTLED）。
+//   - 提高手續費的替換交易，maxFee 與 tip 都必須至少比前一版高 10%（節點替換交易的最低要求）；做不到就不建立新版本並發出 alert。
+//     重送用最新的、沒有被節點以 REPLACEMENT_UNDERPRICED 拒絕的版本（審查 R-3）。
+//   - nonce 已被用掉時，判為 DROPPED 之前再查一次所有版本的收據（審查 R-6）：替換版本可能剛好在兩次查詢之間上鏈。
 //
 // 每次觸發處理多個有界批次直到沒有積壓或達到上限（D19）；Exit 進行中帳戶的項目優先。
 
@@ -32,6 +35,38 @@ const abis = require("../chain/abis");
 const { makeLoop, withSender, log } = require("./loop");
 
 const R = { ALREADY_SETTLED: 1, DEADLINE_PASSED: 8, INVALID_SETTLEMENT_ATTESTATION: 9, INSUFFICIENT_BALANCE: 10 };
+
+// 節點替換交易的最低漲幅（geth／op-geth 的 txpool price bump 為 10%）
+const MIN_REPLACEMENT_PCT = 10n;
+
+const errText = (e) => `${e?.shortMessage || e?.message || e} ${e?.info?.error?.message || e?.error?.message || ""} ${e?.code || ""}`;
+
+/**
+ * 廣播並分類結果：accepted（節點接受，或已在池中）、nonce-used（結果由收據判定）、underpriced（替換交易手續費不足）；
+ * 其他錯誤（連線、逾時、節點的其他拒絕）拋出。
+ */
+async function broadcast(provider, rawTx) {
+  try {
+    await provider.broadcastTransaction(rawTx);
+    return "accepted";
+  } catch (e) {
+    const t = errText(e);
+    if (/replacement transaction underpriced|replacement fee too low|REPLACEMENT_UNDERPRICED/i.test(t)) return "underpriced";
+    if (/already known|known transaction|already imported|already in (the )?(mem)?pool/i.test(t)) return "accepted";
+    if (/nonce too low|nonce has already been used|NONCE_EXPIRED/i.test(t)) return "nonce-used";
+    throw e;
+  }
+}
+
+/** 把某個重簽版本的廣播結果寫回 replacements（updatedAt 比較後寫入；衝突時略過，下一輪再判定） */
+async function markReplacement(prisma, stx, txHash, status) {
+  const reps = Array.isArray(stx.replacements) ? stx.replacements : [];
+  if (!reps.some((r) => r.txHash === txHash && r.status !== status)) return stx;
+  const next = reps.map((r) => (r.txHash === txHash ? { ...r, status } : r));
+  const w = await prisma.settlementTx.updateMany({ where: { id: stx.id, updatedAt: stx.updatedAt }, data: { replacements: next } });
+  if (w.count !== 1) return stx;
+  return (await prisma.settlementTx.findUnique({ where: { id: stx.id } })) || stx;
+}
 
 function toItem(ticket) {
   return eip712.toSettlementItem(
@@ -66,6 +101,15 @@ function versionsOf(stx) {
   return [{ txHash: stx.txHash, rawTx: stx.rawTx, signedAt: stx.createdAt.toISOString() }, ...(Array.isArray(stx.replacements) ? stx.replacements : [])];
 }
 
+/** 依序查各版本的收據；任何一個有收據即回傳 {receipt, version} */
+async function findReceipt(provider, versions) {
+  for (const v of versions) {
+    const receipt = await provider.getTransactionReceipt(v.txHash);
+    if (receipt) return { receipt, version: v };
+  }
+  return null;
+}
+
 /**
  * 以同一個 nonce、提高手續費重簽並廣播（N-13）。先保存再廣播；以 updatedAt 比較後寫入，
  * 另一個行程同時提高時只有一方成功（失敗的一方不廣播）。
@@ -74,21 +118,31 @@ function versionsOf(stx) {
 async function bumpFee(prisma, stx, versions) {
   const provider = chain.getProvider();
   const sender = signer.getSender(provider);
+  // 前一版：最新簽出的版本（即使被節點拒絕，新版本也以它為基準往上加，手續費只增不減）
   const latest = ethers.Transaction.from(versions[versions.length - 1].rawTx);
   const first = ethers.Transaction.from(stx.rawTx);
   if (latest.maxFeePerGas === null) return false; // 非 EIP-1559 的交易（不會出現：送出時固定 type 2）
   const market = await provider.getFeeData();
   const pct = BigInt(100 + config.settlement.feeBumpPercent);
   const up = (v) => (BigInt(v) * pct + 99n) / 100n;
+  const minNext = (v) => (BigInt(v) * (100n + MIN_REPLACEMENT_PCT) + 99n) / 100n;
   const cap = first.maxFeePerGas * BigInt(config.settlement.maxFeeMultiplier);
+  const prevTip = latest.maxPriorityFeePerGas ?? 0n;
   let maxFee = up(latest.maxFeePerGas);
-  let tip = up(latest.maxPriorityFeePerGas ?? 0n);
+  let tip = up(prevTip);
   if (market.maxFeePerGas != null && market.maxFeePerGas > maxFee) maxFee = market.maxFeePerGas;
   if (market.maxPriorityFeePerGas != null && market.maxPriorityFeePerGas > tip) tip = market.maxPriorityFeePerGas;
   if (maxFee > cap) maxFee = cap;
   if (tip > maxFee) tip = maxFee;
-  if (maxFee <= latest.maxFeePerGas) {
-    log("alert", "settlement", "tx still pending at the fee cap; not bumping further", { txHash: stx.txHash, maxFeePerGas: latest.maxFeePerGas });
+  // 兩個手續費都要至少 +10%，否則節點只會以 REPLACEMENT_UNDERPRICED 拒絕（審查 R-3）：不建立這個版本
+  if (maxFee < minNext(latest.maxFeePerGas) || tip < minNext(prevTip)) {
+    log("alert", "settlement", "tx still pending at the fee cap; a replacement would be underpriced, not bumping further", {
+      txHash: stx.txHash,
+      nonce: latest.nonce,
+      maxFeePerGas: latest.maxFeePerGas,
+      maxPriorityFeePerGas: prevTip,
+      cap,
+    });
     return false;
   }
   const rawTx = await sender.signTransaction({
@@ -102,13 +156,24 @@ async function bumpFee(prisma, stx, versions) {
     maxPriorityFeePerGas: tip,
   });
   const txHash = ethers.keccak256(rawTx);
-  const next = [...(Array.isArray(stx.replacements) ? stx.replacements : []), { txHash, rawTx, signedAt: new Date().toISOString(), maxFeePerGas: maxFee.toString() }];
+  const next = [
+    ...(Array.isArray(stx.replacements) ? stx.replacements : []),
+    { txHash, rawTx, signedAt: new Date().toISOString(), maxFeePerGas: maxFee.toString(), maxPriorityFeePerGas: tip.toString() },
+  ];
   const saved = await prisma.settlementTx.updateMany({ where: { id: stx.id, updatedAt: stx.updatedAt, status: { in: ["PENDING", "SENDING"] } }, data: { replacements: next } });
   if (saved.count !== 1) return false;
+  let status;
   try {
-    await provider.broadcastTransaction(rawTx);
+    status = await broadcast(provider, rawTx);
   } catch (e) {
     log("error", "settlement", "broadcast of the fee-bumped version failed; will retry", { txHash, error: e.shortMessage || e.message });
+  }
+  if (status === "underpriced") {
+    // 節點拒絕這個替換：記下來，之後的重送改用先前被接受的版本
+    const fresh = await prisma.settlementTx.findUnique({ where: { id: stx.id } });
+    if (fresh) await markReplacement(prisma, fresh, txHash, "underpriced");
+    log("alert", "settlement", "fee-bumped replacement rejected as underpriced by the node; rebroadcasting the earlier version", { txHash, nonce: latest.nonce, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip });
+    return true;
   }
   log("info", "settlement", "tx pending too long; re-signed with the same nonce and a higher fee", {
     originalTxHash: stx.txHash,
@@ -130,14 +195,17 @@ async function reconcileTx(prisma, stx) {
   let mined = null;
   let nextNonce;
   try {
-    for (const v of versions) {
-      receipt = await provider.getTransactionReceipt(v.txHash);
-      if (receipt) {
-        mined = v;
-        break;
-      }
+    let found = await findReceipt(provider, versions);
+    if (!found) {
+      nextNonce = await provider.getTransactionCount(stx.fromAddress, "latest");
+      // nonce 已被用掉：判為 DROPPED 之前再查一次所有版本的收據（審查 R-6）。
+      // 替換版本可能在第一次查詢與查 nonce 之間上鏈，或節點之間有延遲；誤判會浪費 gas 並發出錯誤告警
+      if (nextNonce > stx.txNonce) found = await findReceipt(provider, versions);
     }
-    if (!receipt) nextNonce = await provider.getTransactionCount(stx.fromAddress, "latest");
+    if (found) {
+      receipt = found.receipt;
+      mined = found.version;
+    }
   } catch (e) {
     log("error", "settlement", "cannot determine tx outcome; keeping it in flight", { txHash: stx.txHash, error: e.message });
     return "pending";
@@ -207,13 +275,26 @@ async function reconcileTx(prisma, stx) {
     }
   }
 
-  // 尚未被納入：原樣重送最新的已簽名版本（相同 hash，不會產生第二筆扣款）
+  // 尚未被納入：原樣重送已簽名的版本（相同 hash，不會產生第二筆扣款）。從最新的往回，略過被節點以 underpriced 拒絕的版本
   const age = Date.now() - (stx.sentAt || stx.createdAt).getTime();
   if (stx.status === "PENDING" || age > config.settlement.txTimeoutMs) {
-    try {
-      await provider.broadcastTransaction(latest.rawTx);
-    } catch (e) {
-      log("error", "settlement", "rebroadcast failed; will retry", { txHash: latest.txHash, error: e.shortMessage || e.message });
+    let cur = stx;
+    const candidates = versions.filter((v) => v.status !== "underpriced").reverse();
+    for (const v of candidates) {
+      let status;
+      try {
+        status = await broadcast(provider, v.rawTx);
+      } catch (e) {
+        log("error", "settlement", "rebroadcast failed; will retry", { txHash: v.txHash, error: e.shortMessage || e.message });
+        continue;
+      }
+      if (status === "underpriced") {
+        // 只有重簽的版本會被這樣拒絕（節點池中有手續費更高的同 nonce 交易）；記下來並改送較早的版本
+        cur = await markReplacement(prisma, cur, v.txHash, "underpriced");
+        log("alert", "settlement", "rebroadcast rejected as underpriced; falling back to the earlier version", { txHash: v.txHash });
+        continue;
+      }
+      break;
     }
     await prisma.settlementTx.update({ where: { id: stx.id }, data: { status: "SENDING", sentAt: new Date() } });
   }

@@ -300,7 +300,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WithdrawProof" }
-        "400": { description: 簽名無效（40013）、金額無效（40011）、低於最低出金額（40044） }
+        "400": { description: 簽名無效（40013）、金額無效（40011）、低於最低出金額（40044）、代送出金的時間戳晚於伺服器時間 + 240 秒（40052；回應帶 maxFutureSeconds、serverTime） }
         "402": { description: 可動用餘額不足（40012）或超過鏈上可動用額（40047） }
         "409": { description: 簽名請求已使用（40018）、帳戶為負餘額待對帳（40048）、Exit 進行中（40049）、鏈上 nonce 超前（40902）、對帳發現帳本高於鏈上或無法讀取鏈上餘額（40909） }
         "429": { description: 限流（42901）或今日免費代送次數已用完（42902，僅 relay=true） }
@@ -444,6 +444,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WithdrawProof" }
+        "400": { description: 同 /user/{address}/withdraw（含代送出金的時間戳上限 40052） }
         "402": { description: 可提領額不足（已扣除爭議保留額與尚未上鏈的收益） }
 
   /provider/{address}/macaroons:

@@ -807,3 +807,55 @@ test("FAILED 的請求重新送件（B-10）：與新的請求一樣受排隊上
   assert.equal((await gw.runOnce()).confirmed, 1);
   await env.sync();
 });
+
+test("R-4 代送出金的交易上鏈但執行失敗（Gateway 已付 gas）：最後 FAILED 時不退回免費名額", async () => {
+  await env.mintAndDeposit("arbiter", USDC(5));
+  await env.sync();
+  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const budget = async () => (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
+  const res = await withdraw("arbiter", "user", USDC(1), { relay: true });
+  assert.equal(res.status, 200, j(res.body));
+  const used = await budget();
+
+  // Vault 暫停：交易一定 revert。讓 Gateway 的 gas 估算照常回傳數值，交易因此被送出、上鏈並執行失敗（真的付了 gas）
+  const vaultAddr = env.manifest.contracts.vault.toLowerCase();
+  const rule = { method: "eth_estimateGas", match: (p) => String(p[0]?.to || "").toLowerCase() === vaultAddr, mode: "result", result: "0x7a120" };
+  env.faults.rules.push(rule);
+  const owner = env.contracts(env.wallets.owner).vault;
+  await env.send(owner.pause());
+  try {
+    for (let i = 0; i < 3; i++) await gw.runOnce();
+  } finally {
+    await env.send(owner.unpause());
+    env.faults.rules.splice(env.faults.rules.indexOf(rule), 1);
+  }
+  const r = await env.prisma.relayRequest.findUnique({ where: { id: res.body.relay.requestId } });
+  assert.equal(r.status, "FAILED", j(r));
+  assert.equal(r.budgetRefunded, false, "gas was paid: the free relay is not handed back");
+  assert.equal(await budget(), used);
+  assert.equal(r.gasSpent, true, "a relay transaction was mined (and reverted)");
+  // 鏈上確實有執行失敗的交易
+  const reverted = env.faults.log.filter((l) => l.method === "eth_estimateGas" && l.mode === "result").length;
+  assert.ok(reverted >= 1);
+});
+
+test("R-5 代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MAX_SKEW − 60 秒（Vault 只容許 300 秒）；不代送的請求照原本的窗口", async () => {
+  await env.mintAndDeposit("provider2", USDC(5));
+  await env.sync();
+  // +290 秒：在 SIGNATURE_WINDOW_SECONDS（300）內，但送上鏈時很可能已超過 Vault 的 300 秒（區塊時間落後於伺服器時鐘）
+  const far = await withdraw("provider2", "user", USDC(1), { relay: true }, env.clock.nowSec() + 290);
+  assert.equal(far.status, 400, j(far.body));
+  assert.equal(far.body.code, 40052);
+  assert.match(far.body.message, /future/i);
+  assert.equal(far.body.maxFutureSeconds, 240);
+  assert.equal(await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } }), 0, "no relay request, no proof");
+
+  // 安全邊際內的代送請求照常受理
+  const near = await withdraw("provider2", "user", USDC(1), { relay: true }, env.clock.nowSec() + 230);
+  assert.equal(near.status, 200, j(near.body));
+  assert.ok(near.body.relay);
+  // 不代送的請求（由帳戶自己送出，Vault 不檢查這份簽名）沿用原本的窗口
+  const self = await withdraw("provider2", "user", USDC(1), {}, env.clock.nowSec() + 290);
+  assert.equal(self.status, 200, j(self.body));
+  assert.equal(self.body.relay, null);
+});

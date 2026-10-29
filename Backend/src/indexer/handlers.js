@@ -680,16 +680,21 @@ const dispute = {
     if (BigInt(a.unpaid) > 0n) c.alert("dispute_refund_unpaid", { disputeId: a.disputeId, unpaid: a.unpaid });
   },
 
+  // 合約接受任何簽名者的兩份回報（未註冊者只記錄較低金額、不罰沒；FIX_PLAN CP-5），所以事件的 provider 是「簽名者」，
+  // 不一定是這張憑證的供應商。只有簽名者正是憑證的供應商時才標記衝突；否則任何人都能以自己的金鑰把誠實供應商的憑證標成雙簽（審查 R-2）
   async EquivocationSlashed(c, a) {
     const hash = a.macaroonId.toLowerCase();
-    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true } });
-    if (t) await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { conflict: true });
+    const signerAddr = ethers.getAddress(a.provider);
+    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true, providerAddress: true } });
+    const own = !!t && ethers.getAddress(t.providerAddress) === signerAddr;
+    if (own) await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { conflict: true });
     await c.audit("EQUIVOCATION_SLASHED", {
       macaroonId: hash,
       provider: a.provider,
       slashAmount: a.slashAmount,
       compensation: a.compensation,
       reporter: a.reporter,
+      signerIsTicketProvider: t ? own : null, // null：Gateway 沒有這張憑證
     });
   },
 

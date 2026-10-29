@@ -173,3 +173,27 @@ test("E4 判定交易結果時 RPC 不可用：不改變任何狀態", async () 
   assert.equal((await env.ticket(a.macaroonId)).onChainStatus, "POSTED");
   await env.assertReconciled(assert);
 });
+
+test("R-6 判定結果時第一次查不到收據（節點延遲）、nonce 已被用掉：判為 DROPPED 之前再查一次收據，以 MINED 結案、不重新排入", async () => {
+  const a = await settledTicket(300000n);
+  const userBefore = await env.chainBalance("user");
+  const countBefore = await env.prisma.settlementTx.count();
+  const droppedBefore = await env.prisma.settlementTx.count({ where: { status: "DROPPED" } });
+
+  // 交易照常送出並由 anvil 立即打包；Gateway 第一次查收據時節點還沒有它（回 null）
+  env.faults.rules.push({ method: "eth_getTransactionReceipt", mode: "null", times: 1 });
+  const run = await env.workers.settlement.runOnce();
+  assert.equal(env.faults.log.filter((l) => l.method === "eth_getTransactionReceipt" && l.mode === "null").length, 1);
+  assert.equal(run.sent, 1);
+
+  const created = await env.prisma.settlementTx.findMany({ orderBy: { createdAt: "asc" }, skip: countBefore });
+  assert.equal(created.length, 1, "no second batch for the same item");
+  assert.equal(created[0].status, "MINED");
+  assert.equal(created[0].appliedCount, 1);
+  assert.equal(await env.prisma.settlementTx.count({ where: { status: "DROPPED" } }), droppedBefore, "not misjudged as dropped");
+
+  await env.sync();
+  assert.equal((await env.ticket(a.macaroonId)).onChainStatus, "POSTED");
+  assert.equal(userBefore - (await env.chainBalance("user")), 300000n);
+  await env.assertReconciled(assert);
+});

@@ -380,6 +380,11 @@ const config = {
     maxAttempts: int("GASLESS_MAX_ATTEMPTS", 3),
     // 授權已被使用但找不到 Router 的事件時，隔這麼久再查一次仍沒有才判定為使用者自行取消（公開 RPC 的節點可能落後）
     cancelConfirmMs: int("GASLESS_CANCEL_CONFIRM_MS", 30000),
+    // 代送出金時 Vault 只接受晚於區塊時間不超過 RELAY_CONSENT_MAX_SKEW（300 秒，合約常數；FIX_PLAN C-7）的同意。
+    // 區塊時間可能落後伺服器時鐘，所以 Gateway 再留 60 秒的安全邊際：代送請求的時間戳不得晚於伺服器時間 + 240 秒（審查 R-5）。
+    // 啟動時 verifyDeployment 會比對 Vault 的值（有這個常數的部署）。
+    relayConsentMaxSkewSeconds: 300,
+    relayConsentSafetySeconds: 60,
   },
 
   // 原子化 Zap（規格 v3 §14）：Uniswap v3 換成 USDC 後入金（同鏈）或燒毀（跨鏈），單筆交易完成。
@@ -486,6 +491,18 @@ function validate(role) {
   if (b * SETTLEMENT_ITEM_MAX_GAS + 21000 > SETTLEMENT_TX_MAX_GAS || b * SETTLEMENT_ITEM_MAX_BYTES > SETTLEMENT_TX_MAX_BYTES) {
     const max = Math.min(Math.floor((SETTLEMENT_TX_MAX_GAS - 21000) / SETTLEMENT_ITEM_MAX_GAS), Math.floor(SETTLEMENT_TX_MAX_BYTES / SETTLEMENT_ITEM_MAX_BYTES));
     throw new Error(`SETTLEMENT_BATCH_SIZE (${b}) 超過單筆交易的 gas 或大小上限；最多 ${max}`);
+  }
+
+  // 代送出金的簽名窗口（審查 R-5）：Gateway 對代送請求另以 RELAY_CONSENT_MAX_SKEW − 60 秒為未來時間的上限，
+  // 所以較寬的 SIGNATURE_WINDOW_SECONDS 不會讓 Vault 拒絕代送；但不代送的請求與代送請求的容許值不同，啟動時提醒
+  if (config.gasless.withdraw && config.auth.signatureWindowSeconds > config.gasless.relayConsentMaxSkewSeconds) {
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        component: "config",
+        msg: `SIGNATURE_WINDOW_SECONDS (${config.auth.signatureWindowSeconds}) is larger than the Vault's RELAY_CONSENT_MAX_SKEW (${config.gasless.relayConsentMaxSkewSeconds}); relayed withdrawals still reject timestamps more than ${config.gasless.relayConsentMaxSkewSeconds - config.gasless.relayConsentSafetySeconds}s ahead`,
+      })
+    );
   }
 
   // 金鑰不得共用（任何環境；單鑰洩漏不得導致全部權限失守）

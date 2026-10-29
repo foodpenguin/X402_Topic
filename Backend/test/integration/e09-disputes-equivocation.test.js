@@ -422,3 +422,32 @@ test("E9 罰沒到低於 MIN_STAKE（FIX_PLAN N-12；放在 B-2 之後：會停�
   assert.equal(t.res.body.code, 40020);
   await env.assertReconciled(assert);
 });
+
+test("R-2 任何人以自己的金鑰對別人的憑證簽兩份回報並舉證：鏈上照收（未註冊者不罰沒），但這張憑證不被標成雙簽", async () => {
+  await env.mintAndDeposit("user", 1_000000n);
+  await env.sync();
+  const t = await env.issue("user", "provider", 500000n);
+  assert.equal(t.res.status, 200, j(t.res.body));
+  const macaroonIdHash = t.res.body.macaroonIdHash;
+
+  // 隨機的金鑰（不是這張憑證的供應商，也沒有註冊）
+  const stranger = ethers.Wallet.createRandom();
+  const now = env.clock.nowSec();
+  const A = { macaroonId: macaroonIdHash, actualAmount: 1n, reportedAt: BigInt(now) };
+  const B = { macaroonId: macaroonIdHash, actualAmount: 2n, reportedAt: BigInt(now) };
+  const sigA = await stranger.signTypedData(env.eip712.domain(), env.eip712.USAGE_REPORT_TYPES, A);
+  const sigB = await stranger.signTypedData(env.eip712.domain(), env.eip712.USAGE_REPORT_TYPES, B);
+  const auditsBefore = await env.prisma.auditLog.count({ where: { action: "EQUIVOCATION_SLASHED" } });
+  await env.send(env.contracts(env.wallets.other).dispute.slashEquivocation(A, sigA, B, sigB));
+  await env.sync();
+
+  const tk = await env.ticket(t.res.body.macaroonId);
+  assert.equal(tk.conflict, false, "an unrelated signer cannot mark an honest provider's credential as equivocated");
+  // 仍留下稽核紀錄，並註明簽名者不是這張憑證的供應商
+  const audits = await env.prisma.auditLog.findMany({ where: { action: "EQUIVOCATION_SLASHED" } });
+  assert.equal(audits.length, auditsBefore + 1);
+  const mine = audits.filter((x) => String(x.details.provider).toLowerCase() === stranger.address.toLowerCase());
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].details.signerIsTicketProvider, false);
+  assert.equal(await env.prisma.processedEvent.count({ where: { status: "DEAD" } }), 0);
+});

@@ -331,6 +331,15 @@ async function verifyDeployment() {
         problems.push(`Vault 的實作 ${impl} 沒有 ${fn}（此部署早於代送出金；請重新部署或設定 GASLESS_WITHDRAW_ENABLED=false）`);
       }
     }
+    // 代送出金的同意可容許的未來時間（FIX_PLAN C-7 的 RELAY_CONSENT_MAX_SKEW）：與 Gateway 的檢查一致（審查 R-5）。
+    // 較早的部署沒有這個常數（也不檢查未來時間），略過
+    if (code.includes(iface.getFunction("RELAY_CONSENT_MAX_SKEW").selector.slice(2))) {
+      const skew = Number(await new ethers.Contract(vault, abis.VAULT_ABI, provider).RELAY_CONSENT_MAX_SKEW());
+      if (skew !== config.gasless.relayConsentMaxSkewSeconds) {
+        problems.push(`Vault.RELAY_CONSENT_MAX_SKEW (${skew}) 與 Gateway 的設定 (${config.gasless.relayConsentMaxSkewSeconds}) 不同`);
+      }
+      if (config.gasless.relayConsentSafetySeconds >= skew) problems.push("代送出金的時間安全邊際必須小於 Vault.RELAY_CONSENT_MAX_SKEW");
+    }
     out.withdrawRelay = true;
   }
 

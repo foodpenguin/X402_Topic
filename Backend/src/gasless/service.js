@@ -419,11 +419,12 @@ async function takeBudget(tx, chainId, kind, day, limit) {
 
 /**
  * 請求最後沒有上鏈（FAILED、EXPIRED、CANCELLED）時退回名額；以 budgetRefunded 保證只退一次。
- * 必須與把請求改成終態的更新在同一個 PG 交易內呼叫。
+ * 必須與把請求改成終態的更新在同一個 PG 交易內呼叫。是否「沒有上鏈」由呼叫端判斷（gaslessRelayer.finish：
+ * 有交易被打包或結果未判明時不呼叫；審查 R-4）；這裡另外拒絕已標記 gasSpent 的請求，作為第二道保護。
  */
 async function refundBudget(tx, r) {
   if (r.kind !== KIND.WITHDRAW) return false;
-  const flagged = await tx.relayRequest.updateMany({ where: { id: r.id, budgetRefunded: false, budgetDay: { not: null } }, data: { budgetRefunded: true } });
+  const flagged = await tx.relayRequest.updateMany({ where: { id: r.id, budgetRefunded: false, gasSpent: false, budgetDay: { not: null } }, data: { budgetRefunded: true } });
   if (flagged.count !== 1) return false;
   const row = await tx.relayRequest.findUnique({ where: { id: r.id }, select: { chainId: true, budgetDay: true } });
   await tx.$executeRawUnsafe(

@@ -63,13 +63,21 @@ async function touch(prisma, r, data = {}) {
   return res.count > 0;
 }
 
-// 沒有在鏈上生效的終態：免費代送出金的名額退回（FIX_PLAN B-9）
+// 沒有在鏈上生效的終態（FIX_PLAN B-9）：只有在「沒有任何交易上鏈」時才退回免費代送出金的名額（審查 R-4；規劃 5.2）。
+//   - 有交易被打包（gasSpent，即使執行失敗）：Gateway 已付 gas，不退。
+//   - 結案時仍有已廣播、結果未判明的交易（SENT 且有 txHash）：可能已上鏈，不退。
+//   - 從未廣播（模擬即失敗、期限到了還沒送），或確認被取代而沒有收據（settleSent 已清掉 txHash）：退一次。
 const NO_EFFECT = new Set(["FAILED", "EXPIRED", "CANCELLED"]);
 
 async function finish(prisma, r, status, data = {}) {
   const changed = await prisma.$transaction(async (tx) => {
+    const cur = await tx.relayRequest.findUnique({ where: { id: r.id }, select: { status: true, txHash: true, gasSpent: true } });
     const res = await tx.relayRequest.updateMany({ where: { id: r.id, status: { in: OPEN } }, data: { status, lastCheckedAt: new Date(), ...data } });
-    if (res.count > 0 && NO_EFFECT.has(status)) await service.refundBudget(tx, r);
+    if (res.count > 0 && NO_EFFECT.has(status) && cur) {
+      const spent = cur.gasSpent || data.gasSpent === true;
+      const unresolved = cur.status === "SENT" && !!cur.txHash && data.gasSpent !== true;
+      if (!spent && !unresolved) await service.refundBudget(tx, r);
+    }
     return res.count > 0;
   });
   if (changed) log("info", "gasless-relayer", `request ${status.toLowerCase()}`, { id: r.id, kind: r.kind, txHash: data.txHash ?? r.txHash });
@@ -89,12 +97,14 @@ function consumed(r, blockTag) {
  * 交易沒有在鏈上生效（模擬或執行 revert）。可能是別人已經用掉這份授權：先再讀一次鏈上狀態。
  * 達到次數上限後標為 FAILED；之前退回 QUEUED 等待重試。
  */
-async function rejected(prisma, r, reason) {
+async function rejected(prisma, r, reason, { mined = false } = {}) {
   const used = await consumed(r);
   if (used === null) return "unknown";
   if (used) return r.kind === KIND.WITHDRAW ? resolveWithdrawUsed(prisma, r) : resolveConsumed(prisma, r);
   const attempts = r.attempts + 1;
   const data = { attempts, lastError: `not accepted on-chain: ${reason}`.slice(0, 400), txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null };
+  // 交易已上鏈（執行失敗）：Gateway 付了 gas。記下來，之後結案時不退免費名額（審查 R-4）
+  if (mined) data.gasSpent = true;
   if (attempts >= config.gasless.maxAttempts) await finish(prisma, r, "FAILED", data);
   else await touch(prisma, r, { status: "QUEUED", ...data });
   return "rejected";
@@ -113,7 +123,7 @@ async function settleSent(prisma, r, provider, relayerAddress) {
     return "unknown";
   }
   if (receipt) {
-    if (receipt.status !== 1) return rejected(prisma, r, `reverted on-chain: ${r.txHash}`);
+    if (receipt.status !== 1) return rejected(prisma, r, `reverted on-chain: ${r.txHash}`, { mined: true });
     return "unknown"; // 收據成功但「是否已使用」讀到 false：讀到落後的節點，下一輪再看
   }
   // 沒有收據。代送者帳戶的 nonce 已超過這筆交易 → 它被別的交易取代或丟棄，不會再上鏈
@@ -185,7 +195,7 @@ async function send(prisma, r, relayer, build) {
     return "pending"; // 等待逾時或連線中斷：留在 SENT，下一輪由 settleSent 處理
   }
   if (!receipt) return "pending";
-  if (receipt.status !== 1) return rejected(prisma, { ...r, status: "SENT", txHash }, `reverted on-chain: ${txHash}`);
+  if (receipt.status !== 1) return rejected(prisma, { ...r, status: "SENT", txHash }, `reverted on-chain: ${txHash}`, { mined: true });
   return confirm(prisma, r, { txHash, blockNumber: BigInt(receipt.blockNumber), relayer: relayer.address, external: false });
 }
 
