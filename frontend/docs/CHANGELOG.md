@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-10-29 · 第三輪審查 T-7、T-8、T-10：Exit 頁的鏈上狀態在同一個區塊讀取（尚未合併）
+
+- T-8：Exit 頁原本只把被挑戰的項目釘在某個區塊，`getExit`、可用餘額、未釋放的挑戰上限與清單仍讀 latest，可能混到不同區塊的狀態。
+  改由 `libs/exit-read.ts` 的 `readExitSnapshot`：先讀目前的區塊，Exit、`getExitWindow`、可用餘額、`getOutstandingChallenged`、`getChallengedIds`、
+  `MAX_RELEASE_ITEMS` 與每個項目全部以同一個 `blockNumber` 讀取；判斷「是否已過結算期限」的鏈上時間也取自這個區塊。領取前的核對同樣使用它。
+- T-7：公開 RPC 背後的節點可能還沒有剛讀到的區塊，釘選的讀取會得到 `header not found`（geth）、`block not found: …`（reth）或 `unknown block`（anvil）。
+  這時整組改以往前 2 個區塊重讀一次；仍失敗就以 latest 讀取，並在「目前狀態」顯示「資料可能不在同一個區塊」的提示（必要的最小介面調整：
+  不提示的話，使用者看到的數字可能彼此矛盾而無從得知）。其他錯誤（例如斷線）照常顯示讀取失敗。
+- T-10：逐筆讀取（沒有 Multicall3 或某一批合併呼叫失敗）時同時最多 4 個 `eth_call`（第二輪的修正是同時 10 個項目、每個兩個呼叫，最多 20 個）。
+- 測試：`libs/__tests__/exit-read.test.mjs` 新增 T-8（所有讀取同一個區塊）、T-7（三種節點訊息各一項退回 head − 2、再退回 latest 並標示、其他錯誤不退回）、
+  T-10（逐筆與單批失敗時都不超過 4 個）；第二輪「同時 10 個項目、最多 20 個」的測試依 T-10 改寫。
+- 未驗證：Base Sepolia 公開 RPC 實際回傳的 unknown-block 訊息與頻率（沒有真實錢包與公開 RPC 的實測）。
+
+---
+
 ## 2026-10-29 · 第二輪審查後修正 S-8：Exit 頁讀取被挑戰的項目（尚未合併）
 
 - 所有合併呼叫與逐筆補讀都以同一個 blockNumber 讀取（ExitView 傳入讀取時的區塊），不會混到不同區塊的狀態。

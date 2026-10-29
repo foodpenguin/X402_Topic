@@ -11,6 +11,8 @@
  *   舊版部署（沒有 getOutstandingChallenged）沿用 finalizeExit 與舊公式 min(claimable, 可用餘額 − 已挑戰總額)。
  *
  * 狀態直接讀鏈（ExitManager.getExit），不依賴 Gateway；Gateway 的鏡像紀錄只作為歷史清單。
+ * 所有鏈上數值（Exit、可用餘額、挑戰上限與清單、每個項目）都在同一個區塊讀取；公開 RPC 的節點落後、沒有那個區塊時，
+ * 依 libs/exit-read 的規則退回較早的區塊或 latest，後者會提示「資料可能不在同一個區塊」（第三輪審查 T-7、T-8）。
  * 建置時有釘選部署位址（NEXT_PUBLIC_DEPLOYMENT）時，Gateway 停機或回報與釘選不符的資料、重新整理頁面後仍可查看、發起、領取與取消 Exit：
  * 合約位址改用釘選值、狀態以公開 RPC 讀取（FIX_PLAN FP-2）。進度條只用這次 Exit 自己的發起與可領取時間（F-8）。
  */
@@ -38,7 +40,7 @@ import { featureAccess } from '@/libs/environment'
 import { FlowError, isMissingContractFunction, readClient, verifyDeployment } from '@/libs/onchain'
 import { exitClaimPlan, exitPhase, exitProgress, isChallengeReleasable, type ExitChallengeItem, type ExitClaimPlan, type ExitPhase } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
-import { readChallengeItems } from '@/libs/exit-read'
+import { readExitSnapshot, type ExitSnapshot } from '@/libs/exit-read'
 import type { PublicClient } from 'viem'
 
 type Address = `0x${string}`
@@ -46,67 +48,19 @@ type Address = `0x${string}`
 /** 一次讀取的挑戰項目上限（也是合約每批釋放的上限） */
 const MAX_ITEMS = 500
 
-interface ChainExit {
-  exitId: bigint
-  amount: bigint
-  claimable: bigint
-  requestedAt: number
-  claimableAt: number
-  status: number
-  window: number
-  available: bigint
-  /** 讀取當下的鏈上時間與本機時間的差（秒）：倒數與「是否已過結算期限」都以鏈上時間判斷 */
+interface ChainExit extends ExitSnapshot {
+  /** 讀取的那個區塊的鏈上時間與本機時間的差（秒）：倒數與「是否已過結算期限」都以鏈上時間判斷 */
   chainOffsetSec: number
-  /** 新版 ExitManager（C-1／C-2）；舊部署沒有 getOutstandingChallenged 時為 false */
-  v2: boolean
-  /** v2：未釋放的挑戰上限；舊版：已挑戰總額 */
-  outstanding: bigint
-  items: ExitChallengeItem[]
-  /** 挑戰項目超過一次讀取的上限 */
-  itemsTruncated: boolean
-  maxReleaseItems: number
 }
 
-/** 直接讀鏈：Exit、可用餘額、鏈上時間，以及（新版）每個挑戰項目的上限、結算期限與是否已結算。 */
+/**
+ * 直接讀鏈：Exit、可用餘額、鏈上時間，以及（新版）每個挑戰項目的上限、結算期限與是否已結算。
+ * 全部來自同一個區塊（T-8）；節點落後時的退路見 readExitSnapshot（T-7）。
+ */
 async function readExitState(reader: PublicClient, exitManager: Address, vault: Address, account: Address): Promise<ChainExit> {
   const localNow = Math.floor(Date.now() / 1000)
-  const [exit, window, available, block] = await Promise.all([
-    reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'getExit', args: [account] }),
-    reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'getExitWindow' }),
-    reader.readContract({ address: vault, abi: VAULT_ABI, functionName: 'getAvailableBalance', args: [account] }),
-    reader.getBlock(),
-  ])
-  const base = {
-    exitId: exit.exitId,
-    amount: exit.amount,
-    claimable: exit.claimable,
-    requestedAt: Number(exit.requestedAt),
-    claimableAt: Number(exit.claimableAt),
-    status: Number(exit.status),
-    window: Number(window),
-    available,
-    chainOffsetSec: Number(block.timestamp) - localNow,
-  }
-  if (exit.exitId === BigInt(0)) return { ...base, v2: true, outstanding: BigInt(0), items: [], itemsTruncated: false, maxReleaseItems: MAX_ITEMS }
-  let outstanding: bigint
-  try {
-    outstanding = await reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'getOutstandingChallenged', args: [exit.exitId] })
-  } catch (error) {
-    if (!isMissingContractFunction(error)) throw error
-    // 舊版部署：沿用已挑戰總額與 finalizeExit
-    const total = await reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'getChallengedTotal', args: [exit.exitId] })
-    return { ...base, v2: false, outstanding: total, items: [], itemsTruncated: false, maxReleaseItems: MAX_ITEMS }
-  }
-  const [ids, max] = await Promise.all([
-    reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'getChallengedIds', args: [exit.exitId] }),
-    reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'MAX_RELEASE_ITEMS' }).catch(() => BigInt(MAX_ITEMS)),
-  ])
-  const slice = ids.slice(0, MAX_ITEMS)
-  // 每個項目兩個讀取：以 Multicall3 合併，沒有時逐筆讀取並限制同時呼叫數（審查 R-9）。
-  // 全部釘在上面讀到的那個區塊：是否已結算與「是否已過結算期限」用的鏈上時間來自同一個區塊（第二輪審查 S-8）
-  const items: ExitChallengeItem[] = await readChallengeItems(reader, { exitManager, vault, exitId: exit.exitId, ids: slice, blockNumber: block.number ?? undefined })
-  const maxReleaseItems = Math.min(MAX_ITEMS, Math.max(1, Number(max)))
-  return { ...base, v2: true, outstanding, items, itemsTruncated: ids.length > slice.length, maxReleaseItems }
+  const snapshot = await readExitSnapshot(reader, { exitManager, vault, account, maxItems: MAX_ITEMS, isMissingFunction: isMissingContractFunction })
+  return { ...snapshot, chainOffsetSec: snapshot.blockTimestamp - localNow }
 }
 
 function planOf(ex: ChainExit, chainNowSec: number): ExitClaimPlan | null {
@@ -363,6 +317,11 @@ export default function ExitView() {
                 {chainExit.view.state === 'idle' && !c.waiting && (c.address ? <p className="text-sm text-text-muted">{c.idleMessage}</p> : gate.notice)}
                 <QueryFootnote view={chainExit.view} retry={chainExit.retry} />
 
+                {ex && !ex.consistent && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+                    資料可能不在同一個區塊：RPC 節點暫時沒有最新的區塊，以下數值改以各自讀到的最新狀態顯示，彼此可能有落差。稍後重新整理即可。
+                  </p>
+                )}
                 {ex && (
                   <>
                     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
