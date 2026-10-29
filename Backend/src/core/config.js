@@ -207,10 +207,18 @@ const config = {
     batchSize: int("SETTLEMENT_BATCH_SIZE", 50),
     maxBatchesPerRun: int("SETTLEMENT_MAX_BATCHES_PER_RUN", 40),
     txTimeoutMs: int("SETTLEMENT_TX_TIMEOUT_MS", 120000),
-    // 在途交易等了這麼久仍未上鏈：以同一個 nonce 提高手續費重簽（每次至少 +feeBumpPercent%，不超過第一版的 maxFeeMultiplier 倍；N-13）
+    // 在途交易的重送、加價、放棄與「被取代」的判定（規格 v3 §17；與供應商 SDK、Gasless 代送共用 sdk/common/txpool.js）
+    // 最後一個版本建立後這麼久仍未上鏈：以同一個 nonce、以簽過的最高版本為基準提高手續費（每次至少 +feeBumpPercent%，不超過第一版的 maxFeeMultiplier 倍）
     feeBumpAfterMs: int("SETTLEMENT_FEE_BUMP_AFTER_MS", 10 * 60 * 1000),
     feeBumpPercent: int("SETTLEMENT_FEE_BUMP_PERCENT", 20),
     maxFeeMultiplier: int("SETTLEMENT_MAX_FEE_MULTIPLIER", 5),
+    rebroadcastMs: int("SETTLEMENT_REBROADCAST_MS", 15000), // 同一個版本兩次廣播至少相隔這麼久
+    replacedGraceMs: int("SETTLEMENT_REPLACED_GRACE_MS", 30000), // nonce 已被用掉、沒有收據時，等這麼久再查一次收據才判定 DROPPED
+    // 放棄（標為 DROPPED、項目放回佇列）：nonce 未用、相隔 absentRecheckMs 的兩次檢查所有版本都不在交易池，
+    // 而且節點連續明確拒絕 maxRejections 次，或項目中最早的結算期限只剩 abandonMarginSeconds 以內
+    maxRejections: int("SETTLEMENT_MAX_REJECTIONS", 5),
+    abandonMarginSeconds: int("SETTLEMENT_ABANDON_MARGIN_SECONDS", 900),
+    absentRecheckMs: int("SETTLEMENT_ABSENT_RECHECK_MS", 30000),
     // 交易已結案但項目仍停在 SENDING 超過此時間，且鏈上確認無紀錄時，放回佇列（例如該區塊被重組）
     stuckSweepMs: int("SETTLEMENT_STUCK_SWEEP_MS", 120000),
   },
@@ -372,8 +380,14 @@ const config = {
     sourceMaxGasPriceGwei: Number(optional("GASLESS_SOURCE_MAX_GAS_PRICE_GWEI", "0")),
     // 全部帳戶合計、每 24 小時免費代送出金的次數上限（Gateway 的 gas 預算）
     withdrawGlobalDailyLimit: int("GASLESS_WITHDRAW_GLOBAL_DAILY_LIMIT", 1000),
-    // 已廣播但還沒有收據的交易，每隔這麼久原樣重播一次
+    // 已廣播但還沒有收據的交易（規格 v3 §17；代送不加價）：每隔這麼久原樣重播一次；
+    // 代送者的 nonce 已被用掉、沒有收據時，等 replacedGraceMs 再查一次收據才判定被取代；
+    // 放棄：nonce 未用、相隔 absentRecheckMs 的兩次檢查都不在交易池，而且連續明確拒絕 maxRejections 次或授權只剩 abandonMarginSeconds
     rebroadcastMs: int("GASLESS_REBROADCAST_MS", 15000),
+    replacedGraceMs: int("GASLESS_REPLACED_GRACE_MS", 30000),
+    maxRejections: int("GASLESS_MAX_REJECTIONS", 5),
+    abandonMarginSeconds: int("GASLESS_ABANDON_MARGIN_SECONDS", 60),
+    absentRecheckMs: int("GASLESS_ABSENT_RECHECK_MS", 30000),
     pollMs: int("GASLESS_POLL_MS", 3000),
     txTimeoutMs: int("GASLESS_TX_TIMEOUT_MS", 120000),
     retryBaseMs: int("GASLESS_RETRY_BASE_MS", 15000),
@@ -492,6 +506,11 @@ function validate(role) {
     const max = Math.min(Math.floor((SETTLEMENT_TX_MAX_GAS - 21000) / SETTLEMENT_ITEM_MAX_GAS), Math.floor(SETTLEMENT_TX_MAX_BYTES / SETTLEMENT_ITEM_MAX_BYTES));
     throw new Error(`SETTLEMENT_BATCH_SIZE (${b}) 超過單筆交易的 gas 或大小上限；最多 ${max}`);
   }
+
+  // 替換交易至少要比被替換的版本高 10%（節點的 price bump；規格 v3 §17 規則 1）；上限至少要容得下一次替換
+  if (!(config.settlement.feeBumpPercent >= 10)) throw new Error("SETTLEMENT_FEE_BUMP_PERCENT 至少為 10（節點要求替換交易至少 +10%）");
+  if (!(config.settlement.maxFeeMultiplier >= 2)) throw new Error("SETTLEMENT_MAX_FEE_MULTIPLIER 至少為 2");
+  if (!(config.settlement.maxRejections >= 1) || !(config.gasless.maxRejections >= 1)) throw new Error("SETTLEMENT_MAX_REJECTIONS、GASLESS_MAX_REJECTIONS 至少為 1");
 
   // 代送出金的簽名窗口（審查 R-5）：Gateway 對代送請求另以 RELAY_CONSENT_MAX_SKEW − 60 秒為未來時間的上限，
   // 所以較寬的 SIGNATURE_WINDOW_SECONDS 不會讓 Vault 拒絕代送；但不代送的請求與代送請求的容許值不同，啟動時提醒

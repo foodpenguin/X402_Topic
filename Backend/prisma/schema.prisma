@@ -696,9 +696,11 @@ model SettlementTx {
   status       SettlementTxStatus @default(PENDING)
   fromAddress  String   @db.VarChar(42)
   txNonce      Int
-  txHash       String   @unique
+  txHash       String                              // 在途的列唯一（部分唯一索引，見 0010 migration）；放棄後重組的同一筆交易可以再出現
   rawTx        String                              // 已簽名交易，供原樣重送
-  replacements Json     @default("[]")             // 同一個 nonce、提高手續費重簽的版本：[{txHash, rawTx, signedAt, maxFeePerGas}]（N-13）
+  replacements Json     @default("[]")             // 同一個 nonce、提高手續費重簽的版本：[{txHash, rawTx, signedAt, maxFeePerGas}]（N-13；與 txState 同步，供舊版程式讀取）
+  txState      Json     @default("{}")             // 在途紀錄（規格 v3 §17.1）：所有已簽版本與每次廣播的結果、拒絕次數、檢查時間
+  txRev        Int      @default(0)                // 比較後寫入的版本號（§17 規則 6）
   itemCount    Int
   appliedCount Int?
   skippedCount Int?
@@ -711,9 +713,10 @@ model SettlementTx {
 
   items        SettlementTxItem[]
 
-  // 在途交易的 (chainId, fromAddress, txNonce) 唯一性由部分唯一索引保證（見 0002 migration）
+  // 在途交易的 (chainId, fromAddress, txNonce) 與 txHash 唯一性由部分唯一索引保證（見 0002、0010 migration）
   @@index([chainId, fromAddress, txNonce])
   @@index([status, createdAt])
+  @@index([txHash])
 }
 
 model SettlementTxItem {
@@ -1042,6 +1045,8 @@ model RelayRequest {
   budgetDay     DateTime?   @db.Date                // WITHDRAW：佔用的是哪一天的全體免費名額（RelayBudget）
   budgetRefunded Boolean    @default(false)         // 最後沒有上鏈時已退回名額（只退一次）
   gasSpent      Boolean     @default(false)         // 有交易被打包（即使執行失敗）＝已付 gas：之後不退名額（審查 R-4）
+  txState       Json        @default("{}")          // 在途交易的紀錄（規格 v3 §17.1）；交易欄位清除時一併清空
+  txRev         Int         @default(0)             // 比較後寫入的版本號（§17 規則 6）
   createdAt     DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime    @updatedAt @db.Timestamptz(3)
 
