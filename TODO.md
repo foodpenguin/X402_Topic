@@ -858,3 +858,18 @@ Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（
 | R-10（低） | 完成 | SDK 依位元組切批改為逐筆累加 ABI 編碼長度 | `selfsettle.test.js`「R-10：…每筆只編碼一次」 | 失敗（60 筆編碼了 865 筆次） | — |
 
 驗證命令與結果（本機；Docker 測試環境以 `npm run test:env:up` 啟動）：見下方「16.2」。
+
+### 16.2 審查後修正的驗證（2026-10-29，本機）
+
+| 命令 | 結果 |
+|------|------|
+| `cd foundry && forge test` | 317 通過、4 略過（fork 測試需要 RPC）；本次沒有修改合約 |
+| `cd foundry && node scripts/check-storage-layout.js` | 五個合約與快照一致 |
+| `cd Backend && npx prisma generate && npm test` | ABI、OpenAPI 一致；單元 73 通過 |
+| `cd Backend && npm run test:env:up && npm run test:int` | 140／140 通過（含 E7 的 pg_dump 還原；這次的環境有 Docker） |
+| `cd frontend && npm test && npm run build` | 172／172；建置通過（`NEXT_PUBLIC_API_BASE_URL=https://gateway.invalid/v1`、`NEXT_PUBLIC_CHAIN_ID=84532`） |
+
+第一次整套 `test:int` 為 139／140：R-5 的測試假設 provider2 沒有任何代送請求，但同檔前面的 B-9 測試已建立過一筆（單獨執行時通過）。
+已改為比較前後差，x03 整檔 23／23，之後重跑整套 140／140。
+
+仍未驗證：公開測試網上的行為（交易被移出交易池、替換規則、Multicall3、Vault 暫停時的代送）；合約修正仍待 §7.6 重新部署。
