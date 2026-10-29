@@ -146,7 +146,7 @@ function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {
 // 規則：{ method, match?(params) , mode, times? }
 //   mode = "drop"               不轉送，直接中斷連線（請求未送達）
 //          "forward-then-drop"  轉送給 anvil 執行後中斷連線（已執行但回應遺失）
-//          "error"              不轉送，回傳 JSON-RPC 錯誤
+//          "error"              不轉送，回傳 JSON-RPC 錯誤（rule.code、rule.message；真實節點的字串見 test/fixtures/node-errors.js）
 //          "null"               不轉送，回傳 result: null（例如節點不支援某區塊標籤）
 //          "result"             不轉送，回傳 rule.result（值，或以 params 計算的函式）：模擬節點回傳特定的鏈上狀態
 async function startRpcProxy(targetUrl) {
@@ -180,7 +180,7 @@ async function startRpcProxy(targetUrl) {
           else if (rule.mode === "forward-then-drop") {
             await forward(call);
             drop = true;
-          } else if (rule.mode === "error") out.push({ jsonrpc: "2.0", id: call.id, error: { code: -32000, message: rule.message || "injected failure" } });
+          } else if (rule.mode === "error") out.push({ jsonrpc: "2.0", id: call.id, error: { code: rule.code ?? -32000, message: rule.message || "injected failure" } });
           else if (rule.mode === "null") out.push({ jsonrpc: "2.0", id: call.id, result: null });
           else if (rule.mode === "result") out.push({ jsonrpc: "2.0", id: call.id, result: typeof rule.result === "function" ? rule.result(call.params || []) : rule.result });
         }
