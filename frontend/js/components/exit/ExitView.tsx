@@ -38,13 +38,13 @@ import { featureAccess } from '@/libs/environment'
 import { FlowError, isMissingContractFunction, readClient, verifyDeployment } from '@/libs/onchain'
 import { exitClaimPlan, exitPhase, exitProgress, isChallengeReleasable, type ExitChallengeItem, type ExitClaimPlan, type ExitPhase } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
+import { readChallengeItems } from '@/libs/exit-read'
 import type { PublicClient } from 'viem'
 
 type Address = `0x${string}`
 
 /** 一次讀取的挑戰項目上限（也是合約每批釋放的上限） */
 const MAX_ITEMS = 500
-const READ_CONCURRENCY = 10
 
 interface ChainExit {
   exitId: bigint
@@ -102,20 +102,8 @@ async function readExitState(reader: PublicClient, exitManager: Address, vault: 
     reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'MAX_RELEASE_ITEMS' }).catch(() => BigInt(MAX_ITEMS)),
   ])
   const slice = ids.slice(0, MAX_ITEMS)
-  const items: ExitChallengeItem[] = new Array(slice.length)
-  let next = 0
-  const worker = async () => {
-    while (next < slice.length) {
-      const i = next++
-      const id = slice[i]
-      const [info, settled] = await Promise.all([
-        reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'getChallengeInfo', args: [exit.exitId, id] }),
-        reader.readContract({ address: vault, abi: VAULT_ABI, functionName: 'isSettled', args: [id] }),
-      ])
-      items[i] = { macaroonId: id, cap: info.cap, settleDeadline: Number(info.settleDeadline), settled }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, slice.length) }, worker))
+  // 每個項目兩個讀取：以 Multicall3 合併，沒有時逐筆讀取並限制同時呼叫數（審查 R-9）
+  const items: ExitChallengeItem[] = await readChallengeItems(reader, { exitManager, vault, exitId: exit.exitId, ids: slice })
   const maxReleaseItems = Math.min(MAX_ITEMS, Math.max(1, Number(max)))
   return { ...base, v2: true, outstanding, items, itemsTruncated: ids.length > slice.length, maxReleaseItems }
 }

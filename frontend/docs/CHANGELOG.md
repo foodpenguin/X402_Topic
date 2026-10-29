@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-10-29 · 審查後修正 R-9：Exit 頁合併讀取被挑戰的項目（尚未合併）
+
+- Exit 頁原本對每個被挑戰的項目各呼叫一次 `ExitManager.getChallengeInfo` 與 `Vault.isSettled`，項目多時會被公開 RPC 限流。
+  改由 `libs/exit-read.ts` 的 `readChallengeItems`：鏈上有 Multicall3（標準位址 `0xcA11…CA11`）時每 100 個項目合併成一次 `eth_call`；
+  沒有 Multicall3（例如本機 anvil）或合併呼叫失敗時逐筆讀取，同時最多 4 個呼叫。畫面與領取流程不變。
+- 測試：`libs/__tests__/exit-read.test.mjs`（450 個項目以 5 次合併呼叫讀完；沒有 Multicall3 或合併失敗時逐筆讀取且同時不超過 4 個）。
+- 未驗證：Base Sepolia 上實際的 Multicall3 呼叫（沒有真實錢包與公開 RPC 的實測）。
+
+---
+
 ## 2026-10-27 · 錯誤修正：釘選部署位址、離線退路、證據匯出、Zap 報價核對（尚未合併）
 
 依據：根目錄 `FIX_PLAN_2026-10-27.md` 的前端項目（審查報告 `CODE_REVIEW_2026-10-27.md`）。只改既有頁面的行為與必要的狀態提示，沒有新增頁面或視覺改版。對照表見 [REDESIGN_2026-10.md](REDESIGN_2026-10.md) §8。
