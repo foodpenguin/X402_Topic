@@ -1014,3 +1014,17 @@ op-geth v1.101702.3 的同名檔案；nitro v3.12.2 的 `execution/gethexec/sequ
 - Gasless 代送跨行程時只有在途紀錄以版本號比較後寫入；既有的「兩個行程同時把 QUEUED 改成 SENT」不是原子的（§13.5：同一把金鑰只應由一個行程使用）。
 - 單元測試針對新的純函式，無法在舊程式上執行；修正前的行為以 e14 與上表的重現（T-7、T-10）為準。
 - commit 順序：e14（0e6e4d4）在實作（7689a2f）之前，兩者之間的 commit 上 e14 會失敗；`settlement-poster.test.js` 的刪除誤併入規格的 commit（d3681b3）。依「不做 reset」沒有改寫歷史。
+
+### 16.6 第三輪的驗證（2026-10-29，本機；HEAD 7689a2f 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI、OpenAPI 一致（42 個端點）；單元 126／126 通過（含「sdk 不引用 Gateway 的程式」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 2 次） | 164／164、164／164（新增 e14 的 22 項） |
+| `node --test --test-concurrency=1 test/integration/e14-txpool-real-node.test.js`（單獨 5 次） | 22／22 × 5（每次約 43 秒） |
+| 同一份 e14 在修正前的程式（52a7edc 的 worktree，只換入測試檔、harness 與 fixture） | 6 通過、16 失敗，失敗原因見 §16.5 |
+| `cd frontend && npm test && npm run build` | 182／182；建置通過 |
+| `prisma migrate diff`（全部 migration 對 schema） | 只有既有的兩個 GIN 索引（Prisma 不管理）；0010 沒有造成差異 |
+| `cd foundry` | 沒有修改合約，本輪未重跑 forge |
+
+另：實作途中跑過一次整套整合測試（中途修改了代送錯誤訊息的文字，不計入驗收）為 163／164，失敗的是 x03 斷言 `lastError` 含 `outcome unknown`；已改回原本對外的文字後 x03 25／25。
