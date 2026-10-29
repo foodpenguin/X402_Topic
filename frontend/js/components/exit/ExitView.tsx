@@ -102,8 +102,9 @@ async function readExitState(reader: PublicClient, exitManager: Address, vault: 
     reader.readContract({ address: exitManager, abi: EXIT_MANAGER_ABI, functionName: 'MAX_RELEASE_ITEMS' }).catch(() => BigInt(MAX_ITEMS)),
   ])
   const slice = ids.slice(0, MAX_ITEMS)
-  // 每個項目兩個讀取：以 Multicall3 合併，沒有時逐筆讀取並限制同時呼叫數（審查 R-9）
-  const items: ExitChallengeItem[] = await readChallengeItems(reader, { exitManager, vault, exitId: exit.exitId, ids: slice })
+  // 每個項目兩個讀取：以 Multicall3 合併，沒有時逐筆讀取並限制同時呼叫數（審查 R-9）。
+  // 全部釘在上面讀到的那個區塊：是否已結算與「是否已過結算期限」用的鏈上時間來自同一個區塊（第二輪審查 S-8）
+  const items: ExitChallengeItem[] = await readChallengeItems(reader, { exitManager, vault, exitId: exit.exitId, ids: slice, blockNumber: block.number ?? undefined })
   const maxReleaseItems = Math.min(MAX_ITEMS, Math.max(1, Number(max)))
   return { ...base, v2: true, outstanding, items, itemsTruncated: ids.length > slice.length, maxReleaseItems }
 }

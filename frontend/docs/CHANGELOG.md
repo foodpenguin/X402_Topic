@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-10-29 · 第二輪審查後修正 S-8：Exit 頁讀取被挑戰的項目（尚未合併）
+
+- 所有合併呼叫與逐筆補讀都以同一個 blockNumber 讀取（ExitView 傳入讀取時的區塊），不會混到不同區塊的狀態。
+- 某一批合併呼叫失敗時只把那一批改成逐筆讀取，其他批次的結果保留；逐筆讀取時每個項目的兩個呼叫並行，同時處理 10 個項目（與改用 Multicall3 之前相同）。
+- 鏈上是否有 Multicall3 依 chainId 快取，重新整理時不再多一次 `getCode`。
+- 測試：`libs/__tests__/exit-read.test.mjs` 新增四項（同一個 blockNumber、只重讀失敗的批次、逐筆並行、依 chainId 快取），修正前皆失敗。
+
+---
+
 ## 2026-10-29 · 審查後修正 R-9：Exit 頁合併讀取被挑戰的項目（尚未合併）
 
 - Exit 頁原本對每個被挑戰的項目各呼叫一次 `ExitManager.getChallengeInfo` 與 `Vault.isSettled`，項目多時會被公開 RPC 限流。
