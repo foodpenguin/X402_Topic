@@ -905,3 +905,16 @@ Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（
 
 S-1 新增的設定是 SDK 的 `limits.maxRejections`、`limits.abandonMarginSeconds`（`selfSettle` 與 `autoSettle.limits` 的選項），不是環境變數，
 已寫入 `Backend/docs/Provider_Guide_v3.md`；`Backend/.env.example` 是 Gateway 的設定，沒有對應的項目，不需修改。
+
+### 16.4 第二輪審查後修正的驗證（2026-10-29，本機；HEAD e8a76bc 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI、OpenAPI 一致；單元 85 通過（含「sdk 不引用 Gateway 的程式」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 2 次） | 142／142、142／142（整合測試由 140 增為 142：x03 的 S-2、S-3） |
+| `node --test --test-concurrency=1 --test-name-pattern="BP-7" test/integration/e13-risk-controls.test.js`（單獨 10 次） | 10／10 通過 |
+| 同上，以 `Date.now()` 偏移 0、±20 毫秒、±5 秒 | 皆通過（修正前偏移 20 毫秒即失敗） |
+| `cd frontend && npm test && npm run build` | 175／175；建置通過 |
+| `cd foundry` | 沒有修改合約，本輪未重跑 forge（上一輪 317 通過、4 略過） |
+
+另：修改途中跑過一次整套（中途換了 SDK 的程式，不計入驗收）為 142／142。
