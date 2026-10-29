@@ -188,9 +188,15 @@ test("E13 /meta 與資金操作對 Indexer 健康的判斷一致（BP-7、N-4）
   let t = await env.issue("user2", "provider", 100000n);
   assert.deepEqual([t.res.status, t.res.body.code], [503, 50302], j(t.res.body));
 
-  // 進度停滯（超過 INDEXER_STALE_MS）：兩邊都不是正常
-  await env.prisma.indexerState.update({ where: { id }, data: { lastError: null } });
-  await env.prisma.$executeRawUnsafe(`UPDATE "IndexerState" SET "updatedAt" = now() - interval '1 hour' WHERE "id" = $1`, id);
+  // 進度停滯（超過 INDEXER_STALE_MS）：兩邊都不是正常。
+  // updatedAt 以產品判斷停滯時用的同一個時鐘（Gateway 行程的 Date.now()；正式環境由 Prisma 的 @updatedAt 以同一種時鐘寫入）設定，
+  // 並與設定的門檻保持明確的距離。原本以資料庫的 now() − 1 小時寫入，恰好等於測試環境的 INDEXER_STALE_MS（1 小時），
+  // 又混用資料庫與 Node 兩個時鐘：餘裕只有幾毫秒，資料庫時鐘稍快（例如 Docker Desktop 的 VM）就判為未停滯（第二輪審查 S-0）
+  const staleMs = env.config.indexer.staleMs;
+  await env.prisma.indexerState.update({ where: { id }, data: { lastError: null, updatedAt: new Date(Date.now() - staleMs + 60_000) } });
+  meta = await env.api("GET", "/meta");
+  assert.equal(meta.body.indexer.status, "synced", "one minute inside INDEXER_STALE_MS is not stale");
+  await env.prisma.indexerState.update({ where: { id }, data: { updatedAt: new Date(Date.now() - staleMs - 60_000) } });
   meta = await env.api("GET", "/meta");
   assert.notEqual(meta.body.indexer.status, "synced");
   t = await env.issue("user2", "provider", 100000n);
