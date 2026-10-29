@@ -4,6 +4,11 @@
 //   - FIX_PLAN B-1：單筆交易超過 gas 上限時切成多批、每批不超過上限、期限早的先送、全部送完
 //   - FIX_PLAN B-4：先保存原始交易再廣播；等待逾時保留在途紀錄；之後以同一個 nonce 提高手續費，任何一版上鏈即結案
 //   - FIX_PLAN FP-1：前端整批匯出的檔案可直接交給自行結算（與 frontend/libs/__tests__/evidence-export.test.mjs 共用 fixture）
+//
+// 在途交易的重送、加價、放棄與「被取代」的規則（規格 v3 §17）由 test/unit/txpool.test.js 逐條以表格驗證，
+// 並在 test/integration/e14-txpool-real-node.test.js 以 anvil 的真實交易池驗證。這裡只驗證 selfSettle 與這些規則的銜接。
+// 第三輪審查刪除了與真實節點不符的替身測試（把被拒的版本標記排除、改送較低的版本；餘額不足計入放棄；不檢查交易池就放棄），
+// 清單見 TODO.md §16.5。替身節點的錯誤訊息取自 test/fixtures/node-errors.js 中有出處的字串。
 
 "use strict";
 
@@ -15,6 +20,7 @@ const { ethers } = require("ethers");
 const t = require("../../sdk/common/types");
 const { selfSettle, memoryPendingTx, SKIP } = require("../../sdk/provider/settle");
 const { parseEvidenceFile, loadEvidenceFile } = require("../../sdk/provider/evidence");
+const nodeErrors = require("../fixtures/node-errors");
 
 const CHAIN_ID = 84532;
 const VAULT = ethers.getAddress("0x" + "0".repeat(38) + "a1");
@@ -149,6 +155,11 @@ function fakeChain({ now = 1_800_000_000n, maxItems = 10, mine = true, minFee = 
     async getTransactionReceipt(hash) {
       return receipts.get(hash) || null;
     },
+    /** eth_getTransactionByHash：在交易池或已上鏈時不是 null */
+    async getTransaction(hash) {
+      if (receipts.has(hash)) return { hash, blockNumber: 1 };
+      return [...pool.values()].some((tx) => tx.hash === hash) ? { hash, blockNumber: null } : null;
+    },
   };
   // 付 gas 的帳戶：真的簽名，讀取與估算交給替身
   const wallet = {
@@ -254,7 +265,8 @@ test("自行結算：等待逾時保留在途紀錄、不送下一批；之後�
   const r1 = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs, sleep, limits });
   assert.ok(r1.pending, "the first batch is still in flight");
   assert.equal(r1.pending.items.length, 4);
-  assert.equal(chain.broadcasts.length, 1, "only one batch in flight at a time");
+  // 等待期間每 rebroadcastMs 重送同一筆（規則 2）；在途的只有這一筆交易
+  assert.equal(new Set(chain.broadcasts.map((b) => b.hash)).size, 1, "only one batch in flight at a time");
   assert.equal(r1.items.filter((i) => i.action === "pending").length, 4);
   assert.ok(r1.items.filter((i) => i.action === "skip").every((i) => /waiting for the previous batch/.test(i.reason)));
   const saved = await pendingTx.load();
@@ -394,40 +406,6 @@ test("R-3：接近上限時，新版本的 maxFee 或 tip 不到前一版 +10% �
   assert.equal(chain.broadcasts[chain.broadcasts.length - 1].hash, rec.versions[1].hash, "the round rebroadcast the last accepted version");
 });
 
-test("R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕替換時，該版本標為被拒並警示，重送改用前一個被接受的版本", async () => {
-  // 這個節點要求替換交易至少 +25%（高於 SDK 每次提高的 20%）
-  const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n, replacePct: 25n });
-  const evs = await evidences(2, chain.now);
-  const pendingTx = memoryPendingTx();
-  const c = testClock();
-  const limits = { waitTimeoutMs: 5_000, bumpAfterSeconds: 60 };
-  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
-  await run();
-  c.advance(60_000);
-  const r = await run();
-  const rec = await pendingTx.load();
-  assert.equal(rec.versions.length, 2);
-  assert.equal(rec.versions[0].status, "accepted");
-  assert.equal(rec.versions[1].status, "underpriced");
-  assert.ok((r.alerts || []).some((a) => a.type === "replacement_underpriced"), JSON.stringify(r.alerts));
-
-  // 下一輪（還沒到再提高的時間）：重送跳過被拒的版本，改送先前被接受的那一版
-  c.advance(30_000);
-  const before = chain.broadcasts.length;
-  await run();
-  const resent = chain.broadcasts.slice(before).map((b) => b.hash);
-  assert.ok(resent.length >= 1);
-  assert.ok(resent.every((h) => h === rec.versions[0].hash), "the rejected version is not rebroadcast");
-
-  // 被拒的版本不作為下一次提高的基準（第二輪審查 S-5，與 Gateway 相同）：行情漲到 1.3 gwei 後，新版本跟上行情（≥ 先前被接受版本的 +25%），
-  // 這次節點接受；行情允許後上鏈。計時也以被接受的版本為準，不必再等一個 bumpAfterSeconds
-  chain.setFee(1_300_000_000n);
-  chain.setMinFee(0n);
-  const r2 = await run();
-  assert.equal(r2.applied, 2, JSON.stringify(r2.items));
-  assert.equal(await pendingTx.load(), null);
-});
-
 test("R-10：依位元組上限切批時每筆只編碼一次（累加長度），結果與整批編碼的長度相同", async () => {
   let encodedItems = 0;
   class CountingInterface extends ethers.Interface {
@@ -448,37 +426,7 @@ test("R-10：依位元組上限切批時每筆只編碼一次（累加長度）�
   assert.ok(encodedItems <= 5 * n, `encoded ${encodedItems} items for ${n} credentials`);
 });
 
-// ── 第二輪審查 S-1、S-4 ─────────────────────────────────────
-
-test("S-1：節點一直明確拒絕這筆交易（付 gas 的帳戶沒有餘額）：達到門檻且 nonce 未被用掉時放棄在途紀錄並警示；補足後下一輪重新組批送出", async () => {
-  const chain = fakeChain({ strict: true });
-  const evs = await evidences(3, chain.now);
-  const pendingTx = memoryPendingTx();
-  const c = testClock();
-  const limits = { waitTimeoutMs: 2_000, maxRejections: 3 };
-  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
-  chain.rejectBroadcasts(1000);
-  const alerts = [];
-  for (let round = 0; round < 3 && (round === 0 || (await pendingTx.load())); round++) {
-    const r = await run();
-    alerts.push(...r.alerts);
-    c.advance(10_000);
-  }
-  assert.equal(await pendingTx.load(), null, "the in-flight record was abandoned");
-  assert.ok(chain.rejectedCount >= 3);
-  const abandoned = alerts.find((a) => a.type === "inflight_abandoned");
-  assert.ok(abandoned, JSON.stringify(alerts));
-  assert.match(abandoned.reason, /rejected 3 times/);
-  const funds = alerts.find((a) => a.type === "insufficient_funds");
-  assert.ok(funds, "an explicit alert for the gas account");
-  assert.match(funds.reason, /insufficient funds/i);
-
-  // 帳戶補足 gas：下一輪重新預檢、重新組批並送出
-  chain.rejectBroadcasts(0);
-  const r = await run();
-  assert.equal(r.applied, 3, JSON.stringify(r.items));
-  assert.equal(await pendingTx.load(), null);
-});
+// ── 第二輪審查 S-1、S-4（第三輪審查依規格 v3 §17 改寫）────────────
 
 test("S-1：連線錯誤（沒有得到節點的判斷）不會觸發放棄", async () => {
   const chain = fakeChain({ strict: true });
@@ -497,39 +445,61 @@ test("S-1：連線錯誤（沒有得到節點的判斷）不會觸發放棄", as
   assert.ok(!alerts.some((a) => a.type === "inflight_abandoned"), JSON.stringify(alerts));
 });
 
-test("S-1：被明確拒絕、且批次中最早的結算期限只剩不到安全邊際時立即放棄（不等滿門檻），讓各筆重新預檢", async () => {
+test("S-1（依 §17 規則 4 改寫）：被明確拒絕、批次中最早的結算期限已在安全邊際內，而且兩次相隔的檢查都不在交易池時才放棄；項目重新預檢", async () => {
   const chain = fakeChain({ strict: true });
   // 結算期限只剩 7140 − 4000 = 3140 秒，安全邊際設為 3600 秒
   const evs = await evidences(2, chain.now, [4000, 4000]);
   const pendingTx = memoryPendingTx();
   const c = testClock();
-  chain.rejectBroadcasts(1000, "invalid transaction: exceeds the configured cap", "UNKNOWN_ERROR");
-  const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 2_000, maxRejections: 100, abandonMarginSeconds: 3600 } });
+  const cap = nodeErrors.find("geth", "rejected", /exceeds the configured cap/);
+  chain.rejectBroadcasts(1000, cap.message, "UNKNOWN_ERROR");
+  const limits = { waitTimeoutMs: 2_000, maxRejections: 100, abandonMarginSeconds: 3600, absentRecheckMs: 1_000, rebroadcastMs: 0 };
+  const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
   assert.equal(await pendingTx.load(), null);
   const a = (r.alerts || []).find((x) => x.type === "inflight_abandoned");
   assert.ok(a, JSON.stringify(r.alerts));
   assert.match(a.reason, /deadline/);
-  assert.ok(r.items.every((i) => /abandoned/.test(i.reason || "")), JSON.stringify(r.items));
+  assert.ok(a.lastError.includes(cap.message), a.lastError);
+  assert.ok(r.items.every((i) => /abandoned/.test(i.reason || "") && i.final === false), JSON.stringify(r.items));
 });
 
-test("S-1：同一輪的批次被放棄後，後面的批次這一輪不再送（同樣會被拒），留到下一輪重新預檢", async () => {
+test("S-1（依 §17 規則 4 改寫）：期限已近但版本仍在交易池時不放棄", async () => {
+  const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
+  const evs = await evidences(2, chain.now, [4000, 4000]);
+  const pendingTx = memoryPendingTx();
+  const c = testClock();
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 2_000, abandonMarginSeconds: 3600, absentRecheckMs: 1_000, rebroadcastMs: 0 } });
+  await run(); // 進入交易池，但手續費不夠被打包
+  const gasLimit = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
+  chain.rejectBroadcasts(1000, gasLimit.message, "UNKNOWN_ERROR");
+  for (let i = 0; i < 3; i++) {
+    c.advance(5_000);
+    const r = await run();
+    assert.ok(!r.alerts.some((x) => x.type === "inflight_abandoned"), JSON.stringify(r.alerts));
+  }
+  assert.ok(await pendingTx.load(), "still in flight");
+});
+
+test("S-1（依 §17 規則 4 改寫）：同一輪的批次被放棄後，後面的批次這一輪不再送，留到下一輪重新預檢", async () => {
   const chain = fakeChain({ strict: true, maxItems: 2 });
   const evs = await evidences(6, chain.now, [4000, 4000, 4000, 4000, 4000, 4000]); // 三批，期限都在安全邊際內
   const pendingTx = memoryPendingTx();
   const c = testClock();
-  chain.rejectBroadcasts(1000, "insufficient funds for gas * price + value", "INSUFFICIENT_FUNDS");
-  const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 2_000, abandonMarginSeconds: 3600 } });
+  const gasLimit = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
+  chain.rejectBroadcasts(1000, gasLimit.message, "UNKNOWN_ERROR");
+  const r = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 2_000, abandonMarginSeconds: 3600, absentRecheckMs: 1_000, rebroadcastMs: 0 } });
   assert.equal(r.alerts.filter((x) => x.type === "inflight_abandoned").length, 1, "only the first batch was signed and abandoned");
-  assert.equal(r.items.filter((i) => /not sent this round \(the node rejected/.test(i.reason || "")).length, 4);
+  assert.equal(r.items.filter((i) => /not sent this round \(the previous in-flight transaction was abandoned/.test(i.reason || "")).length, 4);
   assert.equal(await pendingTx.load(), null);
+  assert.ok(r.items.every((i) => i.final === false));
 });
 
-test("S-4：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；v1 不會因 underpriced 被永久排除，下一輪仍重送 v2", async () => {
+test("S-4（依 §17 規則 2 改寫）：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；下一輪仍重送手續費最高的 v2", async () => {
   const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
   const evs = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
   const c = testClock();
-  const limits = { waitTimeoutMs: 2_000, bumpAfterSeconds: 60 };
+  const limits = { waitTimeoutMs: 2_000, bumpAfterSeconds: 60, rebroadcastMs: 0 };
   const run = () => selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits });
   await run(); // v1
   c.advance(60_000);
@@ -544,15 +514,16 @@ test("S-4：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；v1
   const before = chain.broadcasts.length;
   const r = await run();
   rec = await pendingTx.load();
-  assert.notEqual(rec.versions[0].status, "underpriced", "v1 is not permanently excluded");
   assert.ok(chain.broadcasts.slice(before).every((b) => b.hash !== v1.hash), "did not fall back to the lower-fee version");
-  assert.equal(r.pending.hash, v2.hash, "pending points at the highest live version");
+  assert.equal(r.pending.hash, v2.hash, "pending points at the highest version");
+  assert.ok(rec.versions[1].broadcasts.some((b) => b.result === "retryable"), JSON.stringify(rec.versions[1]));
 
-  // 下一輪：仍重送 v2
+  // 下一輪：仍重送 v2（已在池中：already known 視為接受）
   c.advance(10_000);
   const before2 = chain.broadcasts.length;
   await run();
-  assert.equal(chain.broadcasts[before2].hash, v2.hash);
+  assert.ok(chain.broadcasts.length > before2);
+  assert.ok(chain.broadcasts.slice(before2).every((b) => b.hash === v2.hash));
 });
 
 // ── 證據檔（FP-1）──────────────────────────────────────────

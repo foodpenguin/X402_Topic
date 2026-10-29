@@ -1,6 +1,7 @@
 // test/unit/provider-settle-script.test.js
 // scripts/provider-settle.js 的重試迴圈（審查 R-7）：每輪之間有間隔（5 秒起、加倍到 60 秒），
 // 連續的 RPC 錯誤超過上限就以非零狀態結束，不在等待期間密集呼叫 RPC。
+// 第三輪審查 T-2：只有每張憑證都有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）才以 0 結束；被放棄的在途交易下一輪重新預檢。
 
 "use strict";
 
@@ -8,7 +9,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
 process.env.DATABASE_URL ||= "postgresql://unused:unused@127.0.0.1:1/unused";
-const { settleUntilDone } = require("../../scripts/provider-settle");
+const { settleUntilDone, exitCodeOf } = require("../../scripts/provider-settle");
 
 const rpcDown = () => ({ items: [{ macaroonId: "0x01", action: "skip", reason: "rpc unavailable; retry later (connection reset)" }], txs: [], rejected: [], pending: null, posted: 0, applied: 0, rpcErrors: 1 });
 const inFlight = () => ({ items: [{ macaroonId: "0x01", action: "pending", reason: "transaction in flight" }], txs: [], rejected: [], pending: { hash: "0xaa", items: ["0x01"] }, posted: 0, applied: 0 });
@@ -121,4 +122,67 @@ test("S-7：交易在途而 RPC 完全斷線時，selfSettle 回報這一輪的 
   assert.equal(r.reason, "rpc-errors");
   assert.equal(r.rounds, 3);
   assert.equal(r.ok, false);
+});
+
+// ── 第三輪審查 T-2 ─────────────────────────────────────────
+
+const abandonedRound = () => ({
+  items: [{ macaroonId: "0x01", action: "skip", reason: "in-flight transaction abandoned (rejected 5 times in a row by the node); will re-check next round", final: false }],
+  txs: [],
+  rejected: [],
+  pending: null,
+  posted: 0,
+  applied: 0,
+  rpcErrors: 0,
+  alerts: [{ type: "inflight_abandoned" }],
+});
+const settledRound = () => ({
+  items: [{ macaroonId: "0x01", action: "post", reason: null, applied: true, final: true, tx: "0xbb" }],
+  txs: [{ hash: "0xbb", items: ["0x01"], applied: 1, rejected: [], status: 1 }],
+  rejected: [],
+  pending: null,
+  posted: 1,
+  applied: 1,
+  rpcErrors: 0,
+});
+
+test("T-2：在途交易被放棄後不結束：項目下一輪重新預檢，全部都有最終結果才以 0 結束", async () => {
+  let clock = 0;
+  let calls = 0;
+  const r = await settleUntilDone({
+    run: async () => (++calls === 1 ? abandonedRound() : settledRound()),
+    sleep: async (ms) => void (clock += ms),
+    nowMs: () => clock,
+    maxWaitMs: 30 * 60_000,
+  });
+  assert.equal(calls, 2, "the abandoned items were re-checked in the next round");
+  assert.equal(r.reason, "done");
+  assert.equal(r.ok, true);
+  assert.equal(exitCodeOf(r), 0);
+  assert.equal(r.all.txs.length, 1);
+});
+
+test("T-2：等待超過上限仍有憑證沒有最終結果（被放棄、被取代、等待附署期限…）→ 非零結束（3）", async () => {
+  let clock = 0;
+  const rounds = [
+    abandonedRound,
+    () => ({ ...abandonedRound(), items: [{ macaroonId: "0x01", action: "skip", reason: "nonce was used by another transaction; will re-check next round", final: false }] }),
+    () => ({ ...abandonedRound(), items: [{ macaroonId: "0x01", action: "skip", reason: "needs Gateway settlement attestation until 1800007200 (now 1800000000); retry after that", final: false }] }),
+  ];
+  let i = 0;
+  const r = await settleUntilDone({ run: async () => rounds[Math.min(i++, rounds.length - 1)](), sleep: async (ms) => void (clock += ms), nowMs: () => clock, maxWaitMs: 2 * 60_000 });
+  assert.ok(r.rounds >= 3);
+  assert.equal(r.reason, "timeout");
+  assert.equal(r.ok, false);
+  assert.equal(exitCodeOf(r), 3);
+});
+
+test("T-2：結束狀態——全部最終 0；證據或其他錯誤 1；等待超過上限 3；連續 RPC 錯誤 4；--dry-run 0", () => {
+  const out = settledRound();
+  assert.equal(exitCodeOf({ out, reason: "done" }), 0);
+  assert.equal(exitCodeOf({ out: null, reason: "invalid-evidence" }), 1);
+  assert.equal(exitCodeOf({ out, reason: "error" }), 1);
+  assert.equal(exitCodeOf({ out, reason: "timeout" }), 3);
+  assert.equal(exitCodeOf({ out, reason: "rpc-errors" }), 4);
+  assert.equal(exitCodeOf({ out, reason: "done" }, { dryRun: true }), 0);
 });

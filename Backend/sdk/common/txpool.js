@@ -1,113 +1,369 @@
 // sdk/common/txpool.js
-// 廣播已簽交易與「同一個 nonce 的替換交易」的共用規則。
-// Gateway 的結算代送（src/workers/settlementPoster.js）與供應商的自行結算（sdk/provider/settle.js）共用這一份（第二輪審查 S-9）。
-// 只依賴 Node 內建模組；sdk 不引用 Backend/src（AGENTS.md），由 Gateway 引用這裡。
+// 已簽名交易的重送、加價、放棄與「被取代」的判定（規格 v3 §17；第三輪審查 T-1～T-10）。
 //
-// 規則：
-//   - 替換交易的 maxFee 與 tip（legacy 為 gasPrice）都必須至少比被替換的版本高 MIN_REPLACEMENT_PCT（geth／op-geth 的 txpool price bump）。
-//   - 節點的回應分成：accepted（接受，或交易已在池中）、nonce-used（nonce 已被用掉，結果由收據判定）、
-//     underpriced（池中已有同一個 nonce、手續費不低於它的交易）、以及錯誤：retryable（連線、逾時、限流、節點暫時錯誤）、
-//     insufficient-funds（付 gas 的帳戶餘額不足）、rejected（節點明確拒絕這筆交易，重送同一筆不會改變結果）。
-//   - underpriced 只代表「池中已有更高（或相同）手續費的同 nonce 交易」：較低手續費的版本收到它時，不代表那個版本無效（S-4）。
-//     只有替換交易在建立後第一次廣播就被這樣拒絕時，才把它標為被拒（它從沒進過交易池，節點保留的是先前的版本）。
+// 純函式的狀態機：輸入在途紀錄與這一輪的觀察，輸出一個動作。不呼叫 RPC、不讀時鐘、不寫入任何東西；
+// 收集觀察、執行動作與寫回紀錄由 sdk/common/txrunner.js 負責。
+// 供應商的自行結算（sdk/provider/settle.js）、Gateway 的結算代送（src/workers/settlementPoster.js）與 Gasless 代送
+//（src/workers/gaslessRelayer.js）都只用這一份規則。只依賴 Node 內建模組；sdk 不引用 Backend/src（AGENTS.md）。
+//
+// 在途紀錄（同一個付 gas 的帳戶、同一個 nonce）：
+//   { nonce, versions: [{hash, raw, type, maxFeePerGas, maxPriorityFeePerGas, gasPrice, signedAt, broadcasts: [...]}],
+//     rejections, belowMinimum, capAlerted, absentSince, nonceUsedSince, settleBy }
+//   手續費以十進位字串保存；時間是毫秒（settleBy 是 Unix 秒）。versions 只增不刪。
+//
+// 規則（§17.2）：
+//   1. 加價的基準是簽過的手續費最高的版本；新版本的 maxFee 與 tip 都 ≥ 基準 ×（1 + bump%）且 ≥ 行情，再截到上限。
+//      截到上限後不足基準的 +10% 時不建立，對這筆紀錄發一次 fee_cap_reached。
+//   2. 每一輪重送手續費最高的版本（間隔至少 rebroadcastMs）。replacement transaction underpriced 是正常結果，不排除任何版本。
+//   3. 節點回應的分類只在這裡（classifyBroadcastError）。替換價格不足與低於節點最低價格是不同的規則。
+//   4. 放棄：nonce 未用、相隔 absentRecheckMs 的兩次檢查所有版本都不在交易池、連續明確拒絕達上限或期限已近，三者同時成立。
+//   5. 被取代（nonce 已用、沒有收據）：第一次觀察只記時間；寬限期後的一輪仍查不到任何收據才判定。
+//   6. 多個行程共用的紀錄以比較後寫入；寫入失敗就重新讀取、重新判定（txrunner）。
+//   7. 每一輪最多一個新版本；加價的計時從最後一個版本的建立時間起算。低於最低價格可以立即加價，但最後一個版本本身是被拒的加價版本時仍要等滿。
 
 "use strict";
 
+/** 節點替換同一個 nonce 的交易時，要求 maxFee 與 tip 都至少提高的百分比（geth／reth 的 price bump） */
 const MIN_REPLACEMENT_PCT = 10n;
 
-/** 節點接受的替換交易最低手續費（無條件進位） */
-function minReplacement(prev) {
-  return (BigInt(prev) * (100n + MIN_REPLACEMENT_PCT) + 99n) / 100n;
-}
+/** 廣播結果的分類（§17.3） */
+const CLASS = Object.freeze({
+  ACCEPTED: "accepted", // 節點接受
+  KNOWN: "known", // 已在交易池：視為接受
+  NONCE_USED: "nonce-used", // nonce 太低：以收據判定（規則 5）
+  REPLACEMENT_UNDERPRICED: "replacement-underpriced", // 池中已有同 nonce、手續費不低於它的交易：正常（規則 2）
+  BELOW_MINIMUM: "below-minimum", // 低於節點的最低價格：立即加價（規則 1、7）
+  INSUFFICIENT_FUNDS: "insufficient-funds", // 付 gas 的帳戶餘額不足：告警、繼續重試、不計入放棄
+  RETRYABLE: "retryable", // 沒有得到節點的判斷（連線、逾時、限流、節點暫時無法處理）
+  REJECTED: "rejected", // 其他明確拒絕：計入放棄
+});
 
-/** 錯誤的文字（ethers v6 的 shortMessage、節點的 JSON-RPC 訊息與錯誤碼） */
+const ACCEPTED_LIKE = new Set([CLASS.ACCEPTED, CLASS.KNOWN]);
+const REFUSED = new Set([CLASS.REPLACEMENT_UNDERPRICED, CLASS.BELOW_MINIMUM, CLASS.INSUFFICIENT_FUNDS, CLASS.REJECTED]);
+
+/** 預設參數；呼叫端以自己的設定覆寫（§17.5） */
+const DEFAULT_POLICY = Object.freeze({
+  bump: true, // 是否加價（Gasless 代送不加價）
+  rebroadcast: true, // 是否重送（出金 proof 已回收時不重送）
+  abandon: true, // 是否可以放棄
+  bumpAfterMs: 180_000,
+  bumpPercent: 20,
+  maxFeeMultiplier: 5, // 手續費上限：第一版的倍數
+  maxRejections: 5,
+  abandonMarginSec: 900,
+  replacedGraceMs: 30_000,
+  absentRecheckMs: 30_000,
+  rebroadcastMs: 15_000,
+});
+
+// ── 分類 ────────────────────────────────────
+
+/** 錯誤的文字：ethers v6 的 shortMessage、節點的 JSON-RPC 訊息與錯誤碼 */
 function errText(e) {
   return `${(e && (e.shortMessage || e.message)) || e} ${e?.info?.error?.message || e?.error?.message || ""} ${e?.code || ""}`;
 }
 
-const RE_UNDERPRICED = /replacement transaction underpriced|replacement fee too low|REPLACEMENT_UNDERPRICED|transaction underpriced/i;
-const RE_KNOWN = /already known|known transaction|already imported|already in (the )?(mem)?pool|ALREADY_EXISTS/i;
-const RE_NONCE_USED = /nonce too low|nonce has already been used|NONCE_EXPIRED/i;
-const RE_FUNDS = /insufficient funds|INSUFFICIENT_FUNDS/i;
-// 沒有得到節點的判斷（請求沒送達、回應遺失、節點忙碌或限流）：之後重送可能成功
-const RE_RETRYABLE =
-  /NETWORK_ERROR|TIMEOUT|SERVER_ERROR|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|socket hang up|fetch failed|connection (reset|refused|closed)|network|timeout|timed out|rate limit|too many requests|limit exceeded|\b429\b|\b50[234]\b|temporarily|try again|busy|capacity/i;
+// 每一條都對應到真實節點的字串（出處見 test/fixtures/node-errors.js）。比對有順序：
+// "replacement transaction underpriced" 含有 "transaction underpriced"，必須先比對。
+// ethers v6 會把部分錯誤改包成自己的代碼（REPLACEMENT_UNDERPRICED、NONCE_EXPIRED、INSUFFICIENT_FUNDS），一併比對。
+const RULES = [
+  [CLASS.REPLACEMENT_UNDERPRICED, /replacement transaction underpriced|\bREPLACEMENT_UNDERPRICED\b/i],
+  [CLASS.KNOWN, /already known|transaction already imported/i],
+  [CLASS.NONCE_USED, /nonce too low|\bNONCE_EXPIRED\b/i],
+  [CLASS.BELOW_MINIMUM, /transaction underpriced|transaction gas price below minimum|priority fee below minimum|max fee per gas less than block base fee|txpool is full/i],
+  [CLASS.INSUFFICIENT_FUNDS, /insufficient funds|\bINSUFFICIENT_FUNDS\b/i],
+  [
+    CLASS.RETRYABLE,
+    // 傳輸層（ethers 的代碼：HTTP 429／5xx 是 SERVER_ERROR；Node 的連線錯誤）與節點的暫時性錯誤（geth out of capacity、account limit exceeded；nitro 沒有 sequencer）。
+    // 不比對訊息中單獨的數字：真實的拒絕訊息也可能含有 500 之類的數字（例如手續費上限）
+    /\b(NETWORK_ERROR|TIMEOUT|SERVER_ERROR)\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|socket hang up|fetch failed|connection (reset|refused|closed)|timed? ?out|rate limit|too many requests|\b(status|code)[ :=]*(429|50[0234])\b|out of capacity|account limit exceeded|sequencer temporarily not available/i,
+  ],
+];
 
 /**
- * 廣播失敗的分類（成功與「已在池中」不經過這裡）。
- * @returns {"underpriced"|"known"|"nonce-used"|"insufficient-funds"|"retryable"|"rejected"}
+ * 廣播失敗的分類（成功不經過這裡）。無法辨認的錯誤歸為 rejected：它只讓放棄的三個條件之一成立。
+ * @returns {string} CLASS 之一（不會是 accepted）
  */
 function classifyBroadcastError(e) {
   const t = errText(e);
-  if (RE_UNDERPRICED.test(t)) return "underpriced";
-  if (RE_KNOWN.test(t)) return "known";
-  if (RE_NONCE_USED.test(t)) return "nonce-used";
-  if (RE_FUNDS.test(t)) return "insufficient-funds";
-  if (RE_RETRYABLE.test(t)) return "retryable";
-  return "rejected";
+  for (const [cls, re] of RULES) if (re.test(t)) return cls;
+  return CLASS.REJECTED;
 }
 
-/**
- * 廣播已簽交易。回傳 accepted／nonce-used／underpriced；其他結果拋出原本的錯誤，並附上 e.txpool（retryable／insufficient-funds／rejected）。
- * @param {{broadcastTransaction:(raw:string)=>Promise<any>}} provider
- */
-async function broadcast(provider, raw) {
-  try {
-    await provider.broadcastTransaction(raw);
-    return "accepted";
-  } catch (e) {
-    const kind = classifyBroadcastError(e);
-    if (kind === "known") return "accepted";
-    if (kind === "nonce-used" || kind === "underpriced") return kind;
-    try {
-      e.txpool = kind;
-    } catch {
-      /* 不可寫的錯誤物件：呼叫端以 classifyBroadcastError 判斷 */
-    }
-    throw e;
+// ── 手續費 ──────────────────────────────────
+
+const big = (v) => BigInt(v ?? 0);
+const ceilPct = (v, pct) => (BigInt(v) * (100n + BigInt(pct)) + 99n) / 100n;
+
+/** 節點接受的替換交易最低手續費（無條件進位） */
+function minReplacement(prev) {
+  return ceilPct(prev, MIN_REPLACEMENT_PCT);
+}
+
+/** 比較用：[maxFee, tip]（legacy 為 [gasPrice, 0]） */
+function rank(v) {
+  return v.type === 2 || v.type === "2" ? [big(v.maxFeePerGas), big(v.maxPriorityFeePerGas)] : [big(v.gasPrice), 0n];
+}
+
+/** 簽過的手續費最高的版本（相同時取較晚簽的）：重送與下一次加價的基準（規則 1、2） */
+function highestVersion(versions) {
+  let best = versions[0];
+  for (const v of versions.slice(1)) {
+    const [a, b] = rank(v);
+    const [x, y] = rank(best);
+    if (a > x || (a === x && b >= y)) best = v;
   }
+  return best;
+}
+
+/** 手續費上限：第一版的 maxFee（legacy 為 gasPrice）乘以 maxFeeMultiplier */
+function feeCap(rec, policy) {
+  const first = rec.versions[0];
+  return rank(first)[0] * BigInt(policy.maxFeeMultiplier);
 }
 
 /**
- * 替換交易的手續費：以基準版本為底，至少 +bumpPct%，不低於目前的行情，不超過上限；
- * maxFee 與 tip 都達不到基準的 +MIN_REPLACEMENT_PCT 時回傳 null（節點只會以 underpriced 拒絕它，不應建立）。
- * @param {{type:number, maxFeePerGas?:bigint, maxPriorityFeePerGas?:bigint, gasPrice?:bigint}} base
- * @param {{maxFeePerGas?:bigint|null, maxPriorityFeePerGas?:bigint|null, gasPrice?:bigint|null}} market
- * @param {{bumpPct:number|bigint, cap:bigint}} o  cap：maxFee（legacy 為 gasPrice）的上限
+ * 下一個版本的手續費（規則 1）：以 base 為底至少 +bumpPercent%、不低於行情、截到上限；達不到 base 的 +10% 時回傳 null。
+ * @param {{type:number, maxFeePerGas?, maxPriorityFeePerGas?, gasPrice?}} base
+ * @param {{maxFeePerGas?, maxPriorityFeePerGas?, gasPrice?}|null} market
  * @returns {{type:2, maxFeePerGas:bigint, maxPriorityFeePerGas:bigint}|{type:0, gasPrice:bigint}|null}
  */
-function replacementFees(base, market, { bumpPct, cap }) {
-  const pct = 100n + BigInt(bumpPct);
-  const up = (v) => (BigInt(v) * pct + 99n) / 100n;
-  if (base.type === 2) {
-    const prevTip = BigInt(base.maxPriorityFeePerGas ?? 0n);
-    let maxFee = up(base.maxFeePerGas);
-    let tip = up(prevTip);
-    if (market.maxFeePerGas != null && BigInt(market.maxFeePerGas) > maxFee) maxFee = BigInt(market.maxFeePerGas);
-    if (market.maxPriorityFeePerGas != null && BigInt(market.maxPriorityFeePerGas) > tip) tip = BigInt(market.maxPriorityFeePerGas);
+function nextFees(base, market, { bumpPercent, cap }) {
+  const pct = BigInt(bumpPercent) < MIN_REPLACEMENT_PCT ? MIN_REPLACEMENT_PCT : BigInt(bumpPercent);
+  const m = market || {};
+  if (base.type === 2 || base.type === "2") {
+    const prevMax = big(base.maxFeePerGas);
+    const prevTip = big(base.maxPriorityFeePerGas);
+    let maxFee = ceilPct(prevMax, pct);
+    let tip = ceilPct(prevTip, pct);
+    if (m.maxFeePerGas != null && big(m.maxFeePerGas) > maxFee) maxFee = big(m.maxFeePerGas);
+    if (m.maxPriorityFeePerGas != null && big(m.maxPriorityFeePerGas) > tip) tip = big(m.maxPriorityFeePerGas);
     if (maxFee > cap) maxFee = cap;
     if (tip > maxFee) tip = maxFee;
-    if (maxFee < minReplacement(base.maxFeePerGas) || tip < minReplacement(prevTip)) return null;
+    if (maxFee < minReplacement(prevMax) || tip < minReplacement(prevTip)) return null;
     return { type: 2, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
   }
-  let price = up(base.gasPrice);
-  if (market.gasPrice != null && BigInt(market.gasPrice) > price) price = BigInt(market.gasPrice);
+  const prev = big(base.gasPrice);
+  let price = ceilPct(prev, pct);
+  if (m.gasPrice != null && big(m.gasPrice) > price) price = big(m.gasPrice);
   if (price > cap) price = cap;
-  if (price < minReplacement(base.gasPrice)) return null;
+  if (price < minReplacement(prev)) return null;
   return { type: 0, gasPrice: price };
 }
 
-/**
- * 重送與下一次提高手續費的基準：最後一個沒有被節點明確拒絕的版本（版本依簽名順序排列，手續費遞增）。
- * 被拒的版本從沒進過交易池：不作為重送的對象，也不作為計算下一次替換的基準與計時起點（S-4、S-5）。
- * @template T
- * @param {T[]} versions
- * @param {(v:T)=>boolean} isRejected
- * @returns {T}
- */
-function liveVersion(versions, isRejected) {
-  for (let i = versions.length - 1; i >= 0; i--) if (!isRejected(versions[i])) return versions[i];
-  return versions[0]; // 原始版本不會在替換時被拒；保底
+// ── 紀錄的更新（純函式；回傳新的物件）──────────
+
+/** 新的在途紀錄（第一個版本，尚未廣播） */
+function newRecord({ nonce, hash, raw, fees, signedAt, settleBy = null }) {
+  return {
+    nonce: Number(nonce),
+    versions: [version({ hash, raw, fees, signedAt })],
+    rejections: 0,
+    belowMinimum: 0,
+    capAlerted: false,
+    absentSince: null,
+    nonceUsedSince: null,
+    settleBy: settleBy == null ? null : Number(settleBy),
+  };
 }
 
-module.exports = { MIN_REPLACEMENT_PCT, minReplacement, errText, classifyBroadcastError, broadcast, replacementFees, liveVersion };
+function version({ hash, raw, fees, signedAt }) {
+  const type = Number(fees.type ?? (fees.maxFeePerGas != null ? 2 : 0));
+  return {
+    hash,
+    raw,
+    type,
+    maxFeePerGas: fees.maxFeePerGas != null ? String(fees.maxFeePerGas) : null,
+    maxPriorityFeePerGas: fees.maxPriorityFeePerGas != null ? String(fees.maxPriorityFeePerGas) : null,
+    gasPrice: type === 2 ? null : fees.gasPrice != null ? String(fees.gasPrice) : null,
+    signedAt: Number(signedAt),
+    broadcasts: [],
+  };
+}
+
+/** 加入以同一個 nonce 重簽的版本（先保存再廣播：由執行端負責） */
+function addVersion(rec, { hash, raw, fees, signedAt }) {
+  return { ...rec, versions: [...rec.versions, version({ hash, raw, fees, signedAt })] };
+}
+
+/**
+ * 記下一次廣播的結果。同一個版本連續得到相同的結果與訊息時合併成一筆（count、first、last）。
+ *   accepted／known：連續拒絕次數歸零；版本進入交易池，放棄的第一次檢查重新計算
+ *   rejected：連續拒絕次數加一
+ *   below-minimum：累計次數加一
+ */
+function recordBroadcast(rec, hash, result, at, error = null) {
+  const err = error == null ? null : String(error).slice(0, 300);
+  const versions = rec.versions.map((v) => {
+    if (v.hash !== hash) return v;
+    const list = Array.isArray(v.broadcasts) ? v.broadcasts : [];
+    const last = list[list.length - 1];
+    if (last && last.result === result && (last.error ?? null) === err) {
+      return { ...v, broadcasts: [...list.slice(0, -1), { ...last, count: (last.count || 1) + 1, last: at }] };
+    }
+    return { ...v, broadcasts: [...list, { result, error: err, first: at, last: at, count: 1 }] };
+  });
+  const next = { ...rec, versions };
+  if (ACCEPTED_LIKE.has(result)) Object.assign(next, { rejections: 0, absentSince: null });
+  else if (result === CLASS.REJECTED) next.rejections = (rec.rejections || 0) + 1;
+  else if (result === CLASS.BELOW_MINIMUM) next.belowMinimum = (rec.belowMinimum || 0) + 1;
+  return next;
+}
+
+/** 廣播結果需要告警時回傳告警（insufficient_funds、below_minimum_price）；其餘為 null */
+function alertFor(rec, hash, result, error) {
+  if (result === CLASS.INSUFFICIENT_FUNDS) {
+    return { type: "insufficient_funds", hash, nonce: rec.nonce, reason: `the gas account cannot pay for this transaction (${error || "insufficient funds"}); keep it funded, the transaction is retried every round` };
+  }
+  if (result === CLASS.BELOW_MINIMUM) {
+    return { type: "below_minimum_price", hash, nonce: rec.nonce, count: rec.belowMinimum || 0, reason: `the node requires a higher fee (${error || "underpriced"}); bumping` };
+  }
+  return null;
+}
+
+function lastBroadcastAt(v) {
+  const list = Array.isArray(v.broadcasts) ? v.broadcasts : [];
+  let at = null;
+  for (const b of list) {
+    const t = b.last ?? b.first ?? b.at;
+    if (t != null && (at === null || t > at)) at = t;
+  }
+  return at;
+}
+
+/** 這個版本廣播過、從沒被接受、而且被節點拒絕過（替換價格不足、低於最低價格、餘額不足、其他拒絕） */
+function wasRefused(v) {
+  const list = Array.isArray(v.broadcasts) ? v.broadcasts : [];
+  return list.length > 0 && !list.some((b) => ACCEPTED_LIKE.has(b.result)) && list.some((b) => REFUSED.has(b.result));
+}
+
+function abandonReason(rec, obs, P) {
+  const n = rec.rejections || 0;
+  if (n >= Number(P.maxRejections)) return `rejected ${n} times in a row by the node`;
+  if (rec.settleBy != null && obs.chainNow != null && Number(rec.settleBy) - Number(obs.chainNow) <= Number(P.abandonMarginSec)) {
+    return `the earliest deadline is within ${P.abandonMarginSec}s`;
+  }
+  return null;
+}
+
+// ── 狀態機 ──────────────────────────────────
+
+/**
+ * 依這一輪的觀察決定下一個動作（§17.4）。
+ * @param {object} rec  在途紀錄
+ * @param {object} obs
+ *   now              毫秒
+ *   chainNow         鏈上時間（秒），未知為 null
+ *   nonce            getTransactionCount(from, "latest")，未知為 null
+ *   receipt          找到的收據 {hash, receipt}，沒有為 null
+ *   receiptsKnown    所有版本的收據都查得到（有 RPC 錯誤時為 false）
+ *   pool             {hash: true|false|null}：是否在交易池；狀態機要求時才有（undefined＝還沒觀察）
+ *   market           手續費行情；狀態機要求時才有（undefined＝還沒觀察，null＝讀不到）
+ *   broadcast        本輪廣播的結果 {hash, result, error}，還沒廣播為 null
+ *   created          本輪是否已建立新版本
+ * @param {object} [policy]  覆寫 DEFAULT_POLICY
+ * @returns {{action: object, record: object, alerts: object[]}}
+ *   action.type：close {hash, receipt}｜replaced｜abandon {reason}｜rebroadcast {hash}｜bump {fees, base}｜need {need: "pool"|"market"}｜wait {reason}
+ */
+function step(rec, obs, policy = {}) {
+  const P = { ...DEFAULT_POLICY, ...policy };
+  if (!rec || !Array.isArray(rec.versions) || rec.versions.length === 0) throw new Error("in-flight record has no versions");
+  const alerts = [];
+  let r = rec;
+  const set = (patch) => {
+    r = { ...r, ...patch };
+  };
+  const done = (action) => ({ action, record: r, alerts });
+  const now = Number(obs.now);
+
+  // 1. 任何版本有收據：結案
+  if (obs.receipt) return done({ type: "close", hash: obs.receipt.hash, receipt: obs.receipt.receipt });
+
+  const nonceKnown = obs.nonce !== null && obs.nonce !== undefined;
+  const nonceUsed = nonceKnown && Number(obs.nonce) > Number(r.nonce);
+
+  // 2. nonce 已用、沒有收據：寬限期後的一輪仍沒有收據才判定被取代（規則 5）
+  if (nonceUsed) {
+    if (obs.receiptsKnown === false) return done({ type: "wait", reason: "receipt-unknown" });
+    if (r.nonceUsedSince == null) {
+      set({ nonceUsedSince: now });
+      return done({ type: "wait", reason: "replaced-grace" });
+    }
+    if (now - Number(r.nonceUsedSince) < Number(P.replacedGraceMs)) return done({ type: "wait", reason: "replaced-grace" });
+    return done({ type: "replaced" });
+  }
+  if (nonceKnown && r.nonceUsedSince != null) set({ nonceUsedSince: null }); // 例如重組後 nonce 又回到未用
+
+  // 3. 放棄（規則 4）：nonce 確定未用、拒絕次數或期限的條件成立時，才需要觀察交易池
+  if (P.abandon && nonceKnown) {
+    const reason = abandonReason(r, obs, P);
+    if (!reason) {
+      if (r.absentSince != null) set({ absentSince: null });
+    } else {
+      if (obs.pool === undefined) return done({ type: "need", need: "pool" });
+      const states = r.versions.map((v) => (obs.pool ? obs.pool[v.hash] : null));
+      if (states.some((s) => s === true)) {
+        if (r.absentSince != null) set({ absentSince: null }); // 還在交易池：不放棄，照常加價
+      } else if (states.every((s) => s === false)) {
+        if (r.absentSince == null) set({ absentSince: now });
+        else if (now - Number(r.absentSince) >= Number(P.absentRecheckMs)) return done({ type: "abandon", reason });
+      }
+      // 有版本查不到（RPC 錯誤）：維持原本的第一次檢查時間，不判定
+    }
+  }
+
+  const top = highestVersion(r.versions);
+
+  // 4. 每一輪重送手續費最高的版本（規則 2）
+  if (P.rebroadcast && top.raw && !obs.broadcast && !obs.created) {
+    const last = lastBroadcastAt(top);
+    if (last === null || now - last >= Number(P.rebroadcastMs)) return done({ type: "rebroadcast", hash: top.hash });
+  }
+
+  // 5. 加價（規則 1、7）：每一輪最多一個新版本；計時從最後一個版本的建立時間起算
+  if (P.bump && !obs.created) {
+    const last = r.versions[r.versions.length - 1];
+    const timerDue = now - Number(last.signedAt) >= Number(P.bumpAfterMs);
+    const belowMinimum = !!obs.broadcast && obs.broadcast.result === CLASS.BELOW_MINIMUM;
+    const lastWasRefusedBump = r.versions.length > 1 && wasRefused(last);
+    if (timerDue || (belowMinimum && !lastWasRefusedBump)) {
+      if (obs.market === undefined) return done({ type: "need", need: "market" });
+      if (obs.market === null) return done({ type: "wait", reason: "market-unknown" });
+      const fees = nextFees(top, obs.market, { bumpPercent: P.bumpPercent, cap: feeCap(r, P) });
+      if (fees) return done({ type: "bump", fees, base: top.hash });
+      if (!r.capAlerted) {
+        set({ capAlerted: true });
+        alerts.push({
+          type: "fee_cap_reached",
+          hash: top.hash,
+          nonce: r.nonce,
+          maxFeePerGas: top.maxFeePerGas,
+          maxPriorityFeePerGas: top.maxPriorityFeePerGas,
+          gasPrice: top.gasPrice,
+          reason: "a replacement within the fee cap would not be 10% above the highest signed version; not bumping further",
+        });
+      }
+      return done({ type: "wait", reason: "fee-cap" });
+    }
+  }
+
+  return done({ type: "wait", reason: "in-flight" });
+}
+
+module.exports = {
+  MIN_REPLACEMENT_PCT,
+  CLASS,
+  DEFAULT_POLICY,
+  errText,
+  classifyBroadcastError,
+  minReplacement,
+  highestVersion,
+  nextFees,
+  feeCap,
+  newRecord,
+  addVersion,
+  recordBroadcast,
+  alertFor,
+  lastBroadcastAt,
+  step,
+};

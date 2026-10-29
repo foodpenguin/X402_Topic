@@ -84,13 +84,13 @@ test("E4 廣播請求未送達節點：原樣重送同一筆已簽名交易（�
   assert.equal(run2.inFlight, 1);
   assert.equal(await env.read.vault.isSettled(a.macaroonIdHash), false);
 
-  // 逾時後重送同一筆 raw tx
-  const saved = env.config.settlement.txTimeoutMs;
-  env.config.settlement.txTimeoutMs = 0;
+  // 到了重送的間隔（SETTLEMENT_REBROADCAST_MS；規格 v3 §17 規則 2）後重送同一筆 raw tx
+  const saved = env.config.settlement.rebroadcastMs;
+  env.config.settlement.rebroadcastMs = 0;
   try {
     await env.workers.settlement.runOnce({ waitMs: 0 });
   } finally {
-    env.config.settlement.txTimeoutMs = saved;
+    env.config.settlement.rebroadcastMs = saved;
   }
   assert.equal(await env.read.vault.isSettled(a.macaroonIdHash), true);
   await env.workers.settlement.runOnce();
@@ -104,7 +104,7 @@ test("E4 廣播請求未送達節點：原樣重送同一筆已簽名交易（�
   await env.assertReconciled(assert);
 });
 
-test("E4 交易被同 nonce 的其他交易替換：判定 DROPPED 後重新排入，最終只入帳一次", async () => {
+test("E4 交易被同 nonce 的其他交易替換：寬限期後再查一次收據才判定 DROPPED，重新排入，最終只入帳一次", async () => {
   const a = await settledTicket(900000n);
   const userBefore = await env.chainBalance("user");
 
@@ -134,7 +134,19 @@ test("E4 交易被同 nonce 的其他交易替換：判定 DROPPED 後重新排�
     await env.provider.send("evm_setAutomine", [true]);
   }
 
-  const run2 = await env.workers.settlement.runOnce();
+  // 第一次觀察到 nonce 已用、沒有收據：只記下時間（規格 v3 §17 規則 5），不判定、不送新批次
+  const grace = env.config.settlement.replacedGraceMs;
+  env.config.settlement.replacedGraceMs = 0;
+  let run2;
+  try {
+    const first = await env.workers.settlement.runOnce();
+    assert.equal(first.inFlight, 1, "not judged dropped on the first observation");
+    assert.equal((await env.prisma.settlementTx.findUnique({ where: { id: stx1.id } })).status, "SENDING");
+    // 寬限期後的一輪再查一次收據仍沒有：DROPPED，項目重新排入並送出
+    run2 = await env.workers.settlement.runOnce();
+  } finally {
+    env.config.settlement.replacedGraceMs = grace;
+  }
   const all = await env.prisma.settlementTx.findMany({ orderBy: { createdAt: "asc" } });
   const dropped = all.find((s) => s.id === stx1.id);
   assert.equal(dropped.status, "DROPPED");

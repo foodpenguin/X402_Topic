@@ -115,10 +115,12 @@ test("E11 Gateway 停機：供應商仍可離線驗證憑證，並在階段一�
   assert.equal(s1.out.applied, 1, j(s1.out));
   assert.equal(await env.read.vault.isSettled(saved.t1.macaroonIdHash), true);
 
-  // 階段一：沒有結算附署者不能送（腳本事先說明；合約也會拒絕）
-  const s2 = providerRun("provider-settle.js", ["--evidence", saved.t2.file]);
+  // 階段一：沒有結算附署者不能送（腳本事先說明；合約也會拒絕）。這張憑證還沒有最終結果：不等待（--max-wait-minutes 0），以 3 結束（第三輪審查 T-2）
+  const s2 = providerRun("provider-settle.js", ["--evidence", saved.t2.file, "--max-wait-minutes", "0"], { expectFail: true });
+  assert.equal(s2.code, 3, j(s2.out));
   assert.equal(s2.out.posted, 0);
   assert.match(s2.out.items[0].reason, /settlement attestation/);
+  assert.equal(s2.out.items[0].final, false);
   assert.equal(await env.read.vault.isSettled(saved.t2.macaroonIdHash), false);
   const { toSettlementItem } = env.eip712;
   const ev2 = JSON.parse(fs.readFileSync(saved.t2.file, "utf8"));

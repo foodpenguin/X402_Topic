@@ -15,6 +15,11 @@
 // 送出的方式：**先簽名並保存交易，再廣播**。廣播的回應遺失或等不到確認時，請求停在 SENT、帶著交易雜湊；
 // 之後只會原樣重播同一筆已簽交易，不會另建新的交易。只有在代送者帳戶的 nonce 已被別的交易用掉、
 // 而這筆交易沒有收據時（被取代或丟棄），才重新建立交易。
+// 已廣播的交易怎麼重送、何時判定被取代或放棄，依與結算共用的規則（規格 v3 §17；sdk/common/txpool.js，由 txrunner 執行）：
+//   - 被取代：nonce 已用、沒有收據時先等 GASLESS_REPLACED_GRACE_MS，之後再查一次收據仍沒有才判定。
+//     出金 proof 已回收時的結案分支也用同一個判定（第三輪審查 T-5）：收據查不到時不提早退回免費名額。
+//   - 放棄：nonce 未用、兩次相隔的檢查都不在交易池、而且一直被明確拒絕或授權快到期 → 依「沒有在鏈上生效」處理。
+//   - 代送不加價（成本由使用者簽名的手續費支付；gas 價格過高時暫停送出）。
 //
 // 終態：
 //   CONFIRMED  交易有 1 個確認。之後在 finality 再核對一次收據（finalized）；若被重組掉且授權仍未使用，退回 QUEUED 重送。
@@ -34,13 +39,18 @@ const { makeLoop, withSender, log } = require("./loop");
 const chain = require("../chain");
 const gasless = require("../gasless");
 const service = require("../gasless/service");
+const clock = require("../core/clock");
+const txpool = require("../../sdk/common/txpool");
+const txrunner = require("../../sdk/common/txrunner");
+const { versionFromRaw } = require("../chain/txversion");
 
 const { KIND } = gasless;
 const BATCH = 25;
 const OPEN = ["QUEUED", "SENT"];
 const CONSUMED_MARK = "AUTHORIZATION_CONSUMED_EVENT_NOT_FOUND";
-// 收據可能比狀態晚出現在某些節點：判定「交易被取代」前至少等這麼久
-const REPLACED_GRACE_MS = 30000;
+// 清除已廣播的交易（重新建立前）：在途紀錄一併清空
+const CLEAR_TX = { txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null, txState: {} };
+const ACCEPTED_LIKE = new Set([txpool.CLASS.ACCEPTED, txpool.CLASS.KNOWN]);
 
 // 每條鏈（每把代送者金鑰）一條佇列：同一把金鑰的交易必須依序送出。
 // 目標鏈沒有專用金鑰時與結算共用送出者金鑰，必須走同一條佇列（loop.withSender）。
@@ -105,7 +115,7 @@ async function rejected(prisma, r, reason, { mined = false } = {}) {
   if (used === null) return "unknown";
   if (used) return r.kind === KIND.WITHDRAW ? resolveWithdrawUsed(prisma, r) : resolveConsumed(prisma, r);
   const attempts = r.attempts + 1;
-  const data = { attempts, lastError: `not accepted on-chain: ${reason}`.slice(0, 400), txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null };
+  const data = { attempts, lastError: `not accepted on-chain: ${reason}`.slice(0, 400), ...CLEAR_TX, txRev: { increment: 1 } };
   // 交易已上鏈（執行失敗）：Gateway 付了 gas。記下來，之後結案時不退免費名額（審查 R-4）
   if (mined) data.gasSpent = true;
   if (attempts >= config.gasless.maxAttempts) await finish(prisma, r, "FAILED", data);
@@ -113,46 +123,132 @@ async function rejected(prisma, r, reason, { mined = false } = {}) {
   return "rejected";
 }
 
+// ── 已廣播的交易：與結算共用的規則（規格 v3 §17）────────────
+
+/** 共用規則的參數：代送不加價；出金 proof 已回收時不重送、不放棄（只判定結果） */
+function relayPolicy({ reclaim = false } = {}) {
+  const g = config.gasless;
+  return {
+    bump: false,
+    rebroadcast: !reclaim,
+    abandon: !reclaim,
+    rebroadcastMs: g.rebroadcastMs,
+    replacedGraceMs: g.replacedGraceMs,
+    absentRecheckMs: g.absentRecheckMs,
+    maxRejections: g.maxRejections,
+    abandonMarginSec: g.abandonMarginSeconds,
+  };
+}
+
+/** RelayRequest → 在途紀錄（只有一個版本）。第三輪審查之前寫入的列沒有 txState：由 rawTx 組出。_rev 是 txRev */
+function relayRecord(r) {
+  const st = r.txState && typeof r.txState === "object" && !Array.isArray(r.txState) ? r.txState : {};
+  const signedAt = (r.sentAt || r.createdAt).getTime();
+  let versions = Array.isArray(st.versions) && st.versions.length ? st.versions : null;
+  if (!versions) {
+    versions = r.rawTx
+      ? [versionFromRaw(r.rawTx, signedAt)]
+      : [{ hash: r.txHash, raw: null, type: 2, maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: null, signedAt, broadcasts: [] }];
+  }
+  return {
+    nonce: r.txNonce,
+    versions,
+    rejections: st.rejections || 0,
+    belowMinimum: st.belowMinimum || 0,
+    capAlerted: !!st.capAlerted,
+    absentSince: st.absentSince ?? null,
+    nonceUsedSince: st.nonceUsedSince ?? null,
+    settleBy: Number(r.validBefore),
+    _rev: r.txRev,
+  };
+}
+
+function relayState(rec) {
+  const { _rev, ...state } = rec;
+  return state;
+}
+
+/** txrunner 的 io：紀錄存在 RelayRequest（txState、txRev；同一筆交易才寫得進去） */
+function relayIo(prisma, r, provider, relayerAddress, head) {
+  return {
+    async load() {
+      const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
+      return fresh && fresh.status === "SENT" && fresh.txHash === r.txHash ? relayRecord(fresh) : null;
+    },
+    async save(rec) {
+      const all = rec.versions.flatMap((v) => v.broadcasts || []);
+      const lastAt = all.reduce((m, b) => (m === null || b.last > m ? b.last : m), null);
+      const v = rec.versions[rec.versions.length - 1];
+      const lastB = (v.broadcasts || [])[(v.broadcasts || []).length - 1];
+      const data = { txState: relayState(rec), txRev: { increment: 1 } };
+      if (lastAt !== null) data.lastBroadcastAt = new Date(lastAt);
+      // 錯誤訊息會經 API 對外顯示：沒有得到節點判斷的寫「結果未知」，節點明確拒絕的寫出分類（§17.3）
+      if (lastB && !ACCEPTED_LIKE.has(lastB.result)) {
+        const what = lastB.result === txpool.CLASS.RETRYABLE ? "broadcast outcome unknown" : `broadcast ${lastB.result}`;
+        data.lastError = `${what}: ${lastB.error}`.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300);
+      }
+      const w = await prisma.relayRequest.updateMany({ where: { id: r.id, status: "SENT", txHash: r.txHash, txRev: rec._rev }, data });
+      if (w.count !== 1) throw Object.assign(new Error("relay request was updated by another process"), { code: "STORE_CONFLICT" });
+      return { ...rec, _rev: rec._rev + 1 };
+    },
+    // 沒有 nonce 的舊列：nonce 視為未知（不判定被取代或放棄，只重送）
+    nonce: () => (r.txNonce === null || r.txNonce === undefined ? Promise.reject(new Error("no nonce recorded")) : provider.getTransactionCount(relayerAddress, "latest")),
+    receipt: (hash) => provider.getTransactionReceipt(hash),
+    inPool: async (hash) => (await provider.getTransaction(hash)) !== null,
+    market: () => Promise.reject(new Error("relay transactions are not fee-bumped")),
+    send: (raw) => provider.broadcastTransaction(raw),
+    sign: () => Promise.reject(new Error("relay transactions are not fee-bumped")),
+    now: () => clock.nowMs(),
+    chainNow: async () => (head ? Number(head.timestamp) : (await provider.getBlock("latest")).timestamp),
+  };
+}
+
+/** 對已廣播（SENT）的交易跑一輪共用規則；回傳 txrunner 的結果 */
+async function judgeSent(prisma, r, provider, relayerAddress, { reclaim = false, head = null } = {}) {
+  const res = await txrunner.runRound(relayIo(prisma, r, provider, relayerAddress, head), relayRecord(r), relayPolicy({ reclaim }));
+  for (const a of res.alerts) {
+    log("alert", "gasless-relayer", a.type === "insufficient_funds" ? "relayer cannot pay gas; keep it funded (the transaction is retried every round)" : a.type, { ...a, id: r.id, kind: r.kind, relayer: relayerAddress });
+  }
+  return res;
+}
+
+/** 已確認被取代、沒有收據：清除交易欄位，回到 QUEUED（同一筆交易、同一個紀錄版本才清除） */
+async function clearReplaced(prisma, r, rev) {
+  const res = await prisma.relayRequest.updateMany({
+    where: { id: r.id, status: "SENT", txHash: r.txHash, txRev: rev },
+    data: { status: "QUEUED", ...CLEAR_TX, txRev: { increment: 1 }, lastCheckedAt: new Date(), lastError: "previous transaction was replaced or dropped" },
+  });
+  return res.count > 0;
+}
+
 /**
  * 已廣播（SENT）但尚未結案的交易。
  * @returns {Promise<string|null>} 這一輪的結果；null 表示沒有在途的交易，可以（重新）建立
  */
-async function settleSent(prisma, r, provider, relayerAddress) {
+async function settleSent(prisma, r, provider, relayerAddress, head = null) {
   if (r.status !== "SENT" || !r.txHash) return null;
-  let receipt;
+  let res;
   try {
-    receipt = await provider.getTransactionReceipt(r.txHash);
+    res = await judgeSent(prisma, r, provider, relayerAddress, { head });
   } catch {
     return "unknown";
   }
-  if (receipt) {
-    if (receipt.status !== 1) return rejected(prisma, r, `reverted on-chain: ${r.txHash}`, { mined: true });
+  if (res.outcome === "mined") {
+    if (res.receipt.status !== 1) return rejected(prisma, r, `reverted on-chain: ${res.hash}`, { mined: true });
     return "unknown"; // 收據成功但「是否已使用」讀到 false：讀到落後的節點，下一輪再看
   }
-  // 沒有收據。代送者帳戶的 nonce 已超過這筆交易 → 它被別的交易取代或丟棄，不會再上鏈
-  if (r.txNonce !== null && r.txNonce !== undefined) {
-    let count;
-    try {
-      count = await provider.getTransactionCount(relayerAddress, "latest");
-    } catch {
-      return "unknown";
-    }
-    if (count > r.txNonce) {
-      if (r.sentAt && Date.now() - r.sentAt.getTime() < REPLACED_GRACE_MS) return "pending";
-      await touch(prisma, r, { status: "QUEUED", txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null, lastError: "previous transaction was replaced or dropped" });
-      // 已判定「被取代且沒有收據」：呼叫端在同一輪繼續判斷（期限已過就結案並依規則退名額），不停在 pending（第二輪審查 S-2）
-      return "replaced";
-    }
+  if (res.outcome === "replaced") {
+    // 寬限期後再查一次收據仍沒有：被取代且沒有上鏈。呼叫端在同一輪繼續判斷（期限已過就結案並依規則退名額），不停在 pending（第二輪審查 S-2）
+    return (await clearReplaced(prisma, r, res.record._rev)) ? "replaced" : "pending";
   }
-  // 仍在途（或從未送達節點）：原樣重播同一筆已簽交易。節點回「已知」之類的錯誤可以忽略
-  if (r.rawTx && (!r.lastBroadcastAt || Date.now() - r.lastBroadcastAt.getTime() >= config.gasless.rebroadcastMs)) {
-    try {
-      await provider.broadcastTransaction(r.rawTx);
-    } catch {
-      /* already known／nonce too low／暫時連不上：下一輪由收據與 nonce 判斷 */
-    }
-    await touch(prisma, r, { lastBroadcastAt: new Date() });
+  if (res.outcome === "abandoned") {
+    // nonce 未用、兩次檢查都不在交易池、一直被拒或授權快到期：依「沒有在鏈上生效」處理（先以版本號確認紀錄沒有被別的行程改動）
+    const claimed = await prisma.relayRequest.updateMany({ where: { id: r.id, status: "SENT", txHash: r.txHash, txRev: res.record._rev }, data: { txRev: { increment: 1 } } });
+    if (claimed.count === 0) return "pending";
+    log("alert", "gasless-relayer", "relay transaction abandoned (nonce unused, not in the pool)", { id: r.id, kind: r.kind, txHash: r.txHash, reason: res.reason });
+    return rejected(prisma, r, `relay transaction abandoned: ${res.reason}`);
   }
+  if (res.outcome === "gone") return "unknown"; // 另一個行程已處理
   return "pending";
 }
 
@@ -182,16 +278,16 @@ async function send(prisma, r, relayer, build) {
 
   const rawTx = await relayer.signTransaction(request);
   const txHash = ethers.keccak256(rawTx).toLowerCase();
-  // 先保存再廣播：之後不論回應是否遺失，都知道在途的是哪一筆交易
-  const saved = await touch(prisma, r, { status: "SENT", txHash, rawTx, txNonce: request.nonce, sentAt: new Date(), lastBroadcastAt: new Date(), relayer: relayer.address, lastError: null });
+  // 先保存再廣播：之後不論回應是否遺失，都知道在途的是哪一筆交易（在途紀錄見規格 v3 §17.1）
+  const txState = txpool.newRecord({ nonce: request.nonce, hash: txHash, raw: rawTx, fees: request, signedAt: clock.nowMs(), settleBy: Number(r.validBefore) });
+  const saved = await touch(prisma, r, { status: "SENT", txHash, rawTx, txNonce: request.nonce, sentAt: new Date(), lastBroadcastAt: null, relayer: relayer.address, lastError: null, txState, txRev: { increment: 1 } });
   if (!saved) return "skipped"; // 期間已被結案
 
-  try {
-    await provider.broadcastTransaction(rawTx);
-  } catch (e) {
-    await touch(prisma, r, { lastError: `broadcast outcome unknown: ${errText(e)}` });
-    return "unknown";
-  }
+  // 第一次廣播也依共用的規則（§17 規則 2）。沒有被節點接受（回應遺失、被拒）：留在 SENT，下一輪由 settleSent 處理
+  const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
+  if (!fresh || fresh.status !== "SENT" || fresh.txHash !== txHash) return "skipped";
+  const first = await judgeSent(prisma, fresh, provider, relayer.address, {});
+  if (!first.broadcasts.some((b) => ACCEPTED_LIKE.has(b.result))) return "unknown";
   let receipt;
   try {
     receipt = await provider.waitForTransaction(txHash, 1, config.gasless.txTimeoutMs);
@@ -254,7 +350,7 @@ async function processTransfer(prisma, r, parked) {
   if (used) return resolveConsumed(prisma, r);
 
   const relayer = gasless.getRelayer(r.kind);
-  let sent = await settleSent(prisma, r, t.provider, relayer.address);
+  let sent = await settleSent(prisma, r, t.provider, relayer.address, head);
   if (sent === "replaced") {
     r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
     sent = null;
@@ -310,25 +406,27 @@ async function processWithdraw(prisma, r, parked) {
   // Indexer 已依 Withdrawn 事件銷帳（依 finality），或 reclaimCron 已在 finality 確認未使用後回收
   if (w.status === "USED") return confirm(prisma, r, { txHash: w.txHash, rawTx: null, finalized: true, external: !!w.txHash && w.txHash !== r.txHash });
   if (w.status === "RECLAIMED") {
-    // 結案前先判定在途的交易（第二輪審查 S-2）。不重送：proof 已過期，上鏈也只會 revert
+    // 結案前先判定在途的交易（第二輪審查 S-2）。不重送：proof 已過期，上鏈也只會 revert。
+    // 「被取代」與其他分支用同一個判定（規格 v3 §17 規則 5；第三輪審查 T-5）：nonce 已用而查不到收據時先等寬限期、再查一次收據，
+    // 不在節點落後時把已上鏈（已付 gas）的交易當成沒上鏈而退回免費名額
     const data = { lastError: "proof expired unused and was reclaimed" };
     if (r.status === "SENT" && r.txHash) {
-      const provider = chain.getProvider();
-      let receipt;
-      let count = null;
+      let res;
       try {
-        receipt = await provider.getTransactionReceipt(r.txHash);
-        if (!receipt && r.txNonce !== null && r.txNonce !== undefined) count = await provider.getTransactionCount(gasless.getRelayer(KIND.WITHDRAW).address, "latest");
+        res = await judgeSent(prisma, r, chain.getProvider(), gasless.getRelayer(KIND.WITHDRAW).address, { reclaim: true });
       } catch {
         return "unknown";
       }
-      if (receipt) {
+      if (res.outcome === "gone") return "unknown";
+      if (res.outcome === "mined") {
         Object.assign(data, { gasSpent: true, lastError: `${data.lastError}; the relay transaction was mined and reverted` });
-      } else if (count !== null && count > r.txNonce) {
+      } else if (res.outcome === "replaced") {
         // 被取代且沒有收據：什麼都沒上鏈
-        Object.assign(data, { txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null, lastError: `${data.lastError}; the relay transaction was replaced or dropped` });
+        Object.assign(data, { ...CLEAR_TX, txRev: { increment: 1 }, lastError: `${data.lastError}; the relay transaction was replaced or dropped` });
+      } else if (res.nonce === null || res.reason === "replaced-grace" || res.reason === "receipt-unknown") {
+        return "pending"; // nonce 讀不到，或寬限期內：結果還不能判定
       }
-      // 其餘（交易可能仍在交易池）：結果未判明，不退名額
+      // 其餘（nonce 未用，交易可能仍在交易池）：結果未判明，結案但不退名額
     }
     await finish(prisma, r, "EXPIRED", data);
     return "expired";
@@ -341,7 +439,7 @@ async function processWithdraw(prisma, r, parked) {
   if (used) return resolveWithdrawUsed(prisma, r);
 
   const relayer = gasless.getRelayer(KIND.WITHDRAW);
-  let sent = await settleSent(prisma, r, chain.getProvider(), relayer.address);
+  let sent = await settleSent(prisma, r, chain.getProvider(), relayer.address, head);
   if (sent === "replaced") {
     r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
     sent = null;
@@ -417,6 +515,8 @@ async function verifyFinality(prisma) {
         txHash: null,
         rawTx: null,
         txNonce: null,
+        txState: {},
+        txRev: { increment: 1 },
         blockNumber: null,
         confirmedAt: null,
         sentAt: null,

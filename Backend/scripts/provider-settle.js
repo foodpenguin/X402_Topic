@@ -21,8 +21,16 @@
 // { items: [{ evidence }] }（前端的整批匯出檔）或 { ticket, evidence }（單張下載）；格式見 sdk/provider/evidence.js。
 //
 // 項目多時依交易的 gas 與大小上限分成多筆交易、期限早的先送（Base 的單筆交易約 120 筆就會超過上限）。
-// 交易等待逾時後會以同一個 nonce 提高手續費重送，最多等 --max-wait-minutes（預設 30）分鐘。
-// 每輪之間有間隔（5 秒起、加倍到 60 秒）；連續 --max-rpc-errors（預設 5）輪都遇到 RPC 錯誤就以非零狀態結束（審查 R-7）。
+// 在途交易的重送、加價、放棄與「被取代」依規格 v3 §17（與 Gateway 共用的規則）。
+// 一直重試到每張憑證都有最終結果，最多等 --max-wait-minutes（預設 30）分鐘；每輪之間有間隔（5 秒起、加倍到 60 秒）。
+// 最終結果只有三種：已在鏈上結算、沒有可結算的金額、結算期限已過。在途、被放棄、被取代的交易與 RPC 錯誤都不是：下一輪重新預檢（第三輪審查 T-2）。
+//
+// 結束狀態：
+//   0  每張憑證都有最終結果（--dry-run 一律 0）
+//   1  證據或設定錯誤（鏈不符、缺 authorization、混了不同 Vault），或其他非 RPC 的錯誤
+//   2  用法錯誤
+//   3  等待超過 --max-wait-minutes 仍有憑證沒有最終結果（輸出的 items 逐筆列出原因）
+//   4  連續 --max-rpc-errors（預設 5）輪都遇到 RPC 錯誤（審查 R-7）
 //
 // 時間規則（由合約強制，本腳本只是事先檢查並說明）：
 //   now ≤ expiresAt + SETTLEMENT_GRACE              需要 Gateway 結算附署
@@ -62,14 +70,27 @@ async function fromPayment(file, amount, wallet, chainId) {
   return credential.buildEvidence(pp, { chainId, vault }, signed, null);
 }
 
+/** 結束狀態（見檔案開頭） */
+const EXIT = Object.freeze({ OK: 0, ERROR: 1, USAGE: 2, NOT_FINAL: 3, RPC_ERRORS: 4 });
+
+/** 迴圈的結果 → 結束狀態 */
+function exitCodeOf(loop, { dryRun = false } = {}) {
+  if (!loop.out || loop.reason === "invalid-evidence" || loop.reason === "error") return EXIT.ERROR;
+  if (loop.reason === "rpc-errors") return EXIT.RPC_ERRORS;
+  if (dryRun) return EXIT.OK;
+  return loop.reason === "done" ? EXIT.OK : EXIT.NOT_FINAL;
+}
+
 /**
- * 重試迴圈（審查 R-7）：呼叫 run() 直到沒有在途或待送的批次、逾時，或連續的 RPC 錯誤超過上限。
+ * 重試迴圈（審查 R-7；第三輪審查 T-2）：呼叫 run() 直到每張憑證都有最終結果（selfSettle 的 items[].final）、逾時，或連續的 RPC 錯誤超過上限。
  * 每輪之間等待 initialDelayMs，之後加倍到 maxDelayMs；有交易上鏈（有進展）時間隔重新開始。
  *   - 一輪是否「遇到 RPC 錯誤」以 selfSettle 回報的 out.rpcErrors 判斷（第二輪審查 S-7），不比對原因字串：
  *     交易在途時查收據、查 nonce、重送的錯誤不會出現在各筆的原因裡。
  *   - run() 拋出的錯誤：只有連線、逾時、限流這類（sdk/common/txpool.js 的 retryable）才當成 RPC 錯誤重試；
  *     證據與設定的錯誤（INVALID_EVIDENCE：鏈不符、缺 authorization、混了不同 Vault）與其他錯誤立即結束（S-6）。
+ *   - 被放棄或被取代的在途交易不是最終結果：它的項目在下一輪重新預檢（不因為這一輪沒有待送的批次就結束）。
  * @returns {Promise<{out:object|null, all:{txs:object[], rejected:object[]}, rounds:number, ok:boolean|null, reason:string, error?:string}>}
+ *   reason：done（全部都有最終結果）｜timeout（等待超過上限）｜rpc-errors｜invalid-evidence｜error
  */
 async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), nowMs = Date.now, maxWaitMs = 30 * 60_000, maxRpcErrors = 5, initialDelayMs = 5_000, maxDelayMs = 60_000, dryRun = false }) {
   const until = nowMs() + maxWaitMs;
@@ -99,9 +120,9 @@ async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTime
       if (++rpcErrors >= maxRpcErrors) return { out, all, rounds, ok: false, reason: "rpc-errors", error };
     } else rpcErrors = 0;
     if (dryRun && out) return { out, all, rounds, ok: null, reason: "done" };
-    const more = !out || out.pending || rpcFailed || out.items.some((i) => /waiting for the previous batch|not sent this round/.test(i.reason || ""));
-    if (!more) return { out, all, rounds, ok: null, reason: "done" };
-    if (nowMs() + delay > until) return { out, all, rounds, ok: null, reason: "timeout", error };
+    const final = !rpcFailed && !!out && !out.pending && out.items.length > 0 && out.items.every((i) => i.final === true);
+    if (final) return { out, all, rounds, ok: true, reason: "done" };
+    if (nowMs() + delay > until) return { out, all, rounds, ok: false, reason: "timeout", error };
     await sleep(delay);
     delay = Math.min(delay * 2, maxDelayMs);
   }
@@ -114,7 +135,7 @@ async function main() {
   const dryRun = process.argv.includes("--dry-run");
   if (!rpc || (!evidenceFile && !paymentFile)) {
     console.error("usage: provider-settle.js --rpc <url> (--evidence <file> | --from-payment <file> --amount <n>) [--dry-run]");
-    process.exit(2);
+    process.exit(EXIT.USAGE);
   }
   if (!process.env.PROVIDER_KEY) throw new Error("PROVIDER_KEY is required");
 
@@ -134,30 +155,30 @@ async function main() {
     dryRun,
   });
   const { out, all } = loop;
-  if (!out || loop.reason === "invalid-evidence" || loop.reason === "error") {
+  const code = exitCodeOf(loop, { dryRun });
+  if (code === EXIT.ERROR) {
     // 證據或設定錯誤、其他非 RPC 的錯誤：顯示原始訊息並以非零結束
     console.error(JSON.stringify({ error: loop.error || "rpc unavailable", rounds: loop.rounds, reason: loop.reason }));
-    process.exit(1);
+    process.exit(code);
   }
   if (loop.reason === "rpc-errors") out.stopped = { reason: "too many consecutive rpc errors", rounds: loop.rounds, error: loop.error };
-  // 最後一次呼叫的 items 反映每張憑證的最終狀態；txs 與 rejected 累計所有呼叫
+  if (loop.reason === "timeout") out.stopped = { reason: "wait limit reached; some items have no final result yet", rounds: loop.rounds };
+  // 最後一次呼叫的 items 反映每張憑證的最新狀態（final 標示是否已是最終結果）；txs 與 rejected 累計所有呼叫
   out.txs = all.txs;
   out.rejected = all.rejected;
   out.posted = all.txs.reduce((n, x) => n + x.items.length, 0) || out.posted;
   out.applied = all.txs.reduce((n, x) => n + x.applied, 0);
   out.tx = all.txs.length ? all.txs[all.txs.length - 1].hash : null;
+  out.final = { items: out.items.length, final: out.items.filter((i) => i.final).length, exitCode: code };
   console.log(JSON.stringify(out, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2));
-  // 送不出去、RPC 錯誤：這次沒有完成，非零結束讓呼叫端知道要再試
-  const failed = loop.reason === "rpc-errors" || out.items.some((i) => /^(could not send|rpc |gas estimation failed)/.test(i.reason || ""));
-  const ok = dryRun || (!out.pending && !failed && (out.posted === 0 || (out.applied === out.posted && out.rejected.length === 0)));
-  process.exit(ok ? 0 : 1);
+  process.exit(code);
 }
 
 if (require.main === module) {
   main().catch((e) => {
     console.error(JSON.stringify({ error: e.shortMessage || e.message }));
-    process.exit(1);
+    process.exit(EXIT.ERROR);
   });
 }
 
-module.exports = { settleUntilDone };
+module.exports = { settleUntilDone, exitCodeOf, EXIT };

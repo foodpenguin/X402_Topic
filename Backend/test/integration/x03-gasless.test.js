@@ -899,12 +899,23 @@ test("S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易
   assert.ok(rc.reclaimed >= 1, j(rc));
   assert.equal((await env.prisma.withdrawal.findUnique({ where: { id: sent.withdrawalId } })).status, "RECLAIMED");
 
-  // 代送者的下一輪：收據與 nonce 判定「被取代且沒有收據」——什麼都沒上鏈，結束並退回名額。
-  // （時間推進也讓同檔先前測試留下的請求過期；全體名額的變化等於這一輪退回的列數）
+  // 代送者的下一輪：nonce 已用、沒有收據。依規格 v3 §17 規則 5，第一次觀察只記下時間，寬限期後的一輪再查一次收據仍沒有，
+  // 才判定「被取代且沒有收據」——什麼都沒上鏈，結束並退回名額（第三輪審查 T-5；寬限期在測試設為 0）。
+  // （時間推進也讓同檔先前測試留下的請求過期；全體名額的變化等於這幾輪退回的列數）
   const refundedRows = () => env.prisma.relayRequest.count({ where: { kind: "WITHDRAW", budgetRefunded: true } });
   const budget0 = await todayBudget();
   const refunded0 = await refundedRows();
-  await gw.runOnce();
+  const grace = env.config.gasless.replacedGraceMs;
+  env.config.gasless.replacedGraceMs = 0;
+  try {
+    await gw.runOnce();
+    const mid = await env.prisma.relayRequest.findUnique({ where: { id } });
+    assert.equal(mid.status, "SENT", "not judged replaced on the first observation");
+    assert.equal(mid.budgetRefunded, false);
+    await gw.runOnce();
+  } finally {
+    env.config.gasless.replacedGraceMs = grace;
+  }
   const r = await env.prisma.relayRequest.findUnique({ where: { id } });
   assert.equal(r.status, "EXPIRED", j(r));
   assert.equal(r.budgetRefunded, true, "nothing reached the chain: the free relay is handed back");
