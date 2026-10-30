@@ -82,9 +82,10 @@ PROVIDER_KEY=0x… node scripts/provider-settle.js --rpc $RPC_URL --from-payment
 在途交易的重送、加價、放棄與「被取代」的判定與 Gateway 共用同一套規則（[協議規格 §17](Protocol_Spec_v3.md)；`sdk/common/txpool.js`）：
 
 - 先簽名並保存原始交易再廣播；同一個付 gas 的帳戶一次只有一筆在途。每一輪重送**手續費最高的版本**（同一版本兩次廣播至少相隔 `limits.rebroadcastMs`，預設 15 秒）。
-- 最後一個版本建立後等滿 `limits.bumpAfterSeconds`（預設 180 秒）仍未上鏈：以同一個 nonce、以**簽過的手續費最高的版本**為基準提高手續費
+- 節點接受了交易，卻在最後一個版本建立（或第一次被接受）後等滿 `limits.bumpAfterSeconds`（預設 180 秒）仍未上鏈：以同一個 nonce、以**簽過的手續費最高的版本**為基準提高手續費
   （maxFee 與 tip 都至少 +`feeBumpPercent`%，預設 20%，也不低於當下行情），最多第一版的 `maxFeeMultiplier` 倍（預設 5 倍）。
   被上限截住後不足前一版 +10%（節點替換交易的最低要求）時不再建立新版本，`alerts` 出現一次 `fee_cap_reached`。每一輪最多建立一個新版本。
+  只得到餘額不足、連線錯誤或其他明確拒絕時**不加價**（手續費不是原因）：補足 ETH 後上鏈的是原本的手續費，不會被等待的時間推到上限。
 - 共用同一個 store 的多個行程（例如 SDK 的 `autoSettle` 跑在多台機器上）：在途紀錄以版本號比較後寫入，寫入失敗的一方重新讀取、重新判定，不會各自加價。
 
 節點對廣播的回應與腳本／SDK 的處理（字串出處見 `test/fixtures/node-errors.js`；Base 的節點是 reth）：
@@ -96,12 +97,17 @@ PROVIDER_KEY=0x… node scripts/provider-settle.js --rpc $RPC_URL --from-payment
 | `nonce too low` | 這個 nonce 已上鏈 | 查收據：是自己的版本就結案；都沒有收據時等 `limits.replacedGraceMs`（預設 30 秒）再查一次，仍沒有才判定被取代，各筆下一輪重新預檢 |
 | `replacement transaction underpriced` | 池中已有同一個 nonce、手續費不低於它的交易 | 正常，照常等待；不排除任何版本 |
 | `transaction underpriced`、`transaction priority fee below minimum …`、`txpool is full`、`max fee per gas less than block base fee` | 低於節點要求的最低價格 | 立即以規則提高手續費（最後一個版本本身就是被拒的加價版本時仍等滿間隔），`alerts` 出現 `below_minimum_price` |
-| `insufficient funds for gas * price + value …` | 付 gas 的帳戶餘額不足 | `alerts` 出現 `insufficient_funds`（寫明帳戶）；繼續重試，不會因此放棄。補足 ETH 後下一輪即可送出 |
-| 其他明確拒絕（例如 `exceeds block gas limit`、`tx fee (…) exceeds the configured cap (…)`） | 節點不接受這筆交易 | 計入放棄的條件 |
+| `insufficient funds for gas * price + value …` | 付 gas 的帳戶餘額不足 | `alerts` 出現 `insufficient_funds`（寫明帳戶）；繼續重試，不會因此放棄，也不加價。補足 ETH 後下一輪即以原本的手續費送出 |
+| 其他明確拒絕（例如 `exceeds block gas limit`、`tx fee (…) exceeds the configured cap (…)`） | 節點不接受這筆交易 | 交易從未被接受時計入放棄的條件；不加價 |
 
-**放棄**在途交易只在以下全部成立時：nonce 確定沒有被用掉、相隔 `limits.absentRecheckMs`（預設 30 秒）的兩次檢查所有版本都不在交易池、
-而且節點連續明確拒絕 `limits.maxRejections`（預設 5）次或批次中最早的結算期限只剩 `limits.abandonMarginSeconds`（預設 900 秒）以內。
+**放棄**在途交易只在以下全部成立時：nonce 確定沒有被用掉（而且這一輪的收據都查得到）、相隔 `limits.absentRecheckMs`（預設 30 秒）的兩次檢查
+所有版本都不在交易池，而且：
+- 交易**從未被節點接受**（所有廣播都被拒或沒有送達）：節點連續明確拒絕 `limits.maxRejections`（預設 5）次，或批次中最早的結算期限只剩
+  `limits.abandonMarginSeconds`（預設 900 秒）以內；
+- 交易**曾被接受**：批次中最早的結算期限已經過了。被接受過的交易可能仍在別的節點的交易池、之後上鏈，所以期限之前不放棄，照常重送與加價。
+
 放棄時 `alerts` 出現 `inflight_abandoned`，各筆憑證在下一輪重新預檢並分批；任何一個版本仍在交易池時不放棄。
+`pendingTx` store 寫入失敗（例如磁碟 I/O 錯誤）或簽名失敗時 `selfSettle` 不拋錯：在途交易留到下一次呼叫，次數記在結果的 `ioErrors`。
 以上設定都是 `selfSettle({ limits })` 與 `autoSettle.limits` 的選項，不是環境變數。付 gas 的帳戶需要支援簽名交易（例如 ethers 的 `Wallet`）。
 
 腳本一直重試到每張憑證都有**最終結果**，最多等 `--max-wait-minutes`（預設 30）分鐘；每輪之間的間隔由 5 秒起加倍到 60 秒。
@@ -169,7 +175,7 @@ provider.reporter.start();      // 憑證到期前自動回報用量；有設定
   送出失敗或結果未知時 5 分鐘後重試；多個行程共用 store 時同一張憑證只有一個行程送。與 Gateway 同時送出時，後到的那筆被合約以 `ALREADY_SETTLED` 拒絕，只多付 gas。
   同一個付 gas 的帳戶一次只有一筆在途的批次；在途的交易保存在 store 中，巡檢時先查收據並重送最新一個沒有被節點拒絕的版本，等了 3 分鐘仍未上鏈就以同一個 nonce 提高手續費
   （maxFee 與 tip 都至少比前一版高 10%，做不到時改以 `warn` 記錄 `self-settle: fee_cap_reached`）。重送只送手續費最高、沒有被節點拒絕的版本；
-  提高手續費的基準與計時起點也是這個版本。節點一直明確拒絕時依上一段的規則放棄並記錄 `self-settle: inflight_abandoned`。
+  提高手續費的基準與計時起點也是這個版本。節點一直明確拒絕、而交易從未被接受時，依上一段的規則放棄並記錄 `self-settle: inflight_abandoned`。
   巡檢不會重入：上一輪還在等收據時，新的一輪直接略過。`autoSettle.retrySeconds`（認領期限）必須長於等待收據的逾時（`autoSettle.limits.waitTimeoutMs`，預設 60 秒）。
 - FileStore 的鎖：持有期間定期更新鎖檔的 mtime，只有崩潰的持有者留下的鎖會在 30 秒後過期並被清除；等待上限（預設 45 秒）大於過期時間。
 - 回應會先緩衝再送出（票根要簽完整的內容），不支援串流回應。

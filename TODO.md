@@ -1028,3 +1028,88 @@ op-geth v1.101702.3 的同名檔案；nitro v3.12.2 的 `execution/gethexec/sequ
 | `cd foundry` | 沒有修改合約，本輪未重跑 forge |
 
 另：實作途中跑過一次整套整合測試（中途修改了代送錯誤訊息的文字，不計入驗收）為 163／164，失敗的是 x03 斷言 `lastError` 含 `outcome unknown`；已改回原本對外的文字後 x03 25／25。
+
+### 16.7 第四輪：修正與減法（U-0～U-10，2026-10-30）
+
+第一部分修正第四輪審查的 U-0～U-10；第二部分在不改行為的前提下做減法。規格見 [協議規格 §17](Backend/docs/Protocol_Spec_v3.md)
+（2026-10-30 的修訂：規則 1、4、7、§17.1 的廣播紀錄與「曾被接受」、§17.3、§17.4）。
+
+#### 第一部分：U-0～U-10
+
+| U | 原因 | 修了什麼 | 回歸測試 | 修正前是否失敗 |
+|---|------|----------|----------|----------------|
+| U-0（高） | 測試的時間戳碰撞，不是產品程式的錯：出金請求以 (帳戶, 金額, 時間戳) 識別，E7 第二次請求用 `nowSec() - 5`，與 before 的請求剛好相隔約 5 秒時兩者相同，Gateway 正確地回傳同一張 proof（`replay: true`、nonce 1），再執行就 revert `Vault__NonceAlreadyUsed`。第三輪讓 `settlement.runOnce` 多等一次輪詢，兩次請求的間隔落到 4～4.5 秒，碰撞因此常常發生 | 測試由第一張的時間戳加 1、2 秒決定之後的請求，並斷言 `replay` 為 false（`e07-redis-loss-pg-restore.test.js`） | E7「PG 由較舊的備份還原…」 | 是，不定期：fafaca1 的程式 3 次中 2 次失敗（見下方證據） |
+| U-1（高） | 兩個機制。① `forge script` 沒有 `--slow` 時同時送出同一個帳戶的多筆交易，anvil 1.7.1 偶爾把 nonce 已補齊的交易永遠留在 queued，forge 一直等收據；② 建立環境失敗時已啟動的伺服器與 anvil 沒有關閉，測試行程結束不了，只能等到 600 秒的檔案逾時，被執行器以信號結束時沒有 hook 收掉 anvil | harness：每一步有上限（「等待 X 超過 N 秒」），forge 逾時附上 anvil 的 `txpool_status`；forge 一律 `--slow`；建立環境失敗時依相反順序收掉已啟動的資源；子行程登記並在 exit／SIGTERM／SIGINT／SIGHUP 時結束；anvil 由看守的 shell 啟動，測試行程被 SIGKILL 時 1 秒內結束 anvil | `h01-harness-cleanup.test.js`（4 項） | 是：舊 harness 上建立環境失敗時等到檔案逾時並留下 2 個 anvil；逾時與 SIGKILL 都留下 anvil；沒有 `runSync` |
+| U-2（中） | 放棄只看拒絕次數或期限，不看交易是否曾被節點接受；被接受過的版本可能仍在別的節點的交易池、之後上鏈 | 拒絕次數與「期限已近」只對從未被接受的紀錄成立；曾被接受的紀錄在期限過了（`chainNow > settleBy`）之前不放棄。沒有逐次結果的舊資料：SDK 依版本的舊 `status` 轉換；Gateway 第三輪之前的列第一版視為可能已被接受 | `txpool.test.js` 規則 4（第四輪）U-2 五列；`settlement-tx.test.js`「U-2：舊資料列…」；e14「E SDK（U-2）」「E Gateway（U-2）」 | 是：曾被接受的三列與兩個 e14 情境在舊程式放棄；舊資料列那項在舊程式放棄 |
+| U-3（中） | `_runOnce` 只在 pending 或 contended 時結束；批次在等待中被放棄（DROPPED）後，同樣的項目立刻組成新批次再被拒，一輪內重建 `maxBatchesPerRun` 次 | sendBatch 的結果不是 mined 時結束這一輪（與 SDK 相同） | e14「U-3 Gateway：…一次執行只建立一筆在途紀錄」 | 是：舊程式一輪建立 4 筆 |
+| U-4（中） | 同一輪廣播之後再呼叫狀態機時，沿用廣播前觀察的交易池：被接受而清除的 `absentSince` 又被記上 | 這一輪已有新的廣播結果時不判定放棄、不更新 `absentSince`（放棄的判斷在每一輪廣播之前做） | 規則 4（第四輪）U-4 兩列 | 是 |
+| U-5（中） | 計時到期就加價，不論版本是否被接受：餘額不足的期間每 `bumpAfterMs` 加一次價，補足後上鏈的是上限的手續費 | 只在有版本被接受過或出現低於最低價格時加價；計時從最後一個版本與第一次被接受中較晚者起算 | 規則 1、7（第四輪）U-5 五列；「U-5 餘額不足一段時間後補足：上鏈的是第一版的手續費」；e14「E3 SDK」 | 是：舊程式上鏈的是加價到上限的版本；e14 舊程式建立了多個版本 |
+| U-6（中） | 收據查詢有錯誤時仍判定放棄：nonce 可能讀自落後的節點 | `receiptsKnown === false` 的一輪不判定放棄 | 規則 4（第四輪）U-6 | 是 |
+| U-7（中） | `io.sign` 與非衝突的 `io.save` 錯誤直接拋出：SDK 整個 `selfSettle` 失敗，這一輪的結果遺失 | txrunner 計入 `ioErrors`、以 pending（`sign-failed`／`save-failed`／`load-failed`）結束；沒保存成功的新版本不廣播。SDK 的 `out.ioErrors`；結案清除失敗也照常回報 | 「U-7 簽名逾時…」「U-7 保存失敗（EIO）…」「U-7 只是等待時的保存失敗」；selfsettle「U-7：pendingTx store 寫入失敗…」 | 是：四項在舊程式拋錯 |
+| U-8（低） | `broadcasts` 只合併連續相同的結果：結果交替時每次廣播多一筆，紀錄無限增長 | 每一種結果一筆（次數、第一次與最後一次的時間、最後一次的訊息），最近的排在最後；舊紀錄在下一次記錄時合併 | 「U-8 廣播紀錄的大小有上限：KNOWN／RETRYABLE 交替 1000 次」「U-8 第四輪之前的紀錄…合併」 | 是：舊程式 1000 筆 |
+| U-9（低） | 每一輪都讀鏈上時間、逐一查收據、到上限仍讀行情；Gateway 送出後每 500ms 輪詢 | 鏈上時間由狀態機要求時才讀；各版本的收據同時查；已到上限不讀行情；Gateway 的輪詢改為 1 秒（Base 約 2 秒一個區塊）。SDK 的 1 秒維持（見下） | 「U-9 一輪的 RPC 次數…」；規則 4（第四輪）U-9 兩列；規則 1、7（第四輪）U-9 | 是 |
+| U-10（低） | Gateway 專屬的轉換與比較後寫入只在整合測試中被執行 | `recordOf`（含舊資料列）、保存的 where／data、DROPPED 的 txRev 條件、MINED 時 txHash／replacements 的改寫抽到 `src/workers/settlementTx.js` | `settlement-tx.test.js`（6 項） | 抽出之前沒有這些函式（測試無法載入）；行為由整合測試涵蓋，抽出時逐一保持 |
+
+**U-0 的根因與證據**：以除錯版的 E7 量測（5／5 次）：第二次請求回應 `"nonce":1,"replay":true`，兩次請求的時間戳相同。
+
+| 程式 | `settlement.runOnce`（一批） | before 的請求到測試 4 的請求 | 時間戳 | 結果 |
+|---|---|---|---|---|
+| 52a7edc（第三輪之前） | 約 176～189 ms | 3.0～3.3 秒 | 第二次早 1～2 秒 | 3／3 通過 |
+| fafaca1 | 約 750～769 ms（第一輪廣播後等 500 ms 再查收據） | 4.0～4.5 秒 | 3 次中 2 次相同 | 2／3 失敗 |
+
+產品的行為正確（同一個請求重送得到同一張 proof 是冪等設計）；e01 的 `early` 請求回 402、不寫入資料，不受影響。
+
+**U-1 的根因與證據**：
+- 卡住的位置：harness 加上每一步的上限與追蹤後，整套測試的第 2 次執行在 e14 的建立環境中以「等待 forge script script/DeployRouters.s.sol:DeployDepositRouter 超過 180 秒」失敗（同一個腳本平常約 1 秒）。之前回報的 x03（兩次）與 e05（一次）都卡在建立環境，而 x03 的建立環境同樣執行這個腳本，e05 執行 Deploy.s.sol。
+- forge 的送出方式：在 forge 與 anvil 之間放記錄的代理量測 DeployDepositRouter 的 7 筆交易：沒有 `--slow` 時同一個帳戶的 `eth_sendRawTransaction` 最多 2 筆同時在途，`--slow` 時 1 筆（各 3 次，結果相同）。
+- anvil 的行為：同一個帳戶並行、亂序送出 8 筆，200 輪中有 1 輪只上鏈 2 筆、6 筆永遠留在 `queued`（`txpool_status` 為 `queued: 0x6`），即使 nonce 已補齊。按順序同時送 2 筆的 1000 輪沒有重現；所以 forge 卡住的確切狀態（是否就是留在 queued）沒有在真正卡住的那一次被記下——之後若再發生，錯誤訊息會附上 anvil 的 `txpool_status`。測試網的部署腳本本來就加 `--slow`。
+- 卡住之後的第二個問題：e14 的 before 失敗後，行程又停了 4 分鐘以上沒有結束（已啟動的證明服務、RPC 代理與 anvil 沒有關閉），舊程式會一直等到 600 秒的檔案逾時；舊 harness 在逾時時以 SIGTERM 結束、沒有 hook，留下 anvil。
+- 修正後：不加 `--slow` 的整套測試（為了觀察而暫時關閉）與加上的整套測試都沒有再卡住；H01 驗證失敗或卡住時行程在幾秒內結束、不留下 anvil。
+
+**U-9 的 RPC 次數**（`txpool.test.js`「U-9 一輪的 RPC 次數」）：
+
+| 一輪 | 修正前 | 修正後 |
+|---|---|---|
+| 有收據（上鏈），1 個版本 | nonce、收據、鏈上時間：3 次 | nonce、收據：2 次 |
+| 2 個版本、加價到期、已到上限 | nonce、收據 ×2（依序）、鏈上時間、行情：5 次 | nonce、收據 ×2（同時）、鏈上時間：4 次 |
+| 在途、有期限（settleBy） | nonce、收據 ×n、鏈上時間 | 相同（期限條件需要鏈上時間） |
+
+輪詢間隔：Gateway 送出後等待收據由 500ms 改為 1 秒（`POLL_MS`；每輪 2＋n 次呼叫，Base 約 2 秒一個區塊，500ms 有一半以上是空查）。
+SDK 的 `pollMs` 預設 1 秒維持：自行結算在 Gateway 停機時才用、`waitTimeoutMs` 預設 60 秒，每輪 2～3 次呼叫，在公開 RPC 的限流內；可由 `limits.pollMs` 調整。
+
+**行為改變的影響**：曾被接受的在途交易在期限前不再因為一直被拒而放棄；拒絕的原因（例如節點的手續費上限設定）排除之前，同一個付 gas 的帳戶不送新批次。
+Runbook §4.4 與供應商指南 §4 已寫明如何辨認（「曾被接受」看 `broadcasts[].result` 是否出現 `accepted`／`known`）。
+
+#### 第二部分：減法與整理
+
+不改 API、ABI、OpenAPI、資料庫 schema、簽名格式、錯誤碼與對外的錯誤訊息；沒有修改 `foundry/src`；`Vault` 的 `creditUser`、`creditTreasury`、
+`debitUserToTreasury` 未動（FIX_PLAN CP-12）；`Backend/sdk/` 仍不引用 `Backend/src/`（單元測試「sdk 不引用 Gateway 的程式」）。
+
+| 項目 | 刪除／合併 | 證據 |
+|---|---|---|
+| 在途紀錄的欄位 | `recordOf`、`relayRecord`、SDK `_normalize` 各寫一份的 §17.1 欄位預設值 → `txpool.normalizeRecord` | 三處的欄位與預設值逐一相同；nonce 為 null（Gasless 舊列）時保持 null |
+| 紀錄 → txState | `stateOf` 與 `relayState` → `src/chain/txversion.js` 的 `stateOf` | 兩個函式內容相同 |
+| `ACCEPTED_LIKE` | 兩個 worker 各一份 → `txpool.ACCEPTED_LIKE` | 同一個集合（accepted、known） |
+| 最近一次的廣播結果 | 各處取 `broadcasts` 最後一筆 → `txpool.latestBroadcast` | 第四輪的格式最近的在最後；舊格式合併後最後一筆相同 |
+| 遮掉網址 | 七處相同的正規式（txrunner、SDK settle 與 index、provider-settle、gaslessRelayer 兩處、alerts）→ `sdk/common/redact.js` | 只合併「網址換成 `<url>`」這一步；各處的文字來源、長度與空白處理不變（這些訊息出現在 API 與 SDK 的結果中，所以三個 `shortError`／`errText`／`_short` 不合成一個） |
+| 沒有呼叫者的函式 | `settlementService.invalidateFeeCache`、`alerts._resetThrottle`、`eip712.recoverSettlementAttestationSigner`、`ledger.lockAccounts`、`indexer/handlers.resetInterfaces`、`reconciliation.lastResult`（與 `_last`）、`abis.EXIT_STATUS`、`chain.getRegistry`；`txrunner` 的 `shortError` 從匯出移除 | 以名稱搜尋整個 repo（Backend 的 src、sdk、scripts、test、examples、experiments，frontend，文件）：除了定義與匯出之外沒有引用 |
+| 測試輔助 | e11／e12 的 `providerRun` → `env.providerRun`；x03／e14 的 `withdraw` → `env.requestWithdraw`（加 `extra`）；x03／e14 的 `todayBudget` → `xc.relayWithdrawBudgetUsed()` | 送出的請求內容、時間戳的預設值與錯誤處理逐一相同（e12 以 `expectFail: true` 保持不拋錯） |
+| 過時的註解 | settlementPoster、SDK settle、gaslessRelayer 開頭與 SDK 預設值的放棄條件；provider-settle 的字面值 `"retryable"` → `txpool.CLASS.RETRYABLE` | 第三輪的說明與第四輪的規則不符 |
+
+行數（不含 `abis.generated.json`；`src`、`sdk`、`scripts` 不含測試，`test` 另計）：
+
+| | fafaca1（開始） | 第一部分之後（bd0eced） | 第二部分之後 | 第二部分的變化 |
+|---|---|---|---|---|
+| `Backend/src` | 10,802 | 10,857 | 10,798 | −59 |
+| `Backend/sdk` | 3,365 | 3,511 | 3,545 | +34（新增共用的 `redact.js` 與 `normalizeRecord`，取代 src 與 sdk 中的重複） |
+| `Backend/scripts` | 1,653 | 1,653 | 1,654 | +1 |
+| `Backend/test` | 13,595 | 14,310 | 14,291 | −19（H01 另計，見 §16.8） |
+
+**沒有處理的候選與原因**：
+- `provider-settle.js` 與 `settle.js` 的重試／計數：兩者在不同層——`settle.js` 回報一次呼叫內的 `rpcErrors`／`ioErrors`，腳本計算連續失敗的輪數並退避；最終狀態由 `settle.js` 的 `items[].final` 決定、腳本只彙整。沒有找到重複的邏輯，不合併。
+- 三個錯誤文字函式（`txrunner.shortError`、gaslessRelayer `errText`、SDK `_short`）：輸出不同（來源、300／160 字、是否壓縮空白），合成一個會改變對外的訊息；只合併了遮掉網址的規則。
+- 只在檔內使用、但仍被匯出的名稱（例如 `ledger.COLUMN`、`indexer.processLog`、`expiryCron.expireLocked`、`luaScripts.*`、`scripts/testnet/lib.js` 的 `KEYS_FILE` 等）：刪掉匯出不減少任何邏輯，部分供維運時手動呼叫；SDK 對外的 `AgentError`、`e2ee.VERSION`、`EXPORT_FORMAT`、`REJECT_REASONS` 屬於參考實作的介面，保留。
+- `.env.example`：逐一搜尋每個鍵，全部仍被程式讀取，沒有可刪的設定。
+- 超過 150 行的函式：`selfSettle`（約 180 行）與 `runRound`（約 150 行）。拆分需要搬動在途紀錄與項目狀態的共用變數，風險大於收益，本輪不拆。
+- 測試中的一行常數與小函式（`USDC`、`sleep`、`newSalt`）：各檔一行，合併不減少邏輯。
+- 單元測試中三個 `fakeChain`（selfsettle、provider-settle-script、txpool）：模擬的對象不同（ethers provider、腳本的 run、txrunner 的 io），不是重複。
