@@ -45,14 +45,6 @@ async function lockAccount(tx, address) {
   return rows[0];
 }
 
-/** 依地址排序後逐一鎖定，避免不同交易以相反順序取鎖造成死鎖 */
-async function lockAccounts(tx, addresses) {
-  const sorted = [...new Set(addresses.map(addr))].sort();
-  const out = {};
-  for (const a of sorted) out[a] = await lockAccount(tx, a);
-  return out;
-}
-
 async function getAccount(client, address) {
   const row = await client.account.findUnique({ where: { address: addr(address) } });
   return (
@@ -200,7 +192,6 @@ module.exports = {
   BUCKET,
   COLUMN,
   lockAccount,
-  lockAccounts,
   getAccount,
   spendable,
   applyOp,

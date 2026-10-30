@@ -56,11 +56,6 @@ function _hasEvent(abi, fragment) {
   return abi.some((x) => x.type === "event" && x.name === name);
 }
 
-/** 測試或重新部署後清除解碼快取 */
-function resetInterfaces() {
-  _ifaces = null;
-}
-
 function watchedAddresses() {
   const c = config.chain.contracts;
   const list = [c.vault, c.registry, c.dispute, c.exitManager];
@@ -869,4 +864,4 @@ async function revert(tx, record) {
 // 測試用：確認每個合約事件都有處理方式（沒有的事件會被當成死信，並以 '*' 暫停全部帳戶）
 const _handlerTable = { HANDLERS, COMMON, IGNORED };
 
-module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, resetInterfaces, contractNameOf, _handlerTable };
+module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, contractNameOf, _handlerTable };

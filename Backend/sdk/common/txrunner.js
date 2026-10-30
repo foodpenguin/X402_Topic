@@ -209,4 +209,4 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
   return result("pending", { reason: "conflict" });
 }
 
-module.exports = { runRound, isConflict, shortError };
+module.exports = { runRound, isConflict };

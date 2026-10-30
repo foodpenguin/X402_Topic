@@ -37,9 +37,4 @@ async function notify(key, event) {
   }
 }
 
-/** 測試用：清除節流紀錄 */
-function _resetThrottle() {
-  _sentAt.clear();
-}
-
-module.exports = { notify, _resetThrottle };
+module.exports = { notify };

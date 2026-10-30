@@ -44,7 +44,6 @@ function _contract(name, address, abi, runner) {
 }
 
 const getVault = (runner) => _contract("vault", config.chain.contracts.vault, abis.VAULT_ABI, runner);
-const getRegistry = (runner) => _contract("registry", config.chain.contracts.registry, abis.REGISTRY_ABI, runner);
 const getDispute = (runner) => _contract("dispute", config.chain.contracts.dispute, abis.DISPUTE_ABI, runner);
 const getExitManager = (runner) =>
   _contract("exitManager", config.chain.contracts.exitManager, abis.EXIT_MANAGER_ABI, runner);
@@ -244,7 +243,6 @@ module.exports = {
   getProvider,
   resetProvider,
   getVault,
-  getRegistry,
   getDispute,
   getExitManager,
   getUsdc,

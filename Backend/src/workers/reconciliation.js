@@ -28,8 +28,6 @@ const chain = require("../chain");
 const { stateId } = require("../indexer/status");
 const { makeLoop, log } = require("./loop");
 
-let _last = null;
-
 function sumOnChainBuckets(a) {
   return a.available + a.locked + a.spentUnposted + a.withdrawPending;
 }
@@ -145,7 +143,6 @@ async function runOnce({ repairRedis = true } = {}) {
     log("info", "reconciliation", "redis projection repaired from PostgreSQL", { repaired: out.redisRepaired });
   }
 
-  _last = out;
   // 對帳在 worker 行程執行；/admin/metrics 在 API 行程，從資料庫讀（BP-2）
   await prisma.reconciliationRun
     .upsert({
@@ -187,10 +184,6 @@ async function _updateHolds(prisma, out, compared) {
   else await clear({ kind: "CHAIN_UNKNOWN", account: "*" });
 }
 
-function lastResult() {
-  return _last;
-}
-
 /** 最近一次對帳（任何行程執行的）；沒有紀錄時為 null */
 async function lastPersisted(prisma = getPrisma()) {
   const row = await prisma.reconciliationRun.findUnique({ where: { id: stateId() } });
@@ -199,4 +192,4 @@ async function lastPersisted(prisma = getPrisma()) {
 
 const loop = makeLoop("reconciliation", () => config.workers.reconciliationMs, () => runOnce());
 
-module.exports = { ...loop, runOnce, lastResult, lastPersisted };
+module.exports = { ...loop, runOnce, lastPersisted };

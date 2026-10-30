@@ -59,10 +59,6 @@ async function _settlementFeeBps() {
   return _feeBps.value;
 }
 
-function invalidateFeeCache() {
-  _feeBps = { value: null, at: 0 };
-}
-
 async function _saveEvidence(client, ticket, report, signature, accepted, rejectReason) {
   // 唯一鍵 (macaroonIdHash, signature)：同一份簽名只存一次
   await client.usageReportEvidence.upsert({
@@ -269,4 +265,4 @@ async function reportUsageBatch({ reports, requestId }) {
   };
 }
 
-module.exports = { reportUsage, reportUsageBatch, findTicket, isLegacy, invalidateFeeCache };
+module.exports = { reportUsage, reportUsageBatch, findTicket, isLegacy };
