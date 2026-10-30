@@ -47,6 +47,7 @@ const { ethers } = require("ethers");
 const credential = require("../sdk/common/credential");
 const { selfSettle, memoryPendingTx } = require("../sdk/provider/settle");
 const txpool = require("../sdk/common/txpool");
+const { shortMessage } = require("../sdk/common/redact");
 const { loadEvidenceFile } = require("../sdk/provider/evidence");
 
 const VAULT_ABI = require(path.join(__dirname, "..", "src", "chain", "abis.generated.json")).Vault;
@@ -111,7 +112,7 @@ async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTime
       if (progressed) delay = initialDelayMs;
       rpcFailed = !progressed && (out.rpcErrors || 0) > 0;
     } catch (e) {
-      error = String(e.shortMessage || e.message).replace(/https?:\/\/\S+/g, "<url>");
+      error = shortMessage(e);
       if (e.code === "INVALID_EVIDENCE") return { out, all, rounds, ok: false, reason: "invalid-evidence", error };
       if (txpool.classifyBroadcastError(e) !== "retryable") return { out, all, rounds, ok: false, reason: "error", error };
       rpcFailed = true;

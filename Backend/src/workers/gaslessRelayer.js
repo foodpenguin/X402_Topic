@@ -43,6 +43,7 @@ const clock = require("../core/clock");
 const txpool = require("../../sdk/common/txpool");
 const txrunner = require("../../sdk/common/txrunner");
 const { versionFromRaw, legacyBroadcasts, stateOf } = require("../chain/txversion");
+const { redactUrls, shortMessage } = require("../../sdk/common/redact");
 
 const { KIND } = gasless;
 const BATCH = 25;
@@ -64,7 +65,7 @@ function ownQueue(name) {
 const queueOf = (kind) => (kind === KIND.BURN ? ownQueue("source") : gasless.hasDedicatedRelayer() ? ownQueue("destination") : withSender);
 
 // 錯誤訊息會經 API 對外顯示：去掉可能含金鑰的網址
-const errText = (e) => String(e.shortMessage || e.message).replace(/https?:\/\/\S+/g, "<url>").slice(0, 300);
+const errText = (e) => shortMessage(e).slice(0, 300);
 
 /** 只更新仍未結案的列（不會把終態改回去） */
 async function touch(prisma, r, data = {}) {
@@ -168,7 +169,7 @@ function relayIo(prisma, r, provider, relayerAddress, head) {
       // 錯誤訊息會經 API 對外顯示：沒有得到節點判斷的寫「結果未知」，節點明確拒絕的寫出分類（§17.3）
       if (lastB && !txpool.ACCEPTED_LIKE.has(lastB.result)) {
         const what = lastB.result === txpool.CLASS.RETRYABLE ? "broadcast outcome unknown" : `broadcast ${lastB.result}`;
-        data.lastError = `${what}: ${lastB.error}`.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300);
+        data.lastError = redactUrls(`${what}: ${lastB.error}`).slice(0, 300);
       }
       const w = await prisma.relayRequest.updateMany({ where: { id: r.id, status: "SENT", txHash: r.txHash, txRev: rec._rev }, data });
       if (w.count !== 1) throw Object.assign(new Error("relay request was updated by another process"), { code: "STORE_CONFLICT" });

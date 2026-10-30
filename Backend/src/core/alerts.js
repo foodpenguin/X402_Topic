@@ -8,6 +8,7 @@
 "use strict";
 
 const { config } = require("./config");
+const { redactUrls } = require("../../sdk/common/redact");
 
 const _sentAt = new Map(); // 類別 → 上次送出的時間（行程內節流）
 
@@ -31,7 +32,7 @@ async function notify(key, event) {
     if (!res.ok) throw new Error(`webhook responded ${res.status}`);
     return true;
   } catch (e) {
-    console.error(JSON.stringify({ level: "error", component: "alerts", msg: "alert webhook failed", key, error: String(e.message).replace(/https?:\/\/\S+/g, "<url>") }));
+    console.error(JSON.stringify({ level: "error", component: "alerts", msg: "alert webhook failed", key, error: redactUrls(e.message) }));
     return false;
   }
 }

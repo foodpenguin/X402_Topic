@@ -14,11 +14,12 @@
 "use strict";
 
 const txpool = require("./txpool");
+const { redactUrls } = require("./redact");
 
 const isConflict = (e) => e && e.code === "STORE_CONFLICT";
 
 function shortError(e) {
-  return txpool.errText(e).replace(/https?:\/\/\S+/g, "<url>").replace(/\s+/g, " ").trim().slice(0, 300);
+  return redactUrls(txpool.errText(e)).replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
 /** 廣播一次並分類（不拋錯） */

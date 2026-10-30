@@ -30,6 +30,7 @@ const session = require("../common/session");
 const e2ee = require("../common/e2ee");
 const { MemoryStore, FileStore, StoreConflict } = require("./store");
 const { selfSettle, SKIP, DEFAULTS: SETTLE_DEFAULTS } = require("./settle");
+const { shortMessage } = require("../common/redact");
 const { ALREADY_SETTLED, DEADLINE_PASSED } = SKIP;
 
 const H = t.HEADERS;
@@ -638,7 +639,7 @@ function createProvider(o) {
     if (autoSettle) {
       // 送鏈失敗不影響回報；佔用的時間戳已寫入 store，retrySeconds 之後再試
       out.autoSettle = await _autoSettle().catch((e) => {
-        const error = String(e.shortMessage || e.message).replace(/https?:\/\/\S+/g, "<url>"); // RPC 網址可能帶有金鑰，不寫進日誌
+        const error = shortMessage(e); // RPC 網址可能帶有金鑰，不寫進日誌
         log("error", "auto self-settle failed; will retry", { error });
         return { error };
       });

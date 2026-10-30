@@ -26,6 +26,7 @@ const { ethers } = require("ethers");
 const { toSettlementItem } = require("../common/credential");
 const txpool = require("../common/txpool");
 const txrunner = require("../common/txrunner");
+const { redactUrls } = require("../common/redact");
 
 const VAULT_ABI = [
   "function SETTLEMENT_GRACE() view returns (uint256)",
@@ -326,7 +327,7 @@ function _skipRest(batches, queue, setItem, reason) {
 }
 
 function _short(e) {
-  return errText(e).replace(/https?:\/\/\S+/g, "<url>").trim().slice(0, 160);
+  return redactUrls(errText(e)).trim().slice(0, 160);
 }
 
 // postSettlement(items[]) 的固定部分：selector、陣列的 offset、陣列長度
