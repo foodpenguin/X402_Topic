@@ -1,4 +1,4 @@
-// E14：交易的重送、加價與放棄——以 anvil 的真實交易池驗證（第三輪審查 T-1～T-6、T-9；規格 v3 §17）
+// E14：交易的重送、加價與放棄——以 anvil 的真實交易池驗證（第三輪審查 T-1～T-6、T-9；第四輪審查 U-2、U-3、U-5；規格 v3 §17）
 //
 // anvil 關閉自動出塊（evm_setAutomine false），由測試決定何時出塊；交易池的行為（替換、移出、拒絕）都是 anvil 的真實行為：
 //   - anvil_setNextBlockBaseFeePerGas：base fee 上漲，maxFee 不足的交易在出塊時被移出交易池，重送得到 "max fee per gas less than block base fee"
@@ -353,26 +353,61 @@ test("D2 SDK：自己的版本已上鏈，但節點的收據落後（nonce 已�
   await assertCreditedOnce(ts);
 });
 
-test("E SDK：節點持續明確拒絕、而且兩次相隔的檢查都不在交易池 → 才放棄；項目重新預檢，下一批上鏈", async () => {
+test("E SDK（U-2）：曾被接受的版本被移出交易池後，節點一直明確拒絕、兩次相隔的檢查都不在交易池 → 期限之前不放棄（可能仍在別的節點的交易池）；原因排除後照常上鏈", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
   await automine(false);
   try {
-    await s.run(ev);
+    await s.run(ev); // v1 被接受（進入交易池）
     const [v1] = versionsOf(await s.record());
     await env.provider.send("anvil_dropTransaction", [v1.hash]);
     // 區塊 gas 上限低於這筆交易的 gasLimit：anvil 每次重送都明確拒絕
     await env.provider.send("evm_setBlockGasLimit", [ethers.toQuantity(tx(v1.raw).gasLimit - 1n)]);
 
     let out;
+    const alerts = [];
+    for (const dt of [1_000, 1_000, 1_000, 10_000, 10_000]) {
+      s.clock.t += dt; // 總共 23 秒：還不到加價的 60 秒
+      out = await s.run(ev);
+      alerts.push(...out.alerts);
+    }
+    const rec = await s.record();
+    assert.ok(rec, `not abandoned: ${j(alerts)}`);
+    assert.ok(!alerts.some((a) => a.type === "inflight_abandoned"), j(alerts));
+    assert.ok(rec.rejections >= 2, `rejected repeatedly (${rec.rejections})`);
+    assert.ok(rec.versions[0].broadcasts.some((b) => b.result === "rejected" && /intrinsic gas too high/.test(b.error)), j(rec.versions[0]));
+    assert.equal(rec.versions.length, 1, "explicit rejections are not a fee problem: no bump");
+
+    await env.provider.send("evm_setBlockGasLimit", [ethers.toQuantity(30_000_000)]);
+    s.clock.t += 1_000;
+    await s.run(ev); // 重送同一個版本，重新進入交易池
+    await mine();
+    assert.equal((await s.run(ev)).applied, 1);
+    assert.equal((await receipt(v1.hash)).status, 1, "the same transaction was mined");
+  } finally {
+    await cleanup();
+  }
+  await assertCreditedOnce(ts);
+});
+
+test("E SDK：節點從一開始就一直明確拒絕（從未被接受）、兩次相隔的檢查都不在交易池 → 才放棄；項目重新預檢，下一批上鏈", async () => {
+  const s = sdkRunner();
+  const ts = await tickets(1);
+  const ev = ts.map((t) => t.evidence);
+  const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
+  await automine(false);
+  env.faults.rules.push({ method: "eth_sendRawTransaction", mode: "error", code: reject.code, message: reject.message });
+  try {
+    let out = await s.run(ev);
+    const [v1] = versionsOf(await s.record());
     for (let i = 0; i < 3; i++) {
       s.clock.t += 1_000;
       out = await s.run(ev);
     }
     const rec = await s.record();
     assert.ok(rec, `not abandoned before the second pool check: ${j(out.alerts)}`);
-    assert.ok(rec.versions[0].broadcasts.some((b) => b.result === "rejected" && /intrinsic gas too high/.test(b.error)), j(rec.versions[0]));
+    assert.ok(rec.versions[0].broadcasts.every((b) => b.result === "rejected"), j(rec.versions[0]));
 
     s.clock.t += 10_000;
     out = await s.run(ev);
@@ -380,7 +415,7 @@ test("E SDK：節點持續明確拒絕、而且兩次相隔的檢查都不在交
     assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned"), j(out.alerts));
     assert.ok(out.items.every((i) => /abandoned/.test(i.reason || "")), j(out.items));
 
-    await env.provider.send("evm_setBlockGasLimit", [ethers.toQuantity(30_000_000)]);
+    env.faults.rules.length = 0;
     s.clock.t += 1_000;
     out = await s.run(ev);
     const [n1] = versionsOf(await s.record());
@@ -425,7 +460,7 @@ test("E2 SDK（T-4）：一直被明確拒絕、但版本仍在交易池（例�
   await assertCreditedOnce(ts);
 });
 
-test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ 告警並寫明原因、繼續重試、不計入放棄；補足後上鏈", async () => {
+test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ 告警並寫明原因、繼續重試、不計入放棄、不加價（U-5）；補足後以第一版的手續費上鏈", async () => {
   const s = sdkRunner("provider2");
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -435,13 +470,14 @@ test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ �
     await env.provider.send("anvil_setBalance", [s.wallet.address, "0x0"]);
     let out = await s.run(ev);
     const alerts = [...out.alerts];
-    for (let i = 0; i < 4; i++) {
-      s.clock.t += 11_000;
+    for (let i = 0; i < 6; i++) {
+      s.clock.t += 61_000; // 每次都超過加價的 60 秒：餘額不足不是手續費的問題，不加價
       out = await s.run(ev);
       alerts.push(...out.alerts);
     }
     const rec = await s.record();
     assert.ok(rec, `not abandoned: ${j(alerts)}`);
+    assert.equal(rec.versions.length, 1, `no bumped versions while the gas account could not pay (${rec.versions.length})`);
     assert.ok(alerts.some((a) => a.type === "insufficient_funds" && a.reason.includes(s.wallet.address)), j(alerts));
     assert.ok(!alerts.some((a) => a.type === "inflight_abandoned"));
     assert.ok(rec.versions[0].broadcasts.some((b) => b.result === "insufficient-funds" && /Insufficient funds for gas \* price \+ value/.test(b.error)), j(rec.versions[0]));
@@ -451,6 +487,7 @@ test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ �
     await s.run(ev);
     await mine();
     assert.equal((await s.run(ev)).applied, 1);
+    assert.equal((await receipt(rec.versions[0].hash)).status, 1, "the first version (its fee, not the cap) was mined");
   } finally {
     await env.provider.send("anvil_setBalance", [s.wallet.address, ethers.toQuantity(balance)]);
     await cleanup();
@@ -744,7 +781,7 @@ test("D2 Gateway：自己的版本已上鏈，但節點的收據落後 → 寬�
   await assertPosted(ts);
 });
 
-test("E Gateway：節點持續明確拒絕、兩次相隔的檢查都不在交易池 → 放棄（DROPPED，註明原因），項目重新排入，下一批以同一個 nonce 上鏈", async () => {
+test("E Gateway（U-2）：曾被接受的版本被移出交易池後一直被明確拒絕、兩次相隔的檢查都不在交易池 → 期限之前不放棄（SENDING）、不另送一批；原因排除後照常上鏈", async () => {
   const ts = await tickets(1);
   await withGateway({}, async () => {
     await automine(false);
@@ -755,17 +792,50 @@ test("E Gateway：節點持續明確拒絕、兩次相隔的檢查都不在交�
       await env.provider.send("anvil_dropTransaction", [v1.hash]);
       await env.provider.send("evm_setBlockGasLimit", [ethers.toQuantity(tx(v1.raw).gasLimit - 1n)]);
       for (let i = 0; i < 3; i++) await gw();
-      assert.equal((await stxOf(stx.id)).status, "SENDING", "not abandoned before the second pool check");
+      await sleep(1_100);
+      await gw();
+      await gw();
+      const kept = await stxOf(stx.id);
+      assert.equal(kept.status, "SENDING", `not abandoned: ${j({ status: kept.status, error: kept.error })}`);
+      assert.ok(kept.txState.rejections >= 2, `rejected repeatedly (${kept.txState.rejections})`);
+      assert.ok(kept.txState.versions[0].broadcasts.some((b) => b.result === "rejected" && /intrinsic gas too high/.test(b.error)), j(kept.txState.versions[0]));
+      assert.equal((await latestStx()).id, stx.id, "no second batch for the same items");
 
       await env.provider.send("evm_setBlockGasLimit", [ethers.toQuantity(30_000_000)]);
+      await gw(); // 重送同一個版本，重新進入交易池
+      await mine();
+      await gw();
+      const mined = await stxOf(stx.id);
+      assert.equal(mined.status, "MINED");
+      assert.equal(mined.txHash, v1.hash);
+    } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted(ts);
+});
+
+test("E Gateway：節點從一開始就一直明確拒絕（從未被接受）、兩次相隔的檢查都不在交易池 → 放棄（DROPPED，註明原因），項目重新排入，下一批以同一個 nonce 上鏈", async () => {
+  const ts = await tickets(1);
+  const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
+  await withGateway({}, async () => {
+    await automine(false);
+    env.faults.rules.push({ method: "eth_sendRawTransaction", mode: "error", code: reject.code, message: reject.message });
+    try {
+      await gw();
+      const stx = await latestStx();
+      for (let i = 0; i < 3; i++) await gw();
+      assert.equal((await stxOf(stx.id)).status, "SENDING", "not abandoned before the second pool check");
+
+      env.faults.rules.length = 0;
       await sleep(1_100);
       await gw();
       const abandoned = await stxOf(stx.id);
       assert.equal(abandoned.status, "DROPPED", `abandoned: ${j({ status: abandoned.status, error: abandoned.error })}`);
       assert.match(abandoned.error, /abandon/);
-      // 每一次被拒都以 anvil 的原始訊息記錄在版本上（紀錄保留在結案的資料列）
+      // 每一次被拒都以節點的原始訊息記錄在版本上（紀錄保留在結案的資料列）
       const vs = await gwVersions(stx.id);
-      assert.ok((vs[0].broadcasts || []).some((b) => b.result === "rejected" && /intrinsic gas too high/.test(b.error)), j(vs[0]));
+      assert.ok((vs[0].broadcasts || []).some((b) => b.result === "rejected" && /exceeds block gas limit/.test(b.error)), j(vs[0]));
       const next = await latestStx();
       assert.notEqual(next.id, stx.id);
       assert.equal(next.txNonce, stx.txNonce, "the nonce was never used: the next batch reuses it");
@@ -773,6 +843,34 @@ test("E Gateway：節點持續明確拒絕、兩次相隔的檢查都不在交�
       await gw();
       assert.equal((await stxOf(next.id)).status, "MINED", "the rebuilt batch (possibly byte-identical to the abandoned one) is mined");
     } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted(ts);
+});
+
+test("U-3 Gateway：批次在送出後的等待中被放棄（一直被明確拒絕）→ 這次執行不再以同樣的項目建立新的交易；下一次執行重新預檢後上鏈", async () => {
+  const ts = await tickets(1);
+  const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
+  const s = env.config.settlement;
+  const savedMax = s.maxBatchesPerRun;
+  await withGateway({ maxRejections: 1, absentRecheckMs: 0 }, async () => {
+    s.maxBatchesPerRun = 4;
+    env.faults.rules.push({ method: "eth_sendRawTransaction", mode: "error", code: reject.code, message: reject.message });
+    try {
+      const before = await env.prisma.settlementTx.count();
+      await env.workers.settlement.runOnce({ waitMs: 8_000 }); // 送出後等待收據：一輪一輪重送、被拒，最後放棄
+      const created = await env.prisma.settlementTx.findMany({ orderBy: { createdAt: "asc" }, skip: before });
+      assert.equal(created.length, 1, `one in-flight record per run: ${j(created.map((c) => ({ status: c.status, error: c.error })))}`);
+      assert.equal(created[0].status, "DROPPED");
+      assert.match(created[0].error, /abandon/);
+
+      env.faults.rules.length = 0;
+      await gw();
+      await gw();
+      assert.equal((await latestStx()).status, "MINED");
+    } finally {
+      s.maxBatchesPerRun = savedMax;
       await cleanup();
     }
   });
