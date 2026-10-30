@@ -48,7 +48,10 @@ async function assertAllStopped(ports, ms = 5_000) {
 function run(args, { timeoutMs = 120_000, onOutput = null } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const p = spawn(process.execPath, args, { cwd: path.join(__dirname, "..", ".."), stdio: ["ignore", "pipe", "pipe"] });
+    // 外層的測試執行器設定的 NODE_TEST_CONTEXT 會讓裡面的 node --test 拒絕執行檔案：子行程不帶它
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const p = spawn(process.execPath, args, { cwd: path.join(__dirname, "..", ".."), env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     const add = (d) => {
       out += d;
