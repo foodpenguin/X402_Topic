@@ -114,7 +114,7 @@ async function settleUntilDone({ run, sleep = (ms) => new Promise((r) => setTime
     } catch (e) {
       error = shortMessage(e);
       if (e.code === "INVALID_EVIDENCE") return { out, all, rounds, ok: false, reason: "invalid-evidence", error };
-      if (txpool.classifyBroadcastError(e) !== "retryable") return { out, all, rounds, ok: false, reason: "error", error };
+      if (txpool.classifyBroadcastError(e) !== txpool.CLASS.RETRYABLE) return { out, all, rounds, ok: false, reason: "error", error };
       rpcFailed = true;
     }
     if (rpcFailed) {
