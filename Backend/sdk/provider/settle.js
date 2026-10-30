@@ -143,8 +143,9 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   const vault = new ethers.Contract(vaultAddr, vaultAbi || VAULT_ABI, wallet);
   const store = pendingTx || memoryPendingTx();
   // rpcErrors：這一輪遇到的 RPC 錯誤次數（連線、逾時、限流；含在途交易的查詢與重送），呼叫端可據以判斷是否該停止（第二輪審查 S-7）
+  // ioErrors：在途交易的簽名或 pendingTx store 讀寫失敗的次數（不拋出；在途交易留到下一輪，第四輪審查 U-7）
   // chainNow：這一輪讀到的鏈上時間（秒）；讀不到時為 null
-  const out = { vault: vaultAddr, chainId: Number(chainId), dryRun, items: [], posted: 0, tx: null, txs: [], applied: 0, rejected: [], pending: null, alerts: [], rpcErrors: 0, chainNow: null };
+  const out = { vault: vaultAddr, chainId: Number(chainId), dryRun, items: [], posted: 0, tx: null, txs: [], applied: 0, rejected: [], pending: null, alerts: [], rpcErrors: 0, ioErrors: 0, chainNow: null };
   const byId = new Map(); // macaroonId（小寫）→ out.items 的列
 
   const setItem = (id, row) => {
@@ -380,9 +381,19 @@ async function _signAndSave({ provider, wallet, vault, store, batch, gas, L, now
   return rec;
 }
 
+// 第三輪審查之前的版本以 status 記下最後一次廣播的結果：accepted（節點接受或已在池中）｜underpriced｜nonce-used｜unsent（沒有得到節點的接受）｜null
+const LEGACY_STATUS = { accepted: txpool.CLASS.ACCEPTED, underpriced: txpool.CLASS.REPLACEMENT_UNDERPRICED, "nonce-used": txpool.CLASS.NONCE_USED };
+
+/** 舊版本的 status 轉成一筆廣播紀錄（「是否曾被接受」決定放棄與加價的條件；第四輪審查 U-2、U-5） */
+function _legacyBroadcasts(v) {
+  const result = LEGACY_STATUS[v.status];
+  const at = Number(v.sentAt ?? v.signedAt);
+  return result && Number.isFinite(at) ? [{ result, count: 1, first: at, last: at, error: null }] : [];
+}
+
 /**
  * 舊格式的在途紀錄（第三輪審查之前：版本有 status／sentAt、沒有 broadcasts）轉成共用的格式；版本與原始交易照舊保留。
- * 舊的 status（例如 underpriced）不再使用：依規則 2，任何版本都不會被永久排除。
+ * 舊的 status 只轉成廣播紀錄，不再用來排除版本：依規則 2，任何版本都不會被永久排除。
  */
 function _normalize(rec) {
   if (!rec) return null;
@@ -403,7 +414,7 @@ function _normalize(rec) {
       maxPriorityFeePerGas: v.maxPriorityFeePerGas ?? null,
       gasPrice: v.gasPrice ?? null,
       signedAt: Number(v.signedAt ?? v.sentAt),
-      broadcasts: Array.isArray(v.broadcasts) ? v.broadcasts : [],
+      broadcasts: Array.isArray(v.broadcasts) ? v.broadcasts : _legacyBroadcasts(v),
     })),
   };
 }
@@ -462,6 +473,7 @@ async function _drive({ provider, wallet, vault, store, rec, out, setItem, L, no
     const io = _io({ provider, wallet, store, rec: current || rec, out, nowMs });
     const r = await txrunner.runRound(io, current, policy);
     out.rpcErrors += r.rpcErrors;
+    out.ioErrors += r.ioErrors;
     for (const a of r.alerts) _alert(out, a.type, { from: rec.from, ...a, reason: a.type === "insufficient_funds" ? `gas account ${rec.from}: ${a.reason}` : a.reason });
     if (r.outcome !== "pending") out.pending = null; // 這筆已結案（或已由另一個行程處理）：不再是在途的交易
     if (r.outcome === "gone") return "gone";
@@ -469,7 +481,15 @@ async function _drive({ provider, wallet, vault, store, rec, out, setItem, L, no
       const final = r.record;
       // 結案以比較後寫入清除紀錄。衝突（另一個行程剛改動紀錄）時：上鏈是事實，紀錄若仍是同一筆交易就再清一次；
       // 被取代或放棄則重新讀取、重新判定（另一個行程可能剛建立了新版本）
-      const cleared = await _clear(store, final, r.outcome === "mined" ? r.hash : null);
+      let cleared;
+      try {
+        cleared = await _clear(store, final, r.outcome === "mined" ? r.hash : null);
+      } catch {
+        // store 寫不進去（例如磁碟 I/O）：結論仍然成立，照常回報；紀錄留在 store，下一次呼叫讀到後重新判定
+        //（上鏈的交易會再回報一次，以 macaroonId 標記的結果相同；第四輪審查 U-7）
+        out.ioErrors++;
+        cleared = "cleared";
+      }
       if (cleared === "retry") {
         current = null;
         continue;

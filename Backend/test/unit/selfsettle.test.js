@@ -528,6 +528,36 @@ test("S-4（依 §17 規則 2 改寫）：池中已有 v2、v2 的重送暫時�
 
 // ── 證據檔（FP-1）──────────────────────────────────────────
 
+test("U-7：pendingTx store 寫入失敗（EIO）時不拋錯：在途交易留在 store，這次呼叫回報 pending 與 ioErrors，下一次呼叫接續並結案", async () => {
+  const chain = fakeChain({ mine: false, minFee: 10n ** 30n }); // 留在交易池，直到 mineAll()
+  const evs = await evidences(2, chain.now);
+  const inner = memoryPendingTx();
+  let saves = 0;
+  // 第一次保存（簽名後、廣播前）成功；廣播之後寫回結果的那一次失敗
+  const pendingTx = {
+    load: () => inner.load(),
+    clear: () => inner.clear(),
+    async save(r) {
+      if (++saves === 2) throw Object.assign(new Error("EIO: i/o error, write"), { code: "EIO" });
+      return inner.save(r);
+    },
+  };
+  const c = testClock();
+  const first = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 0 } });
+  assert.equal(first.ioErrors, 1, JSON.stringify(first.pending));
+  assert.ok(first.items.every((i) => i.action === "pending"), JSON.stringify(first.items));
+  assert.equal(chain.broadcasts.length, 1, "the saved version was broadcast");
+  const stored = await inner.load();
+  assert.equal(stored.versions[0].hash, chain.broadcasts[0].hash, "the broadcast transaction is still recorded");
+
+  chain.mineAll();
+  c.advance(1_000);
+  const second = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { waitTimeoutMs: 0 } });
+  assert.equal(second.applied, 2);
+  assert.equal(new Set(chain.broadcasts.map((b) => b.hash)).size, 1, "nothing new was signed");
+  assert.equal(await inner.load(), null);
+});
+
 const FIXTURES = path.join(__dirname, "..", "fixtures");
 
 test("證據檔：前端整批匯出的檔案（items）可直接讀取；檔頭與每筆的 chainId、vault 一致", () => {
