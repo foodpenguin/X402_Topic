@@ -28,10 +28,13 @@ before(async () => {
   const b = await env.issue("user", "provider", 2_000000n);
   const c = await env.issue("user", "provider", 1_000000n);
   await env.report("provider", c.res.body.macaroonId, c.res.body.macaroonIdHash, 500000n);
-  const w = await env.requestWithdraw("user", "user", 1_000000n);
+  // 出金請求以 (帳戶, 金額, 時間戳) 識別：相同的請求是同一個請求的重送，Gateway 回傳同一張 proof（冪等）。
+  // 之後的請求以這個時間戳為基準各自加 1、2 秒，不依經過的時間決定，才不會意外與這一張相同（第四輪審查 U-0）
+  const wTs = env.clock.nowSec();
+  const w = await env.requestWithdraw("user", "user", 1_000000n, wTs);
   assert.equal(w.status, 200, j(w.body));
   await env.workers.outbox.drain();
-  tickets = { a: a.res.body, b: b.res.body, c: c.res.body, w: w.body };
+  tickets = { a: a.res.body, b: b.res.body, c: c.res.body, w: w.body, wTs };
 });
 after(async () => teardown(env));
 
@@ -135,8 +138,9 @@ test("E7 PG 由較舊的備份還原：Indexer 自斷點重放鏈上事件，帳
   await env.report("provider", d.res.body.macaroonId, d.res.body.macaroonIdHash, 800000n);
   await env.workers.settlement.runOnce();
   await env.executeWithdraw("user", tickets.w); // 備份時待用的 proof 被使用
-  const w2 = await env.requestWithdraw("user", "user", 1_000000n, env.clock.nowSec() - 5); // 備份後才簽的 proof
+  const w2 = await env.requestWithdraw("user", "user", 1_000000n, tickets.wTs + 1); // 備份後才簽的 proof（另一個請求）
   assert.equal(w2.status, 200, j(w2.body));
+  assert.equal(w2.body.replay, false, "a new request, not a replay of the first proof");
   await env.executeWithdraw("user", w2.body);
   await env.sync();
   await env.assertReconciled(assert);
@@ -186,8 +190,9 @@ test("E7 PG 由較舊的備份還原：Indexer 自斷點重放鏈上事件，帳
   assert.equal(acct.available + acct.locked + acct.spentUnposted + acct.withdrawPending, chainUser);
 
   // 7. 還原後仍可正常出金：nonce 起點已依鏈上事件往前推，不會配出已用過的 nonce
-  const w3 = await env.requestWithdraw("user", "user", 1_000000n, env.clock.nowSec() - 9);
+  const w3 = await env.requestWithdraw("user", "user", 1_000000n, tickets.wTs + 2);
   assert.equal(w3.status, 200, j(w3.body));
+  assert.equal(w3.body.replay, false);
   assert.equal(w3.body.nonce, 3);
   await env.executeWithdraw("user", w3.body);
   await env.assertReconciled(assert);
