@@ -181,6 +181,23 @@ function newRecord({ nonce, hash, raw, fees, signedAt, settleBy = null }) {
   };
 }
 
+/**
+ * 讀回的在途紀錄（store、資料表的 JSON 欄位）補上 §17.1 的欄位預設值。紀錄的欄位只在這裡與 newRecord 定義；
+ * 呼叫端自己的欄位（SDK 的 items、Gateway 的 _rev 等）由呼叫端另外加上。nonce 未知（null）時保持 null。
+ */
+function normalizeRecord(st) {
+  return {
+    nonce: st.nonce == null ? null : Number(st.nonce),
+    versions: st.versions,
+    rejections: st.rejections || 0,
+    belowMinimum: st.belowMinimum || 0,
+    capAlerted: !!st.capAlerted,
+    absentSince: st.absentSince ?? null,
+    nonceUsedSince: st.nonceUsedSince ?? null,
+    settleBy: st.settleBy == null ? null : Number(st.settleBy),
+  };
+}
+
 function version({ hash, raw, fees, signedAt }) {
   const type = Number(fees.type ?? (fees.maxFeePerGas != null ? 2 : 0));
   return {
@@ -444,6 +461,7 @@ module.exports = {
   nextFees,
   feeCap,
   newRecord,
+  normalizeRecord,
   addVersion,
   recordBroadcast,
   latestBroadcast,

@@ -6,7 +6,7 @@
 "use strict";
 
 const txpool = require("../../sdk/common/txpool");
-const { versionFromRaw, legacyBroadcasts } = require("../chain/txversion");
+const { versionFromRaw, legacyBroadcasts, stateOf } = require("../chain/txversion");
 
 /** 未結案的狀態 */
 const OPEN = ["PENDING", "SENDING"];
@@ -29,23 +29,7 @@ function recordOf(stx) {
       ...replacements.map((r) => versionFromRaw(r.rawTx, Date.parse(r.signedAt) || created)),
     ];
   }
-  return {
-    nonce: stx.txNonce,
-    versions,
-    rejections: st.rejections || 0,
-    belowMinimum: st.belowMinimum || 0,
-    capAlerted: !!st.capAlerted,
-    absentSince: st.absentSince ?? null,
-    nonceUsedSince: st.nonceUsedSince ?? null,
-    settleBy: st.settleBy ?? null,
-    _rev: stx.txRev,
-  };
-}
-
-/** 在途紀錄 → txState 欄位（不含 _rev） */
-function stateOf(rec) {
-  const { _rev, ...state } = rec;
-  return state;
+  return { ...txpool.normalizeRecord({ ...st, nonce: stx.txNonce, versions }), _rev: stx.txRev };
 }
 
 /** replacements 欄位與 txState 同步（給定的版本），供舊版程式讀取 */

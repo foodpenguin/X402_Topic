@@ -399,13 +399,7 @@ function _normalize(rec) {
   if (!rec) return null;
   return {
     ...rec,
-    nonce: Number(rec.nonce),
-    rejections: rec.rejections || 0,
-    belowMinimum: rec.belowMinimum || 0,
-    capAlerted: !!rec.capAlerted,
-    absentSince: rec.absentSince ?? null,
-    nonceUsedSince: rec.nonceUsedSince ?? null,
-    settleBy: rec.settleBy == null ? null : Number(rec.settleBy),
+    ...txpool.normalizeRecord(rec),
     versions: rec.versions.map((v) => ({
       hash: v.hash,
       raw: v.raw,

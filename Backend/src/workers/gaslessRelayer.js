@@ -42,7 +42,7 @@ const service = require("../gasless/service");
 const clock = require("../core/clock");
 const txpool = require("../../sdk/common/txpool");
 const txrunner = require("../../sdk/common/txrunner");
-const { versionFromRaw, legacyBroadcasts } = require("../chain/txversion");
+const { versionFromRaw, legacyBroadcasts, stateOf } = require("../chain/txversion");
 
 const { KIND } = gasless;
 const BATCH = 25;
@@ -50,7 +50,6 @@ const OPEN = ["QUEUED", "SENT"];
 const CONSUMED_MARK = "AUTHORIZATION_CONSUMED_EVENT_NOT_FOUND";
 // 清除已廣播的交易（重新建立前）：在途紀錄一併清空
 const CLEAR_TX = { txHash: null, rawTx: null, txNonce: null, sentAt: null, lastBroadcastAt: null, txState: {} };
-const ACCEPTED_LIKE = new Set([txpool.CLASS.ACCEPTED, txpool.CLASS.KNOWN]);
 
 // 每條鏈（每把代送者金鑰）一條佇列：同一把金鑰的交易必須依序送出。
 // 目標鏈沒有專用金鑰時與結算共用送出者金鑰，必須走同一條佇列（loop.withSender）。
@@ -150,22 +149,7 @@ function relayRecord(r) {
     const base = r.rawTx ? versionFromRaw(r.rawTx, signedAt) : { hash: r.txHash, raw: null, type: 2, maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: null, signedAt };
     versions = [{ ...base, broadcasts: legacyBroadcasts(signedAt) }];
   }
-  return {
-    nonce: r.txNonce,
-    versions,
-    rejections: st.rejections || 0,
-    belowMinimum: st.belowMinimum || 0,
-    capAlerted: !!st.capAlerted,
-    absentSince: st.absentSince ?? null,
-    nonceUsedSince: st.nonceUsedSince ?? null,
-    settleBy: Number(r.validBefore),
-    _rev: r.txRev,
-  };
-}
-
-function relayState(rec) {
-  const { _rev, ...state } = rec;
-  return state;
+  return { ...txpool.normalizeRecord({ ...st, nonce: r.txNonce, versions, settleBy: Number(r.validBefore) }), _rev: r.txRev };
 }
 
 /** txrunner 的 io：紀錄存在 RelayRequest（txState、txRev；同一筆交易才寫得進去） */
@@ -178,12 +162,11 @@ function relayIo(prisma, r, provider, relayerAddress, head) {
     async save(rec) {
       const all = rec.versions.flatMap((v) => v.broadcasts || []);
       const lastAt = all.reduce((m, b) => (m === null || b.last > m ? b.last : m), null);
-      const v = rec.versions[rec.versions.length - 1];
-      const lastB = (v.broadcasts || [])[(v.broadcasts || []).length - 1];
-      const data = { txState: relayState(rec), txRev: { increment: 1 } };
+      const lastB = txpool.latestBroadcast(rec.versions[rec.versions.length - 1]);
+      const data = { txState: stateOf(rec), txRev: { increment: 1 } };
       if (lastAt !== null) data.lastBroadcastAt = new Date(lastAt);
       // 錯誤訊息會經 API 對外顯示：沒有得到節點判斷的寫「結果未知」，節點明確拒絕的寫出分類（§17.3）
-      if (lastB && !ACCEPTED_LIKE.has(lastB.result)) {
+      if (lastB && !txpool.ACCEPTED_LIKE.has(lastB.result)) {
         const what = lastB.result === txpool.CLASS.RETRYABLE ? "broadcast outcome unknown" : `broadcast ${lastB.result}`;
         data.lastError = `${what}: ${lastB.error}`.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300);
       }
@@ -287,7 +270,7 @@ async function send(prisma, r, relayer, build) {
   const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
   if (!fresh || fresh.status !== "SENT" || fresh.txHash !== txHash) return "skipped";
   const first = await judgeSent(prisma, fresh, provider, relayer.address, {});
-  if (!first.broadcasts.some((b) => ACCEPTED_LIKE.has(b.result))) return "unknown";
+  if (!first.broadcasts.some((b) => txpool.ACCEPTED_LIKE.has(b.result))) return "unknown";
   let receipt;
   try {
     receipt = await provider.waitForTransaction(txHash, 1, config.gasless.txTimeoutMs);

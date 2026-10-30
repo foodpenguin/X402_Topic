@@ -1,6 +1,8 @@
 // src/chain/txversion.js
-// 由已簽名的原始交易組出在途紀錄的一個版本（規格 v3 §17.1；格式見 sdk/common/txpool.js）。
-// 用於第三輪審查之前寫入、還沒有 txState 的資料列（SettlementTx 的 txHash／rawTx／replacements、RelayRequest 的 rawTx）。
+// Gateway 的資料列（SettlementTx、RelayRequest）與共用的在途紀錄（規格 v3 §17.1；格式見 sdk/common/txpool.js）之間的共用轉換：
+//   - 由已簽名的原始交易組出一個版本：用於第三輪審查之前寫入、還沒有 txState 的資料列
+//    （SettlementTx 的 txHash／rawTx／replacements、RelayRequest 的 rawTx）
+//   - 紀錄 → txState 欄位（去掉比較後寫入用的 _rev）
 
 "use strict";
 
@@ -36,4 +38,10 @@ function legacyBroadcasts(at) {
   return [{ result: CLASS.ACCEPTED, count: 1, first: Number(at), last: Number(at), error: null, legacy: true }];
 }
 
-module.exports = { versionFromRaw, legacyBroadcasts };
+/** 在途紀錄 → txState 欄位（不含比較後寫入用的 _rev，它存在 txRev 欄位） */
+function stateOf(rec) {
+  const { _rev, ...state } = rec;
+  return state;
+}
+
+module.exports = { versionFromRaw, legacyBroadcasts, stateOf };
