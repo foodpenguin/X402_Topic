@@ -68,52 +68,169 @@ async function waitFor(fn, { timeoutMs = 20000, intervalMs = 100, what = "condit
   throw new Error(`timeout waiting for ${what}${lastErr ? `: ${lastErr.message}` : ""}`);
 }
 
+// ── 子行程與每一步的上限（第四輪審查 U-1）──────
+
+// 這個測試行程啟動的子行程（anvil）。測試行程以任何方式結束時都要收掉：
+//   - 正常結束、未捕捉的例外：exit hook
+//   - 被測試執行器以 SIGTERM 終止（檔案逾時）、Ctrl-C：signal hook 先收掉子行程再結束
+//   - 被 SIGKILL（沒有任何 hook 會執行）：anvil 由看守的 shell 啟動，看守每秒確認測試行程還在，不在就結束 anvil
+const children = new Set();
+
+// anvil 的看守（proc.group）與 anvil 在同一個行程群組，對整個群組送信號：SIGTERM 時 anvil 正常結束，看守收回它之後才結束（不留下殭屍行程）。
+// 其他子行程（例如 e03 啟動的 worker）不是群組的首領，直接對它送信號
+function killTree(proc, signal = "SIGTERM") {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  try {
+    if (process.platform === "win32") execFileSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+    else if (proc.group) process.kill(-proc.pid, signal);
+    else proc.kill(signal);
+  } catch {
+    /* already gone */
+  }
+}
+
+function killChildren() {
+  for (const proc of children) killTree(proc);
+  children.clear();
+}
+
+process.once("exit", killChildren);
+for (const [sig, code] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]]) {
+  process.once(sig, () => {
+    trace(`received ${sig}; stopping ${children.size} child process(es)`);
+    killChildren();
+    process.exit(code);
+  });
+}
+
+/** 建立環境的進度（卡住時從測試輸出看得出停在哪一步） */
+function trace(msg) {
+  process.stderr.write(`[harness ${new Date().toISOString()}] ${msg}\n`);
+}
+
+/**
+ * 建立環境的一步：記錄開始與耗時，超過上限時以「等待 <name> 超過 N 秒」失敗。
+ * 同步的子行程（forge、prisma、docker）另以 execFileSync 的 timeout 結束，見 runSync。
+ */
+async function step(name, fn, ms = 60_000) {
+  const t0 = Date.now();
+  trace(`${name} …`);
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(fn),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`等待 ${name} 超過 ${ms / 1000} 秒`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    trace(`${name} done (${Date.now() - t0} ms)`);
+  }
+}
+
+/** 關閉 HTTP 伺服器（含閒置的連線） */
+function closeServer(server) {
+  return new Promise((resolve) => {
+    server.closeAllConnections?.();
+    server.close(() => resolve());
+  });
+}
+
+/**
+ * 建立環境失敗時，依相反順序收掉已經啟動的資源（每一項最多等 5 秒）再拋出原本的錯誤。
+ * 否則開著的伺服器與連線讓測試行程結束不了：檔案失敗後還要等到測試執行器的逾時（第四輪審查 U-1）。
+ */
+async function undoAll(undo) {
+  for (const f of undo.reverse()) {
+    let timer;
+    await Promise.race([Promise.resolve().then(f).catch(() => {}), new Promise((r) => (timer = setTimeout(r, 5_000)))]);
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 同步執行外部命令，有上限：超過時結束它並以「等待 <name> 超過 N 秒」失敗（同時附上它的輸出）。
+ * describeHang：逾時後再補充的狀態（例如 forge 送交易的那條 anvil 的交易池），附在錯誤訊息中
+ */
+function runSync(name, file, args, opts = {}, ms = 180_000, describeHang = null) {
+  const t0 = Date.now();
+  trace(`${name} …`);
+  try {
+    return execFileSync(file, args, { stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32", ...opts, timeout: ms, killSignal: "SIGKILL" });
+  } catch (e) {
+    if (e.code === "ETIMEDOUT" || e.signal === "SIGKILL") {
+      throw new Error(`等待 ${name} 超過 ${ms / 1000} 秒：${describeHang ? describeHang() + "；" : ""}${String(e.stderr || e.stdout || "").slice(-500)}`);
+    }
+    throw e;
+  } finally {
+    trace(`${name} done (${Date.now() - t0} ms)`);
+  }
+}
+
+/** anvil 的交易池狀態（同步；給 forge 逾時的錯誤訊息用）：交易留在 queued 時可以直接看出來 */
+function poolStatus(rpcUrl) {
+  const js = `fetch(${JSON.stringify(rpcUrl)},{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"txpool_status",params:[]})}).then(r=>r.text()).then(t=>process.stdout.write(t),e=>process.stdout.write(String(e)))`;
+  try {
+    return `anvil ${rpcUrl} txpool_status ${execFileSync(process.execPath, ["-e", js], { timeout: 5_000, encoding: "utf8" })}`;
+  } catch (e) {
+    return `anvil ${rpcUrl} txpool_status unavailable (${e.message})`;
+  }
+}
+
 // ── anvil ───────────────────────────────────
+
+// 看守：在背景啟動 anvil；測試行程（$1）不在了就結束它（SIGKILL 的測試行程不會執行任何 hook）
+const WATCHDOG = [
+  'parent=$1; shift; anvil "$@" & child=$!',
+  'trap \'kill -9 "$child" 2>/dev/null; wait "$child"; exit 0\' TERM INT HUP',
+  'while kill -0 "$parent" 2>/dev/null && kill -0 "$child" 2>/dev/null; do sleep 1; done',
+  'kill -9 "$child" 2>/dev/null; wait "$child"',
+].join("; ");
 
 /** @param {string[]} [extraArgs] 額外的 anvil 參數（例如實驗用的 --block-time） */
 async function startAnvil(chainId = 31337, extraArgs = []) {
   const port = await freePort();
   // --slots-in-an-epoch 1：讓 anvil 提供 safe／finalized 區塊標籤（safe = head − 1）
-  const proc = spawn("anvil", ["--host", "127.0.0.1", "--port", String(port), "--chain-id", String(chainId), "--slots-in-an-epoch", "1", "--silent", ...extraArgs], {
-    stdio: ["ignore", "ignore", "pipe"],
-    shell: process.platform === "win32",
-  });
+  const args = ["--host", "127.0.0.1", "--port", String(port), "--chain-id", String(chainId), "--slots-in-an-epoch", "1", "--silent", ...extraArgs];
+  const proc =
+    process.platform === "win32"
+      ? spawn("anvil", args, { stdio: ["ignore", "ignore", "pipe"], shell: true })
+      : spawn("bash", ["-c", WATCHDOG, "anvil-watchdog", String(process.pid), ...args], { stdio: ["ignore", "ignore", "pipe"], detached: true });
+  proc.group = process.platform !== "win32";
+  children.add(proc);
+  proc.once("exit", () => children.delete(proc));
   let stderr = "";
   proc.stderr.on("data", (d) => (stderr += d));
-  // 測試行程異常結束（逾時、未捕捉例外）時也要收掉自己啟動的 anvil
-  process.once("exit", () => {
-    try {
-      if (proc.exitCode === null) {
-        if (process.platform === "win32") execFileSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
-        else proc.kill("SIGKILL");
-      }
-    } catch {
-      /* already gone */
-    }
-  });
   const rpcUrl = `http://127.0.0.1:${port}`;
   const provider = new ethers.JsonRpcProvider(rpcUrl, chainId, { staticNetwork: true, cacheTimeout: -1 });
-  await waitFor(() => provider.getBlockNumber().then(() => true), { what: `anvil on ${port} (${stderr})` });
+  await waitFor(() => provider.getBlockNumber().then(() => true), { what: `anvil on ${port} (pid ${proc.pid}; ${stderr})` });
+  trace(`anvil ${chainId} on ${port} (pid ${proc.pid})`);
   return { proc, port, rpcUrl, provider };
 }
 
 function stopProc(proc) {
   return new Promise((resolve) => {
-    if (!proc || proc.exitCode !== null) return resolve();
-    proc.once("exit", resolve);
-    if (process.platform === "win32") {
-      try {
-        execFileSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
-      } catch {
-        /* already gone */
-      }
-    } else {
-      proc.kill("SIGKILL");
-    }
-    setTimeout(resolve, 3000).unref();
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return resolve();
+    const timer = setTimeout(() => {
+      killTree(proc, "SIGKILL");
+      resolve();
+    }, 3000);
+    proc.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    // anvil：先 SIGTERM（看守收回 anvil 後結束）；其他子行程照舊直接 SIGKILL
+    killTree(proc, proc.group ? "SIGTERM" : "SIGKILL");
+    children.delete(proc);
   });
 }
 
+/**
+ * forge script 一律加 --slow：每一筆交易上鏈後才送下一筆。沒有 --slow 時 forge 同時送出同一個帳戶的多筆交易，
+ * 到達 anvil 的順序不定；anvil 1.7.1 在這種情況下偶爾把已補齊 nonce 的交易永遠留在 queued，forge 就一直等收據
+ *（第四輪審查 U-1 的根因；測試網的部署腳本本來就加了 --slow）。
+ */
 function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {}) {
   const w = (i) => new ethers.Wallet(KEYS[i]).address;
   const env = {
@@ -126,10 +243,13 @@ function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {
   if (challengePeriod) env.CHALLENGE_PERIOD = String(challengePeriod);
   if (feeBps !== undefined) env.SETTLEMENT_FEE_BPS = String(feeBps);
   if (evidencePeriod) env.EVIDENCE_PERIOD = String(evidencePeriod);
-  execFileSync(
+  runSync(
+    "forge script Deploy.s.sol",
     "forge",
-    ["script", "script/Deploy.s.sol", "--rpc-url", rpcUrl, "--broadcast", "--private-key", KEYS[ROLE.owner], "--silent"],
-    { cwd: FOUNDRY, env, stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" }
+    ["script", "script/Deploy.s.sol", "--rpc-url", rpcUrl, "--broadcast", "--slow", "--private-key", KEYS[ROLE.owner], "--silent"],
+    { cwd: FOUNDRY, env },
+    180_000,
+    () => poolStatus(rpcUrl)
   );
   // Deploy.s.sol 寫入 foundry/deployments/31337.json；複製為本次測試專用的 manifest
   const manifest = JSON.parse(fs.readFileSync(path.join(FOUNDRY, "deployments", "31337.json"), "utf8"));
@@ -154,7 +274,8 @@ async function startRpcProxy(targetUrl) {
   // 上游回應非 200（公開 RPC 節流時的 429 等）時拋出，由外層把同樣的狀態碼回給用戶端：
   // ethers 依 HTTP 狀態碼退避重試；若包成 200 的 JSON-RPC 回應，用戶端只會看到格式不符而直接失敗。
   const forward = async (payload) => {
-    const r = await fetch(targetUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    // 有上限：anvil 沒有回應時中斷連線（與 drop 相同），不讓 Gateway 的請求無限等待
+    const r = await fetch(targetUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(30_000) });
     if (r.status !== 200) throw Object.assign(new Error("upstream status " + r.status), { upstreamStatus: r.status, upstreamBody: await r.text() });
     return r.json();
   };
@@ -228,19 +349,33 @@ async function withAdmin(fn) {
   }
 }
 
+/** 取得 advisory lock，等待有上限；逾時時列出持有者，方便找出卡住的行程 */
+async function advisoryLock(c, key, ms) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const { rows } = await c.query("SELECT pg_try_advisory_lock($1) AS ok", [key]);
+    if (rows[0].ok) return;
+    if (Date.now() > end) {
+      const holders = await c.query("SELECT a.pid, a.application_name, a.state, a.query_start FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND l.objid = $1", [key]);
+      throw new Error(`等待 PostgreSQL advisory lock ${key} 超過 ${ms / 1000} 秒；持有者：${JSON.stringify(holders.rows)}`);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 /** 建立（或重用）已套用全部 migration 的範本資料庫，再複製出本次測試專用的資料庫 */
 async function createDatabase() {
   const tpl = `x402_it_tpl_${migrationsFingerprint()}`;
   const name = `x402_it_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
   await withAdmin(async (c) => {
-    // 同時執行的測試檔以 advisory lock 排隊建立範本
-    await c.query("SELECT pg_advisory_lock(402001)");
+    // 同時執行的測試檔以 advisory lock 排隊建立範本；等待有上限（拿不到時說明是誰持有）
+    await advisoryLock(c, 402001, 120_000);
     try {
       const exists = await c.query("SELECT 1 FROM pg_database WHERE datname = $1", [tpl]);
       if (exists.rowCount === 0) {
         await c.query(`CREATE DATABASE "${tpl}"`);
         try {
-          execFileSync("npx", ["prisma", "migrate", "deploy"], {
+          runSync("prisma migrate deploy (template)", "npx", ["prisma", "migrate", "deploy"], {
             cwd: BACKEND,
             env: { ...process.env, DATABASE_URL: dbUrl(tpl) },
             stdio: ["ignore", "pipe", "pipe"],
@@ -251,6 +386,8 @@ async function createDatabase() {
           throw new Error(`prisma migrate deploy failed: ${e.stderr || e.message}`);
         }
       }
+      // 範本被其他連線使用時 PostgreSQL 會等待後失敗；整個語句另有上限
+      await c.query("SET statement_timeout = 60000");
       await c.query(`CREATE DATABASE "${name}" TEMPLATE "${tpl}"`);
     } finally {
       await c.query("SELECT pg_advisory_unlock(402001)");
@@ -286,12 +423,27 @@ async function dropDatabase(name) {
  * 必須在 require 任何 src/ 模組之前呼叫（設定於載入時讀取環境變數）。
  */
 async function setup(opts = {}) {
-  const anvil = await startAnvil();
+  const undo = [];
+  try {
+    return await _setup(opts, undo);
+  } catch (e) {
+    trace(`setup failed: ${e.message}; stopping what was started`);
+    await undoAll(undo);
+    throw e;
+  }
+}
+
+async function _setup(opts, undo) {
+  const anvil = await step("start anvil", () => startAnvil(), 30_000);
+  undo.push(() => stopProc(anvil.proc));
   const { manifest, file } = deployContracts(anvil.rpcUrl, opts.deploy);
+  undo.push(() => fs.unlinkSync(file));
   // 核心合約部署後、Gateway 載入設定前的掛鉤（例如部署跨鏈模組並寫出其 manifest）
-  if (opts.afterDeploy) await opts.afterDeploy({ anvil, manifest });
-  const db = opts.database || (await createDatabase());
-  const proxy = await startRpcProxy(anvil.rpcUrl);
+  if (opts.afterDeploy) await step("afterDeploy hook", () => opts.afterDeploy({ anvil, manifest }), 600_000);
+  const db = opts.database || (await step("create test database", () => createDatabase(), 300_000));
+  if (!opts.database) undo.push(() => dropDatabase(db.name));
+  const proxy = await step("start rpc proxy", () => startRpcProxy(anvil.rpcUrl), 10_000);
+  undo.push(() => closeServer(proxy.server));
   const redisDb = 1 + (process.pid % 14);
 
   Object.assign(process.env, {
@@ -322,13 +474,19 @@ async function setup(opts = {}) {
   validate("indexer");
   const server = require("../../src/api/server");
   const redis = require("../../src/redis");
-  await server.init();
-  await redis.getClient().flushdb(); // 本測試專用的 Redis DB
+  undo.push(async () => {
+    require("../../src/chain").resetProvider();
+    await require("../../src/core/db").disconnect();
+    await redis.close();
+  });
+  await step("Gateway init (redis, chain, ledger)", () => server.init(), 120_000);
+  await step("redis flushdb", () => redis.getClient().flushdb(), 30_000); // 本測試專用的 Redis DB
 
   const app = server.createApp();
-  const http = await new Promise((resolve) => {
-    const s = app.listen(opts.port || 0, "127.0.0.1", () => resolve(s));
-  });
+  const http = await step("start Gateway http server", () => new Promise((resolve, reject) => {
+    const s = app.listen(opts.port || 0, "127.0.0.1", () => resolve(s)).once("error", reject);
+  }), 10_000);
+  undo.push(() => closeServer(http));
   const baseUrl = `http://127.0.0.1:${http.address().port}/v1`;
 
   const wallets = {};
@@ -416,7 +574,10 @@ function helpers(env) {
   const rawWallet = (name) => new ethers.Wallet(env.keyOf ? env.keyOf(name) : KEYS[ROLE[name]]);
   const send = async (txPromise) => {
     const tx = await txPromise;
-    const r = await tx.wait(env.confirmations || 1);
+    const ms = env.txWaitMs || 120_000;
+    const r = await tx.wait(env.confirmations || 1, ms).catch((e) => {
+      throw e.code === "TIMEOUT" ? new Error(`等待交易 ${tx.hash} 上鏈超過 ${ms / 1000} 秒`) : e;
+    });
     if (r.status !== 1) throw new Error(`tx failed: ${tx.hash}`);
     return r;
   };
@@ -598,4 +759,4 @@ function j(o) {
   return JSON.stringify(o, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 }
 
-module.exports = { helpers, startRpcProxy, migrationsFingerprint, createDatabaseFromSql, PG_ADMIN_URL, withAdmin, j, setup, teardown, waitFor, KEYS, ROLE, startAnvil, stopProc, createDatabase, dropDatabase, dbUrl, BACKEND, FOUNDRY };
+module.exports = { step, runSync, poolStatus, trace, closeServer, undoAll, helpers, startRpcProxy, migrationsFingerprint, createDatabaseFromSql, PG_ADMIN_URL, withAdmin, j, setup, teardown, waitFor, KEYS, ROLE, startAnvil, stopProc, createDatabase, dropDatabase, dbUrl, BACKEND, FOUNDRY };

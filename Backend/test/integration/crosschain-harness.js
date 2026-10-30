@@ -14,7 +14,6 @@
 
 "use strict";
 
-const { execFileSync } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
@@ -49,13 +48,12 @@ const MOCK_TRANSMITTER_ABI = [
 ];
 const transmitterIface = new ethers.Interface(MOCK_TRANSMITTER_ABI);
 
+/** --slow：見 harness.js 的 deployContracts（同一個帳戶的交易同時送出時，anvil 偶爾把其中幾筆永遠留在 queued） */
 function forgeScript(target, rpcUrl, env) {
-  execFileSync("forge", ["script", target, "--rpc-url", rpcUrl, "--broadcast", "--private-key", KEYS[ROLE.owner], "--silent"], {
+  harness.runSync(`forge script ${target}`, "forge", ["script", target, "--rpc-url", rpcUrl, "--broadcast", "--slow", "--private-key", KEYS[ROLE.owner], "--silent"], {
     cwd: FOUNDRY,
     env: { ...process.env, FOUNDRY_DISABLE_NIGHTLY_WARNING: "1", ...env },
-    stdio: ["ignore", "pipe", "pipe"],
-    shell: process.platform === "win32",
-  });
+  }, 180_000, () => harness.poolStatus(rpcUrl));
 }
 
 const b32 = (address) => ethers.zeroPadValue(address, 32);
@@ -151,18 +149,33 @@ async function startAttestationService({ sourceProvider, sourceTransmitter }) {
  *                         opts.routers=true 部署周邊合約並啟用 Gasless 代送與 Zap 報價
  */
 async function setup(opts = {}) {
+  // 建立環境失敗時收掉已經啟動的來源鏈、代理與證明服務（目標鏈的部分由 harness.setup 自己收掉；第四輪審查 U-1）
+  const undo = [];
+  try {
+    return await _setup(opts, undo);
+  } catch (e) {
+    harness.trace(`crosschain setup failed: ${e.message}; stopping what was started`);
+    await harness.undoAll(undo);
+    throw e;
+  }
+}
+
+async function _setup(opts, undo) {
   const attester = new ethers.Wallet(ATTESTER_KEY).address;
   const solverAddress = new ethers.Wallet(SOLVER_KEY).address;
 
   // 來源鏈
-  const source = await harness.startAnvil(SOURCE_CHAIN_ID);
+  const source = await harness.step("start source anvil", () => harness.startAnvil(SOURCE_CHAIN_ID), 30_000);
+  undo.push(() => harness.stopProc(source.proc));
   forgeScript("script/DeploySolver.s.sol:DeployMockCctpSource", source.rpcUrl, {
     CCTP_ATTESTER: attester,
     SOURCE_DOMAIN: String(SOURCE_DOMAIN),
   });
   const src = JSON.parse(fs.readFileSync(path.join(FOUNDRY, "deployments", `${SOURCE_CHAIN_ID}.cctp-source.json`), "utf8"));
-  const sourceProxy = await harness.startRpcProxy(source.rpcUrl);
-  const iris = await startAttestationService({ sourceProvider: source.provider, sourceTransmitter: src.messageTransmitter });
+  const sourceProxy = await harness.step("start source rpc proxy", () => harness.startRpcProxy(source.rpcUrl), 10_000);
+  undo.push(() => harness.closeServer(sourceProxy.server));
+  const iris = await harness.step("start attestation service", () => startAttestationService({ sourceProvider: source.provider, sourceTransmitter: src.messageTransmitter }), 10_000);
+  undo.push(() => harness.closeServer(iris.server));
 
   fs.mkdirSync(TMP, { recursive: true });
   const tag = crypto.randomBytes(4).toString("hex");
@@ -222,6 +235,8 @@ async function setup(opts = {}) {
       ...(opts.env || {}),
     },
   });
+
+  undo.push(() => harness.teardown(env));
 
   const xManifest = JSON.parse(fs.readFileSync(xManifestFile, "utf8"));
   const abis = require("../../src/chain/abis");
