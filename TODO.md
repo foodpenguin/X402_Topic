@@ -1103,7 +1103,7 @@ Runbook §4.4 與供應商指南 §4 已寫明如何辨認（「曾被接受」�
 | `Backend/src` | 10,802 | 10,857 | 10,798 | −59 |
 | `Backend/sdk` | 3,365 | 3,511 | 3,545 | +34（新增共用的 `redact.js` 與 `normalizeRecord`，取代 src 與 sdk 中的重複） |
 | `Backend/scripts` | 1,653 | 1,653 | 1,654 | +1 |
-| `Backend/test` | 13,595 | 14,310 | 14,291 | −19（H01 另計，見 §16.8） |
+| `Backend/test` | 13,595 | 14,310 | 14,291 | −19（之後另加 H01 與其測試對象 128 行，最後為 14,419） |
 
 **沒有處理的候選與原因**：
 - `provider-settle.js` 與 `settle.js` 的重試／計數：兩者在不同層——`settle.js` 回報一次呼叫內的 `rpcErrors`／`ioErrors`，腳本計算連續失敗的輪數並退避；最終狀態由 `settle.js` 的 `items[].final` 決定、腳本只彙整。沒有找到重複的邏輯，不合併。
@@ -1113,3 +1113,24 @@ Runbook §4.4 與供應商指南 §4 已寫明如何辨認（「曾被接受」�
 - 超過 150 行的函式：`selfSettle`（約 180 行）與 `runRound`（約 150 行）。拆分需要搬動在途紀錄與項目狀態的共用變數，風險大於收益，本輪不拆。
 - 測試中的一行常數與小函式（`USDC`、`sleep`、`newSalt`）：各檔一行，合併不減少邏輯。
 - 單元測試中三個 `fakeChain`（selfsettle、provider-settle-script、txpool）：模擬的對象不同（ethers provider、腳本的 run、txrunner 的 io），不是重複。
+
+### 16.8 第四輪的驗證（2026-10-30，本機；HEAD adb717c 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI 與編譯產物一致、OpenAPI 一致（42 個端點）；單元 156／156 通過（含「sdk 不引用 Gateway 的程式：sdk/ 與 examples/ 內沒有對 src/ 的 require」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 3 次，每次後列出 anvil 行程） | 171／171、171／171、171／171；沒有逾時；每次結束後 anvil 行程 0 個（每次約 8 分鐘） |
+| E7 單獨連續 10 次 | 4／4 × 10（每次 17～18 秒），anvil 0 個 |
+| x03 單獨 1 次 | 25／25（36 秒），anvil 0 個 |
+| e14 單獨 5 次 | 25／25 × 5（每次 52～56 秒），anvil 0 個 |
+| 新的 e14 在修正前的產品程式上（暫時換回 fafaca1 的 `Backend/sdk`、`Backend/src`，測試與 harness 用新的；跑完還原） | 21 通過、4 失敗：E SDK（U-2）被放棄；E3 SDK（U-5）餘額不足期間簽了 7 個版本；E Gateway（U-2）被標為 DROPPED；U-3 一次執行建立 4 筆 DROPPED |
+| 新的單元測試在修正前的程式上（txpool.test.js、selfsettle.test.js） | txpool：18 項失敗（U-2、U-4、U-5、U-6、U-7、U-8、U-9 各列）；selfsettle：U-7 失敗 |
+| H01 在修正前的 harness 上（fafaca1 的 harness.js、crosschain-harness.js） | 4／4 失敗：建立環境失敗時等到 120 秒的檔案逾時；逾時與 SIGKILL 後留下 anvil（這次共 6 個，事後清除）；沒有 `runSync` |
+| `cd frontend && npm test && npm run build` | 182／182；建置通過 |
+| 第一部分加上前兩項減法（c26230e）之後的整套整合測試 | 167／167（之後的減法：刪除沒有呼叫者的函式、合併測試輔助、註解，由上面 3 次整套測試涵蓋；每一項減法後都跑過單元測試） |
+
+觀察 U-1 時的額外紀錄：加上每一步的上限後，第 2 次整套測試在 e14 的 DeployDepositRouter 卡住 180 秒（見 §16.7）；為了觀察而暫時拿掉 `--slow` 的
+一次整套測試 164／164 沒有卡住（卡住是偶發的）；加上 `--slow` 之後的 4 次整套測試都沒有卡住。合約沒有修改，本輪未重跑 forge test。
+
+另：整理期間在工作用的 git worktree 中以 `git add -A` 誤把 `Backend/node_modules` 的符號連結一併提交（058fb3a），cherry-pick 回主要的工作目錄時
+把本機的 `node_modules` 換成了連結；已以 877e6c7 從版本庫移除，並以 `npm ci` 依 package-lock 重新安裝。依「不做 reset」的規則，沒有改寫歷史。
