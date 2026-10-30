@@ -42,7 +42,7 @@ const service = require("../gasless/service");
 const clock = require("../core/clock");
 const txpool = require("../../sdk/common/txpool");
 const txrunner = require("../../sdk/common/txrunner");
-const { versionFromRaw } = require("../chain/txversion");
+const { versionFromRaw, legacyBroadcasts } = require("../chain/txversion");
 
 const { KIND } = gasless;
 const BATCH = 25;
@@ -146,9 +146,9 @@ function relayRecord(r) {
   const signedAt = (r.sentAt || r.createdAt).getTime();
   let versions = Array.isArray(st.versions) && st.versions.length ? st.versions : null;
   if (!versions) {
-    versions = r.rawTx
-      ? [versionFromRaw(r.rawTx, signedAt)]
-      : [{ hash: r.txHash, raw: null, type: 2, maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: null, signedAt, broadcasts: [] }];
+    // 舊列沒有逐次的廣播結果：已廣播（SENT），視為可能已被接受（期限之前不放棄；第四輪審查 U-2）
+    const base = r.rawTx ? versionFromRaw(r.rawTx, signedAt) : { hash: r.txHash, raw: null, type: 2, maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: null, signedAt };
+    versions = [{ ...base, broadcasts: legacyBroadcasts(signedAt) }];
   }
   return {
     nonce: r.txNonce,

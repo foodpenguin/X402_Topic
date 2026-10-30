@@ -5,6 +5,7 @@
 "use strict";
 
 const { ethers } = require("ethers");
+const { CLASS } = require("../../sdk/common/txpool");
 
 /**
  * @param {string} raw        已簽名的原始交易
@@ -25,4 +26,14 @@ function versionFromRaw(raw, signedAt) {
   };
 }
 
-module.exports = { versionFromRaw };
+/**
+ * 舊資料列（沒有 txState）的第一版的廣播紀錄。這些列在廣播之後才可能留在 SENDING／SENT，或停在 PENDING 而廣播結果沒寫回，
+ * 沒有逐次的結果：視為「可能已被節點接受」（一筆 accepted，legacy: true），所以期限之前不放棄、照常重送與加價
+ *（規格 v3 §17 規則 1、4；第四輪審查 U-2、U-5）。
+ * @param {number} at  毫秒：廣播（或建立）的時間
+ */
+function legacyBroadcasts(at) {
+  return [{ result: CLASS.ACCEPTED, count: 1, first: Number(at), last: Number(at), error: null, legacy: true }];
+}
+
+module.exports = { versionFromRaw, legacyBroadcasts };
