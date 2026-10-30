@@ -8,12 +8,11 @@
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { ethers } = require("ethers");
-const { setup, teardown, j, BACKEND } = require("./harness");
+const { setup, teardown, j } = require("./harness");
 
 const N = 60;
 let env;
@@ -32,15 +31,8 @@ after(async () => {
   await teardown(env);
 });
 
-function providerRun(script, args) {
-  const cleanEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PROVIDER_KEY: env.keys[env.ROLE.provider] };
-  try {
-    const out = execFileSync(process.execPath, [path.join(BACKEND, "scripts", script), "--rpc", env.anvil.rpcUrl, ...args], { env: cleanEnv, encoding: "utf8", stdio: "pipe" });
-    return { code: 0, out: JSON.parse(out) };
-  } catch (e) {
-    return { code: e.status, out: e.stdout ? JSON.parse(e.stdout) : null, err: e.stderr };
-  }
-}
+/** 以供應商的立場執行腳本；非零結束時回傳結果（由各測試斷言 code） */
+const providerRun = (script, args) => env.providerRun(script, args, { expectFail: true });
 
 test("E12 Gateway 正常時：游標分頁匯出全部證據；多個 onChainStatus；匯出期間新增的憑證不漏不重", async () => {
   for (let i = 0; i < N; i++) {

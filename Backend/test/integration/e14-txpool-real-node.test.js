@@ -970,18 +970,8 @@ test("T-6 Gateway：替換交易被拒之後，下一個版本要等滿 feeBumpA
 
 // ── G：Gasless 代送出金，proof 已回收時的結案分支（T-5）──────────
 
-async function withdraw(name, role, amount, extra = {}) {
-  const account = env.address(name);
-  const timestamp = env.clock.nowSec();
-  const signature = await env
-    .rawWallet(name)
-    .signTypedData(env.eip712.domain(), env.eip712.WITHDRAW_REQUEST_TYPES, { account, amount: BigInt(amount), timestamp: BigInt(timestamp) });
-  return env.api("POST", `/${role}/${account}/withdraw`, { amount: String(amount), timestamp, signature, ...extra });
-}
-const todayBudget = async () => {
-  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
-  return (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
-};
+const withdraw = (name, role, amount, extra = {}) => env.requestWithdraw(name, role, amount, undefined, extra);
+const todayBudget = () => env.xc.relayWithdrawBudgetUsed();
 
 test("G 代送出金的交易上鏈但執行失敗；proof 到期回收時節點的收據落後 → 寬限期內不判定被取代，之後查到收據：EXPIRED、記為已付 gas、不退免費名額（T-5）", async () => {
   const relay = env.xc.workers.gasless;

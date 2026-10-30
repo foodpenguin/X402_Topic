@@ -338,6 +338,12 @@ async function _setup(opts, undo) {
       return { receipt, txHash: receipt.hash.toLowerCase(), salt, beneficiary, amount, maxFee };
     },
 
+    /** 今天（UTC）已用掉的代送出金免費名額 */
+    async relayWithdrawBudgetUsed() {
+      const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+      return (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
+    },
+
     deposits: () => env.prisma.crossChainDeposit.findMany({ orderBy: { createdAt: "asc" } }),
     depositOf: (txHash) => env.prisma.crossChainDeposit.findFirst({ where: { sourceTxHash: txHash.toLowerCase() } }),
 

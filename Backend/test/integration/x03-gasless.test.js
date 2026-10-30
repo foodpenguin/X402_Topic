@@ -104,13 +104,7 @@ async function signBurn(name, o) {
 }
 
 /** 出金請求（帳戶簽 WithdrawRequest）；extra 可帶 relay */
-async function withdraw(name, role, amount, extra = {}, timestamp = env.clock.nowSec()) {
-  const account = env.address(name);
-  const signature = await env
-    .rawWallet(name)
-    .signTypedData(env.eip712.domain(), env.eip712.WITHDRAW_REQUEST_TYPES, { account, amount: BigInt(amount), timestamp: BigInt(timestamp) });
-  return env.api("POST", `/${role}/${account}/withdraw`, { amount: String(amount), timestamp, signature, ...extra });
-}
+const withdraw = (name, role, amount, extra = {}, timestamp) => env.requestWithdraw(name, role, amount, timestamp, extra);
 
 test("設定：兩條鏈的 Router、USDC 的簽名 domain 與費用下限；Vault 沒有授予代付或跨鏈角色", async () => {
   assert.equal(cfg.enabled, true, j(cfg));
@@ -865,10 +859,7 @@ test("R-5 代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MA
 
 // ── 第二輪審查 S-2、S-3 ─────────────────────────────────────
 
-const todayBudget = async () => {
-  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
-  return (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
-};
+const todayBudget = () => xc.relayWithdrawBudgetUsed();
 
 test("S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易用掉：proof 到期回收後，請求結束並退回一次名額", async () => {
   await env.mintAndDeposit("other", USDC(5));

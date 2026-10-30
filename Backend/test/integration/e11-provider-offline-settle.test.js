@@ -8,11 +8,10 @@
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { setup, teardown, j, BACKEND } = require("./harness");
+const { setup, teardown, j } = require("./harness");
 
 let env;
 let dir;
@@ -30,21 +29,8 @@ after(async () => {
   await teardown(env);
 });
 
-/** 以供應商的立場執行腳本：乾淨的環境，只有 RPC 與私鑰 */
-function providerRun(script, args, { expectFail = false } = {}) {
-  const cleanEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PROVIDER_KEY: env.keys[env.ROLE.provider] };
-  try {
-    const out = execFileSync(process.execPath, [path.join(BACKEND, "scripts", script), "--rpc", env.anvil.rpcUrl, ...args], {
-      env: cleanEnv,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
-    return { code: 0, out: JSON.parse(out) };
-  } catch (e) {
-    if (!expectFail) throw new Error(script + " failed: " + (e.stdout || "") + (e.stderr || ""));
-    return { code: e.status, out: e.stdout ? JSON.parse(e.stdout) : null, err: e.stderr };
-  }
-}
+/** 以供應商的立場執行腳本（harness 的 providerRun：乾淨的環境，只有 RPC 與私鑰） */
+const providerRun = (script, args, opts) => env.providerRun(script, args, opts);
 
 function save(name, obj) {
   const f = path.join(dir, name);

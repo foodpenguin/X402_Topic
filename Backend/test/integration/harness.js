@@ -692,14 +692,30 @@ function helpers(env) {
       });
     },
 
-    async requestWithdraw(name, role, amount, timestamp = env.clock.nowSec()) {
+    /** 出金請求（帳戶簽 WithdrawRequest）；extra 附在請求內容（例如 relay） */
+    async requestWithdraw(name, role, amount, timestamp = env.clock.nowSec(), extra = {}) {
       const account = env.address(name);
       const sig = await rawWallet(name).signTypedData(eip712.domain(), eip712.WITHDRAW_REQUEST_TYPES, {
         account,
         amount: BigInt(amount),
         timestamp: BigInt(timestamp),
       });
-      return h.api("POST", `/${role}/${account}/withdraw`, { amount: String(amount), timestamp, signature: sig });
+      return h.api("POST", `/${role}/${account}/withdraw`, { amount: String(amount), timestamp, signature: sig, ...extra });
+    },
+
+    /**
+     * 以供應商的立場執行 scripts/ 下的腳本：乾淨的環境，只有 RPC 與私鑰。
+     * 非零結束時拋錯；expectFail 時改為回傳 {code, out, err}
+     */
+    providerRun(script, args, { expectFail = false } = {}) {
+      const cleanEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PROVIDER_KEY: env.keys[env.ROLE.provider] };
+      try {
+        const out = execFileSync(process.execPath, [path.join(BACKEND, "scripts", script), "--rpc", env.anvil.rpcUrl, ...args], { env: cleanEnv, encoding: "utf8", stdio: "pipe" });
+        return { code: 0, out: JSON.parse(out) };
+      } catch (e) {
+        if (!expectFail) throw new Error(script + " failed: " + (e.stdout || "") + (e.stderr || ""));
+        return { code: e.status, out: e.stdout ? JSON.parse(e.stdout) : null, err: e.stderr };
+      }
     },
 
     /** 以 proof 在鏈上出金 */
