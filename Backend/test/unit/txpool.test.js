@@ -275,7 +275,7 @@ const RULE4 = [
   },
   {
     name: "有版本的交易池狀態查不到：不判定，保留第一次檢查的時間",
-    rec: R([V(1, G, G / 10n, T0, sent(T0)), V(2, (G * 12n) / 10n, G / 5n, NOW - 20_000, refused(NOW - 20_000, CLASS.REJECTED))], { rejections: 3, absentSince: NOW - 60_000 }),
+    rec: R([V(1, G, G / 10n, T0, refused(T0, CLASS.REJECTED)), V(2, (G * 12n) / 10n, G / 5n, NOW - 20_000, refused(NOW - 20_000, CLASS.REJECTED))], { rejections: 3, absentSince: NOW - 60_000 }),
     obs: O({ pool: { [h(1)]: null, [h(2)]: false } }),
     expect: { type: "rebroadcast" },
     record: { absentSince: NOW - 60_000 },
@@ -297,6 +297,79 @@ const RULE4 = [
 ];
 for (const c of RULE4) test(`規則 4：${c.name}`, () => check(c));
 
+// ── 第四輪審查：放棄只對從未被接受的紀錄（U-2）；收據查不到時不判定（U-6）；不沿用廣播前的交易池觀察（U-4）──
+
+const CHAIN = 2_000_000_000;
+const everSent = (at) => [{ result: CLASS.ACCEPTED, at: T0 }, { result: CLASS.REJECTED, at }];
+const U_ABANDON = [
+  {
+    name: "U-2 曾被接受、兩次都查不到、期限將至：不放棄（可能仍在別的節點的交易池），照常重送",
+    rec: R([V(1, G, G / 10n, T0, sent(NOW - 20_000))], { absentSince: NOW - 30_000, settleBy: CHAIN + 500 }),
+    obs: O({ chainNow: CHAIN, pool: { [h(1)]: false } }),
+    expect: { type: "rebroadcast", hash: h(1) },
+    record: { absentSince: null },
+  },
+  {
+    name: "U-2 曾被接受、之後連續被拒達上限：不放棄",
+    rec: R([V(1, G, G / 10n, T0, everSent(NOW - 20_000))], { rejections: 3, absentSince: NOW - 30_000 }),
+    obs: O({ pool: { [h(1)]: false } }),
+    expect: { type: "rebroadcast", hash: h(1) },
+  },
+  {
+    name: "U-2 從未被接受（廣播都被拒或沒送達）、兩次都查不到、期限將至：放棄",
+    rec: R([V(1, G, G / 10n, T0, [{ result: CLASS.RETRYABLE, at: T0 }, { result: CLASS.REJECTED, at: NOW - 20_000 }])], { rejections: 1, absentSince: NOW - 30_000, settleBy: CHAIN + 500 }),
+    obs: O({ chainNow: CHAIN, pool: { [h(1)]: false } }),
+    expect: { type: "abandon", reason: /deadline is within/ },
+  },
+  {
+    name: "U-2 曾被接受、期限已過、兩次都查不到：放棄（最早的項目已不可能上鏈，由重新預檢依 D22 判定）",
+    rec: R([V(1, G, G / 10n, T0, sent(NOW - 20_000))], { absentSince: NOW - 30_000, settleBy: CHAIN - 1 }),
+    obs: O({ chainNow: CHAIN, pool: { [h(1)]: false } }),
+    expect: { type: "abandon", reason: /deadline has passed/ },
+  },
+  {
+    name: "U-2 曾被接受、期限已過、仍在交易池：不放棄",
+    rec: R([V(1, G, G / 10n, T0, sent(NOW - 20_000))], { absentSince: NOW - 30_000, settleBy: CHAIN - 1 }),
+    obs: O({ chainNow: CHAIN, pool: { [h(1)]: true } }),
+    expect: { type: "rebroadcast" },
+    record: { absentSince: null },
+  },
+  {
+    name: "U-6 收據查詢失敗、nonce 落後（看起來未用）：不放棄，保留第一次檢查的時間",
+    rec: rejectedRec({ absentSince: NOW - 30_000 }),
+    obs: O({ receiptsKnown: false, pool: { [h(1)]: false } }),
+    expect: { type: "rebroadcast" },
+    record: { absentSince: NOW - 30_000 },
+  },
+  {
+    name: "U-4 這一輪已有廣播結果：不沿用廣播前的交易池觀察，不記下第一次檢查的時間",
+    rec: rejectedRec(),
+    obs: O({ pool: { [h(1)]: false }, broadcast: { hash: h(1), result: CLASS.REJECTED } }),
+    expect: { type: "wait" },
+    record: { absentSince: null },
+  },
+  {
+    name: "U-4 這一輪已有廣播結果：即使已相隔 absentRecheckMs，也不依廣播前的觀察放棄",
+    rec: rejectedRec({ absentSince: NOW - 30_000 }),
+    obs: O({ pool: { [h(1)]: false }, broadcast: { hash: h(1), result: CLASS.REJECTED } }),
+    expect: { type: "wait" },
+    record: { absentSince: NOW - 30_000 },
+  },
+  {
+    name: "U-9 期限條件需要鏈上時間時才要求觀察（undefined＝還沒觀察）",
+    rec: R([V(1, G, G / 10n, NOW - 20_000, refused(NOW - 20_000, CLASS.REJECTED))], { rejections: 1, settleBy: CHAIN + 500 }),
+    obs: O({ chainNow: undefined }),
+    expect: { type: "need", need: "chainNow" },
+  },
+  {
+    name: "U-9 沒有期限（settleBy 為 null）：不要求鏈上時間",
+    rec: R([V(1, G, G / 10n, NOW - 20_000, refused(NOW - 20_000, CLASS.REJECTED))], { rejections: 1 }),
+    obs: O({ chainNow: undefined }),
+    expect: { type: "rebroadcast" },
+  },
+];
+for (const c of U_ABANDON) test(`規則 4（第四輪）：${c.name}`, () => check(c));
+
 test("規則 3、4：廣播結果的記錄——接受歸零、其他明確拒絕加一、餘額不足與替換價格不足不計、低於最低價格另計；連續相同的結果合併", () => {
   let rec = R([V(1, G, G / 10n, T0)], { rejections: 2, absentSince: NOW - 1 });
   rec = txpool.recordBroadcast(rec, h(1), CLASS.INSUFFICIENT_FUNDS, NOW, "Insufficient funds for gas * price + value");
@@ -313,10 +386,48 @@ test("規則 3、4：廣播結果的記錄——接受歸零、其他明確拒�
   rec = txpool.recordBroadcast(rec, h(1), CLASS.KNOWN, NOW + 6);
   assert.equal(rec.rejections, 0);
   assert.equal(rec.absentSince, null, "accepted into the pool: the absence check starts over");
-  assert.equal(rec.versions[0].broadcasts.length, 6, "every broadcast result is kept (consecutive identical ones merged)");
+  assert.equal(rec.versions[0].broadcasts.length, 6, "one entry per result");
   assert.equal(txpool.alertFor(rec, h(1), CLASS.INSUFFICIENT_FUNDS, "x").type, "insufficient_funds");
   assert.equal(txpool.alertFor(rec, h(1), CLASS.BELOW_MINIMUM, "x").type, "below_minimum_price");
   assert.equal(txpool.alertFor(rec, h(1), CLASS.REJECTED, "x"), null);
+});
+
+test("U-8 廣播紀錄的大小有上限：KNOWN／RETRYABLE 交替 1000 次，每個版本仍只有兩筆", () => {
+  let rec = R([V(1, G, G / 10n, T0)]);
+  let size10 = 0;
+  for (let i = 0; i < 1000; i++) {
+    rec = txpool.recordBroadcast(rec, h(1), i % 2 ? CLASS.RETRYABLE : CLASS.KNOWN, NOW + i, i % 2 ? "timeout" : null);
+    if (i === 9) size10 = JSON.stringify(rec).length;
+  }
+  const b = rec.versions[0].broadcasts;
+  assert.equal(b.length, 2, show(b));
+  assert.ok(JSON.stringify(rec).length <= size10 + 8, "only the counters and timestamps change");
+  assert.deepEqual(
+    b.map((x) => [x.result, x.count, x.first, x.last]),
+    [
+      [CLASS.KNOWN, 500, NOW, NOW + 998],
+      [CLASS.RETRYABLE, 500, NOW + 1, NOW + 999],
+    ]
+  );
+  assert.equal(txpool.latestBroadcast(rec.versions[0]).result, CLASS.RETRYABLE, "the latest result is last");
+  assert.equal(txpool.firstAcceptedAt(rec), NOW);
+});
+
+test("U-8 第四輪之前的紀錄（同一種結果有多筆）在下一次記錄時合併成每種一筆", () => {
+  const legacy = { ...V(1, G, G / 10n, T0), broadcasts: [
+    { result: CLASS.ACCEPTED, error: null, first: 1, last: 2, count: 2 },
+    { result: CLASS.RETRYABLE, error: "timeout", first: 3, last: 3, count: 1 },
+    { result: CLASS.ACCEPTED, error: null, first: 4, last: 5, count: 3 },
+  ] };
+  const rec = txpool.recordBroadcast(R([legacy]), h(1), CLASS.REJECTED, 6, "exceeds block gas limit");
+  assert.deepEqual(
+    rec.versions[0].broadcasts.map((x) => [x.result, x.count, x.first, x.last]),
+    [
+      [CLASS.RETRYABLE, 1, 3, 3],
+      [CLASS.ACCEPTED, 5, 1, 5],
+      [CLASS.REJECTED, 1, 6, 6],
+    ]
+  );
 });
 
 // ── 規則 5：被取代 ───────────────────────────
@@ -413,6 +524,50 @@ const RULE7 = [
 ];
 for (const c of RULE7) test(`規則 7：${c.name}`, () => check(c));
 
+// ── 第四輪審查 U-5：只得到餘額不足或可重試的結果時不加價；U-9：已到上限時不讀行情 ──
+
+const U_BUMP = [
+  {
+    name: "U-5 只得到餘額不足：計時到了也不加價（手續費不是原因）",
+    rec: R([V(1, G, G / 10n, T0, refused(NOW - 1_000, CLASS.INSUFFICIENT_FUNDS))]),
+    obs: O(),
+    expect: { type: "wait", reason: "in-flight" },
+  },
+  {
+    name: "U-5 只得到可重試的結果（沒有送達）：不加價",
+    rec: R([V(1, G, G / 10n, T0, [{ result: CLASS.RETRYABLE, at: NOW - 1_000 }])]),
+    obs: O(),
+    expect: { type: "wait", reason: "in-flight" },
+  },
+  {
+    name: "U-5 被接受過：從第一次被接受的時間起計時（之前餘額不足的時間不算）",
+    rec: R([V(1, G, G / 10n, T0, [{ result: CLASS.INSUFFICIENT_FUNDS, at: T0 }, { result: CLASS.ACCEPTED, at: NOW - 30_000 }])]),
+    obs: O({ market: mkt(G, G / 10n), broadcast: { hash: h(1), result: CLASS.KNOWN } }),
+    expect: { type: "wait", reason: "in-flight" },
+  },
+  {
+    name: "U-5 被接受後等滿 bumpAfterMs 仍沒上鏈：加價",
+    rec: R([V(1, G, G / 10n, T0, [{ result: CLASS.INSUFFICIENT_FUNDS, at: T0 }, { result: CLASS.ACCEPTED, at: NOW - 60_000 }])]),
+    obs: O({ market: mkt(G, G / 10n), broadcast: { hash: h(1), result: CLASS.KNOWN } }),
+    expect: { type: "bump" },
+  },
+  {
+    name: "U-5 出現過低於最低價格：計時從最後一個版本的建立時間起算",
+    rec: R([V(1, G, G / 10n, T0, refused(NOW - 1_000, CLASS.BELOW_MINIMUM))], { belowMinimum: 1 }),
+    obs: O({ market: mkt(G, G / 10n) }),
+    expect: { type: "bump" },
+  },
+  {
+    name: "U-9 已到上限：不論行情都建立不了新版本，不要求觀察行情",
+    rec: R([V(1, G, G / 10n, T0, sent(T0)), V(2, (G * 195n) / 100n, (G * 195n) / 1000n, NOW - 61_000, sent(NOW - 61_000))]),
+    obs: O({ broadcast: { hash: h(2), result: CLASS.KNOWN } }),
+    expect: { type: "wait", reason: "fee-cap" },
+    record: { capAlerted: true },
+    alerts: ["fee_cap_reached"],
+  },
+];
+for (const c of U_BUMP) test(`規則 1、7（第四輪）：${c.name}`, () => check(c));
+
 // ── 規則 6：比較後寫入（txrunner）─────────────
 
 /** 記憶體中的紀錄與節點；save 比較版本號。otherWriter：第一次 save 之前，另一個行程先寫入（例如建立了自己的新版本） */
@@ -481,7 +636,7 @@ test("規則 6：結算的寫入衝突用完重試次數時回報 pending（下�
 
 test("執行端：一輪的觀察順序是先 nonce、再收據；需要時才查交易池與行情", async () => {
   const calls = [];
-  const rec = { ...R([V(1, G, G / 10n, T0, sent(T0))], { rejections: 3 }), _v: 1 };
+  const rec = { ...R([V(1, G, G / 10n, T0, refused(T0, CLASS.REJECTED))], { rejections: 3 }), _v: 1 };
   const io = {
     load: async () => rec,
     save: async (r) => ({ ...r, _v: r._v + 1 }),
@@ -497,6 +652,136 @@ test("執行端：一輪的觀察順序是先 nonce、再收據；需要時才�
   assert.deepEqual(calls.slice(0, 2), ["nonce", "receipt"]);
   assert.ok(calls.includes("pool"), "rejections reached the limit: the pool is checked");
   assert.equal(r.outcome, "pending");
+});
+
+// ── 第四輪審查：執行端 ────────────────────────
+
+/** 可程式化的節點與 store：記下每一個呼叫；send 的回應由 node.reply(raw) 決定 */
+function fakeChain({ rec, node = {}, store = {} }) {
+  const calls = [];
+  let stored = { ...JSON.parse(JSON.stringify(rec)), _v: 1 };
+  let signed = 0;
+  let inflight = 0;
+  let maxInflight = 0;
+  const io = {
+    async load() {
+      calls.push("load");
+      return JSON.parse(JSON.stringify(stored));
+    },
+    async save(r) {
+      calls.push("save");
+      if (store.save) await store.save(r);
+      if (r._v !== stored._v) throw Object.assign(new Error("conflict"), { code: "STORE_CONFLICT" });
+      stored = { ...JSON.parse(JSON.stringify(r)), _v: r._v + 1 };
+      return { ...r, _v: r._v + 1 };
+    },
+    nonce: async () => (calls.push("nonce"), node.nonce ?? 7),
+    async receipt(hash) {
+      calls.push("receipt");
+      inflight++;
+      maxInflight = Math.max(maxInflight, inflight);
+      await new Promise((r) => setImmediate(r));
+      inflight--;
+      if (node.receiptError) throw new Error("timeout");
+      return node.mined && node.mined(hash) ? { status: 1, hash } : null;
+    },
+    inPool: async (hash) => (calls.push("pool"), node.inPool ? node.inPool(hash) : true),
+    market: async () => (calls.push("market"), node.market || mkt(G, G / 10n)),
+    async send(raw) {
+      calls.push("send:" + raw);
+      const e = node.reply && node.reply(raw);
+      if (e) throw e;
+    },
+    async sign(fees) {
+      calls.push("sign");
+      if (node.signError) throw node.signError;
+      signed++;
+      return { hash: h(800 + signed), raw: "0xv" + (signed + 1) + "-" + fees.maxFeePerGas };
+    },
+    now: () => node.now ?? NOW,
+    chainNow: async () => (calls.push("chainNow"), node.chainNow ?? CHAIN),
+  };
+  return { io, calls, stored: () => stored, maxInflight: () => maxInflight };
+}
+
+test("U-7 簽名逾時：不拋錯，這一輪以 pending（sign-failed）結束；這一輪重送的結果仍寫回，下一輪重試", async () => {
+  const rec = R([V(1, G, G / 10n, T0, sent(T0))]);
+  const c = fakeChain({ rec, node: { signError: Object.assign(new Error("signer request timed out"), { code: "TIMEOUT" }) } });
+  const r = await txrunner.runRound(c.io, { ...JSON.parse(JSON.stringify(rec)), _v: 1 }, P);
+  assert.equal(r.outcome, "pending", show(r));
+  assert.equal(r.reason, "sign-failed");
+  assert.equal(r.ioErrors, 1);
+  assert.deepEqual(c.calls.filter((x) => x.startsWith("send:")), ["send:0xraw1"], "the top version was rebroadcast");
+  assert.equal(c.stored().versions[0].broadcasts.find((b) => b.result === CLASS.ACCEPTED).count, 2, "the rebroadcast result was saved");
+});
+
+test("U-7 保存失敗（EIO）：不拋錯，沒保存成功的新版本不廣播；已保存的版本留在紀錄", async () => {
+  const rec = R([V(1, G, G / 10n, T0, sent(T0))]);
+  const eio = Object.assign(new Error("EIO: i/o error, write"), { code: "EIO" });
+  const c = fakeChain({ rec, store: { save: async () => { throw eio; } } });
+  const r = await txrunner.runRound(c.io, { ...JSON.parse(JSON.stringify(rec)), _v: 1 }, P);
+  assert.equal(r.outcome, "pending", show(r));
+  assert.equal(r.reason, "save-failed");
+  assert.equal(r.ioErrors, 1);
+  assert.ok(c.calls.includes("sign"), "a new version was signed");
+  assert.deepEqual(c.calls.filter((x) => x.startsWith("send:")), ["send:0xraw1"], "only the saved version was broadcast");
+  assert.deepEqual(r.record.versions.map((v) => v.hash), [h(1)], "the unsaved version is not in the returned record");
+  assert.equal(c.stored().versions.length, 1);
+});
+
+test("U-7 只是等待時的保存失敗（EIO）：不拋錯，回報 save-failed", async () => {
+  const rec = R([V(1, G, G / 10n, NOW - 1_000, sent(NOW - 20_000))]);
+  const c = fakeChain({ rec, store: { save: async () => { throw Object.assign(new Error("EIO"), { code: "EIO" }); } } });
+  const r = await txrunner.runRound(c.io, { ...JSON.parse(JSON.stringify(rec)), _v: 1 }, P);
+  assert.deepEqual([r.outcome, r.reason, r.ioErrors], ["pending", "save-failed", 1]);
+  assert.equal(r.record.versions[0].broadcasts.find((b) => b.result === CLASS.ACCEPTED).count, 2, "the round's result is kept in memory");
+});
+
+test("U-5 餘額不足一段時間後補足：上鏈的是第一版的手續費（不是上限）", async () => {
+  let now = NOW;
+  let funded = false;
+  const first = R([V(1, G, G / 10n, now)], { settleBy: CHAIN + 86_400 });
+  let mined = null;
+  const c = fakeChain({
+    rec: first,
+    node: {
+      get now() {
+        return now;
+      },
+      reply: (raw) => (funded ? ((mined = mined || raw), null) : Object.assign(new Error("insufficient funds for gas * price + value: have 0 want 1"), { code: "INSUFFICIENT_FUNDS" })),
+      mined: () => mined !== null,
+      inPool: () => false,
+    },
+  });
+  const policy = { ...P, bumpAfterMs: 60_000, maxFeeMultiplier: 5, rebroadcastMs: 10_000 };
+  let rec = { ...JSON.parse(JSON.stringify(first)), _v: 1 };
+  let outcome;
+  for (let i = 0; i < 120 && outcome !== "mined"; i++) {
+    if (i === 60) funded = true; // 10 分鐘之後補足
+    const r = await txrunner.runRound(c.io, rec, policy);
+    outcome = r.outcome;
+    rec = r.record;
+    now += 10_000;
+  }
+  assert.equal(outcome, "mined");
+  assert.equal(mined, "0xraw1", `mined the first version, not a bumped one (signed ${c.calls.filter((x) => x === "sign").length})`);
+  assert.equal(c.calls.filter((x) => x === "sign").length, 0, "no version was signed while the gas account could not pay");
+});
+
+test("U-9 一輪的 RPC 次數：上鏈的一輪不讀鏈上時間；已到上限不讀行情；各版本的收據同時查詢", async () => {
+  // 上鏈：nonce＋收據（之前另讀一次鏈上時間）
+  const minedRec = R([V(1, G, G / 10n, NOW - 1_000, sent(NOW - 1_000))], { settleBy: CHAIN + 86_400 });
+  const a = fakeChain({ rec: minedRec, node: { mined: () => true } });
+  assert.equal((await txrunner.runRound(a.io, { ...minedRec, _v: 1 }, P)).outcome, "mined");
+  assert.deepEqual(a.calls, ["nonce", "receipt"]);
+
+  // 在途、計時到期、已到上限：nonce＋收據×2＋鏈上時間，不讀行情（之前另讀一次行情）
+  const capRec = R([V(1, G, G / 10n, T0, sent(T0)), V(2, (G * 195n) / 100n, (G * 195n) / 1000n, NOW - 61_000, sent(NOW - 1_000))], { settleBy: CHAIN + 86_400 });
+  const b = fakeChain({ rec: capRec });
+  const rb = await txrunner.runRound(b.io, { ...capRec, _v: 1 }, P);
+  assert.equal(rb.reason, "fee-cap");
+  assert.deepEqual(b.calls.filter((x) => x !== "save"), ["nonce", "receipt", "receipt", "chainNow"]);
+  assert.equal(b.maxInflight(), 2, "the receipts of the two versions were queried at the same time");
 });
 
 // ── 只有一份規則 ─────────────────────────────
