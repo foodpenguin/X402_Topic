@@ -146,7 +146,7 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   const vault = new ethers.Contract(vaultAddr, vaultAbi || VAULT_ABI, wallet);
   const store = pendingTx || memoryPendingTx();
   // rpcErrors：這一輪遇到的 RPC 錯誤次數（連線、逾時、限流；含在途交易的查詢與重送），呼叫端可據以判斷是否該停止（第二輪審查 S-7）
-  // ioErrors：在途交易的簽名或 pendingTx store 讀寫失敗的次數（不拋出；在途交易留到下一輪，第四輪審查 U-7）
+  // ioErrors：在途交易的簽名或 pendingTx store 讀寫失敗的次數（不拋出；在途交易留到下一輪，第四輪審查 U-7）；ioError 是最後一次的訊息
   // chainNow：這一輪讀到的鏈上時間（秒）；讀不到時為 null
   const out = { vault: vaultAddr, chainId: Number(chainId), dryRun, items: [], posted: 0, tx: null, txs: [], applied: 0, rejected: [], pending: null, alerts: [], rpcErrors: 0, ioErrors: 0, chainNow: null };
   const byId = new Map(); // macaroonId（小寫）→ out.items 的列
@@ -163,7 +163,8 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   };
 
   // ── 1. 先處理上次留下的在途交易（dryRun 不動它）─────────────────────────
-  const inflight = dryRun ? null : _normalize(await store.load());
+  let inflight = dryRun ? null : _normalize(await store.load());
+  if (inflight && inflight.settleBy == null) inflight = await _withLegacyDeadline({ rec: inflight, vault, evidences, out });
   if (inflight) {
     const state = await _drive({ provider, wallet, vault, store, rec: inflight, out, setItem, L, nowMs, sleep });
     if (state === "pending") {
@@ -387,11 +388,41 @@ async function _signAndSave({ provider, wallet, vault, store, batch, gas, L, now
 // 第三輪審查之前的版本以 status 記下最後一次廣播的結果：accepted（節點接受或已在池中）｜underpriced｜nonce-used｜unsent（沒有得到節點的接受）｜null
 const LEGACY_STATUS = { accepted: txpool.CLASS.ACCEPTED, underpriced: txpool.CLASS.REPLACEMENT_UNDERPRICED, "nonce-used": txpool.CLASS.NONCE_USED };
 
-/** 舊版本的 status 轉成一筆廣播紀錄（「是否曾被接受」決定放棄與加價的條件；第四輪審查 U-2、U-5） */
+/** 舊版本的 status 轉成一筆廣播紀錄（「是否曾被接受」決定放棄與加價的條件；第四輪審查 U-2、U-5）。legacy：由舊資料推得 */
 function _legacyBroadcasts(v) {
   const result = LEGACY_STATUS[v.status];
   const at = Number(v.sentAt ?? v.signedAt);
-  return result && Number.isFinite(at) ? [{ result, count: 1, first: at, last: at, error: null }] : [];
+  return result && Number.isFinite(at) ? [{ result, count: 1, first: at, last: at, error: null, legacy: true }] : [];
+}
+
+/**
+ * 第三輪審查之前的在途紀錄沒有 settleBy（第五輪審查 V-4：否則曾被接受的紀錄永遠不放棄，這個帳戶不再送任何批次）。
+ * 由這次呼叫的證據中、紀錄所含憑證的 expiresAt + 寬限期 + 自行結算時段取最早的。
+ * 證據中沒有這些憑證時算不出來：不採用由舊 status 推得的「已被接受」，視為從未被接受（連續被拒的規則可以生效），並告警。
+ * 讀不到寬限期（RPC 錯誤）時這一輪不改，下一次呼叫再算。
+ */
+async function _withLegacyDeadline({ rec, vault, evidences, out }) {
+  const ids = new Set((rec.items || []).map((id) => String(id).toLowerCase()));
+  const expiries = evidences.filter((e) => ids.has(String(e.macaroonId).toLowerCase()) && e.authorization).map((e) => BigInt(e.authorization.expiresAt));
+  if (expiries.length === 0) {
+    _alert(out, "legacy_inflight_without_deadline", {
+      hash: rec.versions[0] && rec.versions[0].hash,
+      nonce: rec.nonce,
+      items: (rec.items || []).length,
+      reason: "an in-flight transaction saved by an older SDK has no settlement deadline and its items are not in this call's evidence; treated as never accepted so repeated rejections can abandon it",
+    });
+    return { ...rec, versions: rec.versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !b.legacy) })) };
+  }
+  let grace;
+  let selfWindow;
+  try {
+    [grace, selfWindow] = await Promise.all([vault.SETTLEMENT_GRACE(), vault.SELF_SETTLE_WINDOW()]);
+  } catch {
+    out.rpcErrors++;
+    return rec;
+  }
+  const earliest = expiries.reduce((m, x) => (x < m ? x : m));
+  return { ...rec, settleBy: Number(earliest + BigInt(grace) + BigInt(selfWindow)) };
 }
 
 /**
@@ -400,20 +431,17 @@ function _legacyBroadcasts(v) {
  */
 function _normalize(rec) {
   if (!rec) return null;
-  return {
-    ...rec,
-    ...txpool.normalizeRecord(rec),
-    versions: rec.versions.map((v) => ({
-      hash: v.hash,
-      raw: v.raw,
-      type: Number(v.type),
-      maxFeePerGas: v.maxFeePerGas ?? null,
-      maxPriorityFeePerGas: v.maxPriorityFeePerGas ?? null,
-      gasPrice: v.gasPrice ?? null,
-      signedAt: Number(v.signedAt ?? v.sentAt),
-      broadcasts: Array.isArray(v.broadcasts) ? v.broadcasts : _legacyBroadcasts(v),
-    })),
-  };
+  const versions = rec.versions.map((v) => ({
+    hash: v.hash,
+    raw: v.raw,
+    type: Number(v.type),
+    maxFeePerGas: v.maxFeePerGas ?? null,
+    maxPriorityFeePerGas: v.maxPriorityFeePerGas ?? null,
+    gasPrice: v.gasPrice ?? null,
+    signedAt: Number(v.signedAt ?? v.sentAt),
+    broadcasts: Array.isArray(v.broadcasts) ? v.broadcasts : _legacyBroadcasts(v),
+  }));
+  return { ...rec, ...txpool.normalizeRecord({ ...rec, versions }) };
 }
 
 /** 共用規則的參數（§17.5） */
@@ -471,6 +499,7 @@ async function _drive({ provider, wallet, vault, store, rec, out, setItem, L, no
     const r = await txrunner.runRound(io, current, policy);
     out.rpcErrors += r.rpcErrors;
     out.ioErrors += r.ioErrors;
+    if (r.ioError) out.ioError = r.ioError;
     for (const a of r.alerts) _alert(out, a.type, { from: rec.from, ...a, reason: a.type === "insufficient_funds" ? `gas account ${rec.from}: ${a.reason}` : a.reason });
     if (r.outcome !== "pending") out.pending = null; // 這筆已結案（或已由另一個行程處理）：不再是在途的交易
     if (r.outcome === "gone") return "gone";

@@ -49,7 +49,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * @param {object|null} record  呼叫端剛讀到的紀錄；null 時先以 io.load() 讀取
  * @param {object} policy       txpool.step 的參數
  * @returns {Promise<{outcome:"mined"|"replaced"|"abandoned"|"pending"|"gone", record:object|null, receipt?:object, hash?:string,
- *   reason?:string, nonce:number|null, alerts:object[], broadcasts:object[], rpcErrors:number, ioErrors:number}>}
+ *   reason?:string, nonce:number|null, alerts:object[], broadcasts:object[], rpcErrors:number, ioErrors:number, ioError:string|null}>}
  *   pending 的 reason 是狀態機等待的原因（replaced-grace、receipt-unknown、in-flight、fee-cap…）；衝突重試用完時為 conflict；
  *   簽名、保存或重新讀取失敗時為 sign-failed、save-failed、load-failed（ioErrors 加一；record 是記憶體中的紀錄，不含沒保存成功的新版本；
  *   load-failed 時為 null）
@@ -59,16 +59,21 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
   const broadcasts = [];
   let rpcErrors = 0;
   let ioErrors = 0;
+  let ioError = null; // 最後一次簽名、保存或讀取錯誤的訊息（呼叫端告警用；第五輪審查 V-9）
   let rec = record;
   let nonce = null;
-  const result = (outcome, extra = {}) => ({ outcome, record: rec, nonce, alerts, broadcasts, rpcErrors, ioErrors, ...extra });
+  const ioFailed = (e) => {
+    ioErrors++;
+    ioError = shortError(e);
+  };
+  const result = (outcome, extra = {}) => ({ outcome, record: rec, nonce, alerts, broadcasts, rpcErrors, ioErrors, ioError, ...extra });
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (!rec) {
       try {
         rec = await io.load();
-      } catch {
-        ioErrors++;
+      } catch (e) {
+        ioFailed(e);
         return result("pending", { reason: "load-failed" });
       }
     }
@@ -107,7 +112,7 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
         return "ok";
       } catch (e) {
         if (isConflict(e)) return "conflict";
-        ioErrors++;
+        ioFailed(e);
         return "failed";
       }
     };
@@ -159,8 +164,8 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
           let signed;
           try {
             signed = await io.sign(a.fees, rec);
-          } catch {
-            ioErrors++;
+          } catch (e) {
+            ioFailed(e);
             if ((await flush()) === "conflict") {
               conflict = true;
               break;
@@ -178,7 +183,7 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
               conflict = true;
               break;
             }
-            ioErrors++;
+            ioFailed(e);
             return result("pending", { reason: "save-failed" });
           }
           v = rec.versions[rec.versions.length - 1];

@@ -628,6 +628,49 @@ test("供應商：鏈上已由別人結算的標為已結算；期限過後仍�
   }
 });
 
+test("V-9 供應商：自行結算的簽名或 store 寫入失敗（ioErrors）時告警並附原因；同一個行程 5 分鐘內最多告警一次", async () => {
+  const store = new FileStore(tmpStore());
+  const clock = { t: NOW };
+  let calls = 0;
+  const selfSettle = async ({ evidences }) => {
+    calls++;
+    const ids = evidences.map((e) => e.macaroonId);
+    return {
+      items: ids.map((macaroonId) => ({ macaroonId, action: "pending", reason: "transaction in flight" })),
+      posted: 0,
+      applied: 0,
+      rejected: [],
+      tx: null,
+      alerts: [],
+      pending: { hash: "0x" + "ab".repeat(32), nonce: 3, items: ids, waiting: "save-failed" },
+      ioErrors: 1,
+      ioError: "EIO: i/o error, write",
+    };
+  };
+  const logs = [];
+  const p1 = await startProvider(store, { now: () => clock.t, selfSettle, logger: (level, msg, extra) => logs.push({ level, msg, ...extra }), autoSettle: { wallet: { provider: {} }, windows: WINDOWS, retrySeconds: 120 } });
+  try {
+    const c = await client("auto-settle-io");
+    assert.equal((await c.call(p1.url)).status, 200);
+    await p1.prov.close(c.id);
+    const t1 = EXPIRES + WINDOWS.grace + 60;
+    const ioLogs = () => logs.filter((l) => l.msg === "self-settle: io_errors");
+    const results = [];
+    for (const dt of [0, 130, 260, 390]) {
+      clock.t = t1 + dt;
+      results.push((await p1.prov.reporter.tick()).autoSettle);
+    }
+    assert.equal(calls, 4);
+    assert.ok(results.every((r) => r.ioErrors === 1), JSON.stringify(results));
+    assert.equal(ioLogs().length, 2, "alerted at the first round and again after 5 minutes");
+    assert.deepEqual([ioLogs()[0].level, ioLogs()[0].error, ioLogs()[0].reason], ["error", "EIO: i/o error, write", "save-failed"]);
+    assert.ok(results[0].alerts.some((a) => a.type === "io_errors"));
+    assert.equal(results[1].alerts, undefined, "throttled");
+  } finally {
+    await p1.close();
+  }
+});
+
 test("供應商：autoSettle 需要連上 RPC 的付款帳戶；沒有設定 autoSettle 時巡檢不送鏈", async () => {
   const base = { wallet: provider, chainId: CHAIN_ID, vault: VAULT, usdc: USDC, rpc: null, price: PRICE, allowMemoryStore: true };
   assert.throws(() => createProvider({ ...base, autoSettle: {} }), /autoSettle\.wallet is required/);

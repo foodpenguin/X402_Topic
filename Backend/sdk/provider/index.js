@@ -37,6 +37,7 @@ const H = t.HEADERS;
 const SETTLE_TX_KIND = "self-settle-tx";
 // 不再改變的會話狀態：已在鏈上結算、已逾期
 const TERMINAL = new Set(["SETTLED_ONCHAIN", "LAPSED"]);
+const IO_ALERT_SECONDS = 300; // 自行結算的簽名或 store 讀寫錯誤：同一個行程最多每 5 分鐘告警一次
 
 function readBody(req, limit) {
   if (Buffer.isBuffer(req.rawBody)) return Promise.resolve(req.rawBody);
@@ -663,6 +664,7 @@ function createProvider(o) {
    * 代表 Gateway 沒有送（停機、積壓或拒絕回報）；自行結算時段只有固定的長度，錯過就收不到這筆款項。
    * 多個行程共用 store 時，以寫入 store 的時間戳佔用，同一張憑證在 retrySeconds 內只有一個行程送。
    */
+  let lastIoAlertAt = null;
   async function _autoSettle() {
     const out = { posted: 0, applied: 0, alreadySettled: 0, lapsed: 0, tx: null };
     const { grace } = await settleWindows();
@@ -698,6 +700,17 @@ function createProvider(o) {
     // 手續費到上限、替換交易被節點拒絕（審查 R-3）：交易仍在途，但可能要人處理（提高上限或補足 gas）
     for (const a of r.alerts || []) log("warn", `self-settle: ${a.type}`, a);
     if (r.alerts && r.alerts.length) out.alerts = r.alerts;
+    // 簽名或 pendingTx store 讀寫失敗（第五輪審查 V-9）：selfSettle 不拋出，在途交易留到下一輪；這裡告警，
+    // 同一個行程每 IO_ALERT_SECONDS 秒最多一次（避免每輪洗版），但每一輪的結果都帶著 ioErrors
+    if (r.ioErrors > 0) {
+      out.ioErrors = r.ioErrors;
+      if (lastIoAlertAt === null || t0 - lastIoAlertAt >= IO_ALERT_SECONDS) {
+        lastIoAlertAt = t0;
+        const alert = { type: "io_errors", ioErrors: r.ioErrors, error: r.ioError || null, reason: r.pending ? r.pending.waiting : null, tx: r.pending ? r.pending.hash : null };
+        log("error", "self-settle: io_errors", alert);
+        out.alerts = [...(out.alerts || []), alert];
+      }
+    }
     return out;
   }
 

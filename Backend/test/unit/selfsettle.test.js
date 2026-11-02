@@ -21,6 +21,7 @@ const t = require("../../sdk/common/types");
 const { selfSettle, memoryPendingTx, SKIP } = require("../../sdk/provider/settle");
 const { parseEvidenceFile, loadEvidenceFile } = require("../../sdk/provider/evidence");
 const nodeErrors = require("../fixtures/node-errors");
+const { toSettlementItem } = require("../../sdk/common/credential");
 
 const CHAIN_ID = 84532;
 const VAULT = ethers.getAddress("0x" + "0".repeat(38) + "a1");
@@ -556,6 +557,64 @@ test("U-7：pendingTx store 寫入失敗（EIO）時不拋錯：在途交易留�
   assert.equal(second.applied, 2);
   assert.equal(new Set(chain.broadcasts.map((b) => b.hash)).size, 1, "nothing new was signed");
   assert.equal(await inner.load(), null);
+});
+
+/** 第三輪審查之前的 SDK 保存的在途紀錄：沒有 settleBy、版本以 status／sentAt 記錄（從未上鏈） */
+async function legacyInflight(evidence) {
+  const data = IFACE.encodeFunctionData("postSettlement", [[toSettlementItem(evidence)]]);
+  const raw = await gas.signTransaction({ to: VAULT, data, nonce: 0, gasLimit: 300000n, chainId: CHAIN_ID, type: 2, maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 100_000_000n });
+  return {
+    kind: "self-settle-tx",
+    from: gas.address,
+    chainId: CHAIN_ID,
+    to: VAULT,
+    data,
+    gasLimit: "300000",
+    items: [evidence.macaroonId],
+    createdAt: 1,
+    nonce: 0,
+    versions: [{ hash: ethers.keccak256(raw), raw, type: 2, maxFeePerGas: "1000000000", maxPriorityFeePerGas: "100000000", sentAt: 1, status: "accepted" }],
+  };
+}
+
+test("V-4：舊格式的在途紀錄（沒有 settleBy）由證據算出期限；節點一直拒絕重送、期限已過、兩次都不在交易池時放棄，下一次呼叫送出新的批次", async () => {
+  const chain = fakeChain();
+  const [expired, fresh] = await evidences(2, chain.now, [8000, 0]); // 第一張的結算期限已過
+  const pendingTx = memoryPendingTx();
+  await pendingTx.load();
+  await pendingTx.save(await legacyInflight(expired));
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "exceeds block gas limit", null);
+
+  const first = await selfSettle({ wallet: chain.wallet, evidences: [expired, fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep });
+  assert.equal(await pendingTx.load(), null, `abandoned: ${JSON.stringify(first.pending)}`);
+  assert.ok(first.alerts.some((a) => a.type === "inflight_abandoned" && /deadline has passed/.test(a.reason)), JSON.stringify(first.alerts));
+
+  chain.rejectBroadcasts(0);
+  c.advance(1_000);
+  const second = await selfSettle({ wallet: chain.wallet, evidences: [expired, fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep });
+  assert.equal(second.applied, 1, "the new batch was sent and mined");
+  assert.ok(chain.settled.has(fresh.macaroonId.toLowerCase()));
+  assert.ok(!chain.settled.has(expired.macaroonId.toLowerCase()), "the abandoned legacy transaction was never mined");
+  const old = second.items.find((i) => i.macaroonId === expired.macaroonId);
+  assert.equal(old.reason, SKIP.DEADLINE_PASSED);
+  assert.equal(old.final, true);
+});
+
+test("V-4：舊格式的在途紀錄、證據中沒有它的憑證（期限算不出來）：視為從未被接受並告警，連續被拒達上限後放棄", async () => {
+  const chain = fakeChain();
+  const [other, fresh] = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  await pendingTx.load();
+  await pendingTx.save(await legacyInflight(other));
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "exceeds block gas limit", null);
+
+  // 每一輪都重送（被拒 5 次只要 5 輪），兩次檢查相隔 5 秒
+  const out = await selfSettle({ wallet: chain.wallet, evidences: [fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { rebroadcastMs: 0, absentRecheckMs: 5_000 } });
+  assert.ok(out.alerts.some((a) => a.type === "legacy_inflight_without_deadline"), JSON.stringify(out.alerts));
+  assert.equal(await pendingTx.load(), null, `abandoned: ${JSON.stringify(out.pending)}`);
+  assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /rejected \d+ times/.test(a.reason)), JSON.stringify(out.alerts));
 });
 
 const FIXTURES = path.join(__dirname, "..", "fixtures");
