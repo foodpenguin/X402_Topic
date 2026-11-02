@@ -50,7 +50,7 @@ const transmitterIface = new ethers.Interface(MOCK_TRANSMITTER_ABI);
 
 /** --slow：見 harness.js 的 deployContracts（同一個帳戶的交易同時送出時，anvil 偶爾把其中幾筆永遠留在 queued） */
 function forgeScript(target, rpcUrl, env) {
-  harness.runSync(`forge script ${target}`, "forge", ["script", target, "--rpc-url", rpcUrl, "--broadcast", "--slow", "--private-key", KEYS[ROLE.owner], "--silent"], {
+  return harness.run(`forge script ${target}`, "forge", ["script", target, "--rpc-url", rpcUrl, "--broadcast", "--slow", "--private-key", KEYS[ROLE.owner], "--silent"], {
     cwd: FOUNDRY,
     env: { ...process.env, FOUNDRY_DISABLE_NIGHTLY_WARNING: "1", ...env },
   }, 180_000, () => harness.poolStatus(rpcUrl));
@@ -167,7 +167,7 @@ async function _setup(opts, undo) {
   // 來源鏈
   const source = await harness.step("start source anvil", () => harness.startAnvil(SOURCE_CHAIN_ID), 30_000);
   undo.push(() => harness.stopProc(source.proc));
-  forgeScript("script/DeploySolver.s.sol:DeployMockCctpSource", source.rpcUrl, {
+  await forgeScript("script/DeploySolver.s.sol:DeployMockCctpSource", source.rpcUrl, {
     CCTP_ATTESTER: attester,
     SOURCE_DOMAIN: String(SOURCE_DOMAIN),
   });
@@ -186,8 +186,8 @@ async function _setup(opts, undo) {
   const env = await harness.setup({
     ...opts,
     // 核心合約部署完成後、Gateway 載入設定之前：部署 Solver 並寫出跨鏈 manifest
-    afterDeploy: ({ anvil, manifest }) => {
-      forgeScript("script/DeploySolver.s.sol:DeploySolver", anvil.rpcUrl, {
+    afterDeploy: async ({ anvil, manifest }) => {
+      await forgeScript("script/DeploySolver.s.sol:DeploySolver", anvil.rpcUrl, {
         VAULT: manifest.contracts.vault,
         SOURCE_DOMAIN: String(SOURCE_DOMAIN),
         REMOTE_TOKEN_MESSENGER: src.tokenMessenger,
@@ -200,9 +200,9 @@ async function _setup(opts, undo) {
       fs.copyFileSync(path.join(FOUNDRY, "deployments", "31337.crosschain.json"), xManifestFile);
       if (!opts.routers) return;
       const solver = JSON.parse(fs.readFileSync(xManifestFile, "utf8")).contracts.solver;
-      forgeScript("script/DeployRouters.s.sol:DeployDepositRouter", anvil.rpcUrl, { VAULT: manifest.contracts.vault });
+      await forgeScript("script/DeployRouters.s.sol:DeployDepositRouter", anvil.rpcUrl, { VAULT: manifest.contracts.vault });
       fs.copyFileSync(path.join(FOUNDRY, "deployments", "31337.deposit-router.json"), depositRouterFile);
-      forgeScript("script/DeployRouters.s.sol:DeploySourceRouter", source.rpcUrl, {
+      await forgeScript("script/DeployRouters.s.sol:DeploySourceRouter", source.rpcUrl, {
         USDC: src.usdc,
         TOKEN_MESSENGER: src.tokenMessenger,
         DESTINATION_DOMAIN: String(LOCAL_DOMAIN),

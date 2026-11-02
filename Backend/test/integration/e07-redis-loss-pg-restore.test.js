@@ -8,9 +8,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("child_process");
 const crypto = require("crypto");
 const path = require("path");
-const { setup, teardown, withAdmin, j, dbUrl, BACKEND } = require("./harness");
-
-const PG_CONTAINER = process.env.TEST_PG_CONTAINER || "x402-mvp-test-postgres-1";
+const { setup, teardown, withAdmin, j, dbUrl, BACKEND, pgDump, pgRestore } = require("./harness");
 
 let env;
 let tickets = {};
@@ -126,8 +124,7 @@ test("E7 Redis 不可用：讀取端點由 PG 提供；寫入端點暫停（沒�
 
 test("E7 PG 由較舊的備份還原：Indexer 自斷點重放鏈上事件，帳本回到與鏈上一致", async () => {
   // 1. 備份（T1）
-  const dumpFile = "/tmp/x402_it_" + crypto.randomBytes(4).toString("hex") + ".dump";
-  execFileSync("docker", ["exec", PG_CONTAINER, "pg_dump", "-U", "x402_test", "-d", env.db.name, "-Fc", "-f", dumpFile], { stdio: "pipe" });
+  const dump = await pgDump(env.db.name);
   const atBackup = await env.account("user");
   const scannedAtBackup = (await env.prisma.indexerState.findFirst()).scannedBlock;
 
@@ -150,8 +147,7 @@ test("E7 PG 由較舊的備份還原：Indexer 自斷點重放鏈上事件，帳
   // 3. 災難：資料庫遺失，由 T1 備份還原到新的資料庫；Redis 也由還原後的 PG 重建
   const restored = "x402_it_restore_" + crypto.randomBytes(4).toString("hex");
   await withAdmin((c) => c.query('CREATE DATABASE "' + restored + '"'));
-  execFileSync("docker", ["exec", PG_CONTAINER, "pg_restore", "-U", "x402_test", "-d", restored, "--no-owner", dumpFile], { stdio: "pipe" });
-  execFileSync("docker", ["exec", PG_CONTAINER, "rm", "-f", dumpFile], { stdio: "pipe" });
+  await pgRestore(dump, restored);
   await env.switchDatabase(dbUrl(restored), restored);
 
   const afterRestore = await env.account("user");

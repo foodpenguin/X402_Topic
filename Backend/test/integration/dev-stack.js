@@ -220,23 +220,20 @@ async function main() {
     })
   );
 
-  let closing = false;
-  const shutdown = async () => {
-    if (closing) return;
-    closing = true;
+  // 結束時的清理登記在 harness：收到 SIGINT／SIGTERM 時 harness 先依序執行完清理（停止 workers、刪除本次的資料庫、關閉 Redis），
+  // 才結束子行程與這個行程（第五輪審查 V-8：原本 harness 的訊號處理先呼叫 process.exit，這裡的清理來不及執行）
+  harness.onShutdown(async () => {
     clearInterval(loop);
     clearInterval(slow);
     ctrl.closeAllConnections?.();
     ctrl.close();
-    await new Promise((r) => setTimeout(r, 1600));
+    await new Promise((r) => setTimeout(r, 1600)); // 等進行中的 worker 迴圈結束
     await teardown(env).catch((e) => console.error("[dev-stack] teardown:", e.message));
-    process.exit(0);
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+    console.log("[dev-stack] stopped (database dropped, Redis closed)");
+  });
   // Windows 下背景行程不一定收得到訊號：POST /shutdown 可乾淨結束（停止 anvil、刪除本次的資料庫）
   actions["POST /shutdown"] = async () => {
-    setTimeout(shutdown, 50);
+    setTimeout(() => harness.shutdown(0), 50);
     return { stopping: true };
   };
 }

@@ -1,9 +1,11 @@
-// H01：整合測試環境本身的回歸測試（第四輪審查 U-1）
+// H01：整合測試環境本身的回歸測試（第四輪審查 U-1；第五輪審查 V-2、V-3）。Linux 與 Windows 都要通過（CI 兩種都跑）。
 //
 // 測試檔卡住或失敗時：
 //   - 建立環境失敗：幾秒內以原本的錯誤結束，不等到檔案逾時，也不留下 anvil（舊程式：開著的伺服器讓行程結束不了，等到逾時並留下 anvil）
-//   - 被測試執行器以逾時結束、或被 SIGKILL：自己啟動的 anvil 一併結束（舊程式：留下 anvil）
-//   - 每一步有上限，逾時的錯誤說明是哪一步（舊程式：沒有上限，只看得到 600 秒的檔案逾時）
+//   - 被測試執行器以逾時結束、或被強制結束（SIGKILL；Windows 的 TerminateProcess）：自己啟動的 anvil 一併結束
+//     （舊程式：留下 anvil；Windows 上沒有看守，強制結束的情境原本被略過）
+//   - 外部命令有上限，逾時的錯誤說明是哪一步；逾時時結束整個行程樹（Windows 上原本只結束 cmd.exe，execFileSync 不會返回）
+//   - 參數原樣傳給子行程、不經過 shell（Windows 上原本經過 cmd.exe，> 被當成重新導向，在 repo 內產生空檔 Backend/{}）
 // 測試對象在 test/integration/fixtures/（不符合 test:int 的檔名樣式，不會被單獨執行）。
 
 "use strict";
@@ -11,6 +13,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const harness = require("./harness");
 
@@ -85,7 +89,7 @@ test("H01 測試執行器因逾時結束測試檔：它啟動的 anvil 一併結
   await assertAllStopped(ports);
 });
 
-test("H01 測試行程被 SIGKILL（沒有任何 hook 會執行）：看守在數秒內結束 anvil", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
+test("H01 測試行程被強制結束（SIGKILL；Windows 的 TerminateProcess，沒有任何 hook 會執行）：看守在數秒內結束 anvil", { timeout: 120_000 }, async () => {
   let ports = [];
   const r = await run([path.join(FIXTURES, "harness-hangs.js")], {
     timeoutMs: 60_000,
@@ -101,6 +105,35 @@ test("H01 測試行程被 SIGKILL（沒有任何 hook 會執行）：看守在�
   await assertAllStopped(ports);
 });
 
-test("H01 每一步有上限：外部命令逾時時以「等待 <步驟> 超過 N 秒」失敗", () => {
-  assert.throws(() => harness.runSync("sleeper", process.execPath, ["-e", "setTimeout(() => {}, 10000)"], {}, 1_000), /等待 sleeper 超過 1 秒/);
+/** 目錄的檔案清單（比較執行前後是否多了檔案） */
+const listing = (dir) => fs.readdirSync(dir).sort();
+
+test("H01 每一步有上限：外部命令逾時時以「等待 <步驟> 超過 N 秒」失敗，並結束整個行程樹", { timeout: 60_000 }, async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "x402-h01-"));
+  const before = listing(path.join(__dirname, "..", ".."));
+  try {
+    // 子行程再啟動一個孫行程，兩者都佔著輸出管道；逾時時兩個都要結束，呼叫才會返回
+    const tree = "const { spawn } = require('child_process'); spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'inherit' }); setTimeout(() => {}, 60000);";
+    const t0 = Date.now();
+    await assert.rejects(harness.run("sleeper", process.execPath, ["-e", tree], { cwd }, 1_000), /等待 sleeper 超過 1 秒/);
+    assert.ok(Date.now() - t0 < 15_000, `returned after ${Date.now() - t0} ms`);
+    assert.deepEqual(listing(cwd), [], "no file was created in the working directory");
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+  assert.deepEqual(listing(path.join(__dirname, "..", "..")), before, "no file was created in Backend/");
+});
+
+test("H01 參數含 > & | ^ \" 時原樣傳給子行程（不經過 shell），而且沒有產生任何檔案", { timeout: 60_000 }, async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "x402-h01-"));
+  const before = listing(path.join(__dirname, "..", ".."));
+  const args = ["a>b", "c&d", "e|f", "g^h", 'i"j', "k > {}", "() => {}", "%PATH%", "$HOME"];
+  try {
+    const out = await harness.run("echo arguments", process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...args], { cwd }, 30_000);
+    assert.deepEqual(JSON.parse(out), args);
+    assert.deepEqual(listing(cwd), [], "no file was created in the working directory");
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+  assert.deepEqual(listing(path.join(__dirname, "..", "..")), before, "no file was created in Backend/");
 });
