@@ -77,9 +77,16 @@ function stopProc(proc, signal = proc && proc.group ? "SIGTERM" : "SIGKILL") {
 const shutdownHooks = [];
 let shuttingDown = null;
 
-/** 登記結束前要做的清理（例如刪除資料庫、關閉 Redis）。收到 SIGTERM／SIGINT／SIGHUP 或呼叫 shutdown() 時依相反順序執行 */
+/**
+ * 登記結束前要做的清理（例如刪除資料庫、關閉 Redis）。收到 SIGTERM／SIGINT／SIGHUP 或呼叫 shutdown() 時依相反順序執行。
+ * @returns {() => void} 取消登記（例如建立環境完成後，改由呼叫端自己的清理接手）
+ */
 function onShutdown(fn) {
   shutdownHooks.push(fn);
+  return () => {
+    const i = shutdownHooks.indexOf(fn);
+    if (i >= 0) shutdownHooks.splice(i, 1);
+  };
 }
 
 /** 執行登記的清理（每一項最多 15 秒），結束子行程，然後以 code 結束行程 */

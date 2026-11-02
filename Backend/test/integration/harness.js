@@ -90,6 +90,8 @@ async function step(name, fn, ms = 60_000) {
       }),
     ]);
     trace(`${name} done (${Date.now() - t0} ms)`);
+    // 測試用：在指定的步驟完成後走結束流程（與收到 SIGINT 相同），驗證建立途中的清理（H01；Windows 無法對其他行程送 SIGINT）
+    if (process.env.HARNESS_SHUTDOWN_AFTER_STEP === name) await proc.shutdown(130);
     return v;
   } catch (e) {
     trace(`${name} failed (${Date.now() - t0} ms): ${String(e.message).split("\n")[0].slice(0, 200)}`);
@@ -112,7 +114,7 @@ function closeServer(server) {
  * 否則開著的伺服器與連線讓測試行程結束不了：檔案失敗後還要等到測試執行器的逾時（第四輪審查 U-1）。
  */
 async function undoAll(undo) {
-  for (const f of undo.reverse()) {
+  for (const f of undo.splice(0).reverse()) { // 取出後清空：建立途中的訊號清理與失敗時的清理不會各做一次
     let timer;
     await Promise.race([Promise.resolve().then(f).catch(() => {}), new Promise((r) => (timer = setTimeout(r, 5_000)))]);
     clearTimeout(timer);
@@ -397,12 +399,18 @@ async function dropDatabase(name) {
  */
 async function setup(opts = {}) {
   const undo = [];
+  // 建立環境途中收到 SIGINT／SIGTERM（例如 dev-stack 還在部署時按 Ctrl-C）：依相反順序收掉已建立的資源（資料庫、anvil…）。
+  // 呼叫端自己的清理要等 setup 完成才登記，這段時間沒有任何清理（審查第五輪後的第 10 項）
+  const unhook = onShutdown(() => undoAll(undo));
   try {
     return await _setup(opts, undo);
   } catch (e) {
     trace(`setup failed: ${e.message}; stopping what was started`);
+    unhook();
     await undoAll(undo);
     throw e;
+  } finally {
+    unhook();
   }
 }
 
@@ -413,8 +421,18 @@ async function _setup(opts, undo) {
   undo.push(() => fs.unlinkSync(file));
   // 核心合約部署後、Gateway 載入設定前的掛鉤（例如部署跨鏈模組並寫出其 manifest）
   if (opts.afterDeploy) await step("afterDeploy hook", () => opts.afterDeploy({ anvil, manifest }), 600_000);
-  const db = opts.database || (await step("create test database", () => createDatabase(), 300_000));
-  if (!opts.database) undo.push(() => dropDatabase(db.name));
+  // 刪除資料庫的清理在建立的同一步登記：建立完成到登記之間沒有空檔（這段時間收到 Ctrl-C 也會刪除）
+  const db =
+    opts.database ||
+    (await step(
+      "create test database",
+      async () => {
+        const d = await createDatabase();
+        undo.push(() => dropDatabase(d.name));
+        return d;
+      },
+      300_000
+    ));
   const proxy = await step("start rpc proxy", () => startRpcProxy(anvil.rpcUrl), 10_000);
   undo.push(() => closeServer(proxy.server));
   const redisDb = 1 + (process.pid % 14);
