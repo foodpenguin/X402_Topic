@@ -1134,3 +1134,66 @@ Runbook §4.4 與供應商指南 §4 已寫明如何辨認（「曾被接受」�
 
 另：整理期間在工作用的 git worktree 中以 `git add -A` 誤把 `Backend/node_modules` 的符號連結一併提交（058fb3a），cherry-pick 回主要的工作目錄時
 把本機的 `node_modules` 換成了連結；已以 877e6c7 從版本庫移除，並以 `npm ci` 依 package-lock 重新安裝。依「不做 reset」的規則，沒有改寫歷史。
+
+
+### 16.9 第五輪：Windows 與 CI、舊格式紀錄、加價與重組（V-0～V-11，2026-11-02）
+
+範圍鎖定在第五輪審查的 V-0～V-11，不加新功能；目標是 PR #22 的 CI 全綠。規格見 [協議規格 §17](Backend/docs/Protocol_Spec_v3.md)
+（2026-11-02 的修訂：17.1 舊格式紀錄的期限、規則 1 與 7 的加價條件、17.5 的放棄後與執行失敗）。
+
+| V | 原因 | 修了什麼 | 回歸測試 | 修正前是否失敗 |
+|---|------|----------|----------|----------------|
+| V-0 | CI 第一次執行（[run 41384061202](https://github.com/foodpenguin/X402_Topic/actions/runs/41384061202)，HEAD d5360e8）四個 Linux 工作全部通過（整合測試 171／171）。之後 [run 41388101177](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177) 的 Linux 單元測試偶發失敗：「FileStore：同一個基準版本的 put 只有一個成功」第 18 輪兩個 put 都成功。原因是 FileStore 的心跳間隔為 `max(1000, staleLockMs/3)`：staleLockMs 小於 3 秒時，活著的持有者在臨界區內停留超過 staleLockMs（CI 的 fsync 較慢）就被判定過期並被清除，被清除的持有者之後仍照常寫入 | 鎖與破鎖鎖的心跳都依 `staleLockMs/3`（下限 5ms）；`put` 在資料落盤後、取代檔案前確認鎖仍是自己的，不是就以 StoreConflict 失敗並刪除暫存檔，不覆蓋別人寫入的版本；失敗的 put 不改呼叫端的 `_v`。殘餘的時間假設（在「確認」與「改名」之間停住超過 staleLockMs）寫在 store.js 的註解 | sdk「FileStore：活著的持有者在臨界區內停留超過 staleLockMs 時，鎖不會被判定過期…」「持有者停住、鎖被別人清除並取得後，它的 put 不寫入…」 | 是：兩項在修正前都失敗。原 50 輪測試在本機持續磁碟負載（dd＋fsync）下：修正前 6 次中 5 次失敗，修正後 12 次（每次 6 個 FileStore 測試）全部通過 |
+| V-1 | CI 沒有 Windows 執行環境，使用者電腦上的 Windows 問題沒有被測到 | 新增 `backend-windows`：後端單元測試與整合測試全部。PostgreSQL 用映像內建的 17（服務預設停用，這裡啟動），Redis 用 Redis 7 相容的 Memurai Developer；E7 的備份還原用內建的 pg_dump／pg_restore（`TEST_PG_BIN`）；forge／anvil 用 foundry-toolchain（在 windows-latest 上安裝原生的 forge.exe／anvil.exe，已確認可用，所以沒有保留 npm 備援；需要時可改用 `@foundry-rs/forge`、`@foundry-rs/anvil`，harness 會以 node 執行 `.cmd` 指向的進入點）。第一次執行時 `resolveCommand` 把絕對路徑（node.exe、PGBIN 下的 pg_dump）當成命令名稱，整合測試 172 項中 3 項失敗（[run 41385604417](https://github.com/foodpenguin/X402_Topic/actions/runs/41385604417)），2d2d673 修正 | 整個 Windows 工作 | 見 V-2、V-3 |
+| V-2 | Windows 上 anvil 由 `shell: true` 直接啟動，沒有看守；測試行程被強制結束（TerminateProcess）時不會執行任何 hook，每次逾時都留下 anvil；SIGKILL 的情境在 Windows 上被略過 | anvil 改由 node 的看守行程（`anvil-watchdog.js`）啟動：每 500ms 確認測試行程還在，不在就結束 anvil；Linux、macOS、Windows 相同。H01 不再略過 Windows | H01「測試執行器因逾時結束測試檔」「測試行程被強制結束」 | 是：Windows 的 CI 上以第五輪之前的 harness 執行 H01：「測試執行器因逾時結束測試檔」失敗（anvil still running on 61332, 61335），強制結束的情境被略過，結束後留下 2 個 anvil（見下方 CI）；與使用者電腦上的結果相同 |
+| V-3 | `runSync` 在 Windows 上 `shell: true`，參數經過 cmd.exe：`>` 被當成重新導向，在 repo 內產生 `Backend/{}`；逾時只結束 cmd.exe，真正的子行程佔著輸出管道，`execFileSync` 不會返回 | 外部命令改由 `proc.run`：不經過 shell；Windows 上 npm 的 `.cmd` 包裝改以 node 執行它指向的 .js 進入點，prisma 直接執行 `prisma/build/index.js`；逾時時結束整個行程樹（Windows：`taskkill /T /F`；其他平台：行程群組），不等輸出管道 | H01「外部命令逾時…並結束整個行程樹」（子行程再啟動孫行程）、「參數含 > & \| ^ \" 時原樣傳給子行程，而且沒有產生任何檔案」 | 是：Windows 的 CI 上以第五輪之前的 harness 執行 H01：「每一步有上限」失敗，結束後 `git status` 出現 `?? Backend/{}`（見下方 CI） |
+| V-4 | 0010 之前的 `SettlementTx`（txState 為 `{}`）與第三輪之前的 SDK 在途紀錄沒有 `settleBy`；第一版被當成「可能已被接受」，`abandonReason` 在 `settleBy == null` 時一律回 null，永遠不放棄，Gateway 的結算全部停住 | Gateway：由所含項目的 ticket 的 `settleDeadline` 取最早的；SDK：由證據中對應憑證的 expiresAt + 寬限期 + 自行結算時段取最早的。算不出來時視為從未被接受（連續被拒的規則可以生效）並告警 | settlement-tx「V-4 舊資料列…」（3 項）；selfsettle「V-4：舊格式的在途紀錄…」（2 項）；e14「V-4 Gateway」 | 是：單元 4＋2 項、e14 1 項在修正前失敗 |
+| V-5 | U-5 之後，從未被接受、也沒有低於最低價格時不啟動加價計時；池中有同 nonce 的其他交易時每一版都得到 replacement transaction underpriced，永遠推不進去 | 從未被接受、但出現過替換交易出價過低時，與低於最低價格相同，從最後一個版本的建立時間起計時加價 | txpool「V-5」3 列；e14「V-5 Gateway：同一把金鑰、同一個 nonce 的交易佔住交易池…」 | 是：單元 2 列、e14 在修正前失敗（一直不加價） |
+| V-6 | 上一輪的在途交易在 `reconcileOutstanding` 被判為放棄或被取代時算成 dropped，`inFlight = 0`，同一輪立刻以同樣的項目送出新批次（與 SDK、與註解不一致） | `reconcileOutstanding` 回傳 `{pending, dropped, reverted}`；有放棄或被取代時這一輪不送新批次 | e14「E Gateway（V-6）」「D Gateway」；e04「交易被同 nonce 的其他交易替換」 | 是：e14 兩項在修正前失敗（同一輪建立了新的交易） |
+| V-7 | `finishMined` 在 `receipt.status !== 1` 時也回 mined，項目回到 QUEUED、不在 exclude 中，同一輪最多重組 `maxBatchesPerRun` 次、每次都付 gas | 執行失敗回報 reverted：這些項目在這一輪剩下的迭代中排除並告警；同一張憑證連續兩輪都失敗時，下一輪以上次的一半大小送出（逐次對半；狀態存在行程內） | e14「V-7 Gateway：預檢通過、上鏈後執行失敗的批次…」（以 RPC 代理讓 gas 估計不足） | 是：修正前一輪送出 4 次 |
+| V-8 | harness 載入時登記的 SIGINT／SIGTERM 處理先呼叫 `process.exit()`，dev-stack 自己的清理（等 1.6 秒、刪資料庫、關 Redis）永遠來不及執行 | `onShutdown()` 登記清理，收到信號時依相反順序執行完（每項最多 15 秒）才結束子行程與行程；dev-stack 改用它 | `test/integration/dev-stack-shutdown.check.js`（啟動 dev-stack、送 SIGINT、檢查資料庫已刪除、Redis 已關閉、anvil 已結束） | 是：舊 harness 上 `databaseDropped: false`、`redisClosed: false` |
+| V-9 | U-7 之後 txrunner 不再拋出簽名與保存錯誤，改回傳 ioErrors；gaslessRelayer 與 SDK 的 `_autoSettle` 沒有讀取，PostgreSQL 寫入失敗時沒有任何訊號 | txrunner 另回傳最後一次的訊息 `ioError`；gaslessRelayer、settlementPoster 在 ioErrors > 0 時發 alert（附原因；依類別節流）；SDK 的 `autoSettle` 告警 `self-settle: io_errors`（每個行程每 5 分鐘最多一次） | io-error-alerts「V-9 Gasless 代送…」；sdk「V-9 供應商…」 | 是：兩項在修正前失敗 |
+| V-10 | `step()` 與 `runSync` 在 finally 寫 done，失敗的步驟也顯示完成；廣播紀錄在每一步重新整理多次，`wasRefused`、`lastBroadcastAt` 讀原始清單；`legacy` 標記在第一次整理時遺失 | 步驟成功寫「done（N ms）」、失敗寫「failed（N ms）：原因」；廣播紀錄在 `normalizeRecord`（SDK 的 `_normalize` 也經過它）整理一次，所有讀取用同一個結果，並保留 `legacy` 標記。行為不變 | txpool「V-10 廣播紀錄在 normalizeRecord 整理一次…」；既有測試全部通過 | 是（legacy 標記與整理） |
+| V-11 | 使用者電腦上 E7 單獨 22 次失敗 1 次（當時沒有保留輸出） | CI 的 Linux 工作暫時以迴圈單獨執行 E7 30 次並保留每次的輸出（共 3 次 CI 執行）；沒有重現，迴圈已移除 | — | 沒有重現（見下方） |
+
+**V-11 的結果**：沒有重現。CI 的 Linux 工作在 [run 41385604417](https://github.com/foodpenguin/X402_Topic/actions/runs/41385604417)、[run 41388101177](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177)、
+[run 41388464365](https://github.com/foodpenguin/X402_Topic/actions/runs/41388464365) 各單獨執行 E7 30 次，共 90 次，失敗 0 次（每次的輸出存為 artifact `e07-runs`，保留 7 天）；
+另外兩個平台的整套整合測試中 E7 也都通過（Windows 上使用內建的 pg_dump／pg_restore）。沒有修改 E7 或產品程式，也沒有加重試或放寬斷言；
+暫時的迴圈與 artifact 已在 f70e489 移除。
+可能的方向（未證實）：使用者的電腦是 Windows，第四輪的 harness 在 Windows 上經過 cmd.exe 執行外部命令、逾時無效（V-3），
+E7 是唯一以 docker exec 執行 pg_dump／pg_restore 的測試；第五輪改為不經過 shell 之後，Windows 的 CI 上 E7 通過。
+
+**V-8 的驗證**：`node test/integration/dev-stack-shutdown.check.js`（本機，Linux；f70e489 起也在 CI 的 Linux 整合工作執行）：
+新程式 `{ exit: 130, databaseDropped: true, redisClosed: true, cleanupLogged: true, anvilStopped: true }`；
+第五輪之前的 harness 與 dev-stack：`{ databaseDropped: false, redisClosed: false, cleanupLogged: false, anvilStopped: true }`。
+Windows 無法對其他行程送 SIGINT，這個檢查只在其他平台執行；Windows 以 `POST /shutdown`（同樣經由 `harness.shutdown`）結束。
+
+**CI（PR #22，GitHub Actions）**
+
+| 執行 | HEAD | 結果 |
+|------|------|------|
+| [41384061202](https://github.com/foodpenguin/X402_Topic/actions/runs/41384061202) | d5360e8（第五輪之前） | 四個 Linux 工作全部通過；沒有 Windows 工作 |
+| [41385604417](https://github.com/foodpenguin/X402_Topic/actions/runs/41385604417) | 第五輪的 harness 與 Windows 工作 | Windows 整合測試 3 項失敗（`resolveCommand` 的絕對路徑，見 V-1）；E7 ×30：0 次失敗 |
+| [41388101177](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177) | 333cf67 | Windows 工作通過（單元 167／167；整合 175／175，略過 0 項；沒有留下 anvil）。同一個工作的暫時步驟以第五輪之前的 harness 執行 H01（[job 125093310439](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177/job/125093310439)）：1 通過、2 失敗、1 略過，留下 2 個 anvil，產生 `Backend/{}`。Linux 單元測試 FileStore 偶發失敗（V-0，39559d2 修正）；E7 ×30：0 次失敗 |
+| [41388464365](https://github.com/foodpenguin/X402_Topic/actions/runs/41388464365) | e01e154 | 五個工作全部通過；E7 ×30：0 次失敗 |
+| [41392488682](https://github.com/foodpenguin/X402_Topic/actions/runs/41392488682) | f70e489（FileStore 修正與移除暫時步驟之後） | 五個工作全部通過：合約 317 通過、4 略過；Linux 單元 169／169；Linux 整合 175／175，dev-stack 清理檢查 `databaseDropped／redisClosed／cleanupLogged／anvilStopped` 皆為 true；Windows 單元 169／169、整合 175／175（略過 0 項），沒有留下 anvil；前端 182 項中 178 通過、4 略過 |
+
+本紀錄所在的文件提交另有一次 CI 執行，結果見本輪的交付回覆。前端工作的 4 項略過是第五輪之前就有的：跨語言簽名向量測試需要 `Backend/node_modules`，前端工作沒有安裝後端套件（本機 182／182 通過）；不在本輪範圍，列為後續。
+
+**Windows 工作的涵蓋範圍**：後端 ABI 與 OpenAPI 一致性、單元測試全部；整合測試全部（`npm run test:int`：E1～E14、X 系列、H01，略過 0 項）。
+PostgreSQL 是映像內建的 17（Linux 工作是 docker-compose.test.yml 的容器），Redis 換成 Redis 7 相容的 Memurai Developer。
+不涵蓋：`schema-paths.check.js`（手動檢查用，不在 test:int 中，兩個平台的 CI 都沒有執行）、`dev-stack-shutdown.check.js`
+（Windows 無法對其他行程送 SIGINT；在 Linux 工作執行）、合約與前端（只在 Linux 工作）。
+
+### 16.10 第五輪的驗證（2026-11-02，本機；HEAD f70e489 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI 與編譯產物一致、OpenAPI 一致（42 個端點）；單元 169／169 通過（含「sdk 不引用 Gateway 的程式」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 2 次，每次後列出 anvil 行程） | 175／175、175／175（各約 8.5 分鐘）；略過 0 項；每次結束後 anvil 行程 0 個 |
+| `node test/integration/dev-stack-shutdown.check.js` | 新程式：資料庫已刪除、Redis 已關閉、清理已記錄、anvil 已結束（結束碼 130）；第五輪之前的 harness：資料庫與 Redis 都沒有清理 |
+| 新的 e14 在修正前的產品程式上（暫時換回 d5360e8 的 `Backend/sdk`、`Backend/src`，測試與 harness 用新的；跑完還原） | 5 項失敗：D Gateway、E Gateway（V-6 同一輪建立新交易）、V-4 Gateway（舊資料列永不放棄）、V-5 Gateway（一直不加價）、V-7 Gateway（一輪送出 4 次）；新程式 28／28 |
+| 新的單元測試在修正前的程式上 | txpool：V-5 2 列、V-10 1 項失敗；settlement-tx：V-4 4 項失敗；selfsettle：V-4 2 項失敗；V-9 2 項失敗；FileStore（V-0）2 項失敗 |
+| `cd frontend && npm test && npm run build` | 182／182；建置通過 |
+
+合約（`foundry/src`）沒有修改；沒有部署、沒有送任何測試網或主網交易。
