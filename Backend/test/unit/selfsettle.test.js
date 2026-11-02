@@ -701,6 +701,28 @@ test("後續第 2 項：寫入衝突後重新讀到的舊紀錄同樣補期限�
   assert.equal(await inner.load(), null, `abandoned after the reload: ${JSON.stringify(out.pending)}`);
 });
 
+test("審查後：期限補不上的舊紀錄只處理一次；之後被節點接受的紀錄在下一次呼叫仍保留（原本每次讀取都移除）", async () => {
+  const chain = fakeChain({ mine: false, minFee: 10n ** 30n }) // 留在交易池、不上鏈;
+  const [other, fresh] = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  await pendingTx.load();
+  await pendingTx.save(await legacyInflight(other));
+  const c = testClock();
+  const run = () => selfSettle({ wallet: chain.wallet, evidences: [fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { rebroadcastMs: 0, waitTimeoutMs: 2_000 } });
+
+  const first = await run();
+  assert.ok(first.alerts.some((a) => a.type === "legacy_inflight_without_deadline"));
+  const afterFirst = await pendingTx.load();
+  assert.equal(afterFirst.legacyChecked, true);
+  assert.ok(afterFirst.versions.some((v) => (v.broadcasts || []).some((b) => b.result === "accepted" || b.result === "known")), "the rebroadcast was accepted and recorded");
+
+  c.advance(1_000);
+  const second = await run();
+  assert.ok(!second.alerts.some((a) => a.type === "legacy_inflight_without_deadline"), "not handled again");
+  const afterSecond = await pendingTx.load();
+  assert.ok(afterSecond.versions.some((v) => (v.broadcasts || []).some((b) => b.result === "accepted" || b.result === "known")), "the acceptance is kept");
+});
+
 const FIXTURES = path.join(__dirname, "..", "fixtures");
 
 test("證據檔：前端整批匯出的檔案（items）可直接讀取；檔頭與每筆的 chainId、vault 一致", () => {

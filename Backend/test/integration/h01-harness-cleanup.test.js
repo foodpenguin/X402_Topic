@@ -151,3 +151,15 @@ test("H01（後續第 10 項）：建立環境途中結束（與收到 Ctrl-C �
   assert.deepEqual(left, [], "the database created during setup was dropped");
   await assertAllStopped(anvilPorts(r.out));
 });
+
+test("H01（審查後）：建立資料庫的那一步還在進行時就結束：清理先等這一步完成、再刪除資料庫，不留下資料庫（防護；這個觸發點在舊程式上碰不到資料庫已建立、清理已跑完的時間窗）", { timeout: 300_000 }, async () => {
+  const databases = () => harness.withAdmin(async (c) => (await c.query("SELECT datname FROM pg_database WHERE datname LIKE 'x402_it\\_%' AND datname NOT LIKE 'x402_it_tpl_%'")).rows.map((r) => r.datname));
+  const before = new Set(await databases());
+  const r = await run([path.join(FIXTURES, "harness-shutdown-during-setup.js")], { timeoutMs: 240_000, env: { HARNESS_SHUTDOWN_DURING_STEP: "create test database" } });
+  assert.match(r.out, /create test database/, r.out.slice(-2000));
+  assert.doesNotMatch(r.out, /setup finished before the trigger/, "the shutdown happened during setup");
+  assert.equal(r.code, 130, r.out.slice(-2000));
+  const left = (await databases()).filter((d) => !before.has(d));
+  assert.deepEqual(left, [], "the database being created was dropped after the step finished");
+  await assertAllStopped(anvilPorts(r.out));
+});

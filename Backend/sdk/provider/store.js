@@ -184,6 +184,8 @@ class FileStore {
       await fs.promises.unlink(moved).catch(() => {});
       return true;
     }
+    // 殘餘的競態：放回之前若又有人建立了 file，link 失敗（EEXIST），搬走的那一份的持有者與新的持有者會同時以為自己持有。
+    // 這需要三個等待者在兩個連續的檔案操作之間交錯；主鎖的清除另有「內容必須是判定過期的那一份」的核對。
     await fs.promises.link(moved, file).catch(() => {});
     await fs.promises.unlink(moved).catch(() => {});
     return false;

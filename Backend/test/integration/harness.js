@@ -78,13 +78,21 @@ const { trace, stopProc, onShutdown, run } = proc;
  * 建立環境的一步：記錄開始與結果，超過上限時以「等待 <name> 超過 N 秒」失敗。
  * 外部命令（forge、prisma）另有自己的上限，見 proc.run。
  */
+/** 進行中的建立步驟（建立途中收到結束訊號時，清理先等它結束） */
+let inFlightStep = Promise.resolve();
+const sleepUnref = (ms) => new Promise((r) => setTimeout(r, ms).unref());
+
 async function step(name, fn, ms = 60_000) {
   const t0 = Date.now();
   trace(`${name} …`);
   let timer;
   try {
+    const running = Promise.resolve().then(fn);
+    inFlightStep = running;
+    // 測試用：在指定的步驟進行中走結束流程（清理要等這一步結束，H01）
+    if (process.env.HARNESS_SHUTDOWN_DURING_STEP === name) proc.shutdown(130);
     const v = await Promise.race([
-      Promise.resolve().then(fn),
+      running,
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(`等待 ${name} 超過 ${ms / 1000} 秒`)), ms);
       }),
@@ -400,8 +408,12 @@ async function dropDatabase(name) {
 async function setup(opts = {}) {
   const undo = [];
   // 建立環境途中收到 SIGINT／SIGTERM（例如 dev-stack 還在部署時按 Ctrl-C）：依相反順序收掉已建立的資源（資料庫、anvil…）。
-  // 呼叫端自己的清理要等 setup 完成才登記，這段時間沒有任何清理（審查第五輪後的第 10 項）
-  const unhook = onShutdown(() => undoAll(undo));
+  // 呼叫端自己的清理要等 setup 完成才登記，這段時間沒有任何清理（審查第五輪後的第 10 項）。
+  // 先等進行中的那一步結束（最多 10 秒）：例如 CREATE DATABASE 已送出、還沒回來時，等它完成並登記刪除，再一起收掉
+  const unhook = onShutdown(async () => {
+    await Promise.race([inFlightStep.catch(() => {}), sleepUnref(10_000)]);
+    await undoAll(undo);
+  });
   try {
     return await _setup(opts, undo);
   } catch (e) {
@@ -421,7 +433,7 @@ async function _setup(opts, undo) {
   undo.push(() => fs.unlinkSync(file));
   // 核心合約部署後、Gateway 載入設定前的掛鉤（例如部署跨鏈模組並寫出其 manifest）
   if (opts.afterDeploy) await step("afterDeploy hook", () => opts.afterDeploy({ anvil, manifest }), 600_000);
-  // 刪除資料庫的清理在建立的同一步登記：建立完成到登記之間沒有空檔（這段時間收到 Ctrl-C 也會刪除）
+  // 刪除資料庫的清理在建立的同一步登記（建立途中收到結束訊號時，清理會先等這一步結束，見 setup）
   const db =
     opts.database ||
     (await step(

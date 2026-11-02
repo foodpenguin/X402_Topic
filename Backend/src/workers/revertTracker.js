@@ -64,11 +64,27 @@ class RevertTracker {
     return out;
   }
 
-  /** 可疑、沒有暫停中的憑證：時間窗內至少兩次出現在執行失敗的批次中 */
+  /**
+   * 可疑、沒有暫停中的憑證：時間窗內至少兩次出現在執行失敗的批次中，或曾被暫停過。
+   * 曾被暫停過的不受時間窗限制：暫停的時間會加倍到超過時間窗，期滿後若因此回到一般批次，整批又會失敗、對半切分從頭來過。
+   */
   suspects(now) {
     const out = [];
-    for (const [id, e] of this.entries) if (e.heldUntil <= now && e.count >= 2 && now - e.at <= this.windowMs()) out.push(id);
+    for (const [id, e] of this.entries) {
+      if (e.heldUntil > now) continue;
+      if (e.holds > 0 || (e.count >= 2 && now - e.at <= this.windowMs())) out.push(id);
+    }
     return out;
+  }
+
+  /** 不再需要追蹤的憑證（已不在佇列：由供應商自行結算、逾期、到期釋放等） */
+  forget(ids) {
+    for (const id of ids) this.entries.delete(id);
+  }
+
+  /** 清除過期的紀錄：沒有被暫停過、超過時間窗的（不會再被判為可疑） */
+  prune(now) {
+    for (const [id, e] of this.entries) if (e.holds === 0 && now - e.at > this.windowMs()) this.entries.delete(id);
   }
 
   /** 可疑憑證下一批的大小：其中最小的「上次批次大小」的一半，至少 1 筆 */

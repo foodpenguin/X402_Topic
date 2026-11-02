@@ -118,6 +118,18 @@ test("後續第 1 項：新列（有 settleBy）不是舊列，recordOf 不改�
   assert.equal(txpool.firstAcceptedAt(recordOf(fresh, { legacySettleBy: null })), 5);
 });
 
+test("審查後：期限補不上的舊列只處理一次；寫回後再讀取時，之後記錄的「被接受」照常採用（原本每次讀取都移除，永遠不加價也不放棄）", async () => {
+  const row = await legacyRow();
+  const first = recordOf(row, { legacySettleBy: null });
+  assert.equal(first.legacyChecked, true);
+  assert.equal(txpool.firstAcceptedAt(first), null);
+  // 之後這一版被節點接受並寫回
+  first.versions[0].broadcasts = [{ result: txpool.CLASS.ACCEPTED, count: 1, first: 5_000, last: 5_000, error: null }];
+  const saved = { ...row, txState: stateOf(first) };
+  assert.equal(isLegacy(saved), false, "already handled: no deadline lookup and no alert on every poll");
+  assert.equal(txpool.firstAcceptedAt(recordOf(saved, { legacySettleBy: null })), 5_000, "the later acceptance is kept");
+});
+
 test("recordOf：有 txState 時照它組出（不看 txHash／replacements）", async () => {
   const row = await legacyRow();
   const state = { ...txpool.newRecord({ nonce: 7, hash: row.txHash, raw: row.rawTx, fees: { type: 2, maxFeePerGas: G, maxPriorityFeePerGas: G / 10n }, signedAt: 1, settleBy: 2_000_000_000 }), rejections: 2, absentSince: 5 };

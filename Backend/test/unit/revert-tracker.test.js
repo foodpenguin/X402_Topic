@@ -71,6 +71,30 @@ test("第 4 項：批次本來就只有 1 筆、第一次失敗時不暫停（�
   assert.deepEqual(t.held(H + 1), ["a"]);
 });
 
+test("曾被暫停過的憑證期滿後仍是可疑的，即使暫停的時間已超過時間窗（不回到一般批次）", () => {
+  const t = make();
+  t.reverted(["a", "b"], 0);
+  t.reverted(["a", "b"], H);
+  t.reverted(["a"], H + 1); // 暫停 2 小時
+  const at = t.get("a").heldUntil + 1;
+  t.reverted(["a"], at); // 再暫停 4 小時，超過 3 小時的時間窗
+  const after = t.get("a").heldUntil + 1;
+  assert.deepEqual(t.held(after), []);
+  assert.ok(t.suspects(after).includes("a"), "still sent alone, not in a full batch");
+});
+
+test("prune 只清除沒有被暫停過、超過時間窗的紀錄；forget 清除指定的", () => {
+  const t = make();
+  t.reverted(["a", "b"], 0);
+  t.reverted(["c"], 0);
+  t.reverted(["c"], H); // c 被暫停
+  t.prune(5 * H);
+  assert.equal(t.get("a"), null);
+  assert.ok(t.get("c"), "a held item is kept");
+  t.forget(["c"]);
+  assert.equal(t.get("c"), null);
+});
+
 test("上鏈成功的憑證清除紀錄", () => {
   const t = make();
   t.reverted(["a", "b"], 0);

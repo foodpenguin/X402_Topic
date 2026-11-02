@@ -167,7 +167,7 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
 
   // ── 1. 先處理上次留下的在途交易（dryRun 不動它）─────────────────────────
   // 沒有結算期限的紀錄（舊格式）一律先補期限：第一次讀取與 txrunner 在寫入衝突後的重新讀取都經過這裡
-  const legacy = (r) => (r && r.settleBy == null ? _withLegacyDeadline({ rec: r, vault, evidences, expiresAtOf, out }) : r);
+  const legacy = (r) => (r && r.settleBy == null && !r.legacyChecked ? _withLegacyDeadline({ rec: r, vault, evidences, expiresAtOf, out }) : r);
   let inflight = dryRun ? null : await legacy(_normalize(await store.load()));
   if (inflight) {
     const state = await _drive({ provider, wallet, vault, store, rec: inflight, out, setItem, L, nowMs, sleep, legacy });
@@ -435,7 +435,8 @@ async function _withLegacyDeadline({ rec, vault, evidences, expiresAtOf, out }) 
       missing,
       reason: "an in-flight transaction saved by an older SDK has no settlement deadline and the expiry of some of its items is unknown; treated as never accepted so repeated rejections can abandon it",
     });
-    return { ...rec, versions: rec.versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !txpool.ACCEPTED_LIKE.has(b.result)) })) };
+    // 只處理一次（legacyChecked 隨下一次寫入保存）：之後記錄的「被接受」照常採用
+    return { ...rec, legacyChecked: true, versions: rec.versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !txpool.ACCEPTED_LIKE.has(b.result)) })) };
   }
   let grace;
   let selfWindow;
@@ -446,7 +447,7 @@ async function _withLegacyDeadline({ rec, vault, evidences, expiresAtOf, out }) 
     return rec;
   }
   const earliest = expiries.reduce((m, x) => (x < m ? x : m));
-  return { ...rec, settleBy: Number(earliest + BigInt(grace) + BigInt(selfWindow)) };
+  return { ...rec, legacyChecked: true, settleBy: Number(earliest + BigInt(grace) + BigInt(selfWindow)) };
 }
 
 /**

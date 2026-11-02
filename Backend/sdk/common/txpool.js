@@ -179,6 +179,7 @@ function newRecord({ nonce, hash, raw, fees, signedAt, settleBy = null }) {
     absentSince: null,
     nonceUsedSince: null,
     settleBy: settleBy == null ? null : Number(settleBy),
+    legacyChecked: false,
   };
 }
 
@@ -197,6 +198,8 @@ function normalizeRecord(st) {
     absentSince: st.absentSince ?? null,
     nonceUsedSince: st.nonceUsedSince ?? null,
     settleBy: st.settleBy == null ? null : Number(st.settleBy),
+    // 舊格式紀錄（沒有 settleBy）已經處理過：補不上期限時移除「被接受」的紀錄只做一次，之後記錄的廣播結果照常採用（§17.1）
+    legacyChecked: !!st.legacyChecked,
   };
 }
 
