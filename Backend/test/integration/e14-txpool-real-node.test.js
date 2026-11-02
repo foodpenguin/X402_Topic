@@ -1,4 +1,4 @@
-// E14：交易的重送、加價與放棄——以 anvil 的真實交易池驗證（第三輪審查 T-1～T-6、T-9；第四輪審查 U-2、U-3、U-5；規格 v3 §17）
+// E14：交易的重送、加價與放棄——以 anvil 的真實交易池驗證（第三輪審查 T-1～T-6、T-9；第四輪審查 U-2、U-3、U-5；第五輪審查 V-4～V-7；規格 v3 §17）
 //
 // anvil 關閉自動出塊（evm_setAutomine false），由測試決定何時出塊；交易池的行為（替換、移出、拒絕）都是 anvil 的真實行為：
 //   - anvil_setNextBlockBaseFeePerGas：base fee 上漲，maxFee 不足的交易在出塊時被移出交易池，重送得到 "max fee per gas less than block base fee"
@@ -22,6 +22,7 @@ const { setup, teardown } = require("./crosschain-harness");
 const { selfSettle } = require("../../sdk/provider/settle");
 const { MemoryStore } = require("../../sdk/provider/store");
 const nodeErrors = require("../fixtures/node-errors");
+const txpool = require("../../sdk/common/txpool");
 
 const USDC = (n) => BigInt(Math.round(n * 1e6));
 const AMOUNT = 300000n;
@@ -740,8 +741,10 @@ test("D Gateway：nonce 被同一把金鑰的另一筆交易用掉 → 寬限期
       await gw();
       const dropped = await stxOf(stx.id);
       assert.equal(dropped.status, "DROPPED", j(dropped));
+      assert.equal((await latestStx()).id, stx.id, "V-6: no new batch in the run that judged the transaction replaced");
+      await gw();
       const next = await latestStx();
-      assert.notEqual(next.id, stx.id, "the requeued item goes out in a new transaction");
+      assert.notEqual(next.id, stx.id, "the requeued item goes out in a new transaction in the next run");
       assert.equal(next.txNonce, stx.txNonce + 1);
       await mine();
       await gw();
@@ -815,7 +818,7 @@ test("E Gateway（U-2）：曾被接受的版本被移出交易池後一直被�
   await assertPosted(ts);
 });
 
-test("E Gateway：節點從一開始就一直明確拒絕（從未被接受）、兩次相隔的檢查都不在交易池 → 放棄（DROPPED，註明原因），項目重新排入，下一批以同一個 nonce 上鏈", async () => {
+test("E Gateway（V-6）：節點從一開始就一直明確拒絕（從未被接受）、兩次相隔的檢查都不在交易池 → 放棄（DROPPED，註明原因）；放棄的那一輪不送新批次，下一輪以同一個 nonce 上鏈", async () => {
   const ts = await tickets(1);
   const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
   await withGateway({}, async () => {
@@ -836,6 +839,8 @@ test("E Gateway：節點從一開始就一直明確拒絕（從未被接受）�
       // 每一次被拒都以節點的原始訊息記錄在版本上（紀錄保留在結案的資料列）
       const vs = await gwVersions(stx.id);
       assert.ok((vs[0].broadcasts || []).some((b) => b.result === "rejected" && /exceeds block gas limit/.test(b.error)), j(vs[0]));
+      assert.equal((await latestStx()).id, stx.id, "V-6: the run that abandoned the in-flight transaction sends no new batch");
+      await gw();
       const next = await latestStx();
       assert.notEqual(next.id, stx.id);
       assert.equal(next.txNonce, stx.txNonce, "the nonce was never used: the next batch reuses it");
@@ -924,6 +929,137 @@ test("F Gateway（T-9）：兩個 worker 拿著同一份舊的資料列同時判
       await gw();
       assert.equal((await stxOf(stx.id)).status, "MINED");
     } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted(ts);
+});
+
+/** EIP-7623 的 calldata 下限（Prague）：低於它的 gasLimit 會被節點直接拒絕，不會上鏈 */
+function calldataFloorGas(dataHex) {
+  const bytes = ethers.getBytes(dataHex || "0x");
+  let zero = 0;
+  for (const b of bytes) if (b === 0) zero++;
+  return 21000 + 10 * zero + 40 * (bytes.length - zero);
+}
+
+test("V-4 Gateway：第三輪之前的 SENDING 列（沒有 txState、沒有 settleBy）、節點一直拒絕重送 → 由項目的結算期限算出期限，期限過後放棄；下一輪送出新的批次", async () => {
+  const [a] = await tickets(1);
+  const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
+  let b;
+  await withGateway({}, async () => {
+    await automine(false);
+    try {
+      await gw();
+      const stx = await latestStx();
+      const [v1] = await gwVersions(stx.id);
+      await env.provider.send("anvil_dropTransaction", [v1.hash]);
+      // 轉成第三輪之前的列（0010 為既有的列填入 txState = {}）：只有 txHash／rawTx，沒有 versions 與 settleBy
+      await env.prisma.$executeRawUnsafe(`UPDATE "SettlementTx" SET "txState" = '{}'::jsonb, "txRev" = 0, "replacements" = '[]'::jsonb WHERE "id" = $1`, stx.id);
+      env.faults.rules.push({ method: "eth_sendRawTransaction", mode: "error", code: reject.code, message: reject.message });
+
+      // 期限過後（a 的 settleDeadline 之後），另一張新的憑證 b 在佇列中
+      const deadline = Math.floor((await env.ticket(a.macaroonId)).settleDeadline.getTime() / 1000);
+      const chainNow = (await env.provider.getBlock("latest")).timestamp;
+      await env.warp(deadline - chainNow + 60);
+      await env.sync();
+      [b] = await tickets(1);
+
+      await gw(); // 第一次檢查：不在交易池
+      await sleep(1_100);
+      await gw(); // 第二次檢查：放棄
+      const dropped = await stxOf(stx.id);
+      assert.equal(dropped.status, "DROPPED", `abandoned: ${j({ status: dropped.status, error: dropped.error })}`);
+      assert.match(dropped.error, /deadline has passed/);
+      assert.equal(dropped.txState.settleBy, deadline, "the deadline computed from the items");
+
+      env.faults.rules.length = 0;
+      await gw(); // 下一輪：a 已過期限（預檢擋下），b 以新的批次送出
+      const next = await latestStx();
+      assert.notEqual(next.id, stx.id);
+      const items = await env.prisma.settlementTxItem.findMany({ where: { settlementTxId: next.id } });
+      assert.deepEqual(items.map((i) => i.macaroonId), [b.macaroonId]);
+      await mine();
+      await gw();
+      assert.equal((await stxOf(next.id)).status, "MINED");
+    } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted([b]);
+  assert.equal(await env.read.vault.isSettled(a.macaroonIdHash), false, "the abandoned legacy transaction was never mined");
+});
+
+test("V-5 Gateway：同一把金鑰、同一個 nonce 的交易佔住交易池（節點回了落後的 pending nonce）→ 每一版都得到替換交易出價過低 → 仍依計時加價，取代它並上鏈；每筆只入帳一次", async () => {
+  const ts = await tickets(1);
+  await withGateway({ feeBumpAfterMs: 1_000 }, async () => {
+    await automine(false);
+    try {
+      const w = sender();
+      const n = await env.provider.getTransactionCount(w.address, "latest");
+      const fee = await env.provider.getFeeData();
+      // 手續費高於結算批次的第一版（1.5 倍），低於加價幾次之後的版本
+      const occupy = await w.signTransaction({ to: w.address, value: 0n, nonce: n, gasLimit: 21000n, chainId: 31337, type: 2, maxFeePerGas: (fee.maxFeePerGas * 3n) / 2n, maxPriorityFeePerGas: (fee.maxPriorityFeePerGas * 3n) / 2n });
+      const occupyHash = ethers.keccak256(occupy);
+      await env.provider.send("eth_sendRawTransaction", [occupy]);
+      // 節點回了落後的 pending nonce（不含池中這筆）：Gateway 以同一個 nonce 簽結算批次
+      env.faults.rules.push({ method: "eth_getTransactionCount", match: (p) => p[1] === "pending", mode: "result", result: ethers.toQuantity(n), times: 1 });
+      await gw();
+      const stx = await latestStx();
+      assert.equal(stx.txNonce, n);
+      const [v1] = await gwVersions(stx.id);
+      assert.ok((v1.broadcasts || []).some((x) => x.result === "replacement-underpriced"), j(v1));
+
+      let rec = await stxOf(stx.id);
+      for (let i = 0; i < 10 && !(await inPool(txpool.highestVersion(rec.txState.versions).hash)); i++) {
+        await sleep(1_100);
+        await gw();
+        rec = await stxOf(stx.id);
+      }
+      const top = txpool.highestVersion(rec.txState.versions);
+      assert.ok(rec.txState.versions.length > 1, "bumped although the node never accepted a version");
+      assert.equal(await inPool(top.hash), true, `a bumped version replaced the occupying transaction: ${j(rec.txState.versions.map((v) => ({ fee: v.maxFeePerGas, b: v.broadcasts })))}`);
+      assert.equal(await inPool(occupyHash), false);
+      await mine();
+      await gw();
+      const mined = await stxOf(stx.id);
+      assert.equal(mined.status, "MINED");
+      assert.equal(mined.txHash, top.hash);
+      assert.equal(await receipt(occupyHash), null, "the occupying transaction was never mined");
+    } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted(ts);
+});
+
+test("V-7 Gateway：預檢通過、上鏈後執行失敗的批次 → 這一輪只送一次（其餘迭代排除）；連續兩輪都失敗時下一輪對半切分", async () => {
+  const ts = await tickets(2);
+  const s = env.config.settlement;
+  const savedMax = s.maxBatchesPerRun;
+  await withGateway({}, async () => {
+    s.maxBatchesPerRun = 4;
+    // gas 估計不足：gasLimit 只比 calldata 下限多一點，足以進入區塊，但執行時 out of gas（status 0）
+    env.faults.rules.push({ method: "eth_estimateGas", mode: "result", result: (p) => ethers.toQuantity(Math.ceil((calldataFloorGas(p[0] && (p[0].data || p[0].input)) + 5000) / 1.3)) });
+    const run = async () => {
+      const before = await env.prisma.settlementTx.count();
+      await env.workers.settlement.runOnce({ waitMs: 5_000 });
+      return env.prisma.settlementTx.findMany({ orderBy: { createdAt: "asc" }, skip: before });
+    };
+    try {
+      const r1 = await run();
+      assert.equal(r1.length, 1, `sent once in the run: ${j(r1.map((x) => ({ status: x.status, error: x.error, items: x.itemCount })))}`);
+      assert.deepEqual([r1[0].status, r1[0].error, r1[0].itemCount], ["MINED", "transaction reverted", 2]);
+      const r2 = await run();
+      assert.deepEqual(r2.map((x) => [x.error, x.itemCount]), [["transaction reverted", 2]], "the second run sends the same batch once");
+      const r3 = await run();
+      assert.ok(r3.length >= 1 && r3.every((x) => x.itemCount === 1 && x.error === "transaction reverted"), `halved after two consecutive runs: ${j(r3.map((x) => x.itemCount))}`);
+
+      env.faults.rules.length = 0;
+      const r4 = await run();
+      assert.ok(r4.length >= 1 && r4.every((x) => x.status === "MINED" && x.error === null), j(r4.map((x) => ({ status: x.status, error: x.error }))));
+    } finally {
+      s.maxBatchesPerRun = savedMax;
       await cleanup();
     }
   });
