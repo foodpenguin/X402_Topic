@@ -568,6 +568,63 @@ const U_BUMP = [
 ];
 for (const c of U_BUMP) test(`規則 1、7（第四輪）：${c.name}`, () => check(c));
 
+// ── 第五輪審查 V-5：從未被接受、但每次都得到「替換交易出價過低」：池中有另一筆同 nonce 的交易佔住，要加價才能取代 ──
+
+const V_BUMP = [
+  {
+    name: "V-5 從未被接受、出現過替換交易出價過低、計時到了：加價（才能取代池中佔住 nonce 的交易）",
+    rec: R([V(1, G, G / 10n, T0, refused(NOW - 1_000, CLASS.REPLACEMENT_UNDERPRICED))]),
+    obs: O(),
+    expect: { type: "need", need: "market" },
+  },
+  {
+    name: "V-5 計時從最後一個版本的建立時間起算：還沒到時等待",
+    rec: R([V(1, G, G / 10n, NOW - 30_000, refused(NOW - 1_000, CLASS.REPLACEMENT_UNDERPRICED))]),
+    obs: O(),
+    expect: { type: "wait", reason: "in-flight" },
+  },
+  {
+    name: "V-5 被拒的加價版本（替換交易出價過低）之後仍要等滿計時，再以最高版本為基準加價",
+    rec: R([
+      V(1, G, G / 10n, T0, refused(T0, CLASS.REPLACEMENT_UNDERPRICED)),
+      V(2, (G * 12n) / 10n, (G * 12n) / 100n, NOW - 61_000, refused(NOW - 1_000, CLASS.REPLACEMENT_UNDERPRICED)),
+    ]),
+    obs: O({ market: mkt(G, G / 10n) }),
+    expect: { type: "bump", base: h(2) },
+  },
+];
+for (const c of V_BUMP) test(`規則 1、7（第五輪）：${c.name}`, () => check(c));
+
+test("V-10 廣播紀錄在 normalizeRecord 整理一次；由舊資料推得的那一筆（legacy）在之後的記錄中保留標記", () => {
+  const raw = {
+    nonce: "7",
+    versions: [
+      {
+        ...V(1, G, G / 10n, T0),
+        broadcasts: [
+          { result: CLASS.ACCEPTED, error: null, first: 1, last: 1, count: 1, legacy: true },
+          { result: CLASS.RETRYABLE, error: "timeout", first: 2, last: 2, count: 1 },
+          { result: CLASS.RETRYABLE, error: "timeout", first: 3, last: 3, count: 1 },
+        ],
+      },
+    ],
+  };
+  const rec = txpool.normalizeRecord(raw);
+  assert.deepEqual(
+    rec.versions[0].broadcasts.map((b) => [b.result, b.count, b.first, b.last, b.legacy === true]),
+    [
+      [CLASS.ACCEPTED, 1, 1, 1, true],
+      [CLASS.RETRYABLE, 2, 2, 3, false],
+    ],
+    "summarized once when the record is read"
+  );
+  const next = txpool.recordBroadcast(rec, h(1), CLASS.ACCEPTED, 10);
+  const accepted = next.versions[0].broadcasts.find((b) => b.result === CLASS.ACCEPTED);
+  assert.deepEqual([accepted.count, accepted.first, accepted.last, accepted.legacy], [2, 1, 10, true], "the legacy marker survives later broadcasts");
+  assert.equal(txpool.latestBroadcast(next.versions[0]).result, CLASS.ACCEPTED);
+  assert.equal(txpool.firstAcceptedAt(next), 1);
+});
+
 // ── 規則 6：比較後寫入（txrunner）─────────────
 
 /** 記憶體中的紀錄與節點；save 比較版本號。otherWriter：第一次 save 之前，另一個行程先寫入（例如建立了自己的新版本） */

@@ -15,7 +15,8 @@
 // 規則（§17.2）：
 //   1. 加價的基準是簽過的手續費最高的版本；新版本的 maxFee 與 tip 都 ≥ 基準 ×（1 + bump%）且 ≥ 行情，再截到上限。
 //      截到上限後不足基準的 +10% 時不建立，對這筆紀錄發一次 fee_cap_reached。
-//      只在有版本被節點接受過（在交易池卻沒上鏈），或出現過低於最低價格時加價；只得到餘額不足、可重試或其他拒絕時不加價（U-5）。
+//      只在有版本被節點接受過（在交易池卻沒上鏈），或出現過低於最低價格、替換交易出價過低時加價；
+//      只得到餘額不足、可重試或其他拒絕時不加價（U-5、V-5）。
 //   2. 每一輪重送手續費最高的版本（間隔至少 rebroadcastMs）。replacement transaction underpriced 是正常結果，不排除任何版本。
 //   3. 節點回應的分類只在這裡（classifyBroadcastError）。替換價格不足與低於節點最低價格是不同的規則。
 //   4. 放棄：nonce 未用、相隔 absentRecheckMs 的兩次檢查所有版本都不在交易池、連續明確拒絕達上限或期限已近，三者同時成立。
@@ -184,11 +185,12 @@ function newRecord({ nonce, hash, raw, fees, signedAt, settleBy = null }) {
 /**
  * 讀回的在途紀錄（store、資料表的 JSON 欄位）補上 §17.1 的欄位預設值。紀錄的欄位只在這裡與 newRecord 定義；
  * 呼叫端自己的欄位（SDK 的 items、Gateway 的 _rev 等）由呼叫端另外加上。nonce 未知（null）時保持 null。
+ * 各版本的廣播紀錄在這裡整理一次（每種結果一筆；第四輪之前的紀錄合併），之後的讀取都用這個結果（第五輪審查 V-10）。
  */
 function normalizeRecord(st) {
   return {
     nonce: st.nonce == null ? null : Number(st.nonce),
-    versions: st.versions,
+    versions: Array.isArray(st.versions) ? st.versions.map((v) => ({ ...v, broadcasts: summarize(v.broadcasts) })) : st.versions,
     rejections: st.rejections || 0,
     belowMinimum: st.belowMinimum || 0,
     capAlerted: !!st.capAlerted,
@@ -220,6 +222,7 @@ function addVersion(rec, { hash, raw, fees, signedAt }) {
 /**
  * 一個版本的廣播紀錄：每一種結果一筆 {result, count, first, last, error}，依最後一次出現的先後排列（最近的在最後）。
  * 第四輪審查之前的紀錄同一種結果可能有多筆（連續相同的才合併），在這裡合併。
+ * 由舊資料推得的那一筆（legacy: true，見 src/chain/txversion.js）合併後仍保留標記。
  */
 function summarize(list) {
   const byResult = new Map();
@@ -228,28 +231,38 @@ function summarize(list) {
     const last = b.last ?? b.at ?? b.first ?? null;
     const prev = byResult.get(b.result);
     byResult.delete(b.result); // 重新插入：順序跟著最後一次出現
-    byResult.set(b.result, {
+    const entry = {
       result: b.result,
       count: (prev ? prev.count : 0) + (b.count || 1),
       first: prev ? prev.first : first,
       last,
       error: b.error ?? null,
-    });
+    };
+    if ((prev && prev.legacy) || b.legacy) entry.legacy = true;
+    byResult.set(b.result, entry);
   }
   return [...byResult.values()];
 }
 
+// 以下的讀取都直接讀 v.broadcasts：紀錄由 normalizeRecord（或 newRecord、recordBroadcast）產生，已經整理過。
+// 對第四輪之前、還沒整理的清單，這些讀取的結果也相同（最早的接受時間、最後一筆的結果與訊息不因合併而改變）。
+
 /** 這個版本最近一次的廣播結果；沒有廣播過為 null */
 function latestBroadcast(v) {
-  const list = summarize(v && v.broadcasts);
+  const list = (v && v.broadcasts) || [];
   return list.length ? list[list.length - 1] : null;
+}
+
+/** 某個版本出現過這個廣播結果 */
+function everResult(rec, result) {
+  return rec.versions.some((v) => (v.broadcasts || []).some((b) => b.result === result));
 }
 
 /** 第一次有版本被節點接受（accepted、known）的時間；從未被接受為 null */
 function firstAcceptedAt(rec) {
   let at = null;
   for (const v of rec.versions) {
-    for (const b of summarize(v.broadcasts)) {
+    for (const b of v.broadcasts || []) {
       if (ACCEPTED_LIKE.has(b.result) && b.first != null && (at === null || Number(b.first) < at)) at = Number(b.first);
     }
   }
@@ -327,13 +340,16 @@ function abandonReason(rec, obs, P) {
 }
 
 /**
- * 加價計時的起點（規則 1、7；第四輪審查 U-5）。有版本被接受過：最後一個版本的建立時間與第一次被接受的時間中較晚者；
- * 只出現過低於最低價格：最後一個版本的建立時間；只得到餘額不足、可重試或其他拒絕：手續費不是原因，不加價（null）。
+ * 加價計時的起點（規則 1、7；第四輪審查 U-5；第五輪審查 V-5）。
+ *   有版本被接受過：最後一個版本的建立時間與第一次被接受的時間中較晚者；
+ *   從未被接受，但出現過低於最低價格或替換交易出價過低：最後一個版本的建立時間。後者代表池中有另一筆同 nonce、
+ *     手續費不低於我們的交易佔住（例如節點回了落後的 pending nonce，或共用金鑰的另一筆交易），要加價才能取代它；
+ *   只得到餘額不足、可重試或其他拒絕：手續費不是原因，不加價（null）。
  */
 function bumpTimerStart(rec, last) {
   const acceptedAt = firstAcceptedAt(rec);
   if (acceptedAt !== null) return Math.max(Number(last.signedAt), acceptedAt);
-  if ((rec.belowMinimum || 0) > 0) return Number(last.signedAt);
+  if ((rec.belowMinimum || 0) > 0 || everResult(rec, CLASS.REPLACEMENT_UNDERPRICED)) return Number(last.signedAt);
   return null;
 }
 
