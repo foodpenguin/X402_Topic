@@ -44,7 +44,7 @@ const R = { ALREADY_SETTLED: 1, DEADLINE_PASSED: 8, INVALID_SETTLEMENT_ATTESTATI
 // 交易的重送、加價、放棄與「被取代」的判定：與供應商 SDK、Gasless 代送共用（規格 v3 §17）
 const txpool = require("../../sdk/common/txpool");
 const txrunner = require("../../sdk/common/txrunner");
-const { OPEN, recordOf, saveUpdate, droppedUpdate, minedUpdate } = require("./settlementTx");
+const { OPEN, isLegacy, recordOf, earliestDeadline, saveUpdate, droppedUpdate, minedUpdate } = require("./settlementTx");
 const clock = require("../core/clock");
 
 const conflictError = () => Object.assign(new Error("settlement tx was updated by another worker"), { code: "STORE_CONFLICT" });
@@ -68,11 +68,11 @@ function policy() {
 }
 
 /** txrunner 的 io：紀錄存在 SettlementTx（txState、txRev；轉換與寫入條件見 ./settlementTx），RPC 經 Gateway 的 provider，新版本以送出者金鑰簽名 */
-function ioFor(prisma, stx, provider, sender) {
+function ioFor(prisma, stx, provider, sender, legacySettleBy = null) {
   return {
     async load() {
       const fresh = await prisma.settlementTx.findUnique({ where: { id: stx.id } });
-      return fresh && OPEN.includes(fresh.status) ? recordOf(fresh) : null;
+      return fresh && OPEN.includes(fresh.status) ? recordOf(fresh, { legacySettleBy }) : null;
     },
     async save(rec) {
       const w = await prisma.settlementTx.updateMany(saveUpdate(stx, rec));
@@ -144,18 +144,37 @@ function parseReceipt(receipt) {
  * 判定一筆未結案的交易：一輪「觀察 → 共用規則 → 執行」（規格 v3 §17）。任何一個版本有收據即結案。
  * @returns {Promise<'mined'|'dropped'|'pending'|'gone'>}  gone：已由另一個 worker 結案
  */
+/**
+ * 第三輪審查之前寫入的列沒有 settleBy：由所含項目的 ticket 的 settleDeadline 取最早的（第五輪審查 V-4）。
+ * 算不出來時回傳 null（recordOf 視為從未被接受）並告警。
+ */
+async function legacySettleByOf(prisma, stx) {
+  const items = await prisma.settlementTxItem.findMany({ where: { settlementTxId: stx.id }, include: { ticket: { select: { settleDeadline: true } } } });
+  const settleBy = earliestDeadline(items.map((i) => i.ticket && i.ticket.settleDeadline));
+  if (settleBy == null) {
+    log("alert", "settlement", "legacy in-flight tx has no settlement deadline; treated as never accepted so repeated rejections can abandon it", {
+      settlementTxId: stx.id,
+      txHash: stx.txHash,
+      items: items.length,
+    });
+  }
+  return settleBy;
+}
+
 async function reconcileTx(prisma, stx) {
   const provider = chain.getProvider();
   const sender = signer.getSender(provider);
   let r;
   try {
-    r = await txrunner.runRound(ioFor(prisma, stx, provider, sender), recordOf(stx), policy());
+    const legacySettleBy = isLegacy(stx) ? await legacySettleByOf(prisma, stx) : null;
+    r = await txrunner.runRound(ioFor(prisma, stx, provider, sender, legacySettleBy), recordOf(stx, { legacySettleBy }), policy());
   } catch (e) {
     log("error", "settlement", "cannot determine tx outcome; keeping it in flight", { txHash: stx.txHash, error: e.message });
     return "pending";
   }
   for (const a of r.alerts) log("alert", "settlement", ALERT_TEXT[a.type] || a.type, { ...a, from: stx.fromAddress, settlementTxId: stx.id });
-  if (r.ioErrors) log("error", "settlement", "could not sign or save the in-flight tx this round; keeping it in flight", { txHash: stx.txHash, reason: r.reason });
+  // 簽名或寫回 SettlementTx 失敗：txrunner 不拋出，交易留在途；告警（alerts 依類別節流；第五輪審查 V-9）
+  if (r.ioErrors > 0) log("alert", "settlement", "could not sign or save the in-flight tx; keeping it in flight", { txHash: stx.txHash, reason: r.reason, error: r.ioError, ioErrors: r.ioErrors });
   if (r.outcome === "mined") return finishMined(prisma, stx, r);
   if (r.outcome === "replaced") return finishDropped(prisma, stx, r.record, "nonce consumed by another transaction", "tx dropped (nonce consumed elsewhere); items requeued");
   if (r.outcome === "abandoned") {
@@ -165,7 +184,10 @@ async function reconcileTx(prisma, stx) {
   return "pending";
 }
 
-/** 依收據結案：交易標為 MINED；未入帳的項目放回佇列（是否入帳由 Indexer 依事件決定） */
+/**
+ * 依收據結案：交易標為 MINED；未入帳的項目放回佇列（是否入帳由 Indexer 依事件決定）。
+ * @returns {Promise<"mined"|"reverted">} reverted：上鏈但整筆執行失敗（第五輪審查 V-7：呼叫端這一輪不再送這些項目）
+ */
 async function finishMined(prisma, stx, r) {
   const { receipt, hash } = r;
   const rec = r.record;
@@ -191,7 +213,7 @@ async function finishMined(prisma, stx, r) {
   if (done) {
     log("info", "settlement", "tx mined", { txHash: hash, status: receipt.status, applied: applied.size, rejected: rejected.size, gasUsed: receipt.gasUsed, versions: rec.versions.length });
   }
-  return "mined";
+  return receipt.status === 1 ? "mined" : "reverted";
 }
 
 /**
@@ -214,16 +236,50 @@ async function finishDropped(prisma, stx, rec, error, message) {
   return "dropped";
 }
 
+/**
+ * 判定上一輪留下的在途交易。
+ * @returns {Promise<{pending:number, dropped:number, reverted:string[]}>}
+ *   pending：仍在途；dropped：這一輪被判為被取代或放棄（第五輪審查 V-6：這一輪不送新批次）；
+ *   reverted：上鏈但執行失敗的交易所含的項目（V-7：這一輪排除）
+ */
 async function reconcileOutstanding(prisma) {
   const outstanding = await prisma.settlementTx.findMany({
     where: { chainId: config.chain.chainId, status: { in: ["PENDING", "SENDING"] } },
     orderBy: { txNonce: "asc" },
   });
-  let pending = 0;
+  const out = { pending: 0, dropped: 0, reverted: [] };
   for (const stx of outstanding) {
-    if ((await reconcileTx(prisma, stx)) === "pending") pending++;
+    const outcome = await reconcileTx(prisma, stx);
+    if (outcome === "pending") out.pending++;
+    else if (outcome === "dropped") out.dropped++;
+    else if (outcome === "reverted") out.reverted.push(...(await itemsOf(prisma, stx.id)));
   }
-  return pending;
+  return out;
+}
+
+const itemsOf = async (prisma, settlementTxId) => (await prisma.settlementTxItem.findMany({ where: { settlementTxId }, select: { macaroonId: true } })).map((i) => i.macaroonId);
+
+// ── 上鏈後執行失敗的批次（第五輪審查 V-7）────────
+// 預檢逐筆模擬通過，整批上鏈卻執行失敗（例如 gas 估計不足）：這些項目這一輪不再送（原本同一輪最多重組 maxBatchesPerRun 次、每次都付 gas）。
+// 同一張憑證連續兩輪都在執行失敗的批次中：之後以上次批次的一半大小送出（逐次對半），找出是哪一筆造成。
+// 狀態只存在這個行程（重啟後重新累計）。
+let runNo = 0;
+const reverts = new Map(); // macaroonId → { run, runs, size }
+
+function noteReverted(ids, size) {
+  for (const id of ids) {
+    const prev = reverts.get(id);
+    const runs = !prev ? 1 : prev.run === runNo ? prev.runs : prev.run === runNo - 1 ? prev.runs + 1 : 1;
+    reverts.set(id, { run: runNo, runs, size });
+  }
+}
+
+/** 連續兩輪以上執行失敗的項目：只送它們，批次大小為上次的一半（至少 1 筆） */
+function splitSuspects(ok) {
+  const suspects = ok.filter((t) => (reverts.get(t.macaroonId)?.runs || 0) >= 2);
+  if (suspects.length === 0) return ok;
+  const size = Math.min(...suspects.map((t) => reverts.get(t.macaroonId).size));
+  return suspects.slice(0, Math.max(1, Math.floor(size / 2)));
 }
 
 /**
@@ -338,9 +394,10 @@ async function sendBatch(prisma, { exclude, urgentOnly, waitMs }) {
   tickets.sort((a, b) => order.get(a.macaroonId) - order.get(b.macaroonId));
 
   const head = await provider.getBlock("latest");
-  const { ok, skipped } = await precheck(prisma, tickets, vault, head.timestamp);
-  const skippedIds = skipped.map((s) => s.t.macaroonId);
-  if (ok.length === 0) return { sent: 0, skipped: skippedIds };
+  const pre = await precheck(prisma, tickets, vault, head.timestamp);
+  const skippedIds = pre.skipped.map((s) => s.t.macaroonId);
+  if (pre.ok.length === 0) return { sent: 0, skipped: skippedIds };
+  const ok = splitSuspects(pre.ok);
 
   // 簽名交易（純計算與唯讀 RPC）
   const items = ok.map(toItem);
@@ -404,7 +461,10 @@ async function sendBatch(prisma, { exclude, urgentOnly, waitMs }) {
     const fresh = await prisma.settlementTx.findUnique({ where: { id: stx.id } });
     outcome = await reconcileTx(prisma, fresh);
   }
-  return { sent: ok.length, txHash, outcome, skipped: skippedIds };
+  const ids = ok.map((t) => t.macaroonId);
+  if (outcome === "reverted") noteReverted(ids, ids.length);
+  else if (outcome === "mined") for (const id of ids) reverts.delete(id);
+  return { sent: ok.length, txHash, outcome, skipped: skippedIds, items: ids };
 }
 
 /**
@@ -421,14 +481,28 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
   const prisma = getPrisma();
   const out = { batches: 0, sent: 0, inFlight: 0, requeued: 0, heldBack: 0 };
 
-  out.inFlight = await reconcileOutstanding(prisma);
+  runNo++;
+  const prev = await reconcileOutstanding(prisma);
+  out.inFlight = prev.pending;
   out.requeued = await sweepStuck(prisma);
   if (out.inFlight > 0) {
     log("info", "settlement", "previous tx still in flight; not sending new batches", { inFlight: out.inFlight });
     return out;
   }
+  // 上一輪留下的交易在這一輪被判為被取代或放棄：放棄的原因多半也會讓同樣的項目再被拒。與 SDK 相同，
+  // 這一輪不送新批次，項目在下一輪重新預檢（第五輪審查 V-6；U-3 只處理了送出後等待中的情況）
+  if (prev.dropped > 0) {
+    out.dropped = prev.dropped;
+    log("info", "settlement", "an in-flight tx was replaced or abandoned; not sending new batches until the next run", { dropped: prev.dropped });
+    return out;
+  }
 
   const exclude = [];
+  if (prev.reverted.length) {
+    noteReverted(prev.reverted, prev.reverted.length);
+    exclude.push(...prev.reverted);
+    log("alert", "settlement", "settlement batch reverted on-chain; its items are held back for the rest of this run", { items: prev.reverted.length });
+  }
   for (let i = 0; i < config.settlement.maxBatchesPerRun; i++) {
     const r = await sendBatch(prisma, { exclude, urgentOnly, waitMs });
     exclude.push(...r.skipped);
@@ -440,6 +514,17 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
       if (r.outcome === "pending") {
         out.inFlight = 1;
         break; // 結果未判明前不送下一批
+      }
+      if (r.outcome === "reverted") {
+        // 上鏈但執行失敗：這些項目這一輪不再送；其他項目照常（第五輪審查 V-7）
+        exclude.push(...r.items);
+        out.reverted = (out.reverted || 0) + r.items.length;
+        log("alert", "settlement", "settlement batch reverted on-chain; its items are held back for the rest of this run", {
+          txHash: r.txHash,
+          items: r.items.length,
+          consecutiveRuns: reverts.get(r.items[0])?.runs || 1,
+        });
+        continue;
       }
       // 被取代、放棄（DROPPED）或已由另一個 worker 結案：放棄的原因多半也會讓同樣的項目再被拒。與 SDK 相同，
       // 這一輪不再送新的批次，項目在下一輪重新預檢（第四輪審查 U-3：否則同一批會在一輪內重建 maxBatchesPerRun 次）

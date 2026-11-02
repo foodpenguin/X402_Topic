@@ -11,25 +11,45 @@ const { versionFromRaw, legacyBroadcasts, stateOf } = require("../chain/txversio
 /** 未結案的狀態 */
 const OPEN = ["PENDING", "SENDING"];
 
+const stateObject = (stx) => (stx.txState && typeof stx.txState === "object" && !Array.isArray(stx.txState) ? stx.txState : {});
+
+/** 第三輪審查之前寫入、還沒有 txState 的列 */
+function isLegacy(stx) {
+  const st = stateObject(stx);
+  return !(Array.isArray(st.versions) && st.versions.length);
+}
+
 /**
  * 資料列 → 在途紀錄。_rev 是比較後寫入用的 txRev。
  * 第三輪審查之前寫入的列沒有 txState：由 txHash／rawTx（第一版）與 replacements（重簽的版本）組出，
- * 舊版本上的 status 標記（underpriced）不再使用（規則 2）。這些列沒有逐次的廣播結果，第一版視為「可能已被接受」
- * （見 legacyBroadcasts）：期限之前不放棄（第四輪審查 U-2）。
+ * 舊版本上的 status 標記（underpriced）不再使用（規則 2）。這些列沒有逐次的廣播結果，也沒有 settleBy：
+ *   - legacySettleBy（項目中最早的結算期限，由呼叫端從 ticket 的 settleDeadline 算出）可知時，第一版視為「可能已被接受」
+ *    （見 legacyBroadcasts）：期限之前不放棄（第四輪審查 U-2），期限過後依規則放棄；
+ *   - 算不出來（null）時視為從未被接受，讓「連續被拒 N 次」的規則可以生效（第五輪審查 V-4：否則永遠不放棄，
+ *     這筆在途期間 Gateway 不送新批次，所有供應商的結算都停住）。呼叫端另外發出告警。
+ * 第一次保存後 txState 帶有 versions 與 settleBy，之後不再需要 legacySettleBy。
  */
-function recordOf(stx) {
-  const st = stx.txState && typeof stx.txState === "object" && !Array.isArray(stx.txState) ? stx.txState : {};
+function recordOf(stx, { legacySettleBy = null } = {}) {
+  const st = stateObject(stx);
   const created = stx.createdAt.getTime();
   let versions = Array.isArray(st.versions) && st.versions.length ? st.versions : null;
+  let settleBy = st.settleBy ?? null;
   if (!versions) {
     const replacements = Array.isArray(stx.replacements) ? stx.replacements : [];
     const first = versionFromRaw(stx.rawTx, created);
+    settleBy = legacySettleBy;
     versions = [
-      { ...first, broadcasts: legacyBroadcasts(stx.sentAt ? stx.sentAt.getTime() : created) },
+      { ...first, broadcasts: settleBy == null ? [] : legacyBroadcasts(stx.sentAt ? stx.sentAt.getTime() : created) },
       ...replacements.map((r) => versionFromRaw(r.rawTx, Date.parse(r.signedAt) || created)),
     ];
   }
-  return { ...txpool.normalizeRecord({ ...st, nonce: stx.txNonce, versions }), _rev: stx.txRev };
+  return { ...txpool.normalizeRecord({ ...st, nonce: stx.txNonce, versions, settleBy }), _rev: stx.txRev };
+}
+
+/** 項目的結算期限（Date 或 null）→ 最早的期限（Unix 秒）；沒有任何期限時為 null */
+function earliestDeadline(deadlines) {
+  const secs = deadlines.filter((d) => d instanceof Date).map((d) => Math.floor(d.getTime() / 1000));
+  return secs.length ? Math.min(...secs) : null;
 }
 
 /** replacements 欄位與 txState 同步（給定的版本），供舊版程式讀取 */
@@ -79,4 +99,4 @@ function minedUpdate(stx, rec, { hash, receipt, applied, skipped, minedAt }) {
   };
 }
 
-module.exports = { OPEN, recordOf, stateOf, saveUpdate, droppedUpdate, minedUpdate };
+module.exports = { OPEN, isLegacy, recordOf, earliestDeadline, stateOf, saveUpdate, droppedUpdate, minedUpdate };

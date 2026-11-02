@@ -194,6 +194,10 @@ async function judgeSent(prisma, r, provider, relayerAddress, { reclaim = false,
   for (const a of res.alerts) {
     log("alert", "gasless-relayer", a.type === "insufficient_funds" ? "relayer cannot pay gas; keep it funded (the transaction is retried every round)" : a.type, { ...a, id: r.id, kind: r.kind, relayer: relayerAddress });
   }
+  // 簽名或寫回 RelayRequest 失敗（例如 PostgreSQL 寫入錯誤）：txrunner 不拋出，交易留在途；這裡告警（alerts 依類別節流；第五輪審查 V-9）
+  if (res.ioErrors > 0) {
+    log("alert", "gasless-relayer", "could not sign or save the relay transaction record; keeping it in flight", { id: r.id, kind: r.kind, reason: res.reason, error: res.ioError, ioErrors: res.ioErrors });
+  }
   return res;
 }
 
@@ -559,4 +563,4 @@ async function runOnce() {
 
 const loop = makeLoop("gaslessRelayer", () => config.gasless.pollMs, runOnce);
 
-module.exports = { ...loop, runOnce, verifyFinality, _test: { finish } };
+module.exports = { ...loop, runOnce, verifyFinality, _test: { finish, judgeSent } };

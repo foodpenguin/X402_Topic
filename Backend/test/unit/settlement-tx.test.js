@@ -8,7 +8,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { ethers } = require("ethers");
 const txpool = require("../../sdk/common/txpool");
-const { OPEN, recordOf, stateOf, saveUpdate, droppedUpdate, minedUpdate } = require("../../src/workers/settlementTx");
+const { OPEN, isLegacy, recordOf, earliestDeadline, stateOf, saveUpdate, droppedUpdate, minedUpdate } = require("../../src/workers/settlementTx");
 
 const G = 1_000_000_000n;
 const sender = ethers.Wallet.createRandom();
@@ -32,9 +32,10 @@ async function legacyRow() {
   };
 }
 
-test("recordOf：第三輪之前的資料列（沒有 txState）由 rawTx 與 replacements 組出版本；第一版視為可能已被接受", async () => {
+test("recordOf：第三輪之前的資料列（沒有 txState）由 rawTx 與 replacements 組出版本；有期限時第一版視為可能已被接受", async () => {
   const row = await legacyRow();
-  const rec = recordOf(row);
+  assert.equal(isLegacy(row), true);
+  const rec = recordOf(row, { legacySettleBy: 2_000_000_000 });
   assert.equal(rec.nonce, 7);
   assert.equal(rec._rev, 3, "the compare-and-set version is txRev");
   assert.deepEqual(rec.versions.map((v) => v.hash), [row.txHash, row.replacements[0].txHash]);
@@ -42,8 +43,43 @@ test("recordOf：第三輪之前的資料列（沒有 txState）由 rawTx 與 re
   assert.equal(rec.versions[1].signedAt, Date.parse("2026-10-01T00:01:00.000Z"));
   assert.deepEqual(rec.versions[0].broadcasts.map((b) => [b.result, b.first, b.legacy]), [[txpool.CLASS.ACCEPTED, row.sentAt.getTime(), true]]);
   assert.deepEqual(rec.versions[1].broadcasts, [], "the old status marker is not used");
-  assert.equal(rec.settleBy, null);
+  assert.equal(rec.settleBy, 2_000_000_000, "the deadline computed from the items");
   assert.equal(txpool.firstAcceptedAt(rec), row.sentAt.getTime());
+});
+
+const legacyObs = (rec, extra = {}) => ({
+  now: Date.parse("2026-10-01T01:00:00.000Z"),
+  chainNow: 2_000_000_000,
+  nonce: 7,
+  receipt: null,
+  receiptsKnown: true,
+  broadcast: null,
+  created: false,
+  pool: Object.fromEntries(rec.versions.map((v) => [v.hash, false])),
+  ...extra,
+});
+
+test("V-4 舊資料列：由項目的結算期限算出 settleBy；期限過後、兩次都不在交易池時放棄（原本 settleBy 為 null，永遠不放棄）", async () => {
+  const rec = { ...recordOf(await legacyRow(), { legacySettleBy: 1_999_999_000 }), absentSince: 1_000 };
+  const out = txpool.step(rec, legacyObs(rec), { absentRecheckMs: 1 });
+  assert.equal(out.action.type, "abandon", JSON.stringify(out.action));
+  assert.match(out.action.reason, /deadline has passed/);
+});
+
+test("V-4 舊資料列：期限算不出來時視為從未被接受，連續被拒達上限、兩次都不在交易池時放棄", async () => {
+  const rec = { ...recordOf(await legacyRow(), { legacySettleBy: null }), rejections: 5, absentSince: 1_000 };
+  assert.equal(rec.settleBy, null);
+  assert.equal(txpool.firstAcceptedAt(rec), null, "not treated as possibly accepted");
+  assert.deepEqual(rec.versions[0].broadcasts, []);
+  const out = txpool.step(rec, legacyObs(rec, { chainNow: undefined }), { absentRecheckMs: 1, maxRejections: 5 });
+  assert.equal(out.action.type, "abandon", JSON.stringify(out.action));
+  assert.match(out.action.reason, /rejected 5 times/);
+});
+
+test("V-4 earliestDeadline：項目中最早的結算期限（秒）；沒有期限的項目略過，全部沒有時為 null", () => {
+  assert.equal(earliestDeadline([new Date(3_000_000), null, new Date(2_000_500)]), 2_000);
+  assert.equal(earliestDeadline([null, undefined]), null);
+  assert.equal(earliestDeadline([]), null);
 });
 
 test("recordOf：有 txState 時照它組出（不看 txHash／replacements）", async () => {
@@ -55,7 +91,7 @@ test("recordOf：有 txState 時照它組出（不看 txHash／replacements）",
 });
 
 test("U-2：舊資料列在期限將至、兩次都不在交易池時也不放棄（可能仍在別的節點的交易池）", async () => {
-  const rec = { ...recordOf(await legacyRow()), settleBy: 2_000_000_500, absentSince: 1_000 };
+  const rec = { ...recordOf(await legacyRow(), { legacySettleBy: 2_000_000_500 }), absentSince: 1_000 };
   const now = Date.parse("2026-10-01T01:00:00.000Z");
   const out = txpool.step(rec, { now, chainNow: 2_000_000_000, nonce: 7, receipt: null, receiptsKnown: true, broadcast: null, created: false, pool: { [rec.versions[0].hash]: false, [rec.versions[1].hash]: false } }, { absentRecheckMs: 1 });
   assert.notEqual(out.action.type, "abandon", JSON.stringify(out.action));
