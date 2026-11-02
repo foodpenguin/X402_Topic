@@ -833,6 +833,58 @@ test("FileStore：同一個基準版本的 put 只有一個成功（比較後寫
   assert.equal((await stores[0].get(id))._v, base._v + 50);
 });
 
+// 第五輪 V-0：上一個測試在 CI 偶發「兩個 put 都成功」。原因是心跳間隔至少 1 秒（max(1000, staleLockMs/3)），
+// staleLockMs 小於 3 秒時，活著的持有者在臨界區內停留超過 staleLockMs（例如 CI 的 fsync 較慢）就被當成崩潰而被清除；
+// 被清除的持有者之後仍照常寫入。以下兩個測試分別固定重現這兩點。
+test("FileStore：活著的持有者在臨界區內停留超過 staleLockMs 時，鎖不會被判定過期；同一個基準版本只有一個 put 成功", async () => {
+  const dir = tmpStore();
+  const warnings = [];
+  const opts = { staleLockMs: 300, lockTimeoutMs: 5000, logger: (level, msg) => warnings.push(msg) };
+  const a = new FileStore(dir, opts);
+  const b = new FileStore(dir, opts);
+  const id = ethers.id("slow-holder");
+  await a.put(id, { n: 0 });
+  const base = await a.get(id);
+  const write = a._writeAtomic.bind(a);
+  a._writeAtomic = async (...args) => {
+    await new Promise((r) => setTimeout(r, 1000)); // 持有鎖期間的慢寫入（行程仍在執行，心跳照常）
+    return write(...args);
+  };
+  const pa = a.put(id, { ...base, n: 1 });
+  await new Promise((r) => setTimeout(r, 50));
+  const pb = b.put(id, { ...base, n: 2 });
+  const [ra, rb] = await Promise.allSettled([pa, pb]);
+  assert.equal(ra.status, "fulfilled", "the slow holder keeps its lock");
+  assert.ok(rb.status === "rejected" && rb.reason instanceof StoreConflict, "the second writer sees the new version");
+  assert.equal((await a.get(id)).n, 1);
+  assert.equal((await a.get(id))._v, base._v + 1);
+  assert.deepEqual(warnings, [], "a live holder's lock is not removed as stale");
+});
+
+test("FileStore：持有者停住、鎖被別人清除並取得後，它的 put 不寫入（以 StoreConflict 失敗），也不刪除別人的鎖", async () => {
+  const dir = tmpStore();
+  const s = new FileStore(dir, { staleLockMs: 300, lockTimeoutMs: 5000, logger: () => {} });
+  const id = ethers.id("lost-lock");
+  await s.put(id, { n: 0 });
+  const base = await s.get(id);
+  const lock = path.join(dir, `${id}.lock`);
+  const write = s._writeAtomic.bind(s);
+  s._writeAtomic = async (...args) => {
+    // 持有者停住的期間（例如行程被暫停超過 staleLockMs，心跳也停了），另一個行程判定它的鎖過期、清除並取得鎖，寫入了新版本
+    fs.writeFileSync(lock, "other-holder");
+    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ ...base, n: 2, _v: base._v + 1 }));
+    return write(...args);
+  };
+  const mine = { ...base, n: 1 };
+  await assert.rejects(s.put(id, mine), StoreConflict);
+  const now = await s.get(id);
+  assert.equal(now.n, 2, "the other holder's write is not overwritten");
+  assert.equal(now._v, base._v + 1);
+  assert.equal(mine._v, base._v, "a failed put does not advance the caller's version");
+  assert.equal(fs.readFileSync(lock, "utf8"), "other-holder", "the other holder's lock is not removed");
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")), [], "no temporary file is left");
+});
+
 test("FileStore：等待上限必須大於過期時間；只刪除自己的鎖；持有期間更新 mtime", async () => {
   assert.throws(() => new FileStore(tmpStore(), { lockTimeoutMs: 1000, staleLockMs: 30000 }), /lockTimeoutMs must be longer/);
   const dir = tmpStore();
