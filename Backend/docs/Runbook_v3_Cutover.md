@@ -158,6 +158,10 @@ WHERE s.id = '<id>';
 | `rejected` 連續出現、交易**曾被接受**（例如被節點移出交易池後重送被拒） | 被接受過的版本可能仍在別的節點的交易池 | 期限之前不放棄、不另送一批，照常重送與加價；最早的結算期限過了、兩次檢查都不在交易池時才放棄（`error` 為 `abandoned: the earliest deadline has passed …`），項目依 D22 重新預檢 | 依 `error` 的訊息排除拒絕的原因；排除後同一筆交易照常上鏈 |
 | `nonceUsedSince` 有值、狀態仍是 `SENDING` | nonce 已被用掉而查不到收據：可能是節點的收據落後，或被同一把金鑰的其他交易取代 | 等 `SETTLEMENT_REPLACED_GRACE_MS` 後再查一次收據；仍沒有才標為 `DROPPED`（`nonce consumed by another transaction`）並放回佇列 | 不需要；若常發生，檢查是否有其他程式使用同一把金鑰 |
 | 有版本在交易池、但一直被拒 | 負載平衡後面不同的節點看到不同的交易池 | 不放棄（規則 4），照常加價 | 確認 RPC 是否指到一致的節點群 |
+| 每一版都是 `replacement-underpriced`、從未被接受 | 池中有另一筆同 nonce、手續費不低於它的交易（節點回了落後的 pending nonce，或同一把金鑰的其他交易） | 依計時加價，直到取代它（第五輪審查 V-5） | 若是同一把金鑰的其他交易，找出來源 |
+| `MINED` 但 `error` 為 `transaction reverted`，告警 `settlement batch reverted on-chain` | 預檢逐筆通過，整批上鏈後執行失敗（例如 gas 估計不足） | 這些項目這一輪不再送；同一張憑證連續兩輪都失敗時，下一輪以一半的大小送出，逐次縮小找出原因（V-7） | 依交易的 gasUsed／gasLimit 與節點日誌排除原因 |
+| 告警 `legacy in-flight tx has no settlement deadline` | 第三輪之前寫入的在途交易（`txState` 為 `{}`），其項目沒有 `settleDeadline` | 視為從未被接受，依「連續被拒 N 次」的規則處理（V-4）；有期限時以項目中最早的期限處理 | 確認這些舊項目的狀態；必要時人工核對鏈上結果 |
+| 告警 `could not sign or save the in-flight tx`／`relay transaction record` | 簽名或寫回 PostgreSQL 失敗（`error` 附原因） | 交易保持在途，下一輪重試（V-9） | 檢查資料庫的可用性與磁碟 |
 
 Gasless 代送不加價（成本由使用者簽名的手續費支付）；其餘判定相同，設定為 `GASLESS_REBROADCAST_MS`、`GASLESS_REPLACED_GRACE_MS`、
 `GASLESS_MAX_REJECTIONS`、`GASLESS_ABANDON_MARGIN_SECONDS`、`GASLESS_ABSENT_RECHECK_MS`（拒絕次數與期限已近只對從未被接受的交易成立，同上）。代送交易被放棄時依「沒有在鏈上生效」處理

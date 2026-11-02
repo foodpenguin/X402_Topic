@@ -598,6 +598,9 @@ HTTP 標頭：`PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE` 依 
 >
 > 2026-10-30（第四輪審查 U-2～U-10）：放棄與加價改看「是否曾被節點接受」（規則 1、4、7）、收據查不到與同一輪廣播之後不判定放棄、
 > 廣播紀錄的大小有上限、簽名與保存的錯誤不拋出、交易池以外的觀察只在需要時讀取。
+>
+> 2026-11-02（第五輪審查 V-4～V-7、V-9）：舊格式在途紀錄的期限（17.1）；替換交易出價過低也啟動加價計時（規則 1、7）；
+> Gateway 在一輪開始時判定放棄或被取代時、以及上鏈但執行失敗的批次（17.5）；簽名與保存錯誤的告警。
 
 ### 17.1 在途紀錄
 
@@ -620,7 +623,16 @@ HTTP 標頭：`PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE` 依 
 **「曾被接受」**：任何一個版本的廣播結果出現過 `accepted` 或 `known`。它決定放棄與加價的條件（規則 1、4、7）。
 沒有逐次廣播結果的舊資料：SDK 第三輪之前的紀錄依版本的 `status` 轉換（`accepted`→accepted、`underpriced`→replacement-underpriced、
 `nonce-used`→nonce-used；`unsent` 與空白不算廣播過）；Gateway 第三輪之前的 `SettlementTx`／`RelayRequest` 列沒有任何結果，
-第一版視為**可能已被接受**（一筆 `accepted`，`legacy: true`），所以期限之前不放棄。
+第一版視為**可能已被接受**（一筆 `accepted`，`legacy: true`），所以期限之前不放棄。由舊資料推得的那一筆在之後的記錄中保留 `legacy` 標記。
+
+**舊格式紀錄的期限**（第五輪審查 V-4）：第三輪之前的紀錄沒有 `settleBy`。曾被接受、又沒有期限的紀錄永遠不會被放棄（規則 4），
+這個付 gas 的帳戶就不再送新批次——Gateway 的所有結算都停住。所以讀到舊紀錄時先補上期限：
+- Gateway 的 `SettlementTx`：所含項目（`SettlementTxItem` 對應的 ticket）的 `settleDeadline` 取最早的；
+  `RelayRequest` 以授權的 `validBefore`（第三輪之後一直如此）。
+- SDK：這次呼叫的證據中、紀錄所含憑證的 `expiresAt` + 寬限期 + 自行結算時段取最早的（寬限期與時段讀自 Vault；讀不到時這一輪不改）。
+- 真的算不出來（項目沒有期限、證據中沒有這些憑證）：不採用由舊資料推得的「已被接受」，視為**從未被接受**，讓「連續被拒 N 次」的規則可以生效，
+  並告警（Gateway：`legacy in-flight tx has no settlement deadline`；SDK：`legacy_inflight_without_deadline`）。
+第一次寫回後紀錄就帶有 `settleBy`，之後不再推算。
 
 **一輪**＝收集一次觀察 → 狀態機決定 → 執行動作（可能接連幾個，例如先重送、再依結果加價）→ 寫回紀錄。觀察的順序固定：
 nonce（`getTransactionCount(from, "latest")`）→ 各版本的收據（同時查詢）→（狀態機要求時）鏈上時間、各版本是否在交易池
@@ -635,8 +647,10 @@ nonce（`getTransactionCount(from, "latest")`）→ 各版本的收據（同時�
 1. **加價的基準是簽過的手續費最高的版本**（不論它是否被節點拒絕）。下一個版本的 maxFee 與 tip 都必須 ≥ 基準 ×（1 + bump%），也 ≥ 目前行情，
    再截到上限（第一版的 `maxFeeMultiplier` 倍）。截到上限後 maxFee 或 tip 達不到基準的 +10%（節點替換交易的最低要求）時不建立新版本，
    並對這筆在途紀錄發出一次「已達手續費上限」告警（`fee_cap_reached`）。新版本一律先保存再廣播（T-1）。
-   **只在手續費可能是原因時加價**：有版本曾被接受（在交易池卻沒上鏈），或出現過「低於節點最低價格」。只得到餘額不足、可重試（沒有送達）
-   或其他明確拒絕時不加價——補足餘額後上鏈的仍是原本的手續費，不會因為等待期間的計時而推到上限（U-5）。
+   **只在手續費可能是原因時加價**：有版本曾被接受（在交易池卻沒上鏈），或出現過「低於節點最低價格」，或出現過「替換交易出價過低」。
+   最後一種代表池中有另一筆同 nonce、手續費不低於我們的交易佔住（例如節點回了落後的 pending nonce，或共用金鑰的另一筆交易）：
+   不加價就永遠取代不了它，只能拖到期限（V-5）。只得到餘額不足、可重試（沒有送達）或其他明確拒絕時不加價——補足餘額後上鏈的仍是原本的手續費，
+   不會因為等待期間的計時而推到上限（U-5）。
 2. **每一輪重送手續費最高的版本**（同一個版本兩次廣播至少間隔 `rebroadcastMs`，避免公開 RPC 限流）。節點回 `replacement transaction underpriced`
    是正常的（池中已有同一個 nonce、手續費不低於它的交易），不標記、不排除；任何版本都不會被永久排除。
 3. **節點回應的分類只在 `txpool.js`**（17.3）。「替換價格不足」與「低於節點最低價格」是兩條不同的規則（T-3）。
@@ -653,7 +667,7 @@ nonce（`getTransactionCount(from, "latest")`）→ 各版本的收據（同時�
    才判定被取代。供應商 SDK、Gateway 的結算、Gasless 代送，以及代送出金在 proof 已回收時的結案分支，都用同一個判定（T-5）。
 6. **多個行程共用的紀錄以版本號比較後寫入（CAS）**。寫入失敗代表別的行程已更新：重新讀取、重新判定，不依舊的資料行動；新版本保存失敗時不廣播它（T-9）。
 7. **每一輪最多建立一個新版本**。加價的計時從「最後一個版本的建立時間」與「第一次被接受的時間」中較晚者起算，等滿 `bumpAfterMs`
-   （只出現過低於最低價格時從最後一個版本的建立時間起算；U-5）；
+   （從未被接受、只出現過低於最低價格或替換交易出價過低時，從最後一個版本的建立時間起算；U-5、V-5）；
    本輪的廣播得到「低於節點最低價格」時可以不等計時立即加價，但最後一個版本本身就是被節點拒絕的加價版本時，仍要等滿 `bumpAfterMs`（T-6）。
 
 ### 17.3 節點回應的分類
@@ -706,7 +720,9 @@ observation：`now`、`chainNow`、`nonce`（null 為未知）、找到的收據
 |---|---|---|---|
 | 紀錄保存處 | `pendingTx` store（SDK 的 store 以 `_v` 比較後寫入；`provider-settle.js` 為行程內記憶體） | `SettlementTx.txState`（JSON）與 `txRev` | `RelayRequest.txState` 與 `txRev` |
 | 加價 | 有（`limits.bumpAfterSeconds`、`feeBumpPercent`、`maxFeeMultiplier`） | 有（`SETTLEMENT_FEE_BUMP_AFTER_MS`、`SETTLEMENT_FEE_BUMP_PERCENT`、`SETTLEMENT_MAX_FEE_MULTIPLIER`） | 無：代送的成本由使用者簽名的手續費支付，gas 價格過高時暫停送出（§13.5） |
-| 放棄後 | 項目下一輪重新預檢；這一輪不送新的批次 | 交易標為 `DROPPED`（`error` 註明原因），項目回到 `QUEUED`；這一輪不送新的批次（U-3） | 依「沒有在鏈上生效」處理：嘗試次數加一、清除交易欄位，回到 `QUEUED` 或 `FAILED` |
+| 放棄後 | 項目下一輪重新預檢；這一輪不送新的批次 | 交易標為 `DROPPED`（`error` 註明原因），項目回到 `QUEUED`；這一輪不送新的批次——不論是送出後等待中被放棄（U-3），還是一輪開始時判定上一輪留下的交易（V-6） | 依「沒有在鏈上生效」處理：嘗試次數加一、清除交易欄位，回到 `QUEUED` 或 `FAILED` |
+| 上鏈但執行失敗 | 各項目依事件標記，失敗的項目下一輪重新預檢 | 交易標為 `MINED`（`error: transaction reverted`），項目回到 `QUEUED`，**這一輪剩下的迭代不再送它們**並告警；同一張憑證連續兩輪都在執行失敗的批次中時，下一輪以上次的一半大小送出（逐次對半，找出造成失敗的那一筆；狀態只存在行程內）（V-7） | 依收據判定（`gasSpent`） |
+| 簽名或保存失敗 | 結果帶 `ioErrors`、`ioError`；`autoSettle` 告警 `self-settle: io_errors`（每個行程每 5 分鐘最多一次） | 告警 `could not sign or save the in-flight tx`（附原因；依類別節流） | 告警 `could not sign or save the relay transaction record`（同左）（V-9） |
 | 被取代後 | 項目下一輪重新預檢 | `DROPPED`，項目回到 `QUEUED` | 清除交易欄位、回到 `QUEUED`；出金的 proof 已回收時以 `EXPIRED` 結案並退回免費名額 |
 | 其他參數 | `limits.maxRejections`、`abandonMarginSeconds`、`replacedGraceMs`、`absentRecheckMs`、`rebroadcastMs` | `SETTLEMENT_MAX_REJECTIONS`、`SETTLEMENT_ABANDON_MARGIN_SECONDS`、`SETTLEMENT_REPLACED_GRACE_MS`、`SETTLEMENT_ABSENT_RECHECK_MS`、`SETTLEMENT_REBROADCAST_MS` | `GASLESS_MAX_REJECTIONS`、`GASLESS_ABANDON_MARGIN_SECONDS`、`GASLESS_REPLACED_GRACE_MS`、`GASLESS_ABSENT_RECHECK_MS`、`GASLESS_REBROADCAST_MS` |
 
