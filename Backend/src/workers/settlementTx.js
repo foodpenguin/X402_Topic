@@ -13,10 +13,13 @@ const OPEN = ["PENDING", "SENDING"];
 
 const stateObject = (stx) => (stx.txState && typeof stx.txState === "object" && !Array.isArray(stx.txState) ? stx.txState : {});
 
-/** 第三輪審查之前寫入、還沒有 txState 的列 */
+/**
+ * 需要由項目補上結算期限的列：txState 沒有 settleBy。新列建立時一定帶 settleBy（sendBatch），所以只會是舊列：
+ * 第三輪審查之前寫入、還沒有 txState 的，或被第四輪的程式存回過、有 versions 但沒有 settleBy 的。
+ * 只看有沒有 versions 會漏掉後者，它們永遠不會被放棄，Gateway 在它結案前不送新批次（審查第五輪後的第 1 項）。
+ */
 function isLegacy(stx) {
-  const st = stateObject(stx);
-  return !(Array.isArray(st.versions) && st.versions.length);
+  return stateObject(stx).settleBy == null;
 }
 
 /**
@@ -42,6 +45,11 @@ function recordOf(stx, { legacySettleBy = null } = {}) {
       { ...first, broadcasts: settleBy == null ? [] : legacyBroadcasts(stx.sentAt ? stx.sentAt.getTime() : created) },
       ...replacements.map((r) => versionFromRaw(r.rawTx, Date.parse(r.signedAt) || created)),
     ];
+  } else if (settleBy == null) {
+    // 被第四輪存回過的舊列：versions 已在，期限沒有。補得上就用；補不上時與上面相同，視為從未被接受
+    //（第四輪寫入的「被接受」紀錄可能沒有 legacy 標記，所以移除所有被接受的紀錄，而不是只移除有標記的）
+    settleBy = legacySettleBy;
+    if (settleBy == null) versions = versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !txpool.ACCEPTED_LIKE.has(b.result)) }));
   }
   return { ...txpool.normalizeRecord({ ...st, nonce: stx.txNonce, versions, settleBy }), _rev: stx.txRev };
 }

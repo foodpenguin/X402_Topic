@@ -119,6 +119,9 @@ function memoryPendingTx() {
  * @param {{load:()=>Promise<object|null>, save:(r:object)=>Promise<void>, clear:()=>Promise<void>}} [p.pendingTx]
  *        在途交易的保存處。省略時只存在這次呼叫的記憶體中（呼叫結束仍未上鏈時，結果的 pending 會帶著雜湊）
  * @param {object} [p.limits]                     覆寫 DEFAULTS（maxTxGas、maxTxBytes、waitTimeoutMs、bumpAfterSeconds…）
+ * @param {(macaroonId:string)=>Promise<bigint|number|string|null>} [p.expiresAtOf]
+ *        憑證的 expiresAt（Unix 秒）；用來為沒有結算期限的舊格式在途紀錄補上期限（紀錄中的憑證不一定在這次的 evidences 裡）。
+ *        省略時只用 evidences
  * @param {()=>number} [p.nowMs]                  毫秒；測試用
  * @param {(ms:number)=>Promise<void>} [p.sleep]  測試用
  * @returns {Promise<{vault, chainId, dryRun, items, posted, tx, txs, applied, rejected, pending}>}
@@ -131,7 +134,7 @@ function evidenceError(message) {
   return Object.assign(new Error(message), { code: "INVALID_EVIDENCE" });
 }
 
-async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pendingTx, limits = {}, nowMs = Date.now, sleep = sleepDefault }) {
+async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pendingTx, limits = {}, expiresAtOf, nowMs = Date.now, sleep = sleepDefault }) {
   if (!evidences || evidences.length === 0) throw evidenceError("no evidence found");
   const L = { ...DEFAULTS, ...limits };
   const provider = wallet.provider;
@@ -163,10 +166,11 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   };
 
   // ── 1. 先處理上次留下的在途交易（dryRun 不動它）─────────────────────────
-  let inflight = dryRun ? null : _normalize(await store.load());
-  if (inflight && inflight.settleBy == null) inflight = await _withLegacyDeadline({ rec: inflight, vault, evidences, out });
+  // 沒有結算期限的紀錄（舊格式）一律先補期限：第一次讀取與 txrunner 在寫入衝突後的重新讀取都經過這裡
+  const legacy = (r) => (r && r.settleBy == null ? _withLegacyDeadline({ rec: r, vault, evidences, expiresAtOf, out }) : r);
+  let inflight = dryRun ? null : await legacy(_normalize(await store.load()));
   if (inflight) {
-    const state = await _drive({ provider, wallet, vault, store, rec: inflight, out, setItem, L, nowMs, sleep });
+    const state = await _drive({ provider, wallet, vault, store, rec: inflight, out, setItem, L, nowMs, sleep, legacy });
     if (state === "pending") {
       // 仍在途：這一輪不送新的批次（同一個帳戶一次只有一筆在途）。在途的項目標為 pending，其餘留到下一輪
       for (const id of inflight.items) if (!byId.has(id.toLowerCase())) setItem(id, { action: "pending", reason: "transaction in flight", tx: out.pending?.hash ?? null });
@@ -295,7 +299,7 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
       }
       for (const c of batch) setItem(c.id, { action: "pending", reason: "transaction in flight", tx: rec.versions[0].hash });
       // 第一次廣播也由共用的規則執行（§17 規則 2：還沒廣播過的最高版本立即送出）
-      const state = await _drive({ provider, wallet, vault, store, rec, out, setItem, L, nowMs, sleep });
+      const state = await _drive({ provider, wallet, vault, store, rec, out, setItem, L, nowMs, sleep, legacy });
       if (state === "abandoned") {
         // 節點一直明確拒絕：後面的批次這一輪多半也會被拒，留到下一輪重新預檢
         _skipRest(byteBatches.slice(bi + 1), queue, setItem, "not sent this round (the previous in-flight transaction was abandoned)");
@@ -396,22 +400,42 @@ function _legacyBroadcasts(v) {
 }
 
 /**
- * 第三輪審查之前的在途紀錄沒有 settleBy（第五輪審查 V-4：否則曾被接受的紀錄永遠不放棄，這個帳戶不再送任何批次）。
- * 由這次呼叫的證據中、紀錄所含憑證的 expiresAt + 寬限期 + 自行結算時段取最早的。
- * 證據中沒有這些憑證時算不出來：不採用由舊 status 推得的「已被接受」，視為從未被接受（連續被拒的規則可以生效），並告警。
+ * 沒有 settleBy 的在途紀錄只會是舊格式（新紀錄建立時一定帶 settleBy）：第三輪審查之前寫入的，或被第四輪的 SDK 存回過的
+ *（後者的廣播紀錄已沒有 legacy 標記，不能靠標記辨認）。沒有期限時，曾被接受的紀錄永遠不放棄，這個帳戶不再送任何批次（第五輪審查 V-4）。
+ *
+ * 期限 = 紀錄所含**每一張**憑證的 expiresAt + 寬限期 + 自行結算時段，取最早的。expiresAt 先看這次的 evidences，找不到再問 expiresAtOf。
+ * 只要有一張找不到，就不能確定最早的期限（用找得到的算出來可能偏晚，而且一經保存就不再重算，帳戶會被擋得更久）：
+ * 這時不補期限，改為把所有「被接受」的廣播紀錄移除、視為從未被接受，讓「連續被拒」的規則可以生效，並告警。
+ * 放棄仍要先確認沒有任何版本在池中（§17 規則 4）；就算判斷錯誤，新批次中已結算的項目也只會被合約以 ALREADY_SETTLED 拒絕，不會重複付款。
  * 讀不到寬限期（RPC 錯誤）時這一輪不改，下一次呼叫再算。
  */
-async function _withLegacyDeadline({ rec, vault, evidences, out }) {
-  const ids = new Set((rec.items || []).map((id) => String(id).toLowerCase()));
-  const expiries = evidences.filter((e) => ids.has(String(e.macaroonId).toLowerCase()) && e.authorization).map((e) => BigInt(e.authorization.expiresAt));
-  if (expiries.length === 0) {
+async function _withLegacyDeadline({ rec, vault, evidences, expiresAtOf, out }) {
+  const fromEvidence = new Map();
+  for (const e of evidences) if (e && e.authorization) fromEvidence.set(String(e.macaroonId).toLowerCase(), BigInt(e.authorization.expiresAt));
+  const expiries = [];
+  let missing = 0;
+  for (const id of rec.items || []) {
+    let x = fromEvidence.get(String(id).toLowerCase());
+    if (x === undefined && expiresAtOf) {
+      try {
+        const v = await expiresAtOf(id);
+        if (v !== null && v !== undefined) x = BigInt(v);
+      } catch {
+        x = undefined;
+      }
+    }
+    if (x === undefined) missing++;
+    else expiries.push(x);
+  }
+  if (expiries.length === 0 || missing > 0) {
     _alert(out, "legacy_inflight_without_deadline", {
       hash: rec.versions[0] && rec.versions[0].hash,
       nonce: rec.nonce,
       items: (rec.items || []).length,
-      reason: "an in-flight transaction saved by an older SDK has no settlement deadline and its items are not in this call's evidence; treated as never accepted so repeated rejections can abandon it",
+      missing,
+      reason: "an in-flight transaction saved by an older SDK has no settlement deadline and the expiry of some of its items is unknown; treated as never accepted so repeated rejections can abandon it",
     });
-    return { ...rec, versions: rec.versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !b.legacy) })) };
+    return { ...rec, versions: rec.versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !txpool.ACCEPTED_LIKE.has(b.result)) })) };
   }
   let grace;
   let selfWindow;
@@ -459,9 +483,9 @@ function _policy(L) {
 }
 
 /** txrunner 的 io：RPC 經付 gas 帳戶的 provider；紀錄存在 pendingTx store（以版本號比較後寫入） */
-function _io({ provider, wallet, store, rec, out, nowMs }) {
+function _io({ provider, wallet, store, rec, out, nowMs, legacy = (r) => r }) {
   return {
-    load: async () => _normalize(await store.load()),
+    load: async () => legacy(_normalize(await store.load())),
     save: async (r) => {
       await store.save(r);
       return r;
@@ -490,12 +514,12 @@ function _io({ provider, wallet, store, rec, out, nowMs }) {
  *   mined：有版本上鏈（各項目依事件標記）；replaced：nonce 被別的交易用掉；abandoned：放棄（項目下一輪重新預檢）；
  *   gone：紀錄已被共用 store 的另一個行程結案；pending：仍在途（out.pending 帶著最高版本）
  */
-async function _drive({ provider, wallet, vault, store, rec, out, setItem, L, nowMs, sleep }) {
+async function _drive({ provider, wallet, vault, store, rec, out, setItem, L, nowMs, sleep, legacy }) {
   const deadline = nowMs() + Number(L.waitTimeoutMs);
   const policy = _policy(L);
   let current = rec;
   for (;;) {
-    const io = _io({ provider, wallet, store, rec: current || rec, out, nowMs });
+    const io = _io({ provider, wallet, store, rec: current || rec, out, nowMs, legacy });
     const r = await txrunner.runRound(io, current, policy);
     out.rpcErrors += r.rpcErrors;
     out.ioErrors += r.ioErrors;

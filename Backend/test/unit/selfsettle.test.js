@@ -617,6 +617,90 @@ test("V-4：舊格式的在途紀錄、證據中沒有它的憑證（期限算�
   assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /rejected \d+ times/.test(a.reason)), JSON.stringify(out.alerts));
 });
 
+// ── 審查第五輪後的第 2、9 項：沒有結算期限的舊格式在途紀錄 ──
+
+/** 被第四輪的 SDK 存回過的舊紀錄：versions 已是新格式，但「被接受」的廣播紀錄沒有 legacy 標記，也沒有 settleBy */
+async function savedByRound4(evidence, items) {
+  const rec = await legacyInflight(evidence);
+  const { status, sentAt, ...v } = rec.versions[0];
+  return { ...rec, items: items || rec.items, versions: [{ ...v, signedAt: 1, broadcasts: [{ result: "accepted", count: 1, first: 1, last: 1, error: null }] }] };
+}
+
+test("後續第 2 項：被第四輪存回過、沒有 legacy 標記的舊紀錄，期限算不出來時也視為從未被接受，連續被拒後放棄（原本永遠不放棄）", async () => {
+  const chain = fakeChain();
+  const [other, fresh] = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  await pendingTx.load();
+  await pendingTx.save(await savedByRound4(other));
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "exceeds block gas limit", null);
+
+  const out = await selfSettle({ wallet: chain.wallet, evidences: [fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { rebroadcastMs: 0, absentRecheckMs: 5_000 } });
+  assert.ok(out.alerts.some((a) => a.type === "legacy_inflight_without_deadline"), JSON.stringify(out.alerts));
+  assert.equal(await pendingTx.load(), null, `abandoned: ${JSON.stringify(out.pending)}`);
+  assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /rejected \d+ times/.test(a.reason)), JSON.stringify(out.alerts));
+});
+
+test("後續第 9 項：舊紀錄中最早到期的憑證不在這次的證據裡時，由 expiresAtOf 補上，期限以它為準（原本只用找得到的、算得偏晚）", async () => {
+  const chain = fakeChain();
+  const [expired, fresh] = await evidences(2, chain.now, [8000, 0]); // expired 的結算期限已過，fresh 的還很遠
+  const pendingTx = memoryPendingTx();
+  await pendingTx.load();
+  await pendingTx.save({ ...(await legacyInflight(expired)), items: [expired.macaroonId, fresh.macaroonId] });
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "exceeds block gas limit", null);
+  const expiresAtOf = async (id) => (id.toLowerCase() === expired.macaroonId.toLowerCase() ? expired.authorization.expiresAt : null);
+
+  // 這次只帶 fresh 的證據（例如 autoSettle 只認領到它）
+  const out = await selfSettle({ wallet: chain.wallet, evidences: [fresh], pendingTx, expiresAtOf, nowMs: c.nowMs, sleep: c.sleep });
+  assert.ok(!out.alerts.some((a) => a.type === "legacy_inflight_without_deadline"), "every item's expiry is known");
+  assert.equal(await pendingTx.load(), null, `abandoned: ${JSON.stringify(out.pending)}`);
+  assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /deadline has passed/.test(a.reason)), JSON.stringify(out.alerts));
+});
+
+test("後續第 9 項：舊紀錄中有憑證的到期時間查不到時，不用找得到的那些算期限（可能偏晚），改為視為從未被接受並告警", async () => {
+  const chain = fakeChain();
+  const [a, fresh] = await evidences(2, chain.now);
+  const pendingTx = memoryPendingTx();
+  await pendingTx.load();
+  await pendingTx.save({ ...(await legacyInflight(a)), items: [a.macaroonId, fresh.macaroonId] });
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "exceeds block gas limit", null);
+
+  const out = await selfSettle({ wallet: chain.wallet, evidences: [fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { rebroadcastMs: 0, absentRecheckMs: 5_000 } });
+  const alert = out.alerts.find((x) => x.type === "legacy_inflight_without_deadline");
+  assert.ok(alert, JSON.stringify(out.alerts));
+  assert.equal(alert.missing, 1);
+  assert.equal(await pendingTx.load(), null, "treated as never accepted: abandoned after repeated rejections");
+});
+
+test("後續第 2 項：寫入衝突後重新讀到的舊紀錄同樣補期限或視為從未被接受（原本重新讀取時又回到沒有期限、被接受的狀態）", async () => {
+  const chain = fakeChain();
+  const [other, fresh] = await evidences(2, chain.now);
+  const inner = memoryPendingTx();
+  await inner.load();
+  await inner.save(await legacyInflight(other));
+  // 第一次寫入時，另一個行程剛好改動過紀錄
+  let tripped = false;
+  const pendingTx = {
+    load: () => inner.load(),
+    clear: () => inner.clear(),
+    async save(r) {
+      if (!tripped) {
+        tripped = true;
+        throw Object.assign(new Error("the in-flight record was modified by another writer"), { code: "STORE_CONFLICT" });
+      }
+      return inner.save(r);
+    },
+  };
+  const c = testClock();
+  chain.rejectBroadcasts(1000, "exceeds block gas limit", null);
+
+  const out = await selfSettle({ wallet: chain.wallet, evidences: [fresh], pendingTx, nowMs: c.nowMs, sleep: c.sleep, limits: { rebroadcastMs: 0, absentRecheckMs: 5_000 } });
+  assert.ok(tripped, "the conflict happened");
+  assert.equal(await inner.load(), null, `abandoned after the reload: ${JSON.stringify(out.pending)}`);
+});
+
 const FIXTURES = path.join(__dirname, "..", "fixtures");
 
 test("證據檔：前端整批匯出的檔案（items）可直接讀取；檔頭與每筆的 chainId、vault 一致", () => {

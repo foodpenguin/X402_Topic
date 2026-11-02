@@ -750,7 +750,12 @@ function createProvider(o) {
     if (evidences.length === 0) return { posted: 0, applied: 0, items: [], rejected: [], tx: null };
     const gasAddress = dryRun ? null : await _addressOf(gasWallet);
     const pendingTx = gasAddress ? _pendingTxStore(gasAddress) : undefined;
-    const result = await doSelfSettle({ wallet: gasWallet, evidences, dryRun, pendingTx, limits: settleLimits });
+    // 舊格式的在途紀錄沒有結算期限：紀錄中的憑證不一定都在這次的 evidences（例如 autoSettle 只處理認領到的），由 store 補上 expiresAt
+    const expiresAtOf = async (id) => {
+      const s = await store.get(String(id).toLowerCase());
+      return s && s.expiresAt != null ? s.expiresAt : null;
+    };
+    const result = await doSelfSettle({ wallet: gasWallet, evidences, dryRun, pendingTx, limits: settleLimits, expiresAtOf });
     if (!dryRun) {
       const rejected = new Set(result.rejected.map((r) => r.macaroonId.toLowerCase()));
       for (const item of result.items) {
