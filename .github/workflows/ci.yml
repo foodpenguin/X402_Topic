@@ -189,6 +189,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+          fetch-depth: 0 # 暫時：下面「第五輪之前的 harness」步驟要讀 d5360e8 的檔案
 
       # foundry-toolchain 的程式有處理 win32（foundryup.exe），但文件沒有列出支援的平台；失敗時改用 npm 套件（同版本）
       - id: foundry
@@ -257,6 +258,22 @@ jobs:
         run: |
           $left = Get-Process -Name anvil -ErrorAction SilentlyContinue
           if ($left) { $left | Format-Table Id, StartTime; Write-Error "anvil processes left behind: $($left.Count)" } else { "no anvil processes left" }
+
+      # 暫時（第五輪審查 V-2、V-3 的回歸證據）：第五輪之前（d5360e8）的 harness 與 H01 在 Windows 上的結果。預期失敗，不影響這個工作；
+      # 之後還原檔案、列出並結束它留下的 anvil、檢查 repo 內是否多了檔案（原本的 cmd.exe 重新導向會產生 Backend/{}）。
+      - name: H01 on the harness before the fifth round (temporary; expected to fail)
+        if: always()
+        continue-on-error: true
+        working-directory: Backend
+        run: |
+          git restore --source=d5360e8 --worktree -- test/integration/harness.js test/integration/crosschain-harness.js test/integration/h01-harness-cleanup.test.js test/integration/fixtures
+          node --test --test-concurrency=1 --test-timeout=600000 test/integration/h01-harness-cleanup.test.js 2>&1 | Select-String -Pattern '^(not )?ok |^# (pass|fail)|still running|ended in|timed out'
+          Start-Sleep -Seconds 3
+          $left = Get-Process -Name anvil -ErrorAction SilentlyContinue
+          "anvil processes left by the old harness: $(@($left).Count)"
+          $left | Stop-Process -Force -ErrorAction SilentlyContinue
+          git restore --source=HEAD --worktree -- test/integration
+          git status --porcelain
 
   frontend:
     name: Frontend (build, unit)
