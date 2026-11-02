@@ -142,7 +142,10 @@ test("E4 交易被同 nonce 的其他交易替換：寬限期後再查一次收�
     const first = await env.workers.settlement.runOnce();
     assert.equal(first.inFlight, 1, "not judged dropped on the first observation");
     assert.equal((await env.prisma.settlementTx.findUnique({ where: { id: stx1.id } })).status, "SENDING");
-    // 寬限期後的一輪再查一次收據仍沒有：DROPPED，項目重新排入並送出
+    // 寬限期後的一輪再查一次收據仍沒有：DROPPED，項目重新排入；這一輪不送新批次（第五輪審查 V-6），下一輪送出
+    run2 = await env.workers.settlement.runOnce();
+    assert.equal(run2.sent, 0, "no new batch in the run that judged the transaction replaced");
+    assert.equal(run2.dropped, 1);
     run2 = await env.workers.settlement.runOnce();
   } finally {
     env.config.settlement.replacedGraceMs = grace;
@@ -150,7 +153,7 @@ test("E4 交易被同 nonce 的其他交易替換：寬限期後再查一次收�
   const all = await env.prisma.settlementTx.findMany({ orderBy: { createdAt: "asc" } });
   const dropped = all.find((s) => s.id === stx1.id);
   assert.equal(dropped.status, "DROPPED");
-  assert.equal(run2.sent, 1, "requeued item is posted in a new tx");
+  assert.equal(run2.sent, 1, "requeued item is posted in a new tx in the next run");
   assert.equal(all[all.length - 1].status, "MINED");
   assert.notEqual(all[all.length - 1].txHash, stx1.txHash);
 
