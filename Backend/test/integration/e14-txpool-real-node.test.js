@@ -564,7 +564,7 @@ test("T-6 SDK：替換交易被拒之後，下一個版本要等滿加價間隔�
 
 // ── Gateway 的結算代送 ───────────────────────
 
-const GW_KEYS = ["feeBumpAfterMs", "txTimeoutMs", "rebroadcastMs", "replacedGraceMs", "absentRecheckMs", "maxRejections"];
+const GW_KEYS = ["feeBumpAfterMs", "txTimeoutMs", "rebroadcastMs", "replacedGraceMs", "absentRecheckMs", "maxRejections", "batchSize", "maxBatchesPerRun", "revertHoldMs"];
 /** Gateway 的計時調到 1 秒（真實時間）；每次 runOnce 只跑一輪（waitMs = 0） */
 async function withGateway(overrides, fn) {
   const s = env.config.settlement;
@@ -1037,7 +1037,8 @@ test("V-7 Gateway：預檢通過、上鏈後執行失敗的批次 → 這一輪�
   const ts = await tickets(2);
   const s = env.config.settlement;
   const savedMax = s.maxBatchesPerRun;
-  await withGateway({}, async () => {
+  // 單獨送出仍失敗時預設暫停 2 小時（後續第 4 項）；這個情境要在同一個測試內看到恢復，暫停設為 0
+  await withGateway({ revertHoldMs: 0 }, async () => {
     s.maxBatchesPerRun = 4;
     // gas 估計不足：gasLimit 只比 calldata 下限多一點，足以進入區塊，但執行時 out of gas（status 0）
     env.faults.rules.push({ method: "eth_estimateGas", mode: "result", result: (p) => ethers.toQuantity(Math.ceil((calldataFloorGas(p[0] && (p[0].data || p[0].input)) + 5000) / 1.3)) });
@@ -1064,6 +1065,60 @@ test("V-7 Gateway：預檢通過、上鏈後執行失敗的批次 → 這一輪�
     }
   });
   await assertPosted(ts);
+});
+
+test("後續第 5 項 Gateway：一輪中有一批上鏈後執行失敗，這一輪不再送其他批次（原本每一批都送、都失敗、都付 gas）", async () => {
+  const ts = await tickets(3);
+  await withGateway({ batchSize: 1, maxBatchesPerRun: 4 }, async () => {
+    // gas 估計不足：每一批都會在執行時 out of gas（status 0）
+    env.faults.rules.push({ method: "eth_estimateGas", mode: "result", result: (p) => ethers.toQuantity(Math.ceil((calldataFloorGas(p[0] && (p[0].data || p[0].input)) + 5000) / 1.3)) });
+    try {
+      const before = await env.prisma.settlementTx.count();
+      await env.workers.settlement.runOnce({ waitMs: 5_000 });
+      const sent = await env.prisma.settlementTx.findMany({ orderBy: { createdAt: "asc" }, skip: before });
+      assert.deepEqual(sent.map((x) => [x.status, x.error, x.itemCount]), [["MINED", "transaction reverted", 1]], "one reverted batch, then the run stops");
+
+      env.faults.rules.length = 0;
+      for (let i = 0; i < 3; i++) await env.workers.settlement.runOnce({ waitMs: 5_000 });
+    } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted(ts);
+});
+
+test("後續第 7 項 Gateway：一輪開始時判定上一輪的交易被取代，只有那一批的項目這一輪不送；其他項目照常送出（原本整輪都不送）", async () => {
+  const [a] = await tickets(1);
+  await withGateway({}, async () => {
+    await automine(false);
+    try {
+      await gw();
+      const stxA = await latestStx();
+      const [b] = await tickets(1); // 之後才進入佇列的另一張
+      const [v1] = await gwVersions(stxA.id);
+      await env.provider.send("eth_sendRawTransaction", [await sameNonceTx(sender(), v1, 2n, 1n)]);
+      await mine();
+      await gw(); // 第一次看到 nonce 已用、沒有收據：只記下時間
+      assert.equal((await stxOf(stxA.id)).status, "SENDING");
+      await sleep(1_100);
+      await gw(); // 寬限期後判定被取代
+      assert.equal((await stxOf(stxA.id)).status, "DROPPED");
+      const next = await latestStx();
+      assert.notEqual(next.id, stxA.id, "the other item went out in this run");
+      const items = await env.prisma.settlementTxItem.findMany({ where: { settlementTxId: next.id } });
+      assert.deepEqual(items.map((i) => i.macaroonId), [b.macaroonId], "only the other item; the dropped batch waits for the next run");
+      assert.equal((await env.ticket(a.macaroonId)).onChainStatus, "QUEUED");
+      await mine();
+      await gw();
+      assert.equal((await stxOf(next.id)).status, "MINED");
+      await gw(); // 下一輪：被取代那一批的項目重新預檢後送出
+      await mine();
+      await gw();
+    } finally {
+      await cleanup();
+    }
+  });
+  await assertPosted([a]);
 });
 
 test("T-6 Gateway：替換交易被拒之後，下一個版本要等滿 feeBumpAfterMs（從最後一個版本的建立時間起算），即使行情又變了", async () => {
