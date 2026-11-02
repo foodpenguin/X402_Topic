@@ -118,6 +118,11 @@ for (const [sig, code] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]]) 
  * 找不到再找 npm 的 <name>.cmd，改以 node 執行它指向的 .js 進入點（例如 @foundry-rs/forge 的 bin.mjs）。
  */
 function resolveCommand(name) {
+  // 已是路徑（例如 process.execPath、PGBIN 下的 pg_dump）：直接使用；Windows 上沒有副檔名時補 .exe
+  if (path.isAbsolute(name) || name.includes("/") || name.includes("\\")) {
+    if (WIN && !path.extname(name) && fs.existsSync(`${name}.exe`)) return { file: `${name}.exe`, prefix: [] };
+    return { file: name, prefix: [] };
+  }
   const override = process.env[`${name.toUpperCase()}_BIN`];
   if (override) return { file: override, prefix: [] };
   if (!WIN) return { file: name, prefix: [] };
