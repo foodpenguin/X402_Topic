@@ -236,3 +236,17 @@ test('apiGet：讀取 body 途中逾時也算 timeout', async () => {
   const error = await rejected(apiGet('/meta', { baseUrl: BASE, timeoutMs: 30, fetchImpl }))
   assert.equal(error.kind, 'timeout')
 })
+
+test('40909 RECONCILIATION_HOLD：中文訊息，附上原因與範圍；未知的值不顯示', () => {
+  const hold = buildHttpError(409, { code: 40909, message: 'held', requestId: 'r', reason: 'LEDGER_ABOVE_CHAIN', scope: 'account' }, headers())
+  assert.equal(hold.code, 40909)
+  assert.deepEqual(hold.detail, { reason: 'LEDGER_ABOVE_CHAIN', scope: 'account' })
+  assert.match(hold.message, /對帳發現帳本與鏈上餘額不一致/)
+  assert.equal(describeApiError(hold), `${hold.message}（帳本高於鏈上餘額；只影響這個帳戶）`)
+  const all = buildHttpError(409, { code: 40909, reason: 'CHAIN_UNKNOWN', scope: 'all' }, headers())
+  assert.match(describeApiError(all), /無法讀取鏈上餘額；全體帳戶暫停/)
+  const odd = buildHttpError(409, { code: 40909, reason: '<script>', scope: 'everyone' }, headers())
+  assert.deepEqual(odd.detail, { reason: null, scope: null })
+  assert.equal(describeApiError(odd), odd.message)
+  assert.equal(buildHttpError(500, { code: 50000 }, headers()).detail, null)
+})

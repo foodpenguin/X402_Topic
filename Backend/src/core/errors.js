@@ -59,6 +59,7 @@ const ERRORS = {
   MACAROON_EXPIRED:       { code: 40905, status: 409, message: "Reporting window for this credential has closed" },
   DUPLICATE_MACAROON:     { code: 40906, status: 409, message: "A credential with this id already exists" },
   LEGACY_CREDENTIAL:      { code: 40908, status: 409, message: "This credential belongs to a previous deployment and cannot be processed here" },
+  RECONCILIATION_HOLD:    { code: 40909, status: 409, message: "Reconciliation found the ledger above the on-chain balance (or could not read it); issuance and withdrawals are paused until it clears" },
   CONFLICTING_REPORT:     { code: 40907, status: 409, message: "A different usage amount was already reported for this credential" },
 
   // ── 認證 ──

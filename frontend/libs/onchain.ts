@@ -1,16 +1,27 @@
 /**
  * 送出交易前的鏈上核對與錯誤訊息。
  *
- * 合約位址來自 Gateway 的 `GET /meta`。送出任何交易或授權（approve）之前，先在鏈上核對這些合約彼此一致：
+ * 合約位址來自 Gateway 的 `GET /meta`，或建置時釘選的 NEXT_PUBLIC_DEPLOYMENT（有釘選時 meta 必須與之完全一致，
+ * Gateway 停機時直接使用釘選值，見 libs/environment.ts）。送出任何交易或授權（approve）之前，先在鏈上核對這些合約彼此一致：
  * Vault 的 USDC、ExitManager／Registry／DepositRouter 指向的 Vault、Registry 的質押代幣與爭議合約。
  * 已知鏈另以 Circle 公布的 USDC 位址核對。這擋得住「Gateway 回報的位址彼此兜不起來」，
- * 但擋不住整組位址都被換成另一套一致的假合約；Vault 位址本身仍信任部署設定（已揭露的限制）。
+ * 但擋不住整組位址都被換成另一套一致的假合約；沒有釘選時，Vault 位址本身仍信任 Gateway（畫面已揭露），
+ * DepositRouter 只以它自己回報的 vault()／usdc() 核對，任何合約都能偽造（F-2），所以有釘選時 Router 也必須等於釘選值。
  */
-import { createPublicClient, http, BaseError, ContractFunctionRevertedError, type Chain, type PublicClient } from 'viem'
+import {
+  createPublicClient,
+  http,
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  type Chain,
+  type PublicClient,
+} from 'viem'
 import { ApiError, describeApiError, isApiError } from './api/errors'
 import type { MetaContracts } from './api/types'
 import { cctpPin, getKnownChain } from './chains'
 import { DEPOSIT_ROUTER_ABI, DISPUTE_ABI, EXIT_MANAGER_ABI, REGISTRY_ABI, VAULT_ABI } from './contracts'
+import { sameAddress } from './relay'
 import { isUserRejection } from './wallet-select'
 
 type Address = `0x${string}`
@@ -22,9 +33,6 @@ export class FlowError extends Error {
     this.name = 'FlowError'
   }
 }
-
-const sameAddress = (a: string | null | undefined, b: string | null | undefined): boolean =>
-  typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
 
 const readers = new Map<number, PublicClient>()
 
@@ -129,6 +137,14 @@ function causeChain(error: unknown): unknown[] {
   return chain
 }
 
+/**
+ * 呼叫的函式在這個合約上不存在（舊版部署）：合約 revert 或回傳空資料。RPC 連線錯誤不算（回傳 false，呼叫端應視為讀取失敗）。
+ */
+export function isMissingContractFunction(error: unknown): boolean {
+  if (!(error instanceof BaseError)) return false
+  return error.walk((e) => e instanceof ContractFunctionRevertedError || e instanceof ContractFunctionZeroDataError) !== null
+}
+
 /** 合約自訂錯誤的中文說明（常見者）；其餘顯示錯誤名稱。 */
 const REVERT_MESSAGES: Record<string, string> = {
   Exit__ExitAlreadyActive: '已有進行中的 Exit',
@@ -136,6 +152,7 @@ const REVERT_MESSAGES: Record<string, string> = {
   Exit__ChallengePeriodNotPassed: '尚未到可領取時間',
   Exit__NothingToClaim: '目前沒有可領取的金額',
   Exit__NoActiveExit: '沒有進行中的 Exit',
+  Exit__TooManyItems: '一次要釋放的挑戰項目太多（每筆交易最多 500 筆）',
   Registry__StakeTooLow: '質押金額低於最低要求',
   Registry__AlreadyRegistered: '此地址已經註冊',
   Registry__NotRegistered: '此地址尚未註冊',

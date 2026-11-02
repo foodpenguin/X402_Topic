@@ -14,6 +14,7 @@
 "use strict";
 
 const { ethers } = require("ethers");
+const alerts = require("../core/alerts");
 const { config } = require("../core/config");
 const { audit, serializeBigInt } = require("../core/db");
 const ledger = require("../core/ledger");
@@ -53,11 +54,6 @@ function _interfaces() {
 function _hasEvent(abi, fragment) {
   const name = /event (\w+)/.exec(fragment)[1];
   return abi.some((x) => x.type === "event" && x.name === name);
-}
-
-/** 測試或重新部署後清除解碼快取 */
-function resetInterfaces() {
-  _ifaces = null;
 }
 
 function watchedAddresses() {
@@ -207,19 +203,17 @@ class Ctx {
   }
 
   alert(type, extra = {}) {
-    console.error(
-      JSON.stringify(
-        serializeBigInt({
-          level: "alert",
-          type,
-          event: this.ev.name,
-          txHash: this.ev.txHash,
-          logIndex: this.ev.logIndex,
-          blockNumber: this.ev.blockNumber,
-          ...extra,
-        })
-      )
-    );
+    const event = serializeBigInt({
+      level: "alert",
+      type,
+      event: this.ev.name,
+      txHash: this.ev.txHash,
+      logIndex: this.ev.logIndex,
+      blockNumber: this.ev.blockNumber,
+      ...extra,
+    });
+    console.error(JSON.stringify(event));
+    alerts.notify(`handler:${type}`, event); // BP-6；不等待
   }
 
   async audit(action, details, targetId = null, targetType = null) {
@@ -432,6 +426,9 @@ const vault = {
     // Exit 繞過 Gateway：直接自可用餘額扣除；不足時保留為負值並由 guards 停止該帳戶
     await c.ledger("exit", [{ address: account, bucket: B.AVAILABLE, delta: -amount }]);
     await recordTx(c, "EXIT", { account, gross: amount });
+    // 放款超過帳本的可用餘額：當下就告警（規格 §7；FIX_PLAN BP-4），不等 10 分鐘一次的對帳
+    const acct = await c.tx.account.findUnique({ where: { address: account }, select: { available: true } });
+    if (acct && acct.available < 0n) c.alert("exit_payout_exceeds_ledger", { account, amount, available: acct.available });
   },
 
   async DisputeRefundExecuted(c, a) {
@@ -678,16 +675,32 @@ const dispute = {
     if (BigInt(a.unpaid) > 0n) c.alert("dispute_refund_unpaid", { disputeId: a.disputeId, unpaid: a.unpaid });
   },
 
+  // 合約接受任何簽名者的兩份回報（未註冊者只記錄較低金額、不罰沒；FIX_PLAN CP-5），所以事件的 provider 是「簽名者」，
+  // 不一定是這張憑證的供應商。只有簽名者正是憑證的供應商時才標記衝突；否則任何人都能以自己的金鑰把誠實供應商的憑證標成雙簽（審查 R-2）
   async EquivocationSlashed(c, a) {
     const hash = a.macaroonId.toLowerCase();
-    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true } });
-    if (t) await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { conflict: true });
+    const signerAddr = ethers.getAddress(a.provider);
+    const t = await c.tx.macaroonTicket.findUnique({ where: { macaroonIdHash: hash }, select: { macaroonId: true, providerAddress: true } });
+    const own = !!t && ethers.getAddress(t.providerAddress) === signerAddr;
+    if (own) await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { conflict: true });
     await c.audit("EQUIVOCATION_SLASHED", {
       macaroonId: hash,
       provider: a.provider,
       slashAmount: a.slashAmount,
       compensation: a.compensation,
       reporter: a.reporter,
+      signerIsTicketProvider: t ? own : null, // null：Gateway 沒有這張憑證
+    });
+  },
+
+  // 雙簽補償（FIX_PLAN C-3／C-4）：款項經 Vault.executeDisputeRefund（DisputeRefundExecuted，refId 為 macaroonId）
+  // 與 Registry.compensate（ProviderCompensated）記帳；這裡只留稽核紀錄
+  async EquivocationCompensated(c, a) {
+    await c.audit("EQUIVOCATION_COMPENSATED", {
+      macaroonId: a.macaroonId.toLowerCase(),
+      provider: a.provider,
+      user: a.user,
+      amount: a.amount,
     });
   },
 
@@ -712,8 +725,30 @@ const exitManager = {
       status: "ACTIVE",
     });
   },
+  // 挑戰不再直接扣減 claimable（FIX_PLAN C-1／C-2）：每筆被挑戰的圈存以 ExitChallengeRecorded 記錄上限，
+  // 結算或過期後以 ChallengeReleased 釋放。remainingClaimable = amount − 仍有效的挑戰（下限 0），僅供顯示。
+  // 同一筆 challenge 交易先發出各筆 ExitChallengeRecorded，最後才是 ExitChallenged。
   async ExitChallenged(c, a) {
     await c.patch("exitRequest", { id: exitId(c, a) }, { claimable: BigInt(a.remainingClaimable) });
+  },
+  async ExitChallengeRecorded(c, a) {
+    const row = await c.tx.exitRequest.findUnique({ where: { id: exitId(c, a) }, select: { outstandingChallenged: true } });
+    if (!row) throw new PermanentEventError(`exitRequest not found: ${exitId(c, a)}`);
+    await c.patch("exitRequest", { id: exitId(c, a) }, { outstandingChallenged: row.outstandingChallenged + BigInt(a.cap) });
+  },
+  async ChallengeReleased(c, a) {
+    const row = await c.tx.exitRequest.findUnique({ where: { id: exitId(c, a) }, select: { amount: true, outstandingChallenged: true } });
+    if (!row) throw new PermanentEventError(`exitRequest not found: ${exitId(c, a)}`);
+    const released = BigInt(a.amount);
+    if (released > row.outstandingChallenged) {
+      // 鏡像漏了某筆 ExitChallengeRecorded：不把差額截成 0 掩蓋，改為停止套用並留下死信
+      throw new PermanentEventError(`release ${released} exceeds mirrored outstanding ${row.outstandingChallenged} for ${exitId(c, a)}`);
+    }
+    const outstanding = row.outstandingChallenged - released;
+    await c.patch("exitRequest", { id: exitId(c, a) }, {
+      outstandingChallenged: outstanding,
+      claimable: outstanding >= row.amount ? 0n : row.amount - outstanding,
+    });
   },
   async ExitFinalized(c, a) {
     await c.patch("exitRequest", { id: exitId(c, a) }, { status: "FINALIZED", payout: BigInt(a.payout) });
@@ -826,4 +861,7 @@ async function revert(tx, record) {
   }
 }
 
-module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, resetInterfaces, contractNameOf };
+// 測試用：確認每個合約事件都有處理方式（沒有的事件會被當成死信，並以 '*' 暫停全部帳戶）
+const _handlerTable = { HANDLERS, COMMON, IGNORED };
+
+module.exports = { PermanentEventError, decode, apply, revert, watchedAddresses, contractNameOf, _handlerTable };

@@ -30,6 +30,7 @@
    |------|------|
    | `NEXT_PUBLIC_PRIVY_APP_ID` | Privy 應用 ID（若已啟用登入） |
    | `NEXT_PUBLIC_API_BASE_URL` | 後端 API 網址（若有） |
+   | `NEXT_PUBLIC_DEPLOYMENT` | 釘選的合約位址（JSON，單行；建議設定）。格式與來源見 `config/env.example`；沒有 `quoter` 時正式建置停用 Zap |
 
 6. 按 **Deploy**，約 1–3 分鐘後會得到 `https://xxx.vercel.app`。
 

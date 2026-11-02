@@ -5,6 +5,8 @@
  * 清單：GET /providers（依質押額排序，只含 isActive）；詳情：GET /providers/{address}。
  * 「運行中」只代表已質押註冊、可接受新憑證，不代表服務健康或經人工審核（無須許可加入）。
  * endpointUrl 由供應商自填，只顯示文字、不做成可點擊的連結。
+ * 分享連結 `?p=` 指定的供應商不在已載入的第一頁時，直接以 GET /providers/{address} 取得；
+ * 找不到時顯示「找不到這個供應商」，絕不改顯示清單中的另一個供應商（FP-7）。
  */
 import { useMemo, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -18,7 +20,8 @@ import { AddressText, CopyButton, EmptyState, StatusBadge, Usdc } from '@/js/com
 import type { ProviderSummary } from '@/libs/api/types'
 import { isProviderNotRegistered } from '@/libs/api/errors'
 import { chainDisplayName } from '@/libs/chains'
-import { dateFromUnixSeconds, formatDateTime, hostnameFromEndpoint, shortAddress } from '@/libs/format'
+import { resolveProviderSelection } from '@/libs/data-view'
+import { dateFromUnixSeconds, formatDateTime, hostnameFromEndpoint, isAddressLike, shortAddress } from '@/libs/format'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
 import { useProviderProfile, useProviders } from '@/libs/hooks/useGatewayQueries'
 
@@ -52,8 +55,8 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
     return (
       <div className="p-6">
         {isProviderNotRegistered(view.error) ? (
-          <EmptyState icon={<Server size={18} />} title="此地址已不在註冊清單中">
-            供應商可能已解除質押。
+          <EmptyState icon={<Server size={18} />} title="找不到這個供應商">
+            <span className="break-all font-mono text-xs">{address}</span> 沒有註冊，或已解除質押。
           </EmptyState>
         ) : (
           <QueryFootnote view={view} retry={profile.retry} />
@@ -165,9 +168,15 @@ export default function ProvidersView() {
     )
   }, [list, query])
 
-  const requested = params?.get('p')?.toLowerCase() ?? null
-  const selected =
-    (requested && list?.data.find((p) => p.address.toLowerCase() === requested)?.address) ?? filtered[0]?.address ?? null
+  const selection = resolveProviderSelection(
+    params?.get('p') ?? null,
+    list ? list.data.map((p) => p.address) : null,
+    filtered[0]?.address ?? null
+  )
+  const selected = selection.kind === 'address' ? selection.address : null
+  // 搜尋框輸入完整地址、但不在已載入的清單中：提供直接查詢
+  const typedAddress = query.trim()
+  const lookup = isAddressLike(typedAddress) && !filtered.some((p) => p.address.toLowerCase() === typedAddress.toLowerCase()) ? typedAddress : null
 
   const select = (address: string) => router.replace(`${pathname}?p=${address}`, { scroll: false })
   const loading = view.state === 'loading' || (view.state === 'idle' && envResult.environment.status === 'loading')
@@ -218,8 +227,16 @@ export default function ProvidersView() {
             {list && list.data.length === 0 && (
               <EmptyState icon={<Server size={18} />} title="目前沒有已註冊的供應商" />
             )}
-            {list && list.data.length > 0 && filtered.length === 0 && (
+            {list && list.data.length > 0 && filtered.length === 0 && !lookup && (
               <EmptyState icon={<Search size={18} />} title="沒有符合搜尋的供應商" />
+            )}
+            {lookup && (
+              <div className="border-b border-line p-3">
+                <button type="button" className="btn-secondary btn-sm w-full" onClick={() => select(lookup)}>
+                  直接查詢 {shortAddress(lookup)}
+                </button>
+                <p className="mt-1.5 text-2xs text-text-muted">清單只載入依質押額排序的前 {list?.data.length ?? 0} 筆，搜尋只比對已載入的部分。</p>
+              </div>
             )}
             {filtered.length > 0 && (
               <ul className="max-h-[32rem] divide-y divide-line overflow-y-auto" role="listbox" aria-label="供應商清單">
@@ -262,7 +279,11 @@ export default function ProvidersView() {
 
           {/* 從：詳情 */}
           <div className="min-h-[24rem]">
-            {selected && scope ? (
+            {selection.kind === 'not-found' ? (
+              <EmptyState icon={<Server size={18} />} title="找不到這個供應商">
+                連結中的地址（<span className="break-all font-mono text-xs">{selection.requested.slice(0, 80)}</span>）格式不正確。
+              </EmptyState>
+            ) : selected && scope ? (
               <ProviderDetail key={selected} address={selected} scope={scope} />
             ) : (
               !loading && <EmptyState icon={<Server size={18} />} title="選擇左側的供應商以查看詳情" />

@@ -7,6 +7,8 @@
  * - 右側明細：金額、保證金、證據期與仲裁期、雙方提交的證據雜湊、結案結果與賠付來源。
  * - 開啟爭議：只能對已上鏈結算、72 小時內、尚無爭議的憑證；保證金 max(0.1 USDC, 爭議金額 × 10%) 由錢包支付（需先授權 Vault）。
  * - 協議看不到服務的實際內容：證據只以雜湊上鏈，原文由當事人自行保存並在仲裁時出示。
+ * - Gateway 停機或與釘選的部署不符（有釘選部署位址）時，清單與明細拿不到或不可採信；改以爭議編號（或憑證的 bytes32 編號）直接讀鏈，
+ *   仍可提交證據、觸發 autoResolve 或 resolveByTimeout（合約位址用釘選值，FIX_PLAN FP-2）。
  */
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -29,9 +31,11 @@ import { parseUsdcInput } from '@/libs/crosschain'
 import type { Tone } from '@/libs/credentials'
 import { dateFromIso, dateFromUnixSeconds, formatDateTime, formatUsdc, parseAmount, shortAddress } from '@/libs/format'
 import { useConsole } from '@/libs/hooks/useConsole'
+import { envText } from '@/lang/app'
+import { featureAccess } from '@/libs/environment'
 import { useDispute, useDisputes, useSettlement } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession, waitForIndexer, waitForSuccess } from '@/libs/hooks/useTxFlow'
-import { FlowError, verifyDeployment } from '@/libs/onchain'
+import { FlowError, readClient, verifyDeployment } from '@/libs/onchain'
 import { DISPUTE_REASONS, disputeBond, disputeTimeline, evidenceHashOf, isDisputeOpen } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 
@@ -302,14 +306,16 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
   const send = (kind: 'evidence' | 'auto' | 'timeout') =>
     flow.run(
       async (ctx) => {
-        if (c.env.status !== 'ready' || !d) throw new FlowError('爭議資料尚未就緒。')
+        const access = featureAccess(c.env, 'dispute')
+        if (!access.ok) throw new FlowError(access.message)
+        if (!d) throw new FlowError('爭議資料尚未就緒。')
         if (!d.onChainDisputeId) throw new FlowError('這筆爭議沒有鏈上編號，無法操作。')
-        const meta = c.env.meta
-        const disputeAddress = meta.deployment.contracts.dispute as Address | null
+        const deployment = access.deployment
+        const disputeAddress = deployment.contracts.dispute as Address | null
         if (!disputeAddress) throw new FlowError('此部署沒有回報爭議合約位址。')
-        const session = await getSession(meta.chainId)
+        const session = await getSession(deployment.chainId)
         await ctx.step('check', async () => {
-          await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { dispute: true })
+          await verifyDeployment(session.publicClient, deployment.chainId, deployment.contracts, { dispute: true })
           if (kind === 'evidence' && !hash) throw new FlowError('請填寫證據內容。')
         })
         const block = await ctx.step('send', async () => {
@@ -470,6 +476,199 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
   )
 }
 
+// ── Gateway 無法使用時：直接讀鏈的爭議操作 ────────────────────────────────────────
+
+/** IDispute.DisputeStatus 的順序 */
+const CHAIN_STATUSES = ['OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION', 'RESOLVED', 'REJECTED', 'AUTO_RESOLVED', 'TIMED_OUT']
+const ZERO_BYTES32 = `0x${'0'.repeat(64)}`
+const BYTES32_INPUT_RE = /^0x[0-9a-fA-F]{64}$/
+
+interface ChainDispute {
+  disputeId: Address
+  user: string
+  provider: string
+  status: string
+  disputedAmount: bigint
+  bond: bigint
+  evidenceDeadline: number
+  resolvedAt: number
+  providerResponded: boolean
+}
+
+function OfflineDisputePanel() {
+  const c = useConsole()
+  const gate = useActionGate(c.env, c.account, 'dispute')
+  const getSession = useWalletSession()
+  const flow = useTxFlow(EVIDENCE_STEPS)
+  const [idText, setIdText] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [lookupError, setLookupError] = useState<string | null>(null)
+  const [d, setD] = useState<ChainDispute | null>(null)
+  const [evidence, setEvidence] = useState('')
+  const hash = evidenceHashOf(evidence)
+  const disputeAddress = (c.deployment?.contracts.dispute ?? null) as Address | null
+
+  const lookup = async (id: string) => {
+    if (!c.deployment || !disputeAddress) return
+    if (!BYTES32_INPUT_RE.test(id)) {
+      setLookupError('請輸入 0x 開頭、64 個十六進位字元的爭議編號或憑證編號（bytes32）。')
+      return
+    }
+    setLoading(true)
+    setLookupError(null)
+    try {
+      const reader = readClient(c.deployment.chainId)
+      let info = await reader.readContract({ address: disputeAddress, abi: DISPUTE_ABI, functionName: 'getDispute', args: [id as Address] })
+      if (info.disputeId === ZERO_BYTES32) {
+        // 不是爭議編號：當成憑證的 bytes32 編號再查一次
+        const [has, disputeId] = await reader.readContract({ address: disputeAddress, abi: DISPUTE_ABI, functionName: 'getMacaroonDispute', args: [id as Address] })
+        if (!has) {
+          setD(null)
+          setLookupError('鏈上沒有這筆爭議。')
+          return
+        }
+        info = await reader.readContract({ address: disputeAddress, abi: DISPUTE_ABI, functionName: 'getDispute', args: [disputeId] })
+      }
+      setD({
+        disputeId: info.disputeId,
+        user: info.user,
+        provider: info.provider,
+        status: CHAIN_STATUSES[Number(info.status)] ?? 'UNKNOWN',
+        disputedAmount: info.disputedAmount,
+        bond: info.bond,
+        evidenceDeadline: Number(info.evidenceDeadline),
+        resolvedAt: Number(info.resolvedAt),
+        providerResponded: info.providerEvidenceHash !== ZERO_BYTES32,
+      })
+    } catch {
+      setLookupError('無法在鏈上讀取爭議（RPC 暫時無法連線）。')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const timeline = disputeTimeline(d ? d.evidenceDeadline : null)
+  const open = d ? isDisputeOpen(d.status) : false
+  const isProvider = d !== null && c.canSign && c.address !== null && d.provider.toLowerCase() === c.address.toLowerCase()
+  const canSubmitEvidence = open && isProvider && timeline.evidenceDeadline !== null && c.nowSec <= timeline.evidenceDeadline
+  const canAutoResolve = open && d !== null && !d.providerResponded && timeline.canAutoResolveAfter !== null && c.nowSec > timeline.canAutoResolveAfter
+  const canTimeout = open && d !== null && d.providerResponded && timeline.canTimeoutAfter !== null && c.nowSec > timeline.canTimeoutAfter
+
+  const send = (kind: 'evidence' | 'auto' | 'timeout') =>
+    flow.run(
+      async (ctx) => {
+        const access = featureAccess(c.env, 'dispute')
+        if (!access.ok) throw new FlowError(access.message)
+        if (!d) throw new FlowError('請先查詢爭議。')
+        const deployment = access.deployment
+        const target = deployment.contracts.dispute as Address | null
+        if (!target) throw new FlowError('此部署沒有爭議合約位址。')
+        const session = await getSession(deployment.chainId)
+        await ctx.step('check', async () => {
+          await verifyDeployment(session.publicClient, deployment.chainId, deployment.contracts, { dispute: true })
+          if (kind === 'evidence' && !hash) throw new FlowError('請填寫證據內容。')
+        })
+        await ctx.step('send', async () => {
+          const common = { account: session.account, chain: session.chain, address: target, abi: withErrors(DISPUTE_ABI) } as const
+          const txHash =
+            kind === 'evidence'
+              ? await session.walletClient.writeContract({ ...common, functionName: 'submitEvidence', args: [d.disputeId, hash as Address] })
+              : kind === 'auto'
+                ? await session.walletClient.writeContract({ ...common, functionName: 'autoResolve', args: [d.disputeId] })
+                : await session.walletClient.writeContract({ ...common, functionName: 'resolveByTimeout', args: [d.disputeId] })
+          ctx.tx('send', txHash)
+          await waitForSuccess(session.publicClient, txHash)
+        })
+        ctx.skip('sync', 'Gateway 無法使用，略過同步；Gateway 恢復後會依鏈上事件更新')
+        setEvidence('')
+        await lookup(d.disputeId)
+      },
+      kind === 'evidence' ? EVIDENCE_STEPS : CLOSE_STEPS
+    )
+
+  return (
+    <section className="card" aria-labelledby="offline-dispute">
+      <div className="card-header">
+        <h2 id="offline-dispute" className="card-title">
+          以鏈上編號查詢爭議
+        </h2>
+        <span className="text-xs text-text-muted">{envText.fallbackLabel(c.deployment?.fallback ?? null)} · 直接讀鏈</span>
+      </div>
+      <div className="card-body space-y-4">
+        <p className="text-xs text-text-muted">
+          Gateway 無法使用時不列出爭議。輸入爭議編號（DisputeOpened 事件的 disputeId）或憑證的 bytes32 編號，直接向爭議合約查詢。
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input
+            className="input min-w-0 flex-1 font-mono text-xs"
+            placeholder="0x…（64 個十六進位字元）"
+            value={idText}
+            onChange={(event) => setIdText(event.target.value.trim())}
+            spellCheck={false}
+            aria-label="爭議或憑證編號"
+          />
+          <button type="button" className="btn-secondary" onClick={() => void lookup(idText)} disabled={loading || !disputeAddress}>
+            {loading ? '查詢中…' : '查詢'}
+          </button>
+        </div>
+        {lookupError && <p className="text-sm text-red-700">{lookupError}</p>}
+        {d && (
+          <>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-3">
+              <Field label="狀態">
+                <StatusBadge tone={statusInfo(d.status).tone}>{statusInfo(d.status).label}</StatusBadge>
+              </Field>
+              <Field label="爭議金額">
+                <Usdc value={d.disputedAmount.toString()} />
+              </Field>
+              <Field label="保證金">
+                <Usdc value={d.bond.toString()} />
+              </Field>
+              <Field label="使用者">
+                <AddressText address={d.user} />
+              </Field>
+              <Field label="供應商">
+                <AddressText address={d.provider} />
+              </Field>
+              <Field label="證據期截止">{timeline.evidenceDeadline ? when(timeline.evidenceDeadline, c.nowSec) : '—'}</Field>
+            </dl>
+            {open && (
+              <div className="space-y-3 border-t border-line pt-4">
+                {canSubmitEvidence && (
+                  <div className="space-y-2">
+                    <textarea
+                      className="input min-h-[5rem]"
+                      value={evidence}
+                      onChange={(event) => setEvidence(event.target.value)}
+                      placeholder="供應商的回應證據（只以雜湊上鏈，請自行保存原文）"
+                      disabled={flow.busy}
+                      aria-label="回應證據"
+                    />
+                    <button type="button" className="btn-primary btn-sm" onClick={() => send('evidence')} disabled={!gate.ok || flow.busy || !hash}>
+                      送出證據
+                    </button>
+                  </div>
+                )}
+                {(canAutoResolve || canTimeout) && (
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => send(canAutoResolve ? 'auto' : 'timeout')} disabled={!gate.ok || flow.busy}>
+                    <Gavel size={14} aria-hidden />
+                    {canAutoResolve ? '觸發全額退款（autoResolve）' : '觸發逾時結案（resolveByTimeout）'}
+                  </button>
+                )}
+                {!canSubmitEvidence && !canAutoResolve && !canTimeout && (
+                  <p className="text-xs text-text-muted">{d.providerResponded ? '供應商已提交證據，等待仲裁者裁決。' : '證據期中，等待供應商回應。'}</p>
+                )}
+                {(canSubmitEvidence || canAutoResolve || canTimeout) && gate.notice}
+                {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
 // ── 頁面 ────────────────────────────────────────────────────────────────────
 
 const PAGE_SIZE = 20
@@ -509,7 +708,8 @@ export default function DisputesView() {
         </div>
         <AccountBar account={c.account} />
 
-        {openId && <OpenDisputeForm key={openId} macaroonId={openId} onDone={() => undefined} />}
+        {c.offline && <OfflineDisputePanel />}
+        {openId && !c.offline && <OpenDisputeForm key={openId} macaroonId={openId} onDone={() => undefined} />}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <section className="card overflow-hidden" aria-label="爭議清單">

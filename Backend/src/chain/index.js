@@ -44,7 +44,6 @@ function _contract(name, address, abi, runner) {
 }
 
 const getVault = (runner) => _contract("vault", config.chain.contracts.vault, abis.VAULT_ABI, runner);
-const getRegistry = (runner) => _contract("registry", config.chain.contracts.registry, abis.REGISTRY_ABI, runner);
 const getDispute = (runner) => _contract("dispute", config.chain.contracts.dispute, abis.DISPUTE_ABI, runner);
 const getExitManager = (runner) =>
   _contract("exitManager", config.chain.contracts.exitManager, abis.EXIT_MANAGER_ABI, runner);
@@ -191,6 +190,13 @@ async function verifyDeployment(signers = {}) {
     problems.push(`本服務的出金簽署金鑰 ${signers.withdrawSigner} 不是 Vault 的 withdrawSigner`);
   }
 
+  // 後端的 ABI 必須是部署時的版本：否則新事件會被當成無法解碼而進死信、新函式呼叫失敗（FIX_PLAN CP-8）
+  if (config.chain.abiVersion && config.chain.abiVersion !== abis.ABI_VERSION) {
+    problems.push(
+      `部署 manifest 的 abiVersion (${config.chain.abiVersion}) 與本服務的 ABI (${abis.ABI_VERSION}) 不同：合約與後端不是同一版，請重新部署或更新後端`
+    );
+  }
+
   if (problems.length > 0) {
     throw new Error(`部署核對失敗（chainId ${rpcChainId}）:\n  - ${problems.join("\n  - ")}`);
   }
@@ -237,7 +243,6 @@ module.exports = {
   getProvider,
   resetProvider,
   getVault,
-  getRegistry,
   getDispute,
   getExitManager,
   getUsdc,

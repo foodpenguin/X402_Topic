@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { classifyAccountCode, isUserRejection, selectActiveWallet, walletSourceKey } from '../wallet-select.ts'
+import { classifyAccountCode, confirmEoa, isUserRejection, selectActiveWallet, walletSourceKey } from '../wallet-select.ts'
 
 const A = '0xAAAAaaaaAAAAaaaaAAAAaaaaAAAAaaaaAAAAaaaa'
 const B = '0xBBBBbbbbBBBBbbbbBBBBbbbbBBBBbbbbBBBBbbbb'
@@ -93,4 +93,19 @@ test('classifyAccountCode：EOA、EIP-7702 委派、合約錢包、無法判讀'
   assert.equal(classifyAccountCode(null), 'unknown')
   assert.equal(classifyAccountCode(undefined), 'unknown')
   assert.equal(classifyAccountCode('nonsense'), 'unknown')
+})
+
+test('confirmEoa：簽名前在目標鏈上確認；合約錢包與無法判讀（unknown）都不放行（FP-10）', async () => {
+  const requests = []
+  const rpc = (code) => async (args) => {
+    requests.push(args)
+    if (code instanceof Error) throw code
+    return code
+  }
+  await confirmEoa(rpc('0x'), A)
+  assert.deepEqual(requests[0], { method: 'eth_getCode', params: [A, 'latest'] })
+  await confirmEoa(rpc('0xef0100' + 'ab'.repeat(20)), A)
+  await assert.rejects(confirmEoa(rpc('0x6080604052'), A), /合約錢包/)
+  await assert.rejects(confirmEoa(rpc(new Error('rpc down')), A), /無法確認/)
+  await assert.rejects(confirmEoa(rpc(null), A), /無法確認/)
 })

@@ -22,8 +22,32 @@ const ledger = require("../core/ledger");
 const chain = require("../chain");
 const { makeLoop, log } = require("./loop");
 
-const BATCH = 200;
 const TX_OPTS = { timeout: 15000, maxWait: 5000 };
+// 每一類每輪最多處理多久；超過時留到下一輪（從頭掃，但已釋放的列不會再出現）
+const TIME_BUDGET_MS = 30000;
+
+/**
+ * 依 (settleDeadline, macaroonId) 的游標往後掃，直到沒有符合的列或用完時間（FIX_PLAN B-5）。
+ * 鏈上已結算、等 Indexer 入帳的列只被略過；以游標前進，它們不會永遠佔住每一輪的前 200 筆，讓後面的列無法處理。
+ * fn 回傳 false 時停止（例如鏈上狀態未知：這一輪不再查）。
+ */
+async function scanByDeadline(prisma, where, fn) {
+  const until = Date.now() + TIME_BUDGET_MS;
+  let after = null;
+  for (;;) {
+    const page = await prisma.macaroonTicket.findMany({
+      where: after
+        ? { AND: [where, { OR: [{ settleDeadline: { gt: after.settleDeadline } }, { settleDeadline: after.settleDeadline, macaroonId: { gt: after.macaroonId } }] }] }
+        : where,
+      select: { macaroonId: true, macaroonIdHash: true, settleDeadline: true },
+      orderBy: [{ settleDeadline: "asc" }, { macaroonId: "asc" }],
+      take: config.workers.scanBatchSize,
+    });
+    for (const t of page) if ((await fn(t)) === false) return;
+    if (page.length < config.workers.scanBatchSize || Date.now() > until) return;
+    after = page[page.length - 1];
+  }
+}
 
 async function cancelStalePrepared(prisma) {
   const cutoff = new Date(clock.nowMs() - config.macaroon.prepareTtlSeconds * 1000);
@@ -111,51 +135,40 @@ async function runOnce() {
   }
   const cutoff = new Date(fin.timestamp * 1000); // settleDeadline < finality 區塊時間 → 期限確定已過
 
-  const locked = await prisma.macaroonTicket.findMany({
-    where: { status: "LOCKED", chainId: config.chain.chainId, settleDeadline: { lt: cutoff } },
-    select: { macaroonId: true, macaroonIdHash: true },
-    orderBy: { settleDeadline: "asc" },
-    take: BATCH,
-  });
-  for (const t of locked) {
+  await scanByDeadline(prisma, { status: "LOCKED", chainId: config.chain.chainId, settleDeadline: { lt: cutoff } }, async (t) => {
     const rec = await chain.getSettlement(t.macaroonIdHash, fin.number);
     if (rec === null) {
       out.chainUnknown = true;
-      continue;
+      return false; // RPC 不可用：這一輪不再查
     }
     if (rec.settled) {
       out.pendingOnChain++; // 鏈上已結算：由 Indexer 依事件入帳
-      continue;
+      return true;
     }
     if ((await expireLocked(prisma, t.macaroonId)) === "expired") out.expired++;
-  }
-
-  const unposted = await prisma.macaroonTicket.findMany({
-    where: {
-      status: "SETTLED",
-      onChainStatus: { in: ["QUEUED", "SENDING"] },
-      chainId: config.chain.chainId,
-      settleDeadline: { lt: cutoff },
-    },
-    select: { macaroonId: true, macaroonIdHash: true },
-    orderBy: { settleDeadline: "asc" },
-    take: BATCH,
+    return true;
   });
-  for (const t of unposted) {
-    const rec = await chain.getSettlement(t.macaroonIdHash, fin.number);
-    if (rec === null) {
-      out.chainUnknown = true;
-      continue;
+
+  await scanByDeadline(
+    prisma,
+    { status: "SETTLED", onChainStatus: { in: ["QUEUED", "SENDING"] }, chainId: config.chain.chainId, settleDeadline: { lt: cutoff } },
+    async (t) => {
+      const rec = await chain.getSettlement(t.macaroonIdHash, fin.number);
+      if (rec === null) {
+        out.chainUnknown = true;
+        return false;
+      }
+      if (rec.settled) {
+        out.pendingOnChain++;
+        return true;
+      }
+      if ((await voidUnposted(prisma, t.macaroonId)) === "voided") {
+        out.voided++;
+        log("alert", "expiry", "settlement voided (never posted before deadline)", { macaroonId: t.macaroonId });
+      }
+      return true;
     }
-    if (rec.settled) {
-      out.pendingOnChain++;
-      continue;
-    }
-    if ((await voidUnposted(prisma, t.macaroonId)) === "voided") {
-      out.voided++;
-      log("alert", "expiry", "settlement voided (never posted before deadline)", { macaroonId: t.macaroonId });
-    }
-  }
+  );
 
   if (out.cancelled || out.expired || out.voided) log("info", "expiry", "round complete", out);
   return out;

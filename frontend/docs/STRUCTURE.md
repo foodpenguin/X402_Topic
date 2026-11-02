@@ -56,8 +56,13 @@ frontend/
 │   ├── hooks/                    # 查詢 hooks、useTxFlow（交易流程）、useAuthQuery、useChainRead、useConsole…
 │   ├── protocol.ts               # EIP-712 型別資料、Gasless nonce、爭議保證金、Exit 時程（純函式）
 │   ├── contracts.ts              # 合約 ABI（只含用到的函式）與自訂錯誤
+│   ├── config.ts                 # 公開環境變數（含 NEXT_PUBLIC_DEPLOYMENT 釘選部署位址）
+│   ├── environment.ts            # 環境狀態（ready／部署不符／Gateway 停機…）與各功能能否使用（純函式）
 │   ├── onchain.ts                # 送出前的鏈上核對、錯誤訊息
-│   ├── pending-withdraw.ts       # 未送出的出金憑證（本機便利紀錄）
+│   ├── pending-withdraw.ts       # 未送出的出金憑證（本機便利紀錄，依身分與 withdrawalId 分開）
+│   ├── relay.ts                  # 代送請求的共用輪詢、收據等待、sameAddress／sleep
+│   ├── evidence-export.ts        # 結算證據整批匯出：組檔（settle402-evidence-export-v1）與逐頁取得
+│   ├── zap-validate.ts           # Zap 報價的本地核對、滑價上下限、候選路徑與 QuoterV2 獨立估價
 │   └── __tests__/                # node:test 單元測試
 ├── plugins/、config/、docs/
 └── public/
@@ -93,9 +98,11 @@ frontend/
 
 需要簽名或送交易的頁面一律使用：
 
-- `useActionGate`（`js/components/tx/ActionGate.tsx`）：唯讀檢視、未連線、合約錢包、部署資訊未就緒時不能送出。
-- `useTxFlow`／`useWalletSession`（`libs/hooks/useTxFlow.ts`）：逐步標示「簽名 → Gateway → 交易確認 → Indexer 同步」，送出前請錢包切到正確的鏈。
-- `verifyDeployment`（`libs/onchain.ts`）：送出交易或授權前，在鏈上核對 Gateway 回報的合約彼此一致。
+- `useActionGate`（`js/components/tx/ActionGate.tsx`）：唯讀檢視、未連線、合約錢包、帳戶型別尚未確認、部署資訊未就緒、部署不符時不能送出。第三個參數是功能（`exit`、`withdraw-resume`、`dispute` 在 Gateway 停機且有釘選位址時仍可用；預設 `gateway`）。
+- `featureAccess`／`chainDeployment`（`libs/environment.ts`）：這項功能能否使用，以及使用 `/meta` 或釘選的合約位址。
+- `useTxFlow`／`useWalletSession`（`libs/hooks/useTxFlow.ts`）：逐步標示「簽名 → Gateway → 交易確認 → Indexer 同步」，送出前請錢包切到正確的鏈，並在那條鏈上確認是 EOA。
+- `verifyDeployment`（`libs/onchain.ts`）：送出交易或授權前，在鏈上核對合約彼此一致；有釘選時地址另須等於釘選值。
+- 簽名時間戳一律用 `signatureTimestamp(meta, Date.now())`（`libs/protocol.ts`），以 `/meta` 的 serverTime 校正本機時鐘。
 - `waitForIndexer`：交易確認後等待 `/meta.indexer.appliedBlock` 追上；逾時標為「等待中」，不當成失敗。
 
 ## 跨鏈入金（2026-10-04 新增）
@@ -106,7 +113,7 @@ frontend/
 | `libs/crosschain/proof.ts` | 直接向 Circle 的證明服務取得訊息與證明（Gateway 停機時的退路） |
 | `libs/api/crosschain.ts` | `/crosschain/*` 端點與回應檢查 |
 | `libs/hooks/useCrossChain.ts` | 設定、報價、單筆進度、清單的查詢 hooks |
-| `js/components/deposit/CrossChainDeposit.tsx` | 入金頁「跨鏈入金」分頁的表單、進度與自行入帳 |
+| `js/components/deposit/CrossChainDeposit.tsx` | 入金頁「跨鏈入金」分頁的表單、進度與自行入帳（Gateway 停機時用 sessionStorage 或手動輸入的雜湊，設定用釘選值） |
 
 規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。
 
@@ -114,4 +121,4 @@ frontend/
 
 主控台各頁支援網址參數 `?address=0x…`：不連接錢包，以唯讀方式檢視任一地址的公開資料（D18），在主控台內換頁時保留。
 用途是讓營運者查看 AI 代理（金鑰在伺服器上）的餘額與憑證。唯讀檢視不提供任何需要簽名的操作。實作：`libs/hooks/useViewedAccount.ts`。
-`/providers` 以 `?p=0x…` 記住選取的供應商。
+`/providers` 以 `?p=0x…` 記住選取的供應商；不在已載入的第一頁時直接查詢該地址，找不到時顯示「找不到這個供應商」。

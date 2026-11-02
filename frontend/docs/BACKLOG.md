@@ -1,6 +1,6 @@
 # 前端待修改與需求清單
 
-> 更新日期：2026-10-22（介面調整之後）。
+> 更新日期：2026-10-27（FIX_PLAN_2026-10-27 前端部分之後；之前為 2026-10-22 介面調整）。
 > 這份清單只列「還沒做完」的事：驗收、待補功能、待使用者決定的設計，以及已知的限制與技術債。
 > 已完成的內容見 [CHANGELOG.md](CHANGELOG.md)；設計規則見 [DESIGN.md](DESIGN.md)；全系統任務見根目錄 [TODO.md](../../TODO.md)。
 > 依 AGENTS.md：項目只有在變更、相依與驗收證據齊備後才能標為完成；build 或 mock 測試通過不能代替真實串接驗收。
@@ -36,7 +36,7 @@
 | FE-REQ-02 | P2 | Exit 挑戰 | 任何人可對結算期限晚於可領取時間的圈存發起 `challenge`；正常情況不會出現 | 規格 §3 | 可開始 |
 | FE-REQ-03 | P2 | 雙簽罰沒 | 明細已標示金額衝突；加入以兩份 UsageReport 簽名送出 `slashEquivocation` | 規格 §6.4、D14 | 可開始：`GET /macaroons/{id}/evidence` 的 `reports` 已包含被拒絕的衝突回報與簽名 |
 | FE-REQ-04 | P1 | 跨鏈免 gas 燒毀、跨鏈 Zap | 後端已有 `/gasless/burn` 與來源鏈 Zap 報價；目前只做目標鏈 | 規格 §13.2、§14 | 可開始 |
-| FE-REQ-05 | P1 | 前端釘選 Vault 位址 | 合約位址目前信任 Gateway 的 `/meta`（另在鏈上核對彼此一致）。加入選填的 `NEXT_PUBLIC_VAULT_ADDRESS`，不一致時停用資金操作 | 信任假設揭露 | 可開始 |
+| FE-REQ-05 | P1 | 前端釘選部署位址（縮小為驗收與後續） | 2026-10-27 已實作 `NEXT_PUBLIC_DEPLOYMENT`（Vault、ExitManager、Registry、Dispute，加上 DepositRouter 與 QuoterV2——N-11：只釘 Vault 時假 Router 回報真 Vault 照樣過關——以及跨鏈的 Solver 與來源鏈欄位）：`/meta` 不符時「部署不符」停止寫入；`/meta` 取不到時 Exit、續送出金憑證、爭議鏈上操作改用釘選值。剩下：部署流程（`setup-env.js` 或 CI）自動由 `foundry/deployments/*.json` 產生這個值；未釘選時「信任 `/meta`」只做揭露 | FIX_PLAN FP-2、F-2、N-11 | 程式已完成；待真實錢包驗收（FE-ACC-02）與部署流程接上 |
 | FE-REQ-06 | P2 | 代送請求的歷史與接續 | 免 gas 入金的進度只在當次流程追蹤；加入 `/user/{addr}/gasless/requests` 清單，離開頁面後可回來查看 | 規格 §13.4 | 可開始 |
 | FE-REQ-07 | P2 | 代送出金的剩餘次數 | 顯示每日代送上限與已用次數，用完時預先改為自行送出 | 規格 §13.3 | 需要後端提供已用次數 |
 | FE-REQ-08 | P2 | 時間區間統計（B5） | 「本月支出／收益」等數字 | INTEGRATION_PLAN §4 | 受阻：需要 `since=` 或摘要端點 |
@@ -73,11 +73,16 @@
 | FE-FIX-02 | P2 | 表格排序只作用於目前這一頁 | Gateway 依建立時間分頁，沒有排序參數 | 後端加排序參數後改為伺服器排序 |
 | FE-FIX-03 | P2 | 「我收到的憑證」不能依狀態篩選 | `/provider/{addr}/macaroons` 不支援 `status` | 後端補參數 |
 | FE-FIX-04 | P2 | 爭議的結案按鈕依 Gateway 鏡像判斷 | Indexer 落後時按鈕可能顯示，但合約會拒絕（以合約為準，資金不受影響） | 送出前改讀鏈上 `getDispute` 狀態 |
-| FE-FIX-05 | P1 | 鏈上核對擋不住「整組一致的假合約」 | `verifyDeployment` 只核對合約彼此一致與 Circle 的 USDC | 與 FE-REQ-05 一起處理 |
+| FE-FIX-05 | P2 | 未釘選時仍擋不住「整組一致的假合約」 | 有設定 `NEXT_PUBLIC_DEPLOYMENT` 時已解決（地址必須等於釘選值，Router 與 Quoter 也釘選）。沒有設定時 `verifyDeployment` 仍只核對合約彼此一致與 Circle 的 USDC，畫面揭露「合約位址信任 /meta」 | 正式建置改為必須設定釘選（目前為選填；沒有 quoter 時正式建置已停用 Zap） |
 | FE-FIX-06 | P2 | 出金前沒有預先檢查鏈上已結算餘額 | 供應商收入尚未上鏈時，Gateway 回 `EXCEEDS_ONCHAIN_BALANCE`，畫面已有中文說明但要送出後才知道 | 顯示「待上鏈收益」並提示等下一批結算 |
 | FE-FIX-07 | P2 | 倒數與相對時間每 30 秒更新 | Zap 報價倒數已改為每秒；Exit 倒數以分鐘為單位，影響不大 | 需要時個別改用 1 秒時鐘 |
 | FE-FIX-08 | P2 | 舊類別名稱仍保留 | `globals.css` 末段的 `porcelain-card`、`btn-warm-primary` 等對應 | 確認沒有使用後移除 |
 | FE-FIX-09 | P2 | 簽名交叉核對測試需要後端套件 | 沒有在 `Backend/` 執行 `npm ci` 時，這 4 項標為略過 | CI 中先安裝後端套件 |
+| FE-FIX-11 | P2 | Gateway 停機時不能開新的爭議 | 2026-10-27 起停機時可用爭議編號或憑證 bytes32 直接讀鏈並提交證據、autoResolve、resolveByTimeout；開新爭議仍需要 Gateway 的結算資訊（`disputeParams`） | 鏈上讀 Vault 的結算紀錄後組出 `openDispute` 參數 |
+| FE-FIX-12 | P2 | Circle 證明服務（Iris）是否允許瀏覽器跨來源讀取未在本次驗證 | 先前紀錄（INTEGRATION_STATUS §跨鏈）寫允許，但 2026-10-27 的修正沒有網路可驗證；自行入帳頁同時列出指令列做法（curl＋cast） | 以真實瀏覽器確認 CORS 標頭；不允許時改為只提供指令列 |
+| FE-FIX-13 | P2 | 舊版 Gateway 不接受以逗號分隔的 `onChainStatus` | 「等待上鏈」匯出在舊版 Gateway 會得到「請求格式錯誤」（不會默默漏掉 SENDING）；游標分頁缺漏時已自動改用頁碼 | 後端部署新版後移除這個相容考量 |
+| FE-FIX-14 | P2 | 篩選匯出可能漏掉途中變成符合條件的憑證 | 「等待上鏈」「尚未進入上鏈佇列」以游標分頁時，某張憑證在它那一頁讀過之後才變成符合條件的狀態，就不會出現在檔案中；畫面已提示，預設為「全部」 | 後端提供「依狀態變更時間」的游標，或改為只提供「全部」 |
+| FE-FIX-15 | P2 | Exit 挑戰項目超過 500 筆時只列出並釋放前 500 筆 | 合約每批最多釋放 `MAX_RELEASE_ITEMS`；畫面一次讀取上限相同 | 需要時改為分頁讀取 `getChallengedIds` |
 | FE-FIX-10 | P2 | 同步逾時後不會在背景繼續追蹤 | 交易已生效但 Gateway 尚未同步時標為「等待中」，離開頁面後不再追蹤（資料仍會由各頁輪詢更新） | 與 FE-REQ-06 一起處理 |
 
 ## 5. 主網前的介面條件（不在本階段）

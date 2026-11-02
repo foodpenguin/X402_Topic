@@ -21,9 +21,9 @@ interface IDispute {
     // ==========================================
 
     enum DisputeStatus {
-        OPENED,            // 保留值（未使用）
+        OPENED,            // 保留值（從未寫入；為維持列舉值不變而保留）
         EVIDENCE_PERIOD,   // 證據收集期（雙方可提交）
-        ARBITRATION,       // 保留值（未使用；仲裁期以時間判定）
+        ARBITRATION,       // 保留值（從未寫入；仲裁期以時間判定）
         RESOLVED,          // 仲裁者裁決退款（全額／部分／含罰沒）
         REJECTED,          // 仲裁者駁回（不退款，保證金歸供應商）
         AUTO_RESOLVED,     // 供應商逾時未回應，全額退款
@@ -80,11 +80,20 @@ interface IDispute {
         address indexed reporter
     );
 
+    /// @notice 雙簽補償已付給使用者（slashEquivocation 時順便付，或之後以 claimEquivocationCompensation 領取）
+    event EquivocationCompensated(bytes32 indexed macaroonId, address indexed provider, address indexed user, uint256 amount);
+
     event EvidencePeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
 
     // ==========================================
     // Structs
     // ==========================================
+
+    /// @notice 已證明的雙簽較低金額
+    struct ProvenAmount {
+        uint256 amount;
+        bool set;
+    }
 
     struct DisputeInfo {
         bytes32 disputeId;
@@ -153,4 +162,12 @@ interface IDispute {
     function computeBond(uint256 disputedAmount) external pure returns (uint256);
     function getCompensated(bytes32 macaroonId) external view returns (uint256);
     function isEquivocationPunished(bytes32 macaroonId, address provider) external view returns (bool);
+    function claimEquivocationCompensation(bytes32 macaroonId) external returns (uint256 paid);
+    function owedEquivocationCompensation(bytes32 macaroonId) external view returns (uint256);
+    function getProvenLowerAmount(bytes32 macaroonId, address provider) external view returns (bool proven, uint256 amount);
+    function getDisputeRefunded(bytes32 macaroonId) external view returns (uint256);
+    function previewResolution(bytes32 disputeId, uint256 refundAmount, uint256 slashAmount)
+        external
+        view
+        returns (uint256 paidFromBalance, uint256 paidFromStake, uint256 unpaid, uint256 slashApplied);
 }

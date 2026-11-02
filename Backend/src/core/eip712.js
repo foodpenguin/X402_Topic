@@ -182,10 +182,6 @@ function recoverUsageReportSigner(report, signature, opts = {}) {
   return ethers.recoverAddress(usageReportDigest(report, opts), normalizeSignature(signature));
 }
 
-function recoverSettlementAttestationSigner(macaroonId, actualAmount, signature, opts = {}) {
-  return ethers.recoverAddress(settlementAttestationDigest(macaroonId, actualAmount, opts), normalizeSignature(signature));
-}
-
 function recoverWithdrawRequestSigner(req, signature, opts = {}) {
   return ethers.recoverAddress(withdrawRequestDigest(req, opts), normalizeSignature(signature));
 }
@@ -264,7 +260,6 @@ module.exports = {
   withdrawRequestDigest,
   recoverLockAuthSigner,
   recoverUsageReportSigner,
-  recoverSettlementAttestationSigner,
   recoverWithdrawRequestSigner,
   recoverAuthQuerySigner,
   addressEquals,

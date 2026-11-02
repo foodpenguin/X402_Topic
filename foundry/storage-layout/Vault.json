@@ -112,5 +112,11 @@
     "offset": 0,
     "label": "_totalBondHeld",
     "type": "uint256"
+  },
+  {
+    "slot": "19",
+    "offset": 0,
+    "label": "_usedRelayConsent",
+    "type": "mapping(bytes32 => bool)"
   }
 ]

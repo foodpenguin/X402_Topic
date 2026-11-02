@@ -9,14 +9,14 @@ import {IVault} from "./interface/IVault.sol";
 
 /**
  * @title PaymentGateway
- * @dev ERC-4337 Gas 代付結算（預留介面，依節點供應商方案啟用）
- * @notice 不直接持有資金。Paymaster 先墊付 ETH Gas，再呼叫本合約
- *         透過 IVault.debitUserToTreasury 將等值 USDC 從使用者餘額轉入國庫，
- *         平台再以國庫資金補償 Paymaster。
+ * @dev **停用的舊模組，不部署、不授予 `ROLE_PAYMENT_GATEWAY`**（D10，2026-10-05 修訂；FIX_PLAN CP-12）。
+ *      Gasless 已改為「使用者簽名授權＋沒有鏈上特權的代送者」：入金經 DepositRouter（EIP-3009），
+ *      出金由 Gateway 代送既有的 WithdrawProof（Vault.*WithdrawFor），不採用 ERC-4337 與第三方 Paymaster（D12）。
+ *      規則見協議規格 v3 §13。
  *
- *         v2.0（F6/F7 修復）: 移除 executeExternalPayment；
- *         Gas 扣款改為明確轉入國庫，不再有「扣款無去向」的路徑。
- *         詳見 IPaymentGateway 註解與設計文件 §10.4。
+ *      保留原始碼只是為了說明 Vault 的凍結入口 `debitUserToTreasury` 的來歷：舊設計由 Paymaster 先墊付 Gas，
+ *      再經本合約把等值 USDC 從使用者餘額轉入國庫（v2.0 F6/F7 已移除「扣款無去向」的 executeExternalPayment）。
+ *      Deploy.s.sol 與 Gateway 的 verifyDeployment 都要求該角色為零地址；授予它等於讓持有者可扣任何使用者的餘額。
  */
 contract PaymentGateway is IPaymentGateway, UUPSUpgradeable, OwnableUpgradeable {
 

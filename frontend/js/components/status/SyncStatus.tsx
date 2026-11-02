@@ -9,6 +9,7 @@
  *   Indexer 回報時間  Gateway 端產生這份同步狀態的時間
  *   畫面取得時間  瀏覽器最近一次成功取得 meta 的時間
  * 只有 Gateway 回報 synced 才顯示「已同步」；其餘狀態都會提示數值可能過期或不完整。
+ * 資料來源旁另揭露：合約位址是否已在建置時釘選，以及 Gateway 回報的治理是否有 timelock（`meta.timelock`，D17）。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { envText, syncText } from '@/lang/app'
@@ -91,6 +92,8 @@ export default function SyncStatus({ result }: { result: EnvironmentResult }) {
             meta.chainId,
             shortAddress(meta.deployment.contracts.vault) ?? '—'
           )}
+          {environment.pinned ? ` · ${syncText.pinned}` : ''}
+          {meta.timelock === false ? ` · ${syncText.noTimelock}` : meta.timelock === true ? ` · ${syncText.timelock}` : ''}
         </p>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="inline-flex items-center gap-1.5 font-medium text-text-secondary">

@@ -1,0 +1,259 @@
+name: CI
+
+# GitHub 只讀 repo 根目錄的 .github/；原本放在 foundry/.github 的 workflow 從未執行（FIX_PLAN N-1）。
+#
+# 工作：
+#   contracts              forge build／test 與 storage layout 檢查（Linux）
+#   backend                ABI 與 OpenAPI 一致性、後端單元測試（Linux）
+#   backend-integration    整合測試全部（anvil＋PostgreSQL＋Redis 容器；Linux），以及 dev-stack 以 Ctrl-C 結束時的清理檢查（V-8）
+#   backend-windows        後端單元測試與整合測試（Windows；第五輪審查 V-1）。Windows 執行環境的 Docker 不能跑 Linux 容器，
+#                          所以改用映像內建的 PostgreSQL 17（服務預設停用，這裡啟動）與 Redis 相容的 Memurai（Chocolatey 安裝）；
+#                          E7 的備份還原改用內建的 pg_dump／pg_restore（TEST_PG_BIN）。涵蓋範圍見該工作的註解
+#   frontend               前端單元測試與建置（Linux）
+
+permissions: {}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FOUNDRY_VERSION: v1.7.1
+  NODE_VERSION: "22"
+
+jobs:
+  contracts:
+    name: Contracts (forge)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: foundry
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # forge fmt --check 尚未啟用：現有程式碼是否符合 forge fmt 未經確認，先確認再加入，避免 CI 一開始就是紅的。
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test
+        run: forge test
+
+      - name: Storage layout（UUPS 升級門檻，CP-11）
+        run: node scripts/check-storage-layout.js
+
+  backend:
+    name: Backend (ABI, OpenAPI, unit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      # abis:check 比對 foundry/out 的編譯產物
+      - name: forge build
+        working-directory: foundry
+        run: forge build
+
+      - name: npm ci
+        working-directory: Backend
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci # prisma generate 只需要可解析的值，不連線
+        run: npm ci
+
+      - name: npm test
+        working-directory: Backend
+        run: npm test
+
+  backend-integration:
+    name: Backend integration (anvil + PostgreSQL + Redis)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      - name: forge build
+        working-directory: foundry
+        run: forge build
+
+      - name: npm ci
+        working-directory: Backend
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        run: npm ci
+
+      # 與本機相同的測試容器（docker-compose.test.yml）；e07 與 schema 檢查以 docker exec 執行 pg_dump
+      - name: Start PostgreSQL and Redis
+        working-directory: Backend
+        run: npm run test:env:up
+
+      - name: Integration tests
+        working-directory: Backend
+        run: npm run test:int
+
+      # 第五輪審查 V-8：dev-stack 收到 SIGINT 後，本次建立的資料庫被刪除、Redis 連線關閉、anvil 結束
+      #（Windows 無法對其他行程送 SIGINT，這個檢查只在這裡執行）
+      - name: dev-stack cleanup on Ctrl-C
+        working-directory: Backend
+        run: node test/integration/dev-stack-shutdown.check.js
+
+  # Windows（第五輪審查 V-1）：測試環境的子行程清理（H01）與 Windows 上的命令執行方式都要在這裡驗證。
+  # 涵蓋：後端單元測試全部；整合測試全部（test:int，含 H01 的子行程清理與命令執行）。不涵蓋：schema-paths.check.js
+  #（手動檢查用的腳本，不在 test:int 中）與 dev-stack-shutdown.check.js（需要對其他行程送 SIGINT，Windows 做不到；在 Linux 工作執行）。
+  # PostgreSQL 與 Redis 不是容器：PostgreSQL 17 為映像內建（postgres／root），Redis 改用 Redis 7 相容的 Memurai Developer。
+  backend-windows:
+    name: Backend on Windows (unit, integration)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TEST_PG_ADMIN_URL: postgresql://postgres:root@127.0.0.1:5432/postgres
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      # 產生的 ABI／OpenAPI 檔逐位元組比對：不轉換換行
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      # foundry-toolchain 在 windows-latest 上安裝原生的 forge.exe／anvil.exe（~\.foundry\bin；第五輪 CI 已確認）。
+      # 若之後不再支援 Windows，可改用 npm 套件 @foundry-rs/forge、@foundry-rs/anvil（harness 會改以 node 執行 .cmd 指向的進入點）
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      - name: Foundry version
+        run: |
+          forge --version
+          anvil --version
+          Get-Command forge, anvil | Format-Table Name, Source
+
+      - name: forge build
+        working-directory: foundry
+        run: forge build
+
+      - name: npm ci
+        working-directory: Backend
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        run: npm ci
+
+      - name: npm test
+        working-directory: Backend
+        run: npm test
+
+      - name: Start PostgreSQL (built into the image)
+        run: |
+          Set-Service -Name postgresql-x64-17 -StartupType Manual
+          Start-Service -Name postgresql-x64-17
+          $psql = Join-Path $env:PGBIN 'psql.exe'
+          & $psql $env:TEST_PG_ADMIN_URL -c "ALTER SYSTEM SET max_connections = 200" -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET full_page_writes = off"
+          Restart-Service -Name postgresql-x64-17
+          & (Join-Path $env:PGBIN 'pg_isready.exe') -h 127.0.0.1 -p 5432 -t 60
+          & $psql $env:TEST_PG_ADMIN_URL -c "SHOW max_connections"
+
+      - name: Start Redis-compatible server (Memurai)
+        run: |
+          choco install memurai-developer -y --no-progress
+          Get-Service -Name Memurai* | Format-Table Name, Status
+          Start-Service -Name Memurai -ErrorAction SilentlyContinue
+          $cli = Get-ChildItem -Path "$env:ProgramFiles\Memurai" -Filter memurai-cli.exe -Recurse | Select-Object -First 1
+          & $cli.FullName -h 127.0.0.1 -p 6379 ping
+
+      # E7 的備份還原用映像內建的 pg_dump／pg_restore（PGBIN 是映像設定的環境變數）
+      - name: Integration tests
+        working-directory: Backend
+        run: |
+          $env:TEST_PG_BIN = $env:PGBIN
+          npm run test:int
+
+      - name: Leftover anvil processes
+        if: always()
+        run: |
+          $left = Get-Process -Name anvil -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table Id, StartTime; Write-Error "anvil processes left behind: $($left.Count)" } else { "no anvil processes left" }
+
+  frontend:
+    name: Frontend (build, unit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_BASE_URL: https://gateway.invalid/v1
+      NEXT_PUBLIC_CHAIN_ID: "84532"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

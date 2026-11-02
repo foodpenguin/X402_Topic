@@ -54,4 +54,20 @@ async function checkLimit(routeId, key, factor = 1) {
 /** 同一來源 IP 在單一路由上、跨所有地址的總量上限 = 單一地址上限 × 此倍數 */
 const IP_FACTOR = 5;
 
-module.exports = { checkLimit, LIMITS, IP_FACTOR };
+/**
+ * 簽名驗證之後，以已驗證的地址再限流一次（FIX_PLAN BP-5）。
+ * 中介層的限流只看得到請求裡「宣稱」的地址（加上來源 IP 的總量上限）；這裡的鍵是簽名者本人，
+ * 宣稱別人的地址或不帶地址都無法繞過。超過時拋出 RATE_LIMITED；Redis 不可用時拋出 REDIS_UNAVAILABLE（寫入端點不在沒有濫用防護下執行）。
+ */
+async function assertVerified(routeId, address) {
+  const { ApiError } = require("../core/errors");
+  let r;
+  try {
+    r = await checkLimit(routeId, `verified:${String(address).toLowerCase()}`);
+  } catch {
+    throw new ApiError("REDIS_UNAVAILABLE", "Rate limiter unavailable; write operations are paused");
+  }
+  if (!r.allowed) throw new ApiError("RATE_LIMITED", undefined, { retryAfter: r.retryAfter });
+}
+
+module.exports = { checkLimit, assertVerified, LIMITS, IP_FACTOR };

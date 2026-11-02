@@ -99,6 +99,8 @@ interface IVault {
         uint256 requestTimestamp,
         bytes calldata accountSignature
     ) external;
+    /// @notice 某份代送出金的同意（WithdrawRequest 的 EIP-712 digest）是否已被使用；每份同意只能用一次
+    function isRelayConsentUsed(bytes32 digest) external view returns (bool);
     function withdrawTreasury(uint256 amount, address to) external;
 
     // ==========================================

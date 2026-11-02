@@ -39,9 +39,24 @@ end
 return {count, ttl, allowed}
 `;
 
+/**
+ * 出金告警的滑動窗（FIX_PLAN BP-6）：加入一筆、移除窗外者、回傳窗內全部成員。多個 API 行程共享，重啟不歸零。
+ * KEYS[1] sorted set；ARGV[1] 現在（毫秒）；ARGV[2] 窗口（毫秒）；ARGV[3] 成員（"毫秒:隨機:金額"）。
+ * 只用於告警，不阻擋任何出金；金額由呼叫端加總（Lua 不做金額運算）。
+ */
+const WITHDRAW_WINDOW = `
+local now = tonumber(ARGV[1])
+local win = tonumber(ARGV[2])
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - win)
+redis.call('PEXPIRE', KEYS[1], win)
+return redis.call('ZRANGE', KEYS[1], 0, -1)
+`;
+
 function registerScripts(client) {
   client.defineCommand("setSnapshotIfNewer", { numberOfKeys: 1, lua: SET_SNAPSHOT_IF_NEWER });
   client.defineCommand("rateLimit", { numberOfKeys: 1, lua: RATE_LIMIT });
+  client.defineCommand("withdrawWindow", { numberOfKeys: 1, lua: WITHDRAW_WINDOW });
 }
 
-module.exports = { registerScripts, SET_SNAPSHOT_IF_NEWER, RATE_LIMIT };
+module.exports = { registerScripts, SET_SNAPSHOT_IF_NEWER, RATE_LIMIT, WITHDRAW_WINDOW };

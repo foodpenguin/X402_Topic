@@ -22,6 +22,18 @@ export interface ApiErrorInit {
   requestId?: string | null
   retryAfterSec?: number | null
   serverMessage?: string | null
+  detail?: ApiErrorDetail | null
+}
+
+/**
+ * 錯誤回應中的附加欄位（目前只有 40909 RECONCILIATION_HOLD 使用）：
+ *   reason  LEDGER_ABOVE_CHAIN（帳本高於鏈上）｜CHAIN_UNKNOWN（無法讀取鏈上餘額）
+ *   scope   account（只有這個帳戶）｜all（全體暫停）
+ * 只接受這些已知值；其他值視為未知（null），不顯示 Gateway 提供的任意字串。
+ */
+export interface ApiErrorDetail {
+  reason: 'LEDGER_ABOVE_CHAIN' | 'CHAIN_UNKNOWN' | null
+  scope: 'account' | 'all' | null
 }
 
 export const GATEWAY_UNREACHABLE_MESSAGE = '無法連線至 Gateway'
@@ -52,6 +64,7 @@ const CODE_MESSAGES: Record<number, string> = {
   40300: '沒有權限查詢這筆資料',
   40902: 'Nonce 已被使用，需要人工處理',
   40908: '這張憑證屬於先前的部署，無法在此處理',
+  40909: '對帳發現帳本與鏈上餘額不一致，暫停簽發與出金，待查明後恢復',
   50003: '此部署未啟用這項功能',
   42901: '請求過於頻繁',
   42902: '此帳戶的代送次數已用完，請自行送出交易或稍後再試',
@@ -94,6 +107,7 @@ export class ApiError extends Error {
   retryAfterSec: number | null
   /** Gateway 回傳的原始 message（已截斷）；僅供除錯顯示，不作為判斷依據。 */
   serverMessage: string | null
+  detail: ApiErrorDetail | null
 
   constructor(init: ApiErrorInit) {
     super(init.message ?? defaultMessage(init))
@@ -104,6 +118,7 @@ export class ApiError extends Error {
     this.requestId = init.requestId ?? null
     this.retryAfterSec = init.retryAfterSec ?? null
     this.serverMessage = init.serverMessage ?? null
+    this.detail = init.detail ?? null
   }
 }
 
@@ -154,12 +169,19 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
   let code: number | null = null
   let serverMessage: string | null = null
   let requestId: string | null = null
+  let detail: ApiErrorDetail | null = null
 
   if (body !== null && typeof body === 'object') {
     const record = body as Record<string, unknown>
     if (typeof record.code === 'number' && Number.isFinite(record.code)) code = record.code
     if (typeof record.message === 'string') serverMessage = truncate(record.message, 200)
     if (typeof record.requestId === 'string' && record.requestId !== '') requestId = truncate(record.requestId, 100)
+    if (record.reason !== undefined || record.scope !== undefined) {
+      detail = {
+        reason: record.reason === 'LEDGER_ABOVE_CHAIN' || record.reason === 'CHAIN_UNKNOWN' ? record.reason : null,
+        scope: record.scope === 'account' || record.scope === 'all' ? record.scope : null,
+      }
+    }
   }
   if (requestId === null) {
     const header = headers.get('X-Request-Id')
@@ -168,7 +190,7 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
 
   const retryAfterSec = status === 429 ? parseRetryAfter(headers.get('Retry-After')) : null
 
-  return new ApiError({ kind: 'http', status, code, requestId, retryAfterSec, serverMessage })
+  return new ApiError({ kind: 'http', status, code, requestId, retryAfterSec, serverMessage, detail })
 }
 
 export function isNotFound(error: unknown): boolean {
@@ -195,5 +217,15 @@ export function describeApiError(error: ApiError): string {
       : '請求過於頻繁，稍後自動重試'
   }
   if (error.kind === 'timeout') return 'Gateway 回應逾時（10 秒）'
+  if (error.code === RECONCILIATION_HOLD_CODE && error.detail) {
+    const parts = [
+      error.detail.reason === 'LEDGER_ABOVE_CHAIN' ? '帳本高於鏈上餘額' : error.detail.reason === 'CHAIN_UNKNOWN' ? '無法讀取鏈上餘額' : null,
+      error.detail.scope === 'all' ? '全體帳戶暫停' : error.detail.scope === 'account' ? '只影響這個帳戶' : null,
+    ].filter((part): part is string => part !== null)
+    return parts.length > 0 ? `${error.message}（${parts.join('；')}）` : error.message
+  }
   return error.message
 }
+
+/** 40909 RECONCILIATION_HOLD（HTTP 409）：對帳發現帳本高於鏈上或讀不到鏈上餘額，暫停簽發與出金。 */
+export const RECONCILIATION_HOLD_CODE = 40909

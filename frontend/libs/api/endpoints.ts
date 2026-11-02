@@ -27,9 +27,14 @@ function requireAddress(address: string): string {
   return address
 }
 
+/**
+ * 同時記下取得的時間（請求送出與收到回應的中點），讓簽名時間戳能以 serverTime 校正本機時鐘偏差（F-3）。
+ */
 export async function fetchMeta(options: FetchOptions = {}): Promise<Meta> {
+  const sentAt = Date.now()
   const { body, requestId } = await apiGet('/meta', options)
-  return parseMeta(body, requestId)
+  const receivedAt = Date.now()
+  return { ...parseMeta(body, requestId), fetchedAtMs: Math.round((sentAt + receivedAt) / 2) }
 }
 
 export async function fetchUserBalance(address: string, options: FetchOptions = {}): Promise<UserBalance> {

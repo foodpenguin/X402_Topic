@@ -13,7 +13,9 @@
 
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 class StoreConflict extends Error {
@@ -52,12 +54,28 @@ class MemoryStore {
   }
 }
 
-/** 一個會話一個 JSON 檔；先寫暫存檔再改名，行程中途結束不會留下寫到一半的檔案 */
+/**
+ * 一個會話一個 JSON 檔；先寫暫存檔再改名，行程中途結束不會留下寫到一半的檔案。
+ *
+ * 跨行程的鎖（FIX_PLAN B-6、N-5）：
+ *   - 鎖檔以獨占建立，內容是擁有者識別（主機、pid、隨機值）；釋放時只刪除內容仍是自己的鎖。
+ *   - 持有期間每 staleLockMs／3 更新鎖檔的 mtime（鎖與破鎖鎖都是；間隔不設 1 秒的下限，第五輪 V-0）：
+ *     活著的持有者不會被判為過期，只有崩潰（或停住超過 staleLockMs）的持有者的鎖會過期。
+ *   - 清除過期的鎖要先取得「破鎖」鎖（同一時間只有一個行程在清除），再以 rename 把鎖檔搬走並核對擁有者，
+ *     確認搬走的就是判定過期的那一把才刪除；否則原樣放回。兩個等待者不會各自刪除、把對方剛取得的鎖刪掉。
+ *   - 等待上限 lockTimeoutMs 大於 staleLockMs：持有者崩潰時，等待者能等到鎖過期後取得，而不是先逾時。
+ *   - 寫入前再確認鎖仍是自己的（第五輪 V-0）：停住超過 staleLockMs 的持有者，鎖可能已被清除並由別人取得；
+ *     這時 put 以 StoreConflict 失敗、不寫入，而不是覆蓋別人剛寫入的版本。
+ *     殘餘的時間假設：持有者在「確認」與「改名」這兩個連續的檔案操作之間停住超過 staleLockMs 時，仍可能兩邊都寫入；
+ *     staleLockMs 要遠大於行程可能停住的時間（預設 30 秒）。
+ */
 class FileStore {
-  constructor(dir, { lockTimeoutMs = 5000, staleLockMs = 30000 } = {}) {
+  constructor(dir, { lockTimeoutMs = 45000, staleLockMs = 30000, logger } = {}) {
+    if (lockTimeoutMs <= staleLockMs) throw new Error("lockTimeoutMs must be longer than staleLockMs");
     this.dir = path.resolve(dir);
     this.lockTimeoutMs = lockTimeoutMs;
     this.staleLockMs = staleLockMs;
+    this.log = logger || ((level, msg, extra) => console.warn(`[FileStore] ${level}: ${msg}`, extra || ""));
     fs.mkdirSync(this.dir, { recursive: true });
   }
   _file(id, suffix = ".json") {
@@ -72,7 +90,8 @@ class FileStore {
       throw e;
     }
   }
-  async _writeAtomic(file, record, flag = "w") {
+  /** beforeCommit：資料落到磁碟後、取代目標檔之前呼叫；拋錯時不取代、刪除暫存檔並拋出同一個錯誤 */
+  async _writeAtomic(file, record, flag = "w", beforeCommit = null) {
     const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
     const fh = await fs.promises.open(tmp, "w");
     try {
@@ -80,6 +99,14 @@ class FileStore {
       await fh.sync(); // 回應送出前，資料已落到磁碟
     } finally {
       await fh.close();
+    }
+    if (beforeCommit) {
+      try {
+        await beforeCommit();
+      } catch (e) {
+        await fs.promises.unlink(tmp).catch(() => {});
+        throw e;
+      }
     }
     if (flag === "wx") {
       // 只在目標不存在時建立（硬連結是原子的；已存在即失敗）
@@ -92,45 +119,139 @@ class FileStore {
       await fs.promises.rename(tmp, file);
     }
   }
-  /** 跨行程的互斥：以獨占建立的鎖檔保護「讀版本 → 寫入」 */
-  async _withLock(id, fn) {
-    const lock = this._file(id, ".lock");
-    const end = Date.now() + this.lockTimeoutMs;
-    for (;;) {
-      try {
-        const fh = await fs.promises.open(lock, "wx");
-        await fh.close();
-        break;
-      } catch (e) {
-        // Windows：持有者正在刪除鎖檔的瞬間，獨占建立得到的是 EPERM／EBUSY（檔案處於待刪除狀態）而不是 EEXIST。
-        // 同樣代表鎖還在別人手上：等待後重試。真正的權限問題會在逾時後連同錯誤碼一起回報
-        const held = e.code === "EEXIST" || (process.platform === "win32" && (e.code === "EPERM" || e.code === "EBUSY"));
-        if (!held) throw e;
-        const st = await fs.promises.stat(lock).catch(() => null);
-        if (st && Date.now() - st.mtimeMs > this.staleLockMs) {
-          await fs.promises.unlink(lock).catch(() => {}); // 持有者已不在
-          continue;
-        }
-        if (Date.now() > end) throw new Error(`timed out waiting for the session lock of ${id} (${e.code})`);
-        await new Promise((r) => setTimeout(r, 15));
-      }
+  /** 獨占建立並寫入擁有者識別；已被別人持有時回傳 null */
+  async _tryCreate(file, token) {
+    let fh;
+    try {
+      fh = await fs.promises.open(file, "wx");
+    } catch (e) {
+      // Windows：持有者正在刪除鎖檔的瞬間，獨占建立得到的是 EPERM／EBUSY（檔案處於待刪除狀態）而不是 EEXIST。
+      // 同樣代表鎖還在別人手上：等待後重試。真正的權限問題會在逾時後連同錯誤碼一起回報
+      if (e.code === "EEXIST" || (process.platform === "win32" && (e.code === "EPERM" || e.code === "EBUSY"))) return e.code;
+      throw e;
     }
     try {
-      return await fn();
+      await fh.writeFile(token);
     } finally {
-      await fs.promises.unlink(lock).catch(() => {});
+      await fh.close();
+    }
+    return null;
+  }
+  /** 持有期間每 staleLockMs／3 更新 file 的 mtime，讓其他行程知道持有者還活著；回傳停止函式 */
+  _heartbeat(file) {
+    const beat = setInterval(() => {
+      const t = new Date();
+      fs.promises.utimes(file, t, t).catch(() => {});
+    }, Math.max(5, Math.floor(this.staleLockMs / 3)));
+    beat.unref?.();
+    return () => clearInterval(beat);
+  }
+  async _readText(file) {
+    try {
+      return await fs.promises.readFile(file, "utf8");
+    } catch (e) {
+      if (e.code === "ENOENT" || e.code === "EPERM" || e.code === "EBUSY") return null;
+      throw e;
+    }
+  }
+  /**
+   * 判定為過期時清除：先取得破鎖鎖，在鎖內重新確認同一把鎖仍然過期，再搬走並核對內容。
+   * @returns {Promise<boolean>} 有沒有清除（呼叫端都會立刻重試取得）
+   */
+  async _breakStale(lock, observed) {
+    const breaker = `${lock}.break`;
+    const me = `${os.hostname()}:${process.pid}:${crypto.randomBytes(8).toString("hex")}`;
+    if ((await this._tryCreate(breaker, me)) !== null) {
+      // 別人正在清除；破鎖鎖本身過期（清除者崩潰）時移除它，下一輪重試
+      const st = await fs.promises.stat(breaker).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > this.staleLockMs) await fs.promises.unlink(breaker).catch(() => {});
+      return false;
+    }
+    const stopBeat = this._heartbeat(breaker);
+    try {
+      const st = await fs.promises.stat(lock).catch(() => null);
+      const text = await this._readText(lock);
+      if (!st || text !== observed || Date.now() - st.mtimeMs <= this.staleLockMs) return false; // 已被釋放、換人或又在更新
+      const moved = `${lock}.stale-${crypto.randomBytes(6).toString("hex")}`;
+      try {
+        await fs.promises.rename(lock, moved);
+      } catch (e) {
+        if (e.code === "ENOENT") return false;
+        throw e;
+      }
+      const movedText = await this._readText(moved);
+      if (movedText === observed) {
+        await fs.promises.unlink(moved).catch(() => {});
+        this.log("warn", "removed a stale session lock (its holder stopped without releasing it)", { lock: path.basename(lock) });
+        return true;
+      }
+      // 搬走的不是判定過期的那一把（在確認與搬走之間被換掉了）：原樣放回
+      await fs.promises.link(moved, lock).catch(() => {});
+      await fs.promises.unlink(moved).catch(() => {});
+      return false;
+    } finally {
+      stopBeat();
+      await this._unlinkIfMine(breaker, me);
+    }
+  }
+  /** 只刪除內容仍是自己的鎖；Windows 上刪除中的檔案會暫時 EBUSY／EPERM：重試幾次，仍失敗就記錄 */
+  async _unlinkIfMine(file, token) {
+    for (let i = 0; ; i++) {
+      const text = await this._readText(file);
+      if (text !== token) return; // 已不是自己的（被判定過期並清除後，別人取得了）：不動它
+      try {
+        await fs.promises.unlink(file);
+        return;
+      } catch (e) {
+        if (e.code === "ENOENT") return;
+        if ((e.code === "EBUSY" || e.code === "EPERM") && i < 5) {
+          await new Promise((r) => setTimeout(r, 20 * (i + 1)));
+          continue;
+        }
+        this.log("error", "could not release a session lock; it will be removed after it becomes stale", { lock: path.basename(file), code: e.code });
+        return;
+      }
+    }
+  }
+  /** 跨行程的互斥：以獨占建立的鎖檔保護「讀版本 → 寫入」。fn(owns)：owns() 確認鎖仍是自己的 */
+  async _withLock(id, fn) {
+    const lock = this._file(id, ".lock");
+    const token = `${os.hostname()}:${process.pid}:${crypto.randomBytes(8).toString("hex")}`;
+    const end = Date.now() + this.lockTimeoutMs;
+    for (;;) {
+      const busy = await this._tryCreate(lock, token);
+      if (busy === null) break;
+      const st = await fs.promises.stat(lock).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > this.staleLockMs) {
+        const observed = await this._readText(lock);
+        if (observed !== null && (await this._breakStale(lock, observed))) continue; // 持有者已不在
+      }
+      if (Date.now() > end) throw new Error(`timed out waiting for the session lock of ${id} (${busy})`);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const stopBeat = this._heartbeat(lock);
+    try {
+      return await fn(async () => (await this._readText(lock)) === token);
+    } finally {
+      stopBeat();
+      await this._unlinkIfMine(lock, token);
     }
   }
   async get(id) {
     return this._read(this._file(id));
   }
   async put(id, record) {
-    return this._withLock(id, async () => {
+    return this._withLock(id, async (owns) => {
       const cur = await this._read(this._file(id));
       const curV = cur ? cur._v || 0 : 0;
       if ((record._v || 0) !== curV) throw new StoreConflict(id);
+      await this._writeAtomic(this._file(id), { ...record, _v: curV + 1 }, "w", async () => {
+        if (await owns()) return;
+        // 停住超過 staleLockMs，鎖已被清除（可能已由別人取得並寫入）：不覆蓋
+        this.log("warn", "lost the session lock before writing (held longer than staleLockMs); the write is discarded", { id });
+        throw new StoreConflict(id);
+      });
       record._v = curV + 1;
-      await this._writeAtomic(this._file(id), record);
     });
   }
   async list() {
