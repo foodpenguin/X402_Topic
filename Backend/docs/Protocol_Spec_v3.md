@@ -625,13 +625,18 @@ HTTP 標頭：`PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE` 依 
 `nonce-used`→nonce-used；`unsent` 與空白不算廣播過）；Gateway 第三輪之前的 `SettlementTx`／`RelayRequest` 列沒有任何結果，
 第一版視為**可能已被接受**（一筆 `accepted`，`legacy: true`），所以期限之前不放棄。由舊資料推得的那一筆在之後的記錄中保留 `legacy` 標記。
 
-**舊格式紀錄的期限**（第五輪審查 V-4）：第三輪之前的紀錄沒有 `settleBy`。曾被接受、又沒有期限的紀錄永遠不會被放棄（規則 4），
-這個付 gas 的帳戶就不再送新批次——Gateway 的所有結算都停住。所以讀到舊紀錄時先補上期限：
+**舊格式紀錄的期限**（第五輪審查 V-4；審查第五輪後的第 1、2、9 項）：新紀錄建立時一定帶 `settleBy`，所以**沒有 `settleBy` 的紀錄就是舊格式**：
+第三輪之前寫入的，或被第四輪的程式存回過、已有 `versions` 但沒有期限的（後者「被接受」的紀錄沒有 `legacy` 標記，不能靠標記辨認）。
+曾被接受、又沒有期限的紀錄永遠不會被放棄（規則 4），這個付 gas 的帳戶就不再送新批次——Gateway 的所有結算都停住。所以讀到舊紀錄時先補上期限：
 - Gateway 的 `SettlementTx`：所含項目（`SettlementTxItem` 對應的 ticket）的 `settleDeadline` 取最早的；
   `RelayRequest` 以授權的 `validBefore`（第三輪之後一直如此）。
-- SDK：這次呼叫的證據中、紀錄所含憑證的 `expiresAt` + 寬限期 + 自行結算時段取最早的（寬限期與時段讀自 Vault；讀不到時這一輪不改）。
-- 真的算不出來（項目沒有期限、證據中沒有這些憑證）：不採用由舊資料推得的「已被接受」，視為**從未被接受**，讓「連續被拒 N 次」的規則可以生效，
+- SDK：紀錄所含**每一張**憑證的 `expiresAt` + 寬限期 + 自行結算時段取最早的。`expiresAt` 先看這次呼叫的證據，找不到再由 `expiresAtOf`
+  （provider 從 session store 讀取）補上；寬限期與時段讀自 Vault，讀不到時這一輪不改。只要有一張查不到就不補：用查得到的算出來可能偏晚，
+  而且一經保存就不再重算。
+- 補不上時：移除所有「被接受」的廣播紀錄（不只是有 `legacy` 標記的），視為**從未被接受**，讓「連續被拒 N 次」的規則可以生效，
   並告警（Gateway：`legacy in-flight tx has no settlement deadline`；SDK：`legacy_inflight_without_deadline`）。
+  放棄仍要先確認沒有任何版本在池中；就算判斷錯誤，新批次中已結算的項目也只會被合約以 `ALREADY_SETTLED` 拒絕，不會重複付款。
+- 寫入衝突後重新讀到的紀錄也經過同樣的處理。
 第一次寫回後紀錄就帶有 `settleBy`，之後不再推算。
 
 **一輪**＝收集一次觀察 → 狀態機決定 → 執行動作（可能接連幾個，例如先重送、再依結果加價）→ 寫回紀錄。觀察的順序固定：
@@ -720,8 +725,8 @@ observation：`now`、`chainNow`、`nonce`（null 為未知）、找到的收據
 |---|---|---|---|
 | 紀錄保存處 | `pendingTx` store（SDK 的 store 以 `_v` 比較後寫入；`provider-settle.js` 為行程內記憶體） | `SettlementTx.txState`（JSON）與 `txRev` | `RelayRequest.txState` 與 `txRev` |
 | 加價 | 有（`limits.bumpAfterSeconds`、`feeBumpPercent`、`maxFeeMultiplier`） | 有（`SETTLEMENT_FEE_BUMP_AFTER_MS`、`SETTLEMENT_FEE_BUMP_PERCENT`、`SETTLEMENT_MAX_FEE_MULTIPLIER`） | 無：代送的成本由使用者簽名的手續費支付，gas 價格過高時暫停送出（§13.5） |
-| 放棄後 | 項目下一輪重新預檢；這一輪不送新的批次 | 交易標為 `DROPPED`（`error` 註明原因），項目回到 `QUEUED`；這一輪不送新的批次——不論是送出後等待中被放棄（U-3），還是一輪開始時判定上一輪留下的交易（V-6） | 依「沒有在鏈上生效」處理：嘗試次數加一、清除交易欄位，回到 `QUEUED` 或 `FAILED` |
-| 上鏈但執行失敗 | 各項目依事件標記，失敗的項目下一輪重新預檢 | 交易標為 `MINED`（`error: transaction reverted`），項目回到 `QUEUED`，**這一輪剩下的迭代不再送它們**並告警；同一張憑證連續兩輪都在執行失敗的批次中時，下一輪以上次的一半大小送出（逐次對半，找出造成失敗的那一筆；狀態只存在行程內）（V-7） | 依收據判定（`gasSpent`） |
+| 放棄後 | 項目下一輪重新預檢；這一輪不送新的批次 | 交易標為 `DROPPED`（`error` 註明原因），項目回到 `QUEUED`。送出後等待中被放棄：這一輪不再送任何批次（U-3）。一輪開始時判定上一輪留下的交易被放棄或被取代：**只有那一批的項目**這一輪不送，其他項目照常送出（V-6；審查第五輪後的第 7 項：原本整輪不送，期限近的項目要多等一輪） | 依「沒有在鏈上生效」處理：嘗試次數加一、清除交易欄位，回到 `QUEUED` 或 `FAILED` |
+| 上鏈但執行失敗 | 各項目依事件標記，失敗的項目下一輪重新預檢 | 交易標為 `MINED`（`error: transaction reverted`），項目回到 `QUEUED` 並告警；**這一輪不再送任何批次**（原因可能是系統性的，例如 gas 估計不足）。規則見 `src/workers/revertTracker.js`：同一張憑證在 `SETTLEMENT_REVERT_WINDOW_MS`（3 小時）內第二次出現在失敗的批次中即可疑（以時間判定，Exit 的緊急結算不打斷計數）；可疑的憑證與其他憑證分開，正常批次送完後一批一批以上次的一半大小送出，任何一批失敗就停；已可疑或曾被暫停過的憑證單獨送出仍失敗時，暫停自動重送 `SETTLEMENT_REVERT_HOLD_MS`（2 小時，每次加倍、最多 8 倍）並告警，批次本來就只有 1 筆的第一次失敗不暫停。每筆交易的批次大小分開記錄。狀態只存在行程內（V-7；審查第五輪後的第 3～6 項） | 依收據判定（`gasSpent`） |
 | 簽名或保存失敗 | 結果帶 `ioErrors`、`ioError`；`autoSettle` 告警 `self-settle: io_errors`（每個行程每 5 分鐘最多一次） | 告警 `could not sign or save the in-flight tx`（附原因；依類別節流） | 告警 `could not sign or save the relay transaction record`（同左）（V-9） |
 | 被取代後 | 項目下一輪重新預檢 | `DROPPED`，項目回到 `QUEUED` | 清除交易欄位、回到 `QUEUED`；出金的 proof 已回收時以 `EXPIRED` 結案並退回免費名額 |
 | 其他參數 | `limits.maxRejections`、`abandonMarginSeconds`、`replacedGraceMs`、`absentRecheckMs`、`rebroadcastMs` | `SETTLEMENT_MAX_REJECTIONS`、`SETTLEMENT_ABANDON_MARGIN_SECONDS`、`SETTLEMENT_REPLACED_GRACE_MS`、`SETTLEMENT_ABSENT_RECHECK_MS`、`SETTLEMENT_REBROADCAST_MS` | `GASLESS_MAX_REJECTIONS`、`GASLESS_ABANDON_MARGIN_SECONDS`、`GASLESS_REPLACED_GRACE_MS`、`GASLESS_ABSENT_RECHECK_MS`、`GASLESS_REBROADCAST_MS` |
