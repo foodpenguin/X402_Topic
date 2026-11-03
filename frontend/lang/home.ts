@@ -6,7 +6,10 @@
 export const homeText = {
   hero: {
     eyebrow: 'Base Sepolia 測試網 · 協議 v3',
+    kicker: 'TESTNET · PROTOCOL v3',
     title: '為 AI 代理設計的 USDC 微支付',
+    titleLead: '為 AI 代理設計的',
+    titleMark: 'USDC 微支付',
     body: '預存 USDC、簽一張有上限的支付憑證，就能直接呼叫 API；用量逐筆上鏈結算，Gateway 停擺時資金仍可取回。',
     primary: '進入主控台',
     secondary: '閱讀文件',
@@ -19,13 +22,25 @@ export const homeText = {
   ],
   metricsSource: '數據取自專案評估報告（2026-10）。',
   steps: {
-    title: '一筆微支付如何完成',
+    title: '一筆微支付，四個關卡',
+    hint: '往下捲動，卡片會一張張疊上來。',
     items: [
-      { title: '入金', body: 'USDC 存入鏈上 Vault，可同鏈或跨鏈。' },
-      { title: '取得憑證', body: '簽一張有上限與期限的授權，Gateway 附署保留額度。' },
-      { title: '直接呼叫', body: '供應商離線驗證憑證後提供服務。' },
-      { title: '逐筆結算', body: '依實際用量扣款，每小時逐筆上鏈。' },
+      { title: '入金', body: 'USDC 存入鏈上 Vault，可同鏈或跨鏈。', tag: 'INSERT COIN', code: 'Vault.deposit' },
+      { title: '取得憑證', body: '簽一張有上限與期限的授權，Gateway 附署保留額度。', tag: 'TICKET ISSUED', code: 'LockAuthorization' },
+      { title: '直接呼叫', body: '供應商離線驗證憑證後提供服務。', tag: 'VERIFIED OFFLINE', code: '15 ms / call' },
+      { title: '逐筆結算', body: '依實際用量扣款，每小時逐筆上鏈。', tag: 'SETTLED', code: 'Vault.postSettlement' },
     ],
+  },
+  machine: {
+    title: 'CREDENTIAL MACHINE',
+    demo: 'DEMO · 示意',
+    ticketNo: 'NO. 5F0C3E2A',
+    payTo: '付給 0x1efF…A718',
+    amount: '2.875',
+    cap: '/ 3 USDC',
+    stamp: 'SETTLED',
+    coin: '投幣試試',
+    caption: '示意畫面：一張憑證從簽發、使用到結算。數字為範例，不是即時資料。',
   },
   pillars: {
     title: '設計原則',

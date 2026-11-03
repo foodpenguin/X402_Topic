@@ -15,6 +15,7 @@ import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
 import FlowSteps from '@/js/components/tx/FlowSteps'
+import TxActionButton from '@/js/components/tx/TxActionButton'
 import { fetchRelayRequest, submitGaslessDeposit, type RelayRequest } from '@/libs/api/funds'
 import { DEPOSIT_ROUTER_ABI, ERC20_ABI } from '@/libs/contracts'
 import { parseUsdcInput } from '@/libs/crosschain'
@@ -206,9 +207,16 @@ export default function GaslessDeposit() {
                   </dd>
                 </div>
               </dl>
-              <button type="button" className="btn-primary w-full" onClick={submit} disabled={!gate.ok || flow.busy || amount === null || amountError !== null}>
-                {flow.busy ? '處理中…' : '簽名並交給代送'}
-              </button>
+              <TxActionButton
+                status={flow.status}
+                steps={flow.steps}
+                wide
+                celebrate="coin"
+                onClick={submit}
+                disabled={!gate.ok || flow.busy || amount === null || amountError !== null}
+              >
+                簽名並交給代送
+              </TxActionButton>
             </>
           )}
         </div>

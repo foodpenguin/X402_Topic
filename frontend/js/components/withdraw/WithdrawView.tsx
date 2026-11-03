@@ -22,6 +22,7 @@ import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
 import FlowSteps from '@/js/components/tx/FlowSteps'
+import TxActionButton from '@/js/components/tx/TxActionButton'
 import { Usdc } from '@/js/components/ui/primitives'
 import { fetchRelayRequest, requestWithdraw, type AccountRole, type WithdrawProof } from '@/libs/api/funds'
 import { VAULT_ABI, withErrors } from '@/libs/contracts'
@@ -274,7 +275,7 @@ export default function WithdrawView() {
 
               <fieldset className="space-y-2">
                 <legend className="label mb-1.5">送出方式</legend>
-                <label className={`flex cursor-pointer gap-3 rounded-lg border px-3 py-2.5 ${delivery === 'self' ? 'border-ink' : 'border-line'}`}>
+                <label className={`flex cursor-pointer gap-3 rounded-[12px] px-3 py-2.5 transition-colors ${delivery === 'self' ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}>
                   <input type="radio" name="delivery" className="mt-1" checked={delivery === 'self'} onChange={() => setDelivery('self')} disabled={flow.busy} />
                   <span className="text-sm">
                     <span className="font-medium text-ink">以錢包自行送出</span>
@@ -282,7 +283,7 @@ export default function WithdrawView() {
                   </span>
                 </label>
                 <label
-                  className={`flex gap-3 rounded-lg border px-3 py-2.5 ${relayEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${delivery === 'relay' ? 'border-ink' : 'border-line'}`}
+                  className={`flex gap-3 rounded-[12px] px-3 py-2.5 transition-colors ${relayEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${delivery === 'relay' ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}
                 >
                   <input
                     type="radio"
@@ -303,15 +304,16 @@ export default function WithdrawView() {
                 </label>
               </fieldset>
 
-              <button
-                type="button"
-                className="btn-primary w-full"
+              <TxActionButton
+                status={flow.status}
+                steps={flow.steps}
+                wide
                 onClick={submit}
                 disabled={!gate.ok || flow.busy || amount === null || amountError !== null || amountText === ''}
               >
                 <ArrowUpFromLine size={16} aria-hidden />
-                {flow.busy ? '處理中…' : '簽名並出金'}
-              </button>
+                簽名並出金
+              </TxActionButton>
             </div>
           </section>
 

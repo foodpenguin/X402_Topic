@@ -167,8 +167,8 @@ export default function ApiDocsPage() {
         {GROUPS.map((group) => (
           <DocSection key={group.id} id={group.id} title={group.title}>
             {group.note && <p className="text-sm">{group.note}</p>}
-            <div className="overflow-hidden rounded-xl border border-line bg-surface">
-              <ul className="divide-y divide-line">
+            <div className="overflow-hidden rounded-[16px] bg-surface">
+              <ul className="divide-y-2 divide-dashed divide-line">
                 {group.endpoints.map((endpoint) => (
                   <li key={endpoint.method + endpoint.path} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
                     <span className="flex shrink-0 items-center gap-3 sm:w-[22rem]">

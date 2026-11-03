@@ -78,10 +78,10 @@ export default function ChangelogPage() {
           {ENTRIES.map((entry, index) => (
             <li key={entry.date + entry.title} className="relative grid gap-2 pb-10 last:pb-0 sm:grid-cols-[8rem_1fr] sm:gap-6">
               <time className="whitespace-nowrap pt-0.5 font-mono text-sm text-text-muted sm:text-right">{entry.date}</time>
-              <div className="relative border-l border-line pl-6">
+              <div className="relative border-l-2 border-dashed border-line-strong pl-6">
                 <span
-                  className={`absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-surface-subtle ${
-                    index === 0 ? 'bg-brand' : 'bg-text-muted'
+                  className={`absolute -left-[7px] top-1.5 h-3 w-3 rounded-[2px] ring-4 ring-surface-subtle ${
+                    index === 0 ? 'bg-brand' : 'bg-line-strong'
                   }`}
                   aria-hidden
                 />
@@ -89,7 +89,7 @@ export default function ChangelogPage() {
                 <ul className="mt-2 space-y-1.5 text-sm text-text-secondary">
                   {entry.items.map((item) => (
                     <li key={item} className="flex gap-2">
-                      <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-text-muted" aria-hidden />
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-[1px] bg-brand" aria-hidden />
                       {item}
                     </li>
                   ))}

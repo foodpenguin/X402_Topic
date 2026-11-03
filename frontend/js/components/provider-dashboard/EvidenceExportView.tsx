@@ -135,7 +135,7 @@ export default function EvidenceExportView() {
               <fieldset className="space-y-2">
                 <legend className="label mb-1.5">範圍</legend>
                 {FILTERS.map((f) => (
-                  <label key={f.value} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm ${filter === f.value ? 'border-ink' : 'border-line'}`}>
+                  <label key={f.value} className={`flex cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2.5 text-sm transition-colors ${filter === f.value ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}>
                     <input type="radio" name="filter" checked={filter === f.value} onChange={() => setFilter(f.value)} disabled={flow.busy} />
                     {f.label}
                   </label>

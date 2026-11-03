@@ -19,7 +19,7 @@ export default function AuditPage() {
         ]}
       >
         <DocSection id="status" title="審計狀態">
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="rounded-[14px] bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-[inset_4px_0_0_rgb(var(--c-marigold))]">
             合約尚未經第三方安全審計。目前為測試網部署，請勿存入有價值的資產。主網上線前須完成外部審計、timelock 治理與金鑰隔離。
           </div>
         </DocSection>

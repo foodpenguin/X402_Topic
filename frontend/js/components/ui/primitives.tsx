@@ -62,7 +62,7 @@ export function Stat({
 export function EmptyState({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-      {icon && <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-surface-muted text-text-muted">{icon}</div>}
+      {icon && <div className="halftone mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-surface-muted text-text-secondary">{icon}</div>}
       <p className="text-sm font-medium text-ink">{title}</p>
       {children && <div className="mt-1 max-w-sm text-sm text-text-muted">{children}</div>}
     </div>

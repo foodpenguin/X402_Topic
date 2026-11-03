@@ -28,7 +28,7 @@ function displayName(provider: Pick<ProviderSummary, 'endpointUrl' | 'address'>)
 
 function Detail({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-1 border-b border-line py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-1 border-b-2 border-dashed border-line py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between">
       <dt className="label">{label}</dt>
       <dd className="min-w-0 text-sm text-ink sm:text-right">{children}</dd>
     </div>
@@ -67,7 +67,7 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
   const cooldown = dateFromUnixSeconds(p.cooldownEnd)
   return (
     <div className="animate-in">
-      <div className="flex items-start gap-4 border-b border-line p-6">
+      <div className="flex items-start gap-4 p-6">
         <AddressAvatar address={p.address} size={40} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -84,16 +84,16 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-px border-b border-line bg-line">
-        <div className="bg-surface p-5">
-          <p className="label">質押</p>
-          <p className="stat-value mt-1">
+      <div className="grid grid-cols-2 gap-3 px-6">
+        <div className="brackets rounded-[14px] bg-ink-soft p-5 text-surface-subtle">
+          <p className="font-pixel text-[11px] text-marigold">STAKE · 質押</p>
+          <p className="mt-1 font-mono text-2xl font-bold tabular-nums">
             <Usdc value={p.stakeAmount} />
           </p>
-          <p className="mt-1 text-xs text-text-muted">爭議退款不足時由質押補足</p>
+          <p className="mt-1 text-xs text-[#D9C7A8]">爭議退款不足時由質押補足</p>
         </div>
-        <div className="bg-surface p-5">
-          <p className="label">累計收益</p>
+        <div className="rounded-[14px] bg-surface-muted p-5">
+          <p className="font-pixel text-[11px] text-text-muted">EARNED · 累計收益</p>
           <p className="stat-value mt-1">
             <Usdc value={p.totalEarned} />
           </p>
@@ -136,7 +136,7 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
         {cooldown && <Detail label="解質押冷卻至">{formatDateTime(cooldown)}</Detail>}
       </dl>
 
-      <div className="border-t border-line bg-surface-subtle px-6 py-4 text-xs text-text-secondary">
+      <div className="border-t-2 border-dashed border-line bg-surface-subtle px-6 py-4 text-xs text-text-secondary">
         使用這個供應商：AI 代理以 SDK 向 Gateway 取得對此地址的支付憑證，再直接呼叫供應商的端點；請求內容不經過 Gateway。
         「運行中」只代表已質押註冊，不代表服務品質經過審核。
       </div>
@@ -185,8 +185,8 @@ export default function ProvidersView() {
 
         <div className="card overflow-hidden lg:grid lg:grid-cols-[20rem_minmax(0,1fr)]">
           {/* 主：清單 */}
-          <div className="border-b border-line lg:border-b-0 lg:border-r">
-            <div className="border-b border-line p-3">
+          <div className="bg-surface-subtle/60 lg:rounded-l-[20px]">
+            <div className="p-3">
               <label className="relative block">
                 <span className="sr-only">搜尋供應商</span>
                 <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden />
@@ -222,7 +222,7 @@ export default function ProvidersView() {
               <EmptyState icon={<Search size={18} />} title="沒有符合搜尋的供應商" />
             )}
             {filtered.length > 0 && (
-              <ul className="max-h-[32rem] divide-y divide-line overflow-y-auto" role="listbox" aria-label="供應商清單">
+              <ul className="max-h-[32rem] divide-y-2 divide-dashed divide-line overflow-y-auto" role="listbox" aria-label="供應商清單">
                 {filtered.map((provider) => {
                   const active = provider.address === selected
                   return (
@@ -232,8 +232,8 @@ export default function ProvidersView() {
                         role="option"
                         aria-selected={active}
                         onClick={() => select(provider.address)}
-                        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors ${
-                          active ? 'bg-surface-muted' : 'hover:bg-surface-subtle'
+                        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-[background-color,transform] duration-200 ${
+                          active ? 'bg-brand-soft shadow-[inset_4px_0_0_rgb(var(--c-ember))]' : 'hover:translate-x-1 hover:bg-surface-muted'
                         }`}
                       >
                         <AddressAvatar address={provider.address} size={28} />
@@ -254,7 +254,7 @@ export default function ProvidersView() {
               </ul>
             )}
             {list && list.pagination.totalItems > list.data.length && (
-              <p className="border-t border-line px-4 py-2 text-xs text-text-muted">
+              <p className="border-t-2 border-dashed border-line px-4 py-2 text-xs text-text-muted">
                 依質押額顯示前 {list.data.length} 筆，共 {list.pagination.totalItems} 筆
               </p>
             )}

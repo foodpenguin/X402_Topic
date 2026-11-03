@@ -9,25 +9,62 @@ import { navLinks } from '@/lang/zh-TW'
 import BrandMark from '@/js/components/brand/BrandMark'
 import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
+import { useStuck } from '@/libs/hooks/useStuck'
 
 function isActive(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/'
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 
+/** 文件頁的閱讀進度（0～100，以 5% 為一格），顯示在頂部列底部 */
+function useReadingProgress(enabled: boolean): number {
+  const [progress, setProgress] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const onScroll = () => {
+      const doc = document.documentElement
+      const max = doc.scrollHeight - doc.clientHeight
+      setProgress(max > 0 ? Math.round((window.scrollY / max) * 20) * 5 : 0)
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [enabled])
+  return progress
+}
+
+/** 導覽文字翻滾：滑過時向上翻一格，第二行帶橘色底線 */
+function Roll({ children }: { children: string }) {
+  return (
+    <span className="roll">
+      <span className="roll-in">
+        <span>{children}</span>
+        <span aria-hidden>{children}</span>
+      </span>
+    </span>
+  )
+}
+
 export default function Navbar() {
   const pathname = usePathname() ?? '/'
   const [open, setOpen] = useState(false)
+  const stuck = useStuck()
+  const isDocs = pathname.startsWith('/docs')
+  const progress = useReadingProgress(isDocs)
 
   // 換頁後收起行動版選單
   useEffect(() => setOpen(false), [pathname])
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-surface/90 backdrop-blur supports-[backdrop-filter]:bg-surface/80">
+    <header className="topbar sticky top-0 z-40" data-stuck={stuck}>
       {/* 文件區比一般頁面寬，頁首跟著對齊 */}
       <div
-        className={`flex h-14 items-center gap-6 ${
-          pathname.startsWith('/docs') ? 'mx-auto w-full max-w-[100rem] px-4 md:px-8 2xl:px-12' : 'page'
+        className={`topbar-in relative flex h-14 items-center gap-6 bg-surface-subtle ${
+          isDocs ? 'mx-auto w-full max-w-[100rem] px-4 md:px-8 2xl:px-12' : 'page'
         }`}
       >
         <Link href="/" className="shrink-0" aria-label="Settle402 首頁">
@@ -43,12 +80,12 @@ export default function Navbar() {
                   <Link
                     href={link.href}
                     aria-current={active ? 'page' : undefined}
-                    className={`relative rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                      active ? 'text-ink' : 'text-text-muted hover:text-ink'
+                    className={`relative px-3 py-1.5 text-sm font-semibold transition-colors ${
+                      active ? 'text-ink' : 'text-text-secondary hover:text-ink'
                     }`}
                   >
-                    {link.label}
-                    {active && <span className="absolute inset-x-3 -bottom-[13px] h-0.5 rounded-full bg-brand" aria-hidden />}
+                    <Roll>{link.label}</Roll>
+                    {active && <span className="absolute inset-x-3 -bottom-[7px] h-[3px] bg-brand" aria-hidden />}
                   </Link>
                 </li>
               )
@@ -60,7 +97,7 @@ export default function Navbar() {
           <span className="hidden lg:inline-flex">
             <NetworkStatus />
           </span>
-          <Link href="/dashboard" className="btn-primary btn-sm hidden sm:inline-flex">
+          <Link href="/console" className="btn-primary btn-sm hidden sm:inline-flex">
             進入主控台
             <ArrowRight size={14} aria-hidden />
           </Link>
@@ -75,10 +112,15 @@ export default function Navbar() {
             {open ? <X size={20} /> : <Menu size={20} />}
           </button>
         </div>
+        {isDocs && (
+          <span className="absolute inset-x-4 bottom-0 h-1 rounded-full bg-surface-muted md:inset-x-8" aria-hidden>
+            <span className="block h-1 rounded-full bg-brand transition-[width] duration-200 ease-[steps(4)]" style={{ width: `${progress}%` }} />
+          </span>
+        )}
       </div>
 
       {open && (
-        <nav aria-label="主要導覽" className="border-t border-line bg-surface md:hidden">
+        <nav aria-label="主要導覽" className="mt-1 rounded-b-[18px] bg-surface shadow-pop md:hidden">
           <ul className="page flex flex-col py-2">
             {navLinks.map((link) => {
               const active = isActive(pathname, link.href)
@@ -97,7 +139,7 @@ export default function Navbar() {
               )
             })}
             <li className="px-2 pt-2 sm:hidden">
-              <Link href="/dashboard" className="btn-primary btn-sm w-full">
+              <Link href="/console" className="btn-primary btn-sm w-full">
                 進入主控台
               </Link>
             </li>

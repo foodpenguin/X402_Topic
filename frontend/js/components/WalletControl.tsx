@@ -57,7 +57,7 @@ export default function WalletControl() {
   // ── 未連線 ────────────────────────────────────────────────────────────────
   if (wallet.status === 'unavailable') {
     return (
-      <button type="button" className="btn-primary btn-sm" disabled title={wallet.unavailableReason ?? walletText.unavailable}>
+      <button type="button" className="btn-secondary btn-sm" disabled title={wallet.unavailableReason ?? walletText.unavailable}>
         <Wallet size={15} aria-hidden />
         {walletText.connect}
       </button>
@@ -66,7 +66,7 @@ export default function WalletControl() {
 
   if (wallet.status === 'loading') {
     return (
-      <button type="button" className="btn-primary btn-sm" disabled aria-busy="true">
+      <button type="button" className="btn-secondary btn-sm" disabled aria-busy="true">
         <Wallet size={15} aria-hidden />
         {walletText.connect}
       </button>
@@ -77,7 +77,7 @@ export default function WalletControl() {
     return (
       <button
         type="button"
-        className="btn-primary btn-sm"
+        className="btn-secondary btn-sm"
         onClick={() => wallet.login()}
         disabled={wallet.isLoginPending}
         title={wallet.loginError ?? undefined}

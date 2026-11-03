@@ -11,6 +11,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Check, Copy } from 'lucide-react'
+import { PixelBurst } from '@/js/components/ui/Motion'
 
 const NAV = [
   { href: '/docs', label: '概覽' },
@@ -94,10 +95,10 @@ function PagerBottom({ pathname }: { pathname: string }) {
   const { prev, next } = usePager(pathname)
   if (!prev && !next) return null
   return (
-    <nav aria-label="上一篇與下一篇" className="mt-10 grid gap-3 border-t border-line pt-8 sm:grid-cols-2">
+    <nav aria-label="上一篇與下一篇" className="mt-10 grid gap-3 border-t-2 border-dashed border-line pt-8 sm:grid-cols-2">
       {prev ? (
         <Link href={prev.href} className="card card-interactive group px-5 py-4">
-          <span className="text-xs text-text-muted">上一篇</span>
+          <span className="font-pixel text-[11px] text-text-muted">◀ PREV · 上一篇</span>
           <span className="mt-1 flex items-center gap-1.5 font-medium text-ink">
             <ArrowLeft size={15} className="transition-transform group-hover:-translate-x-0.5" aria-hidden />
             {prev.label}
@@ -107,8 +108,8 @@ function PagerBottom({ pathname }: { pathname: string }) {
         <span className="hidden sm:block" />
       )}
       {next && (
-        <Link href={next.href} className="card card-interactive group px-5 py-4 text-right">
-          <span className="text-xs text-text-muted">下一篇</span>
+        <Link href={next.href} className="card card-interactive group bg-brand px-5 py-4 text-right">
+          <span className="font-pixel text-[11px] text-ink">下一篇 · NEXT ▶</span>
           <span className="mt-1 flex items-center justify-end gap-1.5 font-medium text-ink">
             {next.label}
             <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -134,7 +135,7 @@ function BackToTop() {
       onClick={() => window.scrollTo({ top: 0 })}
       aria-label="回到頂端"
       title="回到頂端"
-      className={`fixed bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-text-secondary shadow-pop transition-all duration-200 hover:text-ink ${
+      className={`fixed bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center bg-brand text-ink [clip-path:var(--px-corner)] transition-all duration-200 hover:bg-marigold ${
         show ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
       }`}
       tabIndex={show ? 0 : -1}
@@ -160,6 +161,7 @@ export default function DocsLayout({
   const ids = toc?.map((t) => t.id) ?? []
   const active = useActiveSection(ids)
   const hasToc = ids.length > 0
+  const chapter = NAV.findIndex((item) => item.href === pathname) + 1
 
   return (
     <div className="mx-auto w-full max-w-[100rem] px-4 py-8 md:px-8 md:py-12 2xl:px-12">
@@ -168,19 +170,26 @@ export default function DocsLayout({
       >
         <nav aria-label="文件" className="lg:sticky lg:top-24 lg:self-start">
           <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
-            {NAV.map((item) => {
+            {NAV.map((item, index) => {
               const isActive = pathname === item.href
               return (
                 <li key={item.href} className="shrink-0">
                   <Link
                     href={item.href}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative block whitespace-nowrap rounded-lg px-3.5 py-2 text-[0.9375rem] transition-colors duration-200 ${
-                      isActive ? 'bg-surface font-medium text-ink shadow-card ring-1 ring-line' : 'text-text-secondary hover:bg-surface hover:text-ink'
+                    className={`relative flex items-center gap-2.5 whitespace-nowrap rounded-[10px] px-3 py-2 text-[0.9375rem] transition-[background-color,transform,color] duration-200 ${
+                      isActive ? 'bg-surface font-semibold text-ink' : 'text-text-secondary hover:translate-x-1 hover:text-ink'
                     }`}
                   >
-                    {isActive && <span className="absolute inset-y-2 left-0 hidden w-0.5 rounded-full bg-brand lg:block" aria-hidden />}
+                    <span className="font-pixel text-[11px] text-text-muted" aria-hidden>
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
                     {item.label}
+                    {isActive && (
+                      <span className="ml-auto hidden font-pixel text-xs text-ember lg:inline" aria-hidden>
+                        ◀
+                      </span>
+                    )}
                   </Link>
                 </li>
               )
@@ -190,8 +199,9 @@ export default function DocsLayout({
 
         <article className="min-w-0">
           <PagerTop pathname={pathname} />
-          <header className="mb-4 border-b border-line pb-8">
-            <h1 className="text-3xl font-semibold tracking-tight text-ink md:text-[2.125rem]">{title}</h1>
+          <header className="mb-4 border-b-2 border-dashed border-line pb-8">
+            {chapter > 0 && <p className="mb-2 font-pixel text-[13px] text-ember">CHAPTER {String(chapter).padStart(2, '0')}</p>}
+            <h1 className="text-4xl font-extrabold tracking-tight text-ink md:text-5xl">{title}</h1>
             {description && <p className="mt-3 max-w-3xl text-[1.0625rem] leading-relaxed text-text-secondary">{description}</p>}
           </header>
           <div className="doc-body">{children}</div>
@@ -200,7 +210,7 @@ export default function DocsLayout({
 
         {toc && toc.length > 0 && (
           <aside className="hidden xl:sticky xl:top-24 xl:block xl:self-start" aria-label="本頁內容">
-            <ul className="relative space-y-0.5 border-l border-line">
+            <ul className="relative space-y-0.5 border-l-2 border-dashed border-line">
               {toc.map((item) => {
                 const isActive = active === item.id
                 return (
@@ -208,8 +218,8 @@ export default function DocsLayout({
                     <a
                       href={`#${item.id}`}
                       aria-current={isActive ? 'location' : undefined}
-                      className={`-ml-px block border-l-2 py-1.5 pl-4 text-[0.9375rem] transition-all duration-200 ${
-                        isActive ? 'border-brand font-medium text-ink' : 'border-transparent text-text-muted hover:border-line-strong hover:text-ink'
+                      className={`-ml-px block border-l-[3px] py-1.5 pl-4 text-[0.9375rem] transition-all duration-200 ${
+                        isActive ? 'border-brand font-semibold text-ink' : 'border-transparent text-text-muted hover:translate-x-0.5 hover:text-ink'
                       }`}
                     >
                       {item.label}
@@ -229,8 +239,8 @@ export default function DocsLayout({
 /** 文件內的區塊標題（帶錨點） */
 export function DocSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-24 border-b border-line/70 py-10 last:border-b-0">
-      <h2 className="mb-5 text-[1.375rem] font-semibold tracking-tight text-ink">{title}</h2>
+    <section id={id} className="scroll-mt-24 border-b-2 border-dashed border-line py-10 last:border-b-0">
+      <h2 className="mb-5 text-[1.625rem] font-extrabold tracking-tight text-ink">{title}</h2>
       <div className="space-y-5 text-base leading-[1.85] text-text-secondary">{children}</div>
     </section>
   )
@@ -261,20 +271,20 @@ function FirstCell({ cell }: { cell: ReactNode }) {
 /** 表格：柔和的細框與底色；過寬時只在表格內捲動。 */
 export function DocTable({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-line/80 bg-surface shadow-card">
+    <div className="overflow-x-auto rounded-[16px] bg-surface">
       <table className="w-full min-w-[36rem] text-left text-[0.9375rem]">
-        <thead className="bg-surface-subtle/80">
+        <thead className="bg-surface-muted">
           <tr>
             {head.map((cell) => (
-              <th key={cell} className="whitespace-nowrap border-b border-line/80 px-5 py-3 text-[0.8125rem] font-medium text-text-muted">
+              <th key={cell} className="whitespace-nowrap px-5 py-3 text-[0.8125rem] font-semibold text-text-secondary">
                 {cell}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-line/70">
+        <tbody className="divide-y-2 divide-dashed divide-line">
           {rows.map((row, i) => (
-            <tr key={i} className="transition-colors duration-150 hover:bg-surface-subtle/60">
+            <tr key={i} className="transition-colors duration-150 hover:bg-surface-subtle">
               {row.map((cell, j) => (
                 <td key={j} className={`px-5 py-3.5 align-top leading-relaxed text-text-secondary ${isShort(cell) ? 'whitespace-nowrap' : ''}`}>
                   {j === 0 ? <FirstCell cell={cell} /> : cell}
@@ -301,10 +311,17 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <div className="overflow-hidden rounded-2xl border border-line/80 bg-surface-subtle">
-      <div className="flex items-center justify-between border-b border-line/80 px-4 py-2">
-        <span className="font-mono text-xs text-text-muted">{label ?? ''}</span>
-        <button
+    <div className="overflow-hidden rounded-[14px] bg-ink-soft">
+      <div className="flex items-center justify-between border-b-2 border-ink/40 px-4 py-2">
+        <span className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-brand" aria-hidden />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-marigold" aria-hidden />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-sage" aria-hidden />
+          <span className="ml-2 font-pixel text-[11px] text-[#D9C7A8]">{label ?? ''}</span>
+        </span>
+        <span className="relative inline-flex">
+          {copied && <PixelBurst count={8} radius={26} />}
+          <button
           type="button"
           onClick={() =>
             navigator.clipboard.writeText(code).then(
@@ -312,14 +329,15 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
               () => undefined
             )
           }
-          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-surface hover:text-ink"
+          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${copied ? 'text-sage' : 'text-[#D9C7A8] hover:bg-white/10 hover:text-surface-subtle'}`}
           aria-label={copied ? '已複製' : '複製程式碼'}
         >
           {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
           {copied ? '已複製' : '複製'}
-        </button>
+          </button>
+        </span>
       </div>
-      <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[0.8125rem] leading-relaxed text-ink">
+      <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[0.8125rem] leading-relaxed text-surface-subtle">
         <code>{code}</code>
       </pre>
     </div>

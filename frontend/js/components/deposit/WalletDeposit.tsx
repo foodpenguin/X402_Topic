@@ -10,6 +10,7 @@ import { ArrowDownToLine } from 'lucide-react'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
 import FlowSteps from '@/js/components/tx/FlowSteps'
+import TxActionButton from '@/js/components/tx/TxActionButton'
 import { ERC20_ABI, VAULT_ABI, withErrors } from '@/libs/contracts'
 import { parseUsdcInput } from '@/libs/crosschain'
 import { formatUsdc } from '@/libs/format'
@@ -124,10 +125,17 @@ export default function WalletDeposit() {
             hint={balance !== null ? `錢包中有 ${formatUsdc(balance.toString())} USDC` : '連接錢包後顯示錢包中的 USDC'}
             disabled={flow.busy}
           />
-          <button type="button" className="btn-primary w-full" onClick={submit} disabled={!gate.ok || flow.busy || amount === null || amountError !== null}>
+          <TxActionButton
+            status={flow.status}
+            steps={flow.steps}
+            wide
+            celebrate="coin"
+            onClick={submit}
+            disabled={!gate.ok || flow.busy || amount === null || amountError !== null}
+          >
             <ArrowDownToLine size={16} aria-hidden />
-            {flow.busy ? '處理中…' : '授權並入金'}
-          </button>
+            授權並入金
+          </TxActionButton>
         </div>
       </section>
       <aside className="card card-body">

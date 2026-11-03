@@ -11,6 +11,7 @@ import { Repeat } from 'lucide-react'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import FlowSteps from '@/js/components/tx/FlowSteps'
+import TxActionButton from '@/js/components/tx/TxActionButton'
 import { fetchZapQuote, type ZapQuote, type ZapToken } from '@/libs/api/funds'
 import { describeApiError, toApiError } from '@/libs/api/errors'
 import { DEPOSIT_ROUTER_ABI, ERC20_ABI, withErrors } from '@/libs/contracts'
@@ -183,7 +184,7 @@ export default function ZapDeposit() {
                 <label htmlFor="zap-amount" className="label">
                   數量
                 </label>
-                <div className={`flex items-center rounded-lg border bg-surface focus-within:border-ink ${amountError ? 'border-red-300' : 'border-line-strong'}`}>
+                <div className={`flex items-center rounded-t-xl border-b-[3px] bg-surface-muted focus-within:border-ember ${amountError ? 'border-red-600' : 'border-ink'}`}>
                   <input
                     id="zap-amount"
                     inputMode="decimal"
@@ -241,9 +242,9 @@ export default function ZapDeposit() {
                 >
                   {quoting ? '試算中…' : quote ? '重新報價' : '取得報價'}
                 </button>
-                <button type="button" className="btn-primary" onClick={submit} disabled={!gate.ok || flow.busy || !quote || expired}>
-                  {flow.busy ? '處理中…' : '換成 USDC 並入金'}
-                </button>
+                <TxActionButton status={flow.status} steps={flow.steps} celebrate="coin" onClick={submit} disabled={!gate.ok || flow.busy || !quote || expired}>
+                  換成 USDC 並入金
+                </TxActionButton>
               </div>
               {!side.quotable && <p className="text-xs text-text-muted">此部署沒有設定報價合約，無法在介面上試算。</p>}
             </>

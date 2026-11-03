@@ -35,7 +35,7 @@ export default function AmountField({
       <label htmlFor={id} className="label">
         {label}
       </label>
-      <div className={`flex items-center rounded-lg border bg-surface focus-within:border-ink ${error ? 'border-red-300' : 'border-line-strong'}`}>
+      <div className={`flex items-center rounded-t-xl border-b-[3px] bg-surface-muted focus-within:border-ember ${error ? 'border-red-600' : 'border-ink'}`}>
         <input
           id={id}
           inputMode="decimal"

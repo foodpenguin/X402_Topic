@@ -20,7 +20,7 @@ export default function AboutPage() {
       ]}
     >
       <DocSection id="project" title="計畫名稱">
-        <div className="border-l-2 border-line-strong pl-4">
+        <div className="border-l-4 border-ink pl-4">
           <p className="text-base font-medium leading-relaxed text-ink">{project.titleZh}</p>
           <p className="mt-1 text-sm leading-relaxed text-text-muted">{project.titleEn}</p>
         </div>

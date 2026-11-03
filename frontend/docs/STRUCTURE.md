@@ -19,7 +19,7 @@
 
 | 版面 | 路由群組 | 外層 | 頁面 |
 |---|---|---|---|
-| 官網（N02 頂部導覽） | `app/(site)/` | `index_html/site-layout.tsx` → `PageShell`（Navbar＋Footer） | `/`、`/providers`、`/docs/*`（含關於本計畫、更新紀錄）、`/login` |
+| 官網（N02 頂部導覽） | `app/(site)/` | `index_html/site-layout.tsx` → `PageShell`（Navbar＋Footer） | `/`、`/console`（主控台入口）、`/providers`、`/docs/*`（含關於本計畫、更新紀錄）、`/login` |
 | 主控台（N01 左側導覽，手機為 N07 抽屜） | `app/(console)/` | `index_html/console-layout.tsx` → `js/components/console/ConsoleShell.tsx` | 帳戶、資金與供應商功能 |
 
 路由群組的括號不會出現在網址上；兩組各自有 `layout.tsx`，換頁時外層不會重新掛載。
@@ -30,7 +30,7 @@
 frontend/
 ├── app/                          # Next.js 路由（re-export index_html）
 │   ├── layout.tsx                # 根版面（字型、AppProviders）
-│   ├── (site)/                   # 官網：layout.tsx、page.tsx、providers、docs、blog、about、login
+│   ├── (site)/                   # 官網：layout.tsx、page.tsx、console（主控台入口）、providers、docs、blog、about、login
 │   └── (console)/                # 主控台：layout.tsx、dashboard、credentials、activity、deposit、withdraw、
 │                                 #         exit、disputes、provider-dashboard（＋ evidence、settings）
 ├── index_html/                   # 頁面實作（依路由分資料夾）；site-layout.tsx、console-layout.tsx
@@ -39,8 +39,9 @@ frontend/
 │   ├── brand/                    # BrandIcon（圖示預留位置）、BrandMark
 │   ├── console/                  # ConsoleShell（側欄、頂列、手機抽屜）
 │   ├── Navbar, Footer, PageShell, PageHeader, NetworkStatus, WalletControl
-│   ├── ui/                       # StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar…
-│   ├── tx/                       # FlowSteps（步驟進度）、ActionGate（能否簽名）、AmountField
+│   ├── ui/                       # StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar、Motion（像素迸發、投幣、進度條）…
+│   ├── tx/                       # FlowSteps（步驟進度）、ActionGate（能否簽名）、AmountField、TxActionButton（送出按鈕與完成動畫）
+│   ├── home/                     # CredentialMachine（首頁示意的憑證機）
 │   ├── account/                  # 帳戶列（錢包／唯讀檢視）
 │   ├── dashboard/                # 總覽、餘額、鏈上活動時間軸
 │   ├── credentials/              # 憑證資料表、明細抽屜、憑證頁
@@ -50,7 +51,7 @@ frontend/
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
 │   ├── docs/、login/、status/
-├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts）
+├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts；entry.ts：主控台入口）
 ├── libs/
 │   ├── api/                      # client、errors、types、validate、endpoints、funds（資金與爭議端點）、crosschain
 │   ├── hooks/                    # 查詢 hooks、useTxFlow（交易流程）、useAuthQuery、useChainRead、useConsole…
@@ -58,6 +59,7 @@ frontend/
 │   ├── contracts.ts              # 合約 ABI（只含用到的函式）與自訂錯誤
 │   ├── onchain.ts                # 送出前的鏈上核對、錯誤訊息
 │   ├── pending-withdraw.ts       # 未送出的出金憑證（本機便利紀錄）
+│   ├── role.ts                   # 主控台入口選的身分（只是偏好，存在 localStorage）
 │   └── __tests__/                # node:test 單元測試
 ├── plugins/、config/、docs/
 └── public/
@@ -67,7 +69,8 @@ frontend/
 
 | URL | 頁面 | 主要元件 |
 |-----|------|----------|
-| `/` | `index_html/home/page.tsx` | 首頁（主標下方顯示計畫完整名稱） |
+| `/` | `index_html/home/page.tsx` | 首頁（主標下方顯示計畫完整名稱；右側 `home/CredentialMachine.tsx` 為示意動畫） |
+| `/console` | `index_html/console-entry/page.tsx` | 主控台入口：選身分 → 連接錢包 → 進入 `/dashboard` 或 `/provider-dashboard` |
 | `/docs/about` | `index_html/docs/about/page.tsx` | 關於本計畫（完整名稱、目標、系統組成、預期與實測）；舊網址 `/about` 轉址至此 |
 | `/providers` | `index_html/providers/page.tsx` | `providers/ProvidersView.tsx` |
 | `/docs`、`/docs/*`、`/docs/changelog` | `index_html/docs/**` | `docs/DocsLayout.tsx`；更新紀錄的舊網址 `/blog` 轉址至 `/docs/changelog`（`next.config.mjs` 的 `redirects`） |
