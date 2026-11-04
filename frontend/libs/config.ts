@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 前端環境設定（TASK-FE-A1）。
  *
@@ -55,7 +56,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
       issues.push({
         level: 'error',
         key: 'NEXT_PUBLIC_API_BASE_URL',
-        message: `未設定 NEXT_PUBLIC_API_BASE_URL（需包含 /v1，例如 ${DEFAULT_API_BASE_URL}）。`,
+        message: t("未設定 NEXT_PUBLIC_API_BASE_URL（需包含 /v1，例如 {0}）。", DEFAULT_API_BASE_URL),
       })
     } else {
       apiBaseUrl = DEFAULT_API_BASE_URL
@@ -72,13 +73,13 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
       issues.push({
         level: 'error',
         key: 'NEXT_PUBLIC_API_BASE_URL',
-        message: 'NEXT_PUBLIC_API_BASE_URL 不是合法的 http(s) 網址。',
+        message: t("NEXT_PUBLIC_API_BASE_URL 不是合法的 http(s) 網址。"),
       })
     } else if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '') {
       issues.push({
         level: 'error',
         key: 'NEXT_PUBLIC_API_BASE_URL',
-        message: 'NEXT_PUBLIC_API_BASE_URL 不可包含帳號密碼、查詢字串或錨點。',
+        message: t("NEXT_PUBLIC_API_BASE_URL 不可包含帳號密碼、查詢字串或錨點。"),
       })
     } else {
       const path = parsed.pathname.replace(/\/+$/, '')
@@ -87,7 +88,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
         issues.push({
           level: 'warning',
           key: 'NEXT_PUBLIC_API_BASE_URL',
-          message: `NEXT_PUBLIC_API_BASE_URL（${apiBaseUrl}）未以 /v1 結尾；Gateway 的讀取端點位於 /v1 之下，請求可能全部回傳 404。`,
+          message: t("NEXT_PUBLIC_API_BASE_URL（{0}）未以 /v1 結尾；Gateway 的讀取端點位於 /v1 之下，請求可能全部回傳 404。", apiBaseUrl),
         })
       }
     }
@@ -106,7 +107,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
     issues.push({
       level: 'error',
       key: 'NEXT_PUBLIC_CHAIN_ID',
-      message: `NEXT_PUBLIC_CHAIN_ID（${rawChain}）不是合法的十進位 chainId。`,
+      message: t("NEXT_PUBLIC_CHAIN_ID（{0}）不是合法的十進位 chainId。", rawChain),
     })
   }
 
@@ -117,13 +118,13 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
     issues.push({
       level: 'warning',
       key: 'NEXT_PUBLIC_PRIVY_APP_ID',
-      message: '未設定 NEXT_PUBLIC_PRIVY_APP_ID，登入與錢包連線功能停用；公開資料仍可瀏覽。',
+      message: t("未設定 NEXT_PUBLIC_PRIVY_APP_ID，登入與錢包連線功能停用；公開資料仍可瀏覽。"),
     })
   } else if (/\s/.test(rawPrivy)) {
     issues.push({
       level: 'warning',
       key: 'NEXT_PUBLIC_PRIVY_APP_ID',
-      message: 'NEXT_PUBLIC_PRIVY_APP_ID 含有空白字元，登入功能停用。',
+      message: t("NEXT_PUBLIC_PRIVY_APP_ID 含有空白字元，登入功能停用。"),
     })
   } else {
     privyAppId = rawPrivy

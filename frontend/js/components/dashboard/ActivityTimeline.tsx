@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 鏈上活動時間軸（GET /user/{addr}/transactions）。
@@ -20,9 +21,16 @@ const icon = {
 }
 
 const iconClass = {
-  in: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  out: 'bg-surface-muted text-text-secondary ring-line',
-  none: 'bg-surface-muted text-text-muted ring-line',
+  in: 'bg-sage text-ink',
+  out: 'bg-brand-soft text-[#8A3A10]',
+  none: 'bg-surface-muted text-text-muted',
+}
+
+/** 收據捲紙：每筆左側一條色條（入帳鼠尾草、出帳橘、其他萬壽菊） */
+const RECEIPT_BAR = {
+  in: 'shadow-[inset_4px_0_0_rgb(var(--c-sage))]',
+  out: 'shadow-[inset_4px_0_0_rgb(var(--c-brand))]',
+  none: 'shadow-[inset_4px_0_0_rgb(var(--c-marigold))]',
 }
 
 export default function ActivityTimeline({
@@ -52,8 +60,7 @@ export default function ActivityTimeline({
       <div className="card-header">
         <div>
           <h2 id="activity-title" className="card-title">
-            鏈上活動
-          </h2>
+            {t("鏈上活動")}</h2>
         </div>
       </div>
 
@@ -80,28 +87,26 @@ export default function ActivityTimeline({
       )}
 
       {list && list.data.length === 0 && (
-        <EmptyState icon={<Activity size={18} />} title="還沒有鏈上活動" />
+        <EmptyState icon={<Activity size={18} />} title={t("還沒有鏈上活動")} />
       )}
 
       {list && list.data.length > 0 && address && (
-        <ol className="relative px-5 py-4">
+        <ol className="relative space-y-2.5 px-5 py-4">
           {list.data.map((tx, index) => {
             const info = describeTx(tx, address)
             const status = txStatusInfo(tx.status)
             const date = dateFromIso(tx.createdAt)
             const ts = date ? Math.floor(date.getTime() / 1000) : null
-            const last = index === list.data.length - 1
             return (
-              <li key={tx.id} className="relative flex gap-3 pb-5 last:pb-0">
-                {!last && <span className="absolute left-[13px] top-8 bottom-0 w-px bg-line" aria-hidden />}
-                <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ring-1 ${iconClass[info.direction]}`}>
+              <li key={tx.id} className={`relative flex gap-3 rounded-[12px] bg-surface-subtle px-3.5 py-3 ${RECEIPT_BAR[info.direction]}`}>
+                <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${iconClass[info.direction]}`}>
                   {icon[info.direction]}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-3">
                     <p className="text-sm font-medium text-ink">{info.label}</p>
                     <p
-                      className={`shrink-0 text-sm font-medium tabular-nums ${
+                      className={`shrink-0 font-mono text-sm font-bold tabular-nums ${
                         info.direction === 'in' ? 'text-emerald-700' : 'text-ink'
                       }`}
                     >
@@ -115,7 +120,7 @@ export default function ActivityTimeline({
                       {ts !== null ? relativeTime(ts, nowSec) ?? formatDateTime(date) : '—'}
                     </span>
                     {info.counterparty && <span className="font-mono">{shortAddress(info.counterparty)}</span>}
-                    {tx.blockNumber !== null && <span>區塊 {formatBlock(tx.blockNumber)}</span>}
+                    {tx.blockNumber !== null && <span>{t("區塊")} {formatBlock(tx.blockNumber)}</span>}
                     <TxHashLink hash={tx.txHash} explorer={explorer} />
                     {tx.status !== 'SUCCESS' && (
                       <StatusBadge tone={status.tone} title={status.hint}>
@@ -147,8 +152,7 @@ export default function ActivityTimeline({
       {page > 1 && list && list.data.length === 0 && (
         <div className="border-t border-line px-5 py-3">
           <button type="button" className="btn-secondary btn-sm" onClick={() => onPageChange(1)}>
-            回到第一頁
-          </button>
+            {t("回到第一頁")}</button>
         </div>
       )}
     </section>

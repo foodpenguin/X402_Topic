@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /** 官網頁首（N02 頂部導覽）：標誌、主要導覽、網路狀態、進入主控台與錢包。捲動時固定在頂端。 */
 import Link from 'next/link'
@@ -9,6 +10,7 @@ import { navLinks } from '@/lang/zh-TW'
 import BrandMark from '@/js/components/brand/BrandMark'
 import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
+import LanguageSwitcher from '@/js/components/LanguageSwitcher'
 import { useStuck } from '@/libs/hooks/useStuck'
 
 function isActive(pathname: string, href: string): boolean {
@@ -63,15 +65,15 @@ export default function Navbar() {
     <header className="topbar sticky top-0 z-40" data-stuck={stuck}>
       {/* 文件區比一般頁面寬，頁首跟著對齊 */}
       <div
-        className={`topbar-in relative flex h-14 items-center gap-6 bg-surface-subtle ${
+        className={`topbar-in relative flex min-h-14 flex-wrap items-center gap-x-6 gap-y-1 bg-surface-subtle md:max-[1099px]:py-2 ${
           isDocs ? 'mx-auto w-full max-w-[100rem] px-4 md:px-8 2xl:px-12' : 'page'
         }`}
       >
-        <Link href="/" className="shrink-0" aria-label="Settle402 首頁">
+        <Link href="/" className="shrink-0" aria-label={t("Settle402 首頁")}>
           <BrandMark />
         </Link>
 
-        <nav aria-label="主要導覽" className="hidden md:block">
+        <nav aria-label={t("主要導覽")} className="hidden md:block">
           <ul className="flex items-center gap-1">
             {navLinks.map((link) => {
               const active = isActive(pathname, link.href)
@@ -93,21 +95,29 @@ export default function Navbar() {
           </ul>
         </nav>
 
-        <div className="ml-auto flex items-center gap-2">
-          <span className="hidden lg:inline-flex">
+        {/* 語言切換：永遠在第一列、主導覽的右邊（STYLE_DESIGN §10） */}
+        <div className="hidden md:block">
+          <LanguageSwitcher />
+        </div>
+
+        {/* 寬螢幕與導覽同一列；768～1099px 時換到第二列靠右（語言切換會留在第一列） */}
+        <div className="ml-auto flex items-center gap-2 md:max-[1099px]:basis-full md:max-[1099px]:justify-end">
+          <span className="hidden md:inline-flex">
             <NetworkStatus />
           </span>
           <Link href="/console" className="btn-primary btn-sm hidden sm:inline-flex">
-            進入主控台
-            <ArrowRight size={14} aria-hidden />
+            {t("進入主控台")}<ArrowRight size={14} aria-hidden />
           </Link>
           <WalletControl />
+          <span className="md:hidden">
+            <LanguageSwitcher compact />
+          </span>
           <button
             type="button"
             className="btn-ghost !p-2 md:hidden"
             onClick={() => setOpen((value) => !value)}
             aria-expanded={open}
-            aria-label={open ? '關閉選單' : '開啟選單'}
+            aria-label={open ? t("關閉選單") : t("開啟選單")}
           >
             {open ? <X size={20} /> : <Menu size={20} />}
           </button>
@@ -120,7 +130,7 @@ export default function Navbar() {
       </div>
 
       {open && (
-        <nav aria-label="主要導覽" className="mt-1 rounded-b-[18px] bg-surface shadow-pop md:hidden">
+        <nav aria-label={t("主要導覽")} className="mt-1 rounded-b-[18px] bg-surface shadow-pop md:hidden">
           <ul className="page flex flex-col py-2">
             {navLinks.map((link) => {
               const active = isActive(pathname, link.href)
@@ -140,8 +150,7 @@ export default function Navbar() {
             })}
             <li className="px-2 pt-2 sm:hidden">
               <Link href="/console" className="btn-primary btn-sm w-full">
-                進入主控台
-              </Link>
+                {t("進入主控台")}</Link>
             </li>
             <li className="px-2 pt-3 lg:hidden">
               <NetworkStatus />

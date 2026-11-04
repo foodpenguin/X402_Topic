@@ -1,3 +1,6 @@
+'use client'
+
+import { t } from '@/libs/i18n'
 import Link from 'next/link'
 import { ArrowRight, Check, CircleAlert } from 'lucide-react'
 import { homeText as text } from '@/lang/home'
@@ -24,8 +27,8 @@ export default function HomePage() {
             </h1>
             {/* 計畫完整名稱（中英文） */}
             <div className="border-l-4 border-ink pl-3.5">
-              <p className="text-[15px] font-bold leading-relaxed text-ink">{project.titleZh}</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-text-muted">{project.titleEn}</p>
+              <p className="text-[15px] font-bold leading-relaxed text-ink">{project.primary}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-text-muted">{project.secondary}</p>
             </div>
             <p className="max-w-xl text-base leading-relaxed text-text-secondary md:text-lg">{text.hero.body}</p>
             <div className="flex flex-wrap gap-3">
@@ -110,8 +113,7 @@ export default function HomePage() {
               <h3 className="font-semibold text-ink">{item.title}</h3>
               <p className="mt-2 flex-1 text-sm leading-relaxed text-text-secondary">{item.body}</p>
               <span className="mt-5 inline-flex items-center gap-1 text-sm font-medium text-ink">
-                了解更多
-                <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
+                {t("了解更多")}<ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
               </span>
             </Link>
           ))}

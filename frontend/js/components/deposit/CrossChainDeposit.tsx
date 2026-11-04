@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 跨鏈入金（規格 v3 §12）：在來源鏈燒毀 USDC，由 Solver 墊付或在 Circle 證明後入帳到目標鏈的 Vault。
@@ -561,7 +562,7 @@ export default function CrossChainDeposit() {
         <WalletNotice wallet={wallet} />
         {disabled && <Notice tone="info">{text.disabled}</Notice>}
         {configQuery.view.state === 'error' && (
-          <Notice tone="error" action={<TextButton onClick={configQuery.retry}>{'重試'}</TextButton>}>
+          <Notice tone="error" action={<TextButton onClick={configQuery.retry}>{t("重試")}</TextButton>}>
             {describeApiError(configQuery.view.error)}
           </Notice>
         )}
@@ -648,7 +649,7 @@ export default function CrossChainDeposit() {
                 {quoteQuery.view.state === 'loading' && <p className="text-text-secondary">{text.quoteLoading}</p>}
                 {quoteQuery.view.state === 'error' && (
                   <p className="text-red-700">
-                    {describeApiError(quoteQuery.view.error)} <TextButton onClick={quoteQuery.retry}>{'重試'}</TextButton>
+                    {describeApiError(quoteQuery.view.error)} <TextButton onClick={quoteQuery.retry}>{t("重試")}</TextButton>
                   </p>
                 )}
                 {quote && (
@@ -661,7 +662,7 @@ export default function CrossChainDeposit() {
                           {quote.fronted.estimatedSeconds !== null && ` · ${text.eta(quote.fronted.estimatedSeconds)}`}
                         </p>
                         <p className="text-xs text-text-muted">
-                          {text.platformFee} {usdc(quote.fronted.platformFee)} ／ {text.solverSpread} {usdc(quote.fronted.solverSpread)} ／{' '}
+                          {text.platformFee} {usdc(quote.fronted.platformFee)}  {t("／")} {text.solverSpread} {usdc(quote.fronted.solverSpread)}  {t("／")}{' '}
                           {text.cctpFee} {usdc(quote.maxFee)}
                         </p>
                       </div>
@@ -675,7 +676,7 @@ export default function CrossChainDeposit() {
                         {quote.direct.estimatedSeconds !== null && ` · ${text.eta(quote.direct.estimatedSeconds)}`}
                       </p>
                       <p className="text-xs text-text-muted">
-                        {text.platformFee} {usdc(quote.direct.platformFee)} ／ {text.cctpFee} {usdc(quote.direct.cctpMaxFee)}
+                        {text.platformFee} {usdc(quote.direct.platformFee)}  {t("／")} {text.cctpFee} {usdc(quote.direct.cctpMaxFee)}
                       </p>
                     </div>
                     <p className="text-xs text-text-muted">{text.etaNote}</p>
@@ -738,7 +739,7 @@ export default function CrossChainDeposit() {
           {trackedId && depositQuery.view.state === 'loading' && <p className="text-sm text-text-secondary">{dataText.placeholder}</p>}
           {trackedId && depositQuery.view.state === 'error' && (
             <p className="text-sm text-red-700">
-              {describeApiError(depositQuery.view.error)} <TextButton onClick={depositQuery.retry}>{'重試'}</TextButton>
+              {describeApiError(depositQuery.view.error)} <TextButton onClick={depositQuery.retry}>{t("重試")}</TextButton>
             </p>
           )}
           {deposit && (
@@ -763,7 +764,7 @@ export default function CrossChainDeposit() {
             {listQuery.view.state === 'loading' && <p className="text-sm text-text-secondary">{dataText.placeholder}</p>}
             {listQuery.view.state === 'error' && (
               <p className="text-sm text-red-700">
-                {describeApiError(listQuery.view.error)} <TextButton onClick={listQuery.retry}>{'重試'}</TextButton>
+                {describeApiError(listQuery.view.error)} <TextButton onClick={listQuery.retry}>{t("重試")}</TextButton>
               </p>
             )}
             {listQuery.view.state === 'ready' && listQuery.view.data.data.length === 0 && (

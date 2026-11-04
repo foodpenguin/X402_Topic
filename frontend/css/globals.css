@@ -64,6 +64,11 @@
   --topbar-h: 56px;
 }
 
+/* 記住英文的使用者：語言換好前先隱藏（libs/i18n.ts 的 LANG_BOOT_SCRIPT） */
+html[data-lang-pending] body {
+  visibility: hidden;
+}
+
 /* 錨點連結平滑捲動；頂端固定導覽列不遮住標題。系統要求減少動態時不使用 */
 html {
   scroll-padding-top: 5.5rem;
@@ -593,6 +598,54 @@ a:focus-visible > .roll .roll-in {
   75% { transform: translateY(-9px) scale(1.02); }
   100% { transform: translateY(-6px) scale(1); }
 }
+/* 關卡地圖節點：進行中閃一圈萬壽菊光環（非漸層，box-shadow 擴散）、失敗輕搖三次 */
+.node-pulse {
+  animation: nodePulse 1.4s ease-in-out infinite;
+}
+@keyframes nodePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--c-marigold) / 0.9); }
+  50% { box-shadow: 0 0 0 7px rgb(var(--c-marigold) / 0); }
+}
+.node-shake {
+  animation: nodeShake 0.5s both;
+}
+@keyframes nodeShake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
+/* 憑證明細的票券：左右半圓缺口（顏色同抽屜底色） */
+.ticket-notch {
+  position: relative;
+}
+.ticket-notch::before,
+.ticket-notch::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgb(var(--c-surface));
+  transform: translateY(-50%);
+}
+.ticket-notch::before {
+  left: -11px;
+}
+.ticket-notch::after {
+  right: -11px;
+}
+/* 狀態章：開啟明細時蓋下一次 */
+.stamp-once {
+  display: inline-block;
+  animation: stampOnce 0.45s 0.15s var(--spring) both;
+}
+@keyframes stampOnce {
+  0% { transform: scale(1.8) rotate(-18deg); opacity: 0; }
+  60% { transform: scale(0.9) rotate(-10deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-10deg); opacity: 1; }
+}
 /* 首頁憑證機：票券逐格印出、蓋章、用量條增長 */
 @keyframes ticketPrint {
   0% { transform: translateY(-100%); }
@@ -630,6 +683,16 @@ a:focus-visible > .roll .roll-in {
 }
 .coin-drop {
   animation: coinDrop 0.95s steps(14) both;
+}
+
+/* 語言選單：從右上角彈出 */
+.lang-menu {
+  transform-origin: top right;
+  animation: menuPop 0.3s var(--spring) both;
+}
+@keyframes menuPop {
+  from { transform: scale(0.8); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
 
 @keyframes drawerIn {
@@ -670,6 +733,7 @@ a:focus-visible > .roll .roll-in {
   .animate-drawer-left,
   .animate-overlay,
   .animate-pulse,
+  .lang-menu,
   .topbar[data-stuck='true'] .topbar-in,
   .pixel-burst i,
   .coin-flip,
@@ -679,6 +743,9 @@ a:focus-visible > .roll .roll-in {
   .expand-in > *,
   .role-card[aria-pressed='true'],
   .ticket-print,
+  .node-pulse,
+  .node-shake,
+  .stamp-once,
   .stamp-in,
   .meter-grow,
   .coin-drop {

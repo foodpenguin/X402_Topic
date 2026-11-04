@@ -39,6 +39,7 @@ frontend/
 │   ├── brand/                    # BrandIcon（圖示預留位置）、BrandMark
 │   ├── console/                  # ConsoleShell（側欄、頂列、手機抽屜）
 │   ├── Navbar, Footer, PageShell, PageHeader, NetworkStatus, WalletControl
+│   ├── LocaleProvider, LanguageSwitcher  # 介面語言狀態與切換（libs/i18n.ts）
 │   ├── ui/                       # StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar、Motion（像素迸發、投幣、進度條）…
 │   ├── tx/                       # FlowSteps（步驟進度）、ActionGate（能否簽名）、AmountField、TxActionButton（送出按鈕與完成動畫）
 │   ├── home/                     # CredentialMachine（首頁示意的憑證機）
@@ -51,8 +52,9 @@ frontend/
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
 │   ├── docs/、login/、status/
-├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts；entry.ts：主控台入口）
+├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts；entry.ts：主控台入口；en.ts：英文翻譯，以中文原文為鍵）
 ├── libs/
+│   ├── i18n.ts                   # t()、tc()、tn()、lazy()、目前語言（繁體中文／English）
 │   ├── api/                      # client、errors、types、validate、endpoints、funds（資金與爭議端點）、crosschain
 │   ├── hooks/                    # 查詢 hooks、useTxFlow（交易流程）、useAuthQuery、useChainRead、useConsole…
 │   ├── protocol.ts               # EIP-712 型別資料、Gasless nonce、爭議保證金、Exit 時程（純函式）
@@ -89,8 +91,10 @@ frontend/
 ## 新增頁面
 
 1. 在 `index_html/<路由>/page.tsx` 建立頁面（讀網址參數的元件要包在 `Suspense` 內）
-2. 在 `app/(site)/<路由>/page.tsx` 或 `app/(console)/<路由>/page.tsx` 加入 `export { default } from '@/index_html/<路由>/page'`
+2. 在 `app/(site)/<路由>/page.tsx` 或 `app/(console)/<路由>/page.tsx` 加入 `export { default } from '@/index_html/<路由>/page'`。
+   若頁面本身是 client component（開頭 `'use client'`），改成 `import Page from …` 再 `export default function Route() { return <Page /> }`；直接 re-export 會讓 Next.js 把路由當成動態頁面
 3. 主控台頁面另在 `lang/zh-TW.ts` 的 `consoleNav` 加入導覽項目
+4. 介面文字寫中文並以 `t('中文')` 包住（`libs/i18n.ts`），英文加到 `lang/en.ts`（漏加時 `npm test` 會失敗）；寫在模組最上層的文案物件用 `lazy(() => …)` 包住。句子裡有變數時整句翻譯，用 `{0}` 標位置，夾元件時用 `tn()`。直接顯示文字的頁面要是 client component，切換語言時才會重繪
 
 ## 資金操作的共用流程
 

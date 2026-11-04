@@ -1,4 +1,5 @@
 'use client'
+import { t, lazy } from '@/libs/i18n'
 
 /**
  * 結算證據備份（規格 v3 §3、§11「Gateway 失聯」）。
@@ -23,17 +24,17 @@ import { useConsole } from '@/libs/hooks/useConsole'
 import { useTxFlow } from '@/libs/hooks/useTxFlow'
 import { FlowError } from '@/libs/onchain'
 
-const STEPS = [
-  { key: 'sign', label: '簽署查詢授權' },
-  { key: 'fetch', label: '取得全部證據' },
-  { key: 'save', label: '存成檔案' },
-]
+const STEPS = lazy(() => ([
+  { key: 'sign', label: t("簽署查詢授權") },
+  { key: 'fetch', label: t("取得全部證據") },
+  { key: 'save', label: t("存成檔案") },
+]))
 
-const FILTERS = [
-  { value: '', label: '全部（圈存中與已結算）' },
-  { value: 'QUEUED', label: '等待上鏈' },
-  { value: 'NONE', label: '尚未進入上鏈佇列' },
-] as const
+const FILTERS = lazy(() => ([
+  { value: '', label: t("全部（圈存中與已結算）") },
+  { value: 'QUEUED', label: t("等待上鏈") },
+  { value: 'NONE', label: t("尚未進入上鏈佇列") },
+] as const))
 
 const LAST_EXPORT_KEY = 'settle402:evidence-last-export'
 const MAX_PAGES = 200
@@ -67,7 +68,7 @@ export default function EvidenceExportView() {
 
   const exportAll = () =>
     flow.run(async (ctx) => {
-      if (c.env.status !== 'ready') throw new FlowError('尚未取得部署資訊。')
+      if (c.env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊。"))
       const meta = c.env.meta
       const auth = await ctx.step('sign', () => signQuery('*'))
       const items: EvidencePage['data'] = []
@@ -78,7 +79,7 @@ export default function EvidenceExportView() {
           const res = await fetchProviderEvidence(auth.account, { page, onChainStatus: filter || undefined }, auth)
           items.push(...res.data)
           total = res.pagination.totalPages
-          ctx.detail('fetch', `已取得 ${items.length} / ${res.pagination.totalItems} 筆`)
+          ctx.detail('fetch', t("已取得 {0} / {1} 筆", items.length, res.pagination.totalItems))
           page += 1
         } while (page <= total && page <= MAX_PAGES)
       })
@@ -102,15 +103,15 @@ export default function EvidenceExportView() {
         } catch {
           // 只是記不住上次匯出時間
         }
-        ctx.detail('save', `${items.length} 筆證據`)
+        ctx.detail('save', t("{0} 筆證據", items.length))
       })
     })
 
   return (
     <>
       <PageHeader
-        title="結算證據"
-        description="Gateway 失聯時，可憑證據自行結算。"
+        title={t("結算證據")}
+        description={t("Gateway 失聯時，可憑證據自行結算。")}
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -122,18 +123,16 @@ export default function EvidenceExportView() {
           <section className="card" aria-labelledby="export">
             <div className="card-header">
               <h2 id="export" className="card-title">
-                匯出證據
-              </h2>
+                {t("匯出證據")}</h2>
               {last && (
                 <span className="text-xs text-text-muted">
-                  上次匯出 {formatDateTime(new Date(last.at))} · {last.count} 筆
-                </span>
+                  {t("上次匯出 {0} · {1} 筆", formatDateTime(new Date(last.at)), last.count)}</span>
               )}
             </div>
             <div className="card-body space-y-5">
               {gate.notice}
               <fieldset className="space-y-2">
-                <legend className="label mb-1.5">範圍</legend>
+                <legend className="label mb-1.5">{t("範圍")}</legend>
                 {FILTERS.map((f) => (
                   <label key={f.value} className={`flex cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2.5 text-sm transition-colors ${filter === f.value ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}>
                     <input type="radio" name="filter" checked={filter === f.value} onChange={() => setFilter(f.value)} disabled={flow.busy} />
@@ -141,17 +140,17 @@ export default function EvidenceExportView() {
                   </label>
                 ))}
               </fieldset>
-              <p className="text-xs text-text-muted">檔案只存在你的電腦，請妥善保管。</p>
+              <p className="text-xs text-text-muted">{t("檔案只存在你的電腦，請妥善保管。")}</p>
               <button type="button" className="btn-primary" onClick={exportAll} disabled={!gate.ok || flow.busy}>
                 <Download size={16} aria-hidden />
-                {flow.busy ? '處理中…' : '簽名並匯出'}
+                {flow.busy ? t("處理中…") : t("簽名並匯出")}
               </button>
             </div>
           </section>
 
           <aside className="space-y-4">
             <div className="card card-body">
-              <p className="mb-3 text-sm font-medium text-ink">進度</p>
+              <p className="mb-3 text-sm font-medium text-ink">{t("進度")}</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} />
             </div>
           </aside>

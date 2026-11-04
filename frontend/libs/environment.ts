@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 啟動一致性檢查（TASK-FE-A1）：把「前端設定」與「GET /meta 的結果」收斂成單一環境狀態。
  * 本檔為純函式，可直接以 node 測試。
@@ -48,12 +49,12 @@ export function deriveEnvironment(config: AppConfig, snapshot: MetaSnapshot): En
     return { status: 'chain-mismatch', expectedChainId: config.expectedChainId, gatewayChainId: meta.chainId }
   }
   if (meta.caip2 !== `eip155:${meta.chainId}`) {
-    return { status: 'invalid-meta', reason: `Gateway 回報的 caip2（${meta.caip2}）與 chainId（${meta.chainId}）不一致` }
+    return { status: 'invalid-meta', reason: t("Gateway 回報的 caip2（{0}）與 chainId（{1}）不一致", meta.caip2, meta.chainId) }
   }
   if (meta.usdcDecimals !== USDC_DECIMALS) {
     return {
       status: 'invalid-meta',
-      reason: `Gateway 回報 USDC 小數位為 ${meta.usdcDecimals}，前端只支援 ${USDC_DECIMALS} 位`,
+      reason: t("Gateway 回報 USDC 小數位為 {0}，前端只支援 {1} 位", meta.usdcDecimals, USDC_DECIMALS),
     }
   }
 

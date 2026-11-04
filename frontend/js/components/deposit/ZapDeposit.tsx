@@ -1,4 +1,5 @@
 'use client'
+import { t, lazy } from '@/libs/i18n'
 
 /**
  * 原子化 Zap 入金（規格 v3 §14）：一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC，存入 Vault。
@@ -26,12 +27,12 @@ import { queryKeys } from '@/libs/query-keys'
 
 type Address = `0x${string}`
 
-const STEPS = [
-  { key: 'check', label: '核對合約與報價' },
-  { key: 'approve', label: '授權代幣' },
-  { key: 'send', label: '送出交易' },
-  { key: 'sync', label: 'Gateway 入帳' },
-]
+const STEPS = lazy(() => ([
+  { key: 'check', label: t("核對合約與報價") },
+  { key: 'approve', label: t("授權代幣") },
+  { key: 'send', label: t("送出交易") },
+  { key: 'sync', label: t("Gateway 入帳") },
+]))
 
 const SLIPPAGES = [30, 50, 100, 300]
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -70,7 +71,7 @@ export default function ZapDeposit() {
   }, [token, amountText, slippage])
 
   const amountIn = token ? parseDecimalInput(amountText, token.decimals) : null
-  const amountError = amountText.trim() !== '' && (amountIn === null || amountIn <= BigInt(0)) ? `請輸入大於 0 的數量，小數最多 ${token?.decimals ?? 18} 位。` : null
+  const amountError = amountText.trim() !== '' && (amountIn === null || amountIn <= BigInt(0)) ? t("請輸入大於 0 的數量，小數最多 {0} 位。", token?.decimals ?? 18) : null
   const expired = quote !== null && quote.deadline <= now
 
   const getQuote = async () => {
@@ -89,37 +90,37 @@ export default function ZapDeposit() {
 
   const submit = () =>
     flow.run(async (ctx) => {
-      if (c.env.status !== 'ready' || !side || !quote || !token) throw new FlowError('請先取得報價。')
+      if (c.env.status !== 'ready' || !side || !quote || !token) throw new FlowError(t("請先取得報價。"))
       const meta = c.env.meta
       const session = await getSession(meta.chainId)
       await ctx.step('check', async () => {
-        if (side.chainId !== meta.chainId || quote.chainId !== meta.chainId) throw new FlowError('Zap 設定的鏈與目前的部署不同。')
-        if (!same(quote.router, side.router)) throw new FlowError('報價中的 Router 與設定不同，沒有送出交易。')
+        if (side.chainId !== meta.chainId || quote.chainId !== meta.chainId) throw new FlowError(t("Zap 設定的鏈與目前的部署不同。"))
+        if (!same(quote.router, side.router)) throw new FlowError(t("報價中的 Router 與設定不同，沒有送出交易。"))
         const { usdc } = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { router: side.router })
-        if (!same(side.usdc, usdc)) throw new FlowError('Zap 設定的 USDC 與 Vault 的不同。')
-        if (quote.deadline <= Math.floor(Date.now() / 1000)) throw new FlowError('報價已過期，請重新取得報價。')
-        if (!same(quote.tokenIn, token.native ? '0x0000000000000000000000000000000000000000' : token.address)) throw new FlowError('報價的輸入代幣與選擇的不同。')
+        if (!same(side.usdc, usdc)) throw new FlowError(t("Zap 設定的 USDC 與 Vault 的不同。"))
+        if (quote.deadline <= Math.floor(Date.now() / 1000)) throw new FlowError(t("報價已過期，請重新取得報價。"))
+        if (!same(quote.tokenIn, token.native ? '0x0000000000000000000000000000000000000000' : token.address)) throw new FlowError(t("報價的輸入代幣與選擇的不同。"))
         if (quote.swaps.some((s) => s.amountIn !== quote.amountIn) || quote.amountIn !== (amountIn ?? BigInt(0)).toString()) {
-          throw new FlowError('報價的數量與輸入的不同，請重新取得報價。')
+          throw new FlowError(t("報價的數量與輸入的不同，請重新取得報價。"))
         }
       })
       await ctx.step('approve', async () => {
         if (!quote.approval) {
-          ctx.detail('approve', 'ETH 輸入不需要授權')
+          ctx.detail('approve', t("ETH 輸入不需要授權"))
           return
         }
         const a = quote.approval
-        if (!same(a.spender, side.router) || !same(a.token, quote.tokenIn)) throw new FlowError('報價要求的授權對象與 Router 不符。')
+        if (!same(a.spender, side.router) || !same(a.token, quote.tokenIn)) throw new FlowError(t("報價要求的授權對象與 Router 不符。"))
         const need = BigInt(a.amount)
         const allowance = await session.publicClient.readContract({ address: a.token as Address, abi: ERC20_ABI, functionName: 'allowance', args: [session.account, a.spender as Address] })
         if (allowance >= need) {
-          ctx.detail('approve', '已有足夠的授權，略過')
+          ctx.detail('approve', t("已有足夠的授權，略過"))
           return
         }
         const hash = await session.walletClient.writeContract({ account: session.account, chain: session.chain, address: a.token as Address, abi: ERC20_ABI, functionName: 'approve', args: [a.spender as Address, need] })
         ctx.tx('approve', hash)
         await waitForSuccess(session.publicClient, hash)
-        ctx.detail('approve', `授權恰好 ${formatUnitsExact(need, token.decimals)} ${token.symbol}`)
+        ctx.detail('approve', t("授權恰好 {0} {1}", formatUnitsExact(need, token.decimals), token.symbol))
       })
       const block = await ctx.step('send', async () => {
         const hash = await session.walletClient.writeContract({
@@ -140,15 +141,15 @@ export default function ZapDeposit() {
         const { blockNumber } = await waitForSuccess(session.publicClient, hash)
         return blockNumber
       })
-      ctx.mark('sync', 'active', '等待區塊達到 safe finality…')
+      ctx.mark('sync', 'active', t("等待區塊達到 safe finality…"))
       const synced = await waitForIndexer(block, 300_000)
-      ctx.mark('sync', synced ? 'done' : 'pending', synced ? '已計入可用餘額' : '交易已生效；區塊達到 safe finality 後會自動入帳。')
+      ctx.mark('sync', synced ? 'done' : 'pending', synced ? t("已計入可用餘額") : t("交易已生效；區塊達到 safe finality 後會自動入帳。"))
       if (c.scope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, c.address) })
       setAmountText('')
     })
 
   if (c.env.status === 'ready' && !enabledInMeta) {
-    return <div className="card card-body text-sm text-text-muted">此部署未啟用同鏈 Zap。可改用錢包入金。</div>
+    return <div className="card card-body text-sm text-text-muted">{t("此部署未啟用同鏈 Zap。可改用錢包入金。")}</div>
   }
 
   return (
@@ -156,8 +157,7 @@ export default function ZapDeposit() {
       <section className="card" aria-labelledby="zap-deposit">
         <div className="card-header">
           <h2 id="zap-deposit" className="card-title">
-            用其他代幣入金
-          </h2>
+            {t("用其他代幣入金")}</h2>
           <span className="flex items-center gap-1 text-xs text-text-muted">
             <Repeat size={13} aria-hidden />
             Uniswap v3 → USDC → Vault
@@ -170,20 +170,19 @@ export default function ZapDeposit() {
           {side && (
             <>
               <div className="space-y-1.5">
-                <p className="label">代幣</p>
-                <div className="segmented" role="group" aria-label="輸入代幣">
-                  {tokens.map((t) => (
-                    <button key={t.address + t.symbol} type="button" aria-pressed={token?.symbol === t.symbol} onClick={() => setToken(t)} disabled={flow.busy}>
-                      {t.symbol}
-                      {t.test && <span className="ml-1 text-2xs text-text-muted">測試</span>}
+                <p className="label">{t("代幣")}</p>
+                <div className="segmented" role="group" aria-label={t("輸入代幣")}>
+                  {tokens.map((tk) => (
+                    <button key={tk.address + tk.symbol} type="button" aria-pressed={token?.symbol === tk.symbol} onClick={() => setToken(tk)} disabled={flow.busy}>
+                      {tk.symbol}
+                      {tk.test && <span className="ml-1 text-2xs text-text-muted">{t("測試")}</span>}
                     </button>
                   ))}
                 </div>
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="zap-amount" className="label">
-                  數量
-                </label>
+                  {t("數量")}</label>
                 <div className={`flex items-center rounded-t-xl border-b-[3px] bg-surface-muted focus-within:border-ember ${amountError ? 'border-red-600' : 'border-ink'}`}>
                   <input
                     id="zap-amount"
@@ -200,8 +199,8 @@ export default function ZapDeposit() {
                 {amountError && <p className="text-xs text-red-700">{amountError}</p>}
               </div>
               <div className="space-y-1.5">
-                <p className="label">滑價上限</p>
-                <div className="segmented" role="group" aria-label="滑價上限">
+                <p className="label">{t("滑價上限")}</p>
+                <div className="segmented" role="group" aria-label={t("滑價上限")}>
                   {SLIPPAGES.filter((bps) => !cfg || bps <= cfg.maxSlippageBps).map((bps) => (
                     <button key={bps} type="button" aria-pressed={slippage === bps} onClick={() => setSlippage(bps)} disabled={flow.busy}>
                       {(bps / 100).toFixed(bps % 100 === 0 ? 0 : 1)}%
@@ -213,20 +212,20 @@ export default function ZapDeposit() {
               {quote ? (
                 <dl className="space-y-1.5 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
                   <div className="flex justify-between">
-                    <dt className="text-text-secondary">試算可得</dt>
+                    <dt className="text-text-secondary">{t("試算可得")}</dt>
                     <dd className="tabular-nums text-ink">{formatUsdc(quote.amountOut)} USDC</dd>
                   </div>
                   <div className="flex justify-between">
-                    <dt className="text-text-secondary">最少收到</dt>
+                    <dt className="text-text-secondary">{t("最少收到")}</dt>
                     <dd className="font-semibold tabular-nums text-ink">{formatUsdc(quote.minUsdcOut)} USDC</dd>
                   </div>
                   <div className="flex justify-between">
-                    <dt className="text-text-secondary">路徑</dt>
-                    <dd className="text-xs text-text-secondary">{quote.route.fees.length === 0 ? '不需換幣' : `${quote.route.fees.length} 跳 · 費率 ${quote.route.fees.map((f) => `${f / 10000}%`).join(' / ')}`}</dd>
+                    <dt className="text-text-secondary">{t("路徑")}</dt>
+                    <dd className="text-xs text-text-secondary">{quote.route.fees.length === 0 ? t("不需換幣") : t("{0} 跳 · 費率 {1}", quote.route.fees.length, quote.route.fees.map((f) => `${f / 10000}%`).join(' / '))}</dd>
                   </div>
                   <div className="flex justify-between">
-                    <dt className="text-text-secondary">報價有效</dt>
-                    <dd className={`text-xs ${expired ? 'text-red-700' : 'text-text-secondary'}`}>{expired ? '已過期，請重新報價' : `${Math.max(0, quote.deadline - now)} 秒`}</dd>
+                    <dt className="text-text-secondary">{t("報價有效")}</dt>
+                    <dd className={`text-xs ${expired ? 'text-red-700' : 'text-text-secondary'}`}>{expired ? t("已過期，請重新報價") : t("{0} 秒", Math.max(0, quote.deadline - now))}</dd>
                   </div>
                 </dl>
               ) : (
@@ -240,20 +239,19 @@ export default function ZapDeposit() {
                   onClick={getQuote}
                   disabled={!side.quotable || quoting || flow.busy || amountIn === null || amountIn <= BigInt(0)}
                 >
-                  {quoting ? '試算中…' : quote ? '重新報價' : '取得報價'}
+                  {quoting ? t("試算中…") : quote ? t("重新報價") : t("取得報價")}
                 </button>
                 <TxActionButton status={flow.status} steps={flow.steps} celebrate="coin" onClick={submit} disabled={!gate.ok || flow.busy || !quote || expired}>
-                  換成 USDC 並入金
-                </TxActionButton>
+                  {t("換成 USDC 並入金")}</TxActionButton>
               </div>
-              {!side.quotable && <p className="text-xs text-text-muted">此部署沒有設定報價合約，無法在介面上試算。</p>}
+              {!side.quotable && <p className="text-xs text-text-muted">{t("此部署沒有設定報價合約，無法在介面上試算。")}</p>}
             </>
           )}
         </div>
       </section>
       <aside className="space-y-4">
         <div className="card card-body">
-          <p className="mb-3 text-sm font-medium text-ink">進度</p>
+          <p className="mb-3 text-sm font-medium text-ink">{t("進度")}</p>
           <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
         </div>
       </aside>

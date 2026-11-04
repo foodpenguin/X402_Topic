@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * Gateway 讀取 API 的 HTTP client（TASK-FE-A3）。
  *
@@ -61,7 +62,7 @@ function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
 export async function apiGet(path: string, options: ApiGetOptions = {}): Promise<ApiGetResult> {
   const baseUrl = options.baseUrl === undefined ? appConfig.apiBaseUrl : options.baseUrl
   if (!baseUrl) {
-    throw new ApiError({ kind: 'config', message: 'API 位址未設定或無效（NEXT_PUBLIC_API_BASE_URL），請求未送出' })
+    throw new ApiError({ kind: 'config', message: t("API 位址未設定或無效（NEXT_PUBLIC_API_BASE_URL），請求未送出") })
   }
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
@@ -122,7 +123,7 @@ export async function apiGet(path: string, options: ApiGetOptions = {}): Promise
         kind: 'invalid_response',
         status: response.status,
         requestId,
-        message: 'Gateway 回應不是合法的 JSON',
+        message: t("Gateway 回應不是合法的 JSON"),
       })
     }
     return { body: parsed.value, requestId }

@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 多步驟資金操作的共用流程（版面圖鑑 P09 步驟精靈）。
@@ -123,21 +124,21 @@ export function useWalletSession() {
   const wallet = useActiveWallet()
   return useCallback(
     async (chainId: number): Promise<WalletSession> => {
-      if (wallet.status !== 'connected' || !wallet.address) throw new FlowError('請先連接錢包。')
+      if (wallet.status !== 'connected' || !wallet.address) throw new FlowError(t("請先連接錢包。"))
       if (wallet.accountKind === 'contract') {
-        throw new FlowError('此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名（D12）。')
+        throw new FlowError(t("此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名（D12）。"))
       }
       const chain = getKnownChain(chainId)
-      if (!chain) throw new FlowError(`前端沒有 ${chainDisplayName(chainId)} 的鏈設定，無法送出交易。`)
+      if (!chain) throw new FlowError(t("前端沒有 {0} 的鏈設定，無法送出交易。", chainDisplayName(chainId)))
       if (wallet.chainId !== chainId) await wallet.switchToChain(chainId)
       const provider = await wallet.getProvider()
-      if (!provider) throw new FlowError('無法取得錢包的連線，請重新連接錢包。')
+      if (!provider) throw new FlowError(t("無法取得錢包的連線，請重新連接錢包。"))
       const transport = custom(provider)
       const account = wallet.address as Address
       const publicClient = createPublicClient({ chain, transport }) as PublicClient
       const actual = await publicClient.getChainId()
       if (actual !== chainId) {
-        throw new FlowError(`錢包目前在 ${chainDisplayName(actual)}，需要切換到 ${chainDisplayName(chainId)} 後再試。`)
+        throw new FlowError(t("錢包目前在 {0}，需要切換到 {1} 後再試。", chainDisplayName(actual), chainDisplayName(chainId)))
       }
       const walletClient = createWalletClient({ account, chain, transport })
       return { account, chain, walletClient, publicClient }
@@ -149,7 +150,7 @@ export function useWalletSession() {
 /** 等待交易收據；revert 時拋出（收據狀態不是 success）。 */
 export async function waitForSuccess(client: PublicClient, hash: `0x${string}`): Promise<{ blockNumber: bigint }> {
   const receipt = await client.waitForTransactionReceipt({ hash, timeout: 180_000 })
-  if (receipt.status !== 'success') throw new FlowError('交易已上鏈但執行失敗（revert），資金沒有變動。')
+  if (receipt.status !== 'success') throw new FlowError(t("交易已上鏈但執行失敗（revert），資金沒有變動。"))
   return { blockNumber: receipt.blockNumber }
 }
 

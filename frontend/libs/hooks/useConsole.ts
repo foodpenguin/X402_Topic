@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /** 主控台各頁共用的環境：部署資訊、正在檢視的帳戶、時鐘與協議參數。 */
 import { explorerUrl } from '@/libs/chains'
@@ -30,7 +31,7 @@ export function useConsole() {
     explorer: meta ? explorerUrl(meta.chainId) : null,
     /** 查詢條件還在準備中（部署資訊或錢包尚未就緒） */
     waiting: env.status === 'loading' || (account.mode === 'none' && account.wallet.status === 'loading'),
-    idleMessage: env.status === 'ready' ? '連接錢包，或唯讀檢視一個地址' : '等待 Gateway 的網路與部署資訊',
+    idleMessage: env.status === 'ready' ? t("連接錢包，或唯讀檢視一個地址") : t("等待 Gateway 的網路與部署資訊"),
     /** 正在檢視的就是自己的錢包（可以簽名） */
     canSign: account.mode === 'wallet',
   }

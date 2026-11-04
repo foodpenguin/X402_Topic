@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 品牌圖示的預留位置。
  *
@@ -11,7 +12,7 @@ export default function BrandIcon({ size = 28 }: { size?: number }) {
       className="brand-icon-slot inline-block shrink-0"
       style={{ width: size, height: size }}
       role="img"
-      aria-label="Settle402 圖示（預留）"
+      aria-label={t("Settle402 圖示（預留）")}
       data-placeholder="brand-icon"
     />
   )

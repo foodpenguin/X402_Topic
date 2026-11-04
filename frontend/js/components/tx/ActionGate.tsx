@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 需要錢包簽名的操作是否可以進行，以及不能進行時要告訴使用者什麼。
@@ -35,7 +36,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
   if (env.status !== 'ready') {
     return {
       ok: false,
-      notice: <Box icon={<Wallet size={16} />} title="等待 Gateway 的網路與部署資訊" />,
+      notice: <Box icon={<Wallet size={16} />} title={t("等待 Gateway 的網路與部署資訊")} />,
     }
   }
   if (account.mode === 'watch') {
@@ -44,11 +45,10 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
       notice: (
         <Box
           icon={<Eye size={16} />}
-          title="唯讀檢視中，不能簽名"
+          title={t("唯讀檢視中，不能簽名")}
           action={
             <button type="button" className="btn-secondary btn-sm" onClick={() => account.setWatch(null)}>
-              結束唯讀檢視
-            </button>
+              {t("結束唯讀檢視")}</button>
           }
         >
         </Box>
@@ -56,7 +56,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
     }
   }
   if (wallet.status === 'loading') {
-    return { ok: false, notice: <Box icon={<Wallet size={16} />} title="正在確認錢包狀態" /> }
+    return { ok: false, notice: <Box icon={<Wallet size={16} />} title={t("正在確認錢包狀態")} /> }
   }
   if (wallet.status === 'unavailable') {
     return { ok: false, notice: <Box icon={<Wallet size={16} />} title={walletText.unavailable}>{wallet.unavailableReason}</Box> }
@@ -67,7 +67,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
       notice: (
         <Box
           icon={<Wallet size={16} />}
-          title="需要連接錢包"
+          title={t("需要連接錢包")}
           action={
             <button
               type="button"
@@ -84,15 +84,14 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount): Ga
     }
   }
   if (wallet.accountKind === 'contract') {
-    return { ok: false, notice: <Box icon={<Wallet size={16} />} title="不支援合約錢包">{walletText.contractWallet}</Box> }
+    return { ok: false, notice: <Box icon={<Wallet size={16} />} title={t("不支援合約錢包")}>{walletText.contractWallet}</Box> }
   }
   if (!wallet.isCorrectChain && env.meta.chainId) {
     return {
       ok: true,
       notice: (
         <p className="text-xs text-text-muted">
-          錢包目前在 {chainDisplayName(wallet.chainId)}；送出時會請錢包切換到 {chainDisplayName(env.meta.chainId)}。
-        </p>
+          {t("錢包目前在 {0}；送出時會請錢包切換到 {1}。", chainDisplayName(wallet.chainId), chainDisplayName(env.meta.chainId))}</p>
       ),
     }
   }

@@ -1,4 +1,5 @@
 'use client'
+import { getLang, t } from '@/libs/i18n'
 
 /** 共用的小元件：狀態標籤、指標、空狀態、分頁、地址、金額。樣式類別定義在 css/globals.css。 */
 import { useEffect, useState, type ReactNode } from 'react'
@@ -25,7 +26,15 @@ export function StatusBadge({ tone, children, title }: { tone: Tone; children: R
   )
 }
 
-/** 指標卡片的內容：標籤、主數字、補充說明。value 為 null 表示資料未知或尚未取得。 */
+const STAT_TONE = {
+  plain: { box: '', label: 'label', value: '', muted: 'text-text-muted' },
+  // 深色計分板（每頁最多一個加角框，見 STYLE_DESIGN §7.1）
+  dark: { box: 'rounded-[14px] bg-ink-soft p-5', label: 'font-pixel text-[11px] uppercase text-marigold', value: '!text-surface-subtle', muted: 'text-[#D9C7A8]' },
+  panel: { box: 'rounded-[14px] bg-surface-subtle p-5', label: 'font-pixel text-[11px] uppercase text-text-muted', value: '', muted: 'text-text-muted' },
+  brand: { box: 'rounded-[14px] bg-brand p-5', label: 'font-pixel text-[11px] uppercase text-ink', value: '', muted: 'text-ink/75' },
+} as const
+
+/** 指標卡片的內容：標籤、主數字、補充說明。value 為 null 表示資料未知或尚未取得。tone 不是 plain 時畫成計分板色塊。 */
 export function Stat({
   label,
   value,
@@ -33,6 +42,9 @@ export function Stat({
   hint,
   loading,
   emphasis,
+  tone = 'plain',
+  code,
+  brackets,
 }: {
   label: string
   value: string | null
@@ -40,21 +52,29 @@ export function Stat({
   hint?: ReactNode
   loading?: boolean
   emphasis?: boolean
+  tone?: keyof typeof STAT_TONE
+  /** 計分板左上的英文像素標籤（例如 AVAILABLE）；英文介面只顯示 label */
+  code?: string
+  brackets?: boolean
 }) {
+  const look = STAT_TONE[tone]
   return (
-    <div className="min-w-0 space-y-1.5">
-      <p className="label">{label}</p>
+    <div className={`min-w-0 space-y-1.5 ${look.box} ${brackets ? 'brackets' : ''}`}>
+      <p className={look.label}>
+        {/* 英文介面的標籤本身就是英文，不再重複像素代碼 */}
+        {code && getLang() !== 'en' ? `${code} · ${label}` : label}
+      </p>
       {loading ? (
         <div className="skeleton h-8 w-32" aria-busy="true">
-          <span className="sr-only">載入中</span>
+          <span className="sr-only">{t("載入中")}</span>
         </div>
       ) : (
-        <p className={`stat-value truncate ${emphasis ? 'md:text-[1.75rem]' : ''}`}>
-          {value ?? <span className="text-text-muted">{dataText.placeholder}</span>}
-          {value !== null && unit && <span className="ml-1.5 text-sm font-medium text-text-muted">{unit}</span>}
+        <p className={`stat-value truncate ${emphasis ? 'md:text-[1.75rem]' : ''} ${look.value}`}>
+          {value ?? <span className={look.muted}>{dataText.placeholder}</span>}
+          {value !== null && unit && <span className={`ml-1.5 text-sm font-medium ${look.muted}`}>{unit}</span>}
         </p>
       )}
-      {hint && <div className="text-xs text-text-muted">{hint}</div>}
+      {hint && <div className={`text-xs ${look.muted}`}>{hint}</div>}
     </div>
   )
 }
@@ -86,15 +106,14 @@ export function Pagination({
   return (
     <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-xs text-text-muted">
       <span>
-        第 {page} / {totalPages} 頁 · 共 {totalItems.toLocaleString('zh-TW')} 筆
-      </span>
+        {t("第 {0} / {1} 頁 · 共 {2} 筆", page, totalPages, totalItems.toLocaleString(getLang()))}</span>
       <div className="flex gap-1">
         <button
           type="button"
           className="btn-secondary btn-sm !px-2"
           onClick={() => onChange(page - 1)}
           disabled={disabled || page <= 1}
-          aria-label="上一頁"
+          aria-label={t("上一頁")}
         >
           <ChevronLeft size={15} />
         </button>
@@ -103,7 +122,7 @@ export function Pagination({
           className="btn-secondary btn-sm !px-2"
           onClick={() => onChange(page + 1)}
           disabled={disabled || page >= totalPages}
-          aria-label="下一頁"
+          aria-label={t("下一頁")}
         >
           <ChevronRight size={15} />
         </button>
@@ -112,7 +131,7 @@ export function Pagination({
   )
 }
 
-export function CopyButton({ value, label = '複製' }: { value: string; label?: string }) {
+export function CopyButton({ value, label = t("複製") }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -131,8 +150,8 @@ export function CopyButton({ value, label = '複製' }: { value: string; label?:
           () => undefined
         )
       }}
-      aria-label={copied ? '已複製' : label}
-      title={copied ? '已複製' : label}
+      aria-label={copied ? t("已複製") : label}
+      title={copied ? t("已複製") : label}
     >
       {copied ? <Check size={13} /> : <Copy size={13} />}
     </button>
@@ -147,7 +166,7 @@ export function AddressText({ address, full = false }: { address: string | null 
       <span className={`address ${full ? 'break-all' : ''}`} title={address}>
         {full ? address : shortAddress(address) ?? address}
       </span>
-      <CopyButton value={address} label="複製地址" />
+      <CopyButton value={address} label={t("複製地址")} />
     </span>
   )
 }

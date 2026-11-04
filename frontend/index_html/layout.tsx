@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import '../css/globals.css'
 import { site } from '@/lang/zh-TW'
+import { LANG_BOOT_SCRIPT } from '@/libs/i18n'
 import AppProviders from '@/js/components/AppProviders'
 
 export const metadata: Metadata = {
@@ -21,6 +22,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang={site.locale} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: LANG_BOOT_SCRIPT }} />
+      </head>
       <body className="antialiased font-sans">
         <AppProviders>{children}</AppProviders>
       </body>

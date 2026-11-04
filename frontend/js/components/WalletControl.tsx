@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 頁首的錢包按鈕（TASK-FE-A2）。未連線時點擊即開啟登入；
@@ -144,7 +145,7 @@ export default function WalletControl() {
               )}
               {wallet.switchState.state === 'error' && (
                 <p className="break-words text-xs text-red-700">
-                  {walletText.switchFailed}：{wallet.switchState.message}
+                  {walletText.switchFailed}{t("：")}{wallet.switchState.message}
                 </p>
               )}
               {wallet.accountKind === 'contract' && <p className="text-xs text-amber-800">{walletText.contractWallet}</p>}

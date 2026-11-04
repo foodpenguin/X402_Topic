@@ -7,9 +7,8 @@
 import { useState } from 'react'
 import { homeText } from '@/lang/home'
 
-const text = homeText.machine
-
 export default function CredentialMachine() {
+  const text = homeText.machine
   const [drops, setDrops] = useState(0)
 
   return (

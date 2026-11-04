@@ -7,6 +7,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { PrivyProvider, type PrivyClientConfig } from '@privy-io/react-auth'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import LocaleProvider, { LangBoundary, useLocale } from '@/js/components/LocaleProvider'
 import { walletText } from '@/lang/app'
 import { crossChainSourceChains, getKnownChain } from '@/libs/chains'
 import { appConfig } from '@/libs/config'
@@ -56,6 +57,15 @@ function PrivyWalletBridge({ children }: { children: ReactNode }) {
 }
 
 export default function AppProviders({ children }: { children: ReactNode }) {
+  return (
+    <LocaleProvider>
+      <Providers>{children}</Providers>
+    </LocaleProvider>
+  )
+}
+
+function Providers({ children }: { children: ReactNode }) {
+  const { lang } = useLocale()
   const [queryClient] = useState(createQueryClient)
   const privyConfig = useMemo(buildPrivyConfig, [])
   const unavailable = useMemo(
@@ -63,18 +73,24 @@ export default function AppProviders({ children }: { children: ReactNode }) {
       unavailableWalletState(
         appConfig.issues.find((issue) => issue.key === 'NEXT_PUBLIC_PRIVY_APP_ID')?.message ?? walletText.unavailable
       ),
-    []
+    // 文字依目前語言（appConfig 的訊息是模組載入時產生，維持原文）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lang]
   )
 
   return (
     <QueryClientProvider client={queryClient}>
       {appConfig.privyAppId ? (
         <PrivyProvider appId={appConfig.privyAppId} config={privyConfig}>
-          <PrivyWalletBridge>{children}</PrivyWalletBridge>
+          <PrivyWalletBridge>
+            <LangBoundary>{children}</LangBoundary>
+          </PrivyWalletBridge>
         </PrivyProvider>
       ) : (
         // 未設定 App ID：不掛載 Privy（空的 App ID 會讓 SDK 直接拋錯），公開資料仍可瀏覽。
-        <ActiveWalletContext.Provider value={unavailable}>{children}</ActiveWalletContext.Provider>
+        <ActiveWalletContext.Provider value={unavailable}>
+          <LangBoundary>{children}</LangBoundary>
+        </ActiveWalletContext.Provider>
       )}
     </QueryClientProvider>
   )

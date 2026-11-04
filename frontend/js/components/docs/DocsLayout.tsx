@@ -1,4 +1,5 @@
 'use client'
+import { t, lazy } from '@/libs/i18n'
 
 /**
  * 文件區的版面：左側文件目錄、中間內容、右側本頁目錄。內容取自 Backend/docs 的技術文件。
@@ -13,14 +14,14 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Check, Copy } from 'lucide-react'
 import { PixelBurst } from '@/js/components/ui/Motion'
 
-const NAV = [
-  { href: '/docs', label: '概覽' },
-  { href: '/docs/about', label: '關於本計畫' },
-  { href: '/docs/whitepaper', label: '協議說明' },
-  { href: '/docs/api', label: 'API 參考' },
-  { href: '/docs/audit', label: '安全與審查' },
-  { href: '/docs/changelog', label: '更新紀錄' },
-]
+const NAV = lazy(() => ([
+  { href: '/docs', label: t("概覽") },
+  { href: '/docs/about', label: t("關於本計畫") },
+  { href: '/docs/whitepaper', label: t("協議說明") },
+  { href: '/docs/api', label: t("API 參考") },
+  { href: '/docs/audit', label: t("安全與審查") },
+  { href: '/docs/changelog', label: t("更新紀錄") },
+]))
 
 type TocItem = { id: string; label: string }
 
@@ -95,10 +96,10 @@ function PagerBottom({ pathname }: { pathname: string }) {
   const { prev, next } = usePager(pathname)
   if (!prev && !next) return null
   return (
-    <nav aria-label="上一篇與下一篇" className="mt-10 grid gap-3 border-t-2 border-dashed border-line pt-8 sm:grid-cols-2">
+    <nav aria-label={t("上一篇與下一篇")} className="mt-10 grid gap-3 border-t-2 border-dashed border-line pt-8 sm:grid-cols-2">
       {prev ? (
         <Link href={prev.href} className="card card-interactive group px-5 py-4">
-          <span className="font-pixel text-[11px] text-text-muted">◀ PREV · 上一篇</span>
+          <span className="font-pixel text-[11px] text-text-muted">{t("◀ PREV · 上一篇")}</span>
           <span className="mt-1 flex items-center gap-1.5 font-medium text-ink">
             <ArrowLeft size={15} className="transition-transform group-hover:-translate-x-0.5" aria-hidden />
             {prev.label}
@@ -109,7 +110,7 @@ function PagerBottom({ pathname }: { pathname: string }) {
       )}
       {next && (
         <Link href={next.href} className="card card-interactive group bg-brand px-5 py-4 text-right">
-          <span className="font-pixel text-[11px] text-ink">下一篇 · NEXT ▶</span>
+          <span className="font-pixel text-[11px] text-ink">{t("下一篇 · NEXT ▶")}</span>
           <span className="mt-1 flex items-center justify-end gap-1.5 font-medium text-ink">
             {next.label}
             <ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -133,8 +134,8 @@ function BackToTop() {
     <button
       type="button"
       onClick={() => window.scrollTo({ top: 0 })}
-      aria-label="回到頂端"
-      title="回到頂端"
+      aria-label={t("回到頂端")}
+      title={t("回到頂端")}
       className={`fixed bottom-6 right-6 z-30 flex h-11 w-11 items-center justify-center bg-brand text-ink [clip-path:var(--px-corner)] transition-all duration-200 hover:bg-marigold ${
         show ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
       }`}
@@ -168,7 +169,7 @@ export default function DocsLayout({
       <div
         className={`grid gap-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10 2xl:gap-14 ${hasToc ? 'xl:grid-cols-[13rem_minmax(0,1fr)_14rem]' : ''}`}
       >
-        <nav aria-label="文件" className="lg:sticky lg:top-24 lg:self-start">
+        <nav aria-label={t("文件")} className="lg:sticky lg:top-24 lg:self-start">
           <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
             {NAV.map((item, index) => {
               const isActive = pathname === item.href
@@ -209,7 +210,7 @@ export default function DocsLayout({
         </article>
 
         {toc && toc.length > 0 && (
-          <aside className="hidden xl:sticky xl:top-24 xl:block xl:self-start" aria-label="本頁內容">
+          <aside className="hidden xl:sticky xl:top-24 xl:block xl:self-start" aria-label={t("本頁內容")}>
             <ul className="relative space-y-0.5 border-l-2 border-dashed border-line">
               {toc.map((item) => {
                 const isActive = active === item.id
@@ -330,10 +331,10 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
             )
           }
           className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${copied ? 'text-sage' : 'text-[#D9C7A8] hover:bg-white/10 hover:text-surface-subtle'}`}
-          aria-label={copied ? '已複製' : '複製程式碼'}
+          aria-label={copied ? t("已複製") : t("複製程式碼")}
         >
           {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
-          {copied ? '已複製' : '複製'}
+          {copied ? t("已複製") : t("複製")}
           </button>
         </span>
       </div>

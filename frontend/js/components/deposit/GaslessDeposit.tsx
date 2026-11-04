@@ -1,4 +1,5 @@
 'use client'
+import { t, lazy } from '@/libs/i18n'
 
 /**
  * Gasless 入金（規格 v3 §13.2）：使用者只簽 USDC 的 EIP-3009 ReceiveWithAuthorization，由沒有鏈上特權的代送者送出並付 gas。
@@ -29,13 +30,13 @@ import { queryKeys } from '@/libs/query-keys'
 
 type Address = `0x${string}`
 
-const STEPS = [
-  { key: 'check', label: '核對合約' },
-  { key: 'sign', label: '簽署 USDC 授權（免 gas）' },
-  { key: 'submit', label: '交給 Gateway 代送' },
-  { key: 'relay', label: '代送上鏈' },
-  { key: 'sync', label: 'Gateway 入帳' },
-]
+const STEPS = lazy(() => ([
+  { key: 'check', label: t("核對合約") },
+  { key: 'sign', label: t("簽署 USDC 授權（免 gas）") },
+  { key: 'submit', label: t("交給 Gateway 代送") },
+  { key: 'relay', label: t("代送上鏈") },
+  { key: 'sync', label: t("Gateway 入帳") },
+]))
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -57,33 +58,33 @@ export default function GaslessDeposit() {
   const net = amount !== null && fee !== null ? amount - fee : null
   const amountError = useMemo(() => {
     if (!config || amountText.trim() === '') return null
-    if (amount === null || amount <= BigInt(0)) return '請輸入大於 0 的金額，小數最多 6 位。'
-    if (fee !== null && amount <= fee) return '金額必須大於代送手續費。'
+    if (amount === null || amount <= BigInt(0)) return t("請輸入大於 0 的金額，小數最多 6 位。")
+    if (fee !== null && amount <= fee) return t("金額必須大於代送手續費。")
     const min = parseAmount(config.minAmount)
     const max = parseAmount(config.maxAmount)
-    if (net !== null && min !== null && net < min) return `扣除手續費後至少要 ${formatUsdc(config.minAmount)} USDC。`
-    if (max !== null && amount > max) return `單筆上限 ${formatUsdc(config.maxAmount)} USDC。`
+    if (net !== null && min !== null && net < min) return t("扣除手續費後至少要 {0} USDC。", formatUsdc(config.minAmount))
+    if (max !== null && amount > max) return t("單筆上限 {0} USDC。", formatUsdc(config.maxAmount))
     return null
   }, [config, amountText, amount, fee, net])
 
   const submit = () =>
     flow.run(async (ctx) => {
-      if (c.env.status !== 'ready' || !config) throw new FlowError('此部署未啟用 Gasless 入金，或設定尚未載入。')
-      if (amount === null || amountError || fee === null) throw new FlowError(amountError ?? '請輸入金額。')
+      if (c.env.status !== 'ready' || !config) throw new FlowError(t("此部署未啟用 Gasless 入金，或設定尚未載入。"))
+      if (amount === null || amountError || fee === null) throw new FlowError(amountError ?? t("請輸入金額。"))
       const meta = c.env.meta
       const session = await getSession(meta.chainId)
       const prepared = await ctx.step('check', async () => {
-        if (config.chainId !== meta.chainId) throw new FlowError('Gasless 設定的鏈與目前的部署不同。')
-        if (!same(config.vault, meta.deployment.contracts.vault)) throw new FlowError('Gasless 設定的 Vault 與目前的部署不同。')
-        if (!same(config.nonceTag, DEPOSIT_TAG)) throw new FlowError('Gateway 回報的 nonce 標籤與合約不同。')
+        if (config.chainId !== meta.chainId) throw new FlowError(t("Gasless 設定的鏈與目前的部署不同。"))
+        if (!same(config.vault, meta.deployment.contracts.vault)) throw new FlowError(t("Gasless 設定的 Vault 與目前的部署不同。"))
+        if (!same(config.nonceTag, DEPOSIT_TAG)) throw new FlowError(t("Gateway 回報的 nonce 標籤與合約不同。"))
         const { usdc } = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { router: config.router })
-        if (!same(config.usdc, usdc)) throw new FlowError('Gasless 設定的 USDC 與 Vault 的不同。')
+        if (!same(config.usdc, usdc)) throw new FlowError(t("Gasless 設定的 USDC 與 Vault 的不同。"))
         const domain = config.usdcDomain
         if (!domain || !same(domain.verifyingContract, usdc) || domain.chainId !== meta.chainId) {
-          throw new FlowError('USDC 的簽名 domain 與 Vault 的 USDC 不符，沒有簽名。')
+          throw new FlowError(t("USDC 的簽名 domain 與 Vault 的 USDC 不符，沒有簽名。"))
         }
         const balance = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
-        if (balance < amount) throw new FlowError(`錢包中只有 ${formatUsdc(balance.toString())} USDC。`)
+        if (balance < amount) throw new FlowError(t("錢包中只有 {0} USDC。", formatUsdc(balance.toString())))
         const salt = randomBytes32()
         const nonce = depositRouterNonce({ chainId: meta.chainId, router: config.router, beneficiary: session.account, fee, feeRecipient: config.feeRecipient, salt })
         const onChainNonce = await session.publicClient.readContract({
@@ -92,11 +93,11 @@ export default function GaslessDeposit() {
           functionName: 'depositNonce',
           args: [session.account, fee, config.feeRecipient as Address, salt],
         })
-        if (!same(onChainNonce, nonce)) throw new FlowError('本機計算的 nonce 與 Router 不同，沒有簽名。')
+        if (!same(onChainNonce, nonce)) throw new FlowError(t("本機計算的 nonce 與 Router 不同，沒有簽名。"))
         const block = await session.publicClient.getBlock()
         const validity = Math.max(config.minValiditySeconds + 600, 1800)
         const validBefore = block.timestamp + BigInt(validity)
-        ctx.detail('check', `授權有效到鏈上時間 +${Math.round(validity / 60)} 分鐘`)
+        ctx.detail('check', t("授權有效到鏈上時間 +{0} 分鐘", Math.round(validity / 60)))
         return { domain, salt, nonce, validBefore }
       })
       const signature = await ctx.step('sign', () =>
@@ -127,7 +128,7 @@ export default function GaslessDeposit() {
           signature,
         })
         setRequest(r)
-        ctx.detail('submit', `請求 ${r.id.slice(0, 8)}…${r.replay ? '（同一份簽名，沿用既有請求）' : ''}`)
+        ctx.detail('submit', t("請求 {0}…{1}", r.id.slice(0, 8), r.replay ? t("（同一份簽名，沿用既有請求）") : ''))
         return r
       })
 
@@ -139,29 +140,29 @@ export default function GaslessDeposit() {
           latest = await fetchRelayRequest(accepted.id).catch(() => latest)
           setRequest(latest)
           if (latest.txHash) ctx.tx('relay', latest.txHash)
-          ctx.detail('relay', `代送狀態：${latest.status}${latest.external ? '（由其他送出者完成）' : ''}`)
+          ctx.detail('relay', t("代送狀態：{0}{1}", latest.status, latest.external ? t("（由其他送出者完成）") : ''))
           if (latest.status === 'CONFIRMED') return
           if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(latest.status)) {
-            throw new FlowError(`代送沒有完成（${latest.status}）。資金沒有變動${latest.lastError ? `：${latest.lastError.slice(0, 120)}` : ''}。`)
+            throw new FlowError(t("代送沒有完成（{0}）。資金沒有變動{1}。", latest.status, latest.lastError ? t("：{0}", latest.lastError.slice(0, 120)) : ''))
           }
           await sleep(4_000)
         }
-        throw new FlowError('代送等待逾時。授權過期前仍可能被送出，請稍後到總覽確認餘額。')
+        throw new FlowError(t("代送等待逾時。授權過期前仍可能被送出，請稍後到總覽確認餘額。"))
       })
-      ctx.mark('sync', 'active', '等待區塊達到 safe finality…')
+      ctx.mark('sync', 'active', t("等待區塊達到 safe finality…"))
       const syncDeadline = Date.now() + 5 * 60_000
       while (Date.now() < syncDeadline && !latest.credit?.ledgerApplied) {
         await sleep(5_000)
         latest = await fetchRelayRequest(accepted.id).catch(() => latest)
         setRequest(latest)
       }
-      ctx.mark('sync', latest.credit?.ledgerApplied ? 'done' : 'pending', latest.credit?.ledgerApplied ? `已入帳 ${formatUsdc(latest.netAmount)} USDC` : '交易已生效；區塊達到 safe finality 後會自動入帳。')
+      ctx.mark('sync', latest.credit?.ledgerApplied ? 'done' : 'pending', latest.credit?.ledgerApplied ? t("已入帳 {0} USDC", formatUsdc(latest.netAmount)) : t("交易已生效；區塊達到 safe finality 後會自動入帳。"))
       if (c.scope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, c.address) })
       setAmountText('')
     })
 
   if (c.env.status === 'ready' && !enabledInMeta) {
-    return <div className="card card-body text-sm text-text-muted">此部署未啟用 Gasless 入金（GASLESS_ENABLED）。可改用錢包入金或跨鏈入金。</div>
+    return <div className="card card-body text-sm text-text-muted">{t("此部署未啟用 Gasless 入金（GASLESS_ENABLED）。可改用錢包入金或跨鏈入金。")}</div>
   }
 
   return (
@@ -169,12 +170,10 @@ export default function GaslessDeposit() {
       <section className="card" aria-labelledby="gasless-deposit">
         <div className="card-header">
           <h2 id="gasless-deposit" className="card-title">
-            免 gas 入金
-          </h2>
+            {t("免 gas 入金")}</h2>
           <span className="flex items-center gap-1 text-xs text-text-muted">
             <Fuel size={13} aria-hidden />
-            不需要持有 ETH
-          </span>
+            {t("不需要持有 ETH")}</span>
         </div>
         <div className="card-body space-y-5">
           {gate.notice}
@@ -184,24 +183,24 @@ export default function GaslessDeposit() {
             <>
               <AmountField
                 id="gasless-amount"
-                label="授權金額（含手續費）"
+                label={t("授權金額（含手續費）")}
                 value={amountText}
                 onChange={setAmountText}
                 error={amountError}
-                hint={`單筆 ${formatUsdc(config.minAmount)}～${formatUsdc(config.maxAmount)} USDC`}
+                hint={t("單筆 {0}～{1} USDC", formatUsdc(config.minAmount), formatUsdc(config.maxAmount))}
                 disabled={flow.busy}
               />
               <dl className="space-y-1.5 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
                 <div className="flex justify-between">
-                  <dt className="text-text-secondary">代送手續費（從金額扣除）</dt>
+                  <dt className="text-text-secondary">{t("代送手續費（從金額扣除）")}</dt>
                   <dd className="tabular-nums text-ink">{formatUsdc(config.minFee)} USDC</dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-text-secondary">存入 Vault</dt>
+                  <dt className="text-text-secondary">{t("存入 Vault")}</dt>
                   <dd className="font-semibold tabular-nums text-ink">{net !== null && net > BigInt(0) ? `${formatUsdc(net.toString())} USDC` : '—'}</dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-text-secondary">手續費收款人</dt>
+                  <dt className="text-text-secondary">{t("手續費收款人")}</dt>
                   <dd className="truncate font-mono text-xs text-text-secondary" title={config.feeRecipient}>
                     {config.feeRecipient.slice(0, 10)}…
                   </dd>
@@ -215,17 +214,16 @@ export default function GaslessDeposit() {
                 onClick={submit}
                 disabled={!gate.ok || flow.busy || amount === null || amountError !== null}
               >
-                簽名並交給代送
-              </TxActionButton>
+                {t("簽名並交給代送")}</TxActionButton>
             </>
           )}
         </div>
       </section>
       <aside className="space-y-4">
         <div className="card card-body">
-          <p className="mb-3 text-sm font-medium text-ink">進度</p>
+          <p className="mb-3 text-sm font-medium text-ink">{t("進度")}</p>
           <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
-          {request && <p className="mt-3 break-all text-2xs text-text-muted">請求編號 {request.id}</p>}
+          {request && <p className="mt-3 break-all text-2xs text-text-muted">{t("請求編號")} {request.id}</p>}
         </div>
       </aside>
     </div>

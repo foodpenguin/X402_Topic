@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 支付憑證（P02 資料表＋右側明細抽屜）。
@@ -45,7 +46,7 @@ export default function CredentialsView() {
   return (
     <>
       <PageHeader
-        title="支付憑證"
+        title={t("支付憑證")}
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -54,15 +55,13 @@ export default function CredentialsView() {
         <AccountBar account={c.account} />
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="segmented" role="group" aria-label="憑證方向">
+          <div className="segmented" role="group" aria-label={t("憑證方向")}>
             <button type="button" aria-pressed={role === 'user'} onClick={() => setRole('user')}>
-              我付出的
-            </button>
+              {t("我付出的")}</button>
             <button type="button" aria-pressed={role === 'provider'} onClick={() => setRole('provider')}>
-              我收到的（供應商）
-            </button>
+              {t("我收到的（供應商）")}</button>
           </div>
-          {role === 'provider' && <p className="text-xs text-text-muted">供應商收到的憑證不提供狀態篩選（Gateway 端點未支援）。</p>}
+          {role === 'provider' && <p className="text-xs text-text-muted">{t("供應商收到的憑證不提供狀態篩選（Gateway 端點未支援）。")}</p>}
         </div>
 
         <CredentialTable
@@ -76,14 +75,15 @@ export default function CredentialsView() {
           onSelect={setSelected}
           idleMessage={c.idleMessage}
           waiting={c.waiting}
-          title={role === 'user' ? '我付出的憑證' : '我收到的憑證'}
+          title={role === 'user' ? t("我付出的憑證") : t("我收到的憑證")}
         />
       </div>
 
       <Drawer
         open={current !== null}
-        title="憑證明細"
-        subtitle={current ? `${role === 'user' ? '付給' : '來自'} ${shortAddress(role === 'user' ? current.providerAddress : current.userAddress)}` : undefined}
+        code="CREDENTIAL"
+        title={t("憑證明細")}
+        subtitle={current ? `${role === 'user' ? t("付給") : t("來自")} ${shortAddress(role === 'user' ? current.providerAddress : current.userAddress)}` : undefined}
         onClose={() => setSelected(null)}
       >
         {current && (

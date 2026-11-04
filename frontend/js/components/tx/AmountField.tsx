@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * USDC 金額輸入：只接受十進位、最多 6 位小數，不經過浮點數（parseUsdcInput）。
@@ -12,7 +13,7 @@ export default function AmountField({
   value,
   onChange,
   max,
-  maxLabel = '全部',
+  maxLabel = t("全部"),
   hint,
   error,
   disabled,

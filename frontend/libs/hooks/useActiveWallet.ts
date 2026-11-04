@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 目前使用的錢包（TASK-FE-A2）。
@@ -129,7 +130,7 @@ export const ActiveWalletContext = createContext<ActiveWalletState | null>(null)
 /** 取得目前使用的錢包狀態。必須在 AppProviders 之內使用。 */
 export function useActiveWallet(): ActiveWalletState {
   const value = useContext(ActiveWalletContext)
-  if (!value) throw new Error('useActiveWallet 必須在 AppProviders 之內使用')
+  if (!value) throw new Error(t("useActiveWallet 必須在 AppProviders 之內使用"))
   return value
 }
 

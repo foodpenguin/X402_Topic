@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 主控台外層（版面圖鑑 N01 左側固定導覽＋N07 響應式抽屜）。
@@ -32,6 +33,7 @@ import {
 import BrandMark from '@/js/components/brand/BrandMark'
 import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
+import LanguageSwitcher from '@/js/components/LanguageSwitcher'
 import { isAddressLike } from '@/libs/format'
 import { useStuck } from '@/libs/hooks/useStuck'
 import { readRole } from '@/libs/role'
@@ -92,7 +94,7 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   const groups = providerFirst ? [...consoleNav.slice(-1), ...consoleNav.slice(0, -1)] : consoleNav
 
   return (
-    <nav aria-label="主控台" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+    <nav aria-label={t("主控台")} className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
       {groups.map((group) => (
         <div key={group.group}>
           {collapsed ? (
@@ -132,9 +134,8 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
   if (collapsed) return null
   return (
     <div className="border-t-2 border-dashed border-line px-5 py-4">
-      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.titleZh}>
-        研究計畫原型 · 測試網
-        <span className="mt-0.5 block line-clamp-2 text-text-muted/80">{project.titleZh}</span>
+      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.primary}>
+        {t("研究計畫原型 · 測試網")}<span className="mt-0.5 block line-clamp-2 text-text-muted/80">{project.primary}</span>
       </Link>
     </div>
   )
@@ -181,7 +182,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
         }`}
       >
         <div className={`flex h-[var(--topbar-h)] items-center ${collapsed ? 'justify-center px-2' : 'px-5'}`}>
-          <Link href="/" aria-label="Settle402 首頁">
+          <Link href="/" aria-label={t("Settle402 首頁")}>
             <BrandMark iconOnly={collapsed} withTagline />
           </Link>
         </div>
@@ -195,24 +196,24 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
           className={`flex h-10 items-center gap-2 border-t-2 border-dashed border-line text-xs text-text-muted hover:bg-surface-muted hover:text-ink ${
             collapsed ? 'justify-center' : 'px-5'
           }`}
-          aria-label={collapsed ? '展開側欄' : '收合側欄'}
+          aria-label={collapsed ? t("展開側欄") : t("收合側欄")}
           aria-pressed={collapsed}
         >
           {collapsed ? <PanelLeftOpen size={20} className="shrink-0" aria-hidden /> : <PanelLeftClose size={18} className="shrink-0" aria-hidden />}
-          {!collapsed && '收合'}
+          {!collapsed && t("收合")}
         </button>
       </aside>
 
       {/* 手機抽屜 */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="主控台選單">
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label={t("主控台選單")}>
           <div className="animate-overlay absolute inset-0 bg-ink/30" onClick={() => setDrawerOpen(false)} aria-hidden />
           <div className="animate-drawer-left absolute inset-y-0 left-0 flex w-[min(80vw,var(--sidebar-w))] flex-col rounded-r-[20px] bg-surface shadow-pop">
             <div className="flex h-[var(--topbar-h)] items-center justify-between px-4">
-              <Link href="/" aria-label="Settle402 首頁">
+              <Link href="/" aria-label={t("Settle402 首頁")}>
                 <BrandMark withTagline />
               </Link>
-              <button type="button" className="btn-ghost !p-2" onClick={() => setDrawerOpen(false)} aria-label="關閉選單">
+              <button type="button" className="btn-ghost !p-2" onClick={() => setDrawerOpen(false)} aria-label={t("關閉選單")}>
                 <X size={18} />
               </button>
             </div>
@@ -230,15 +231,14 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
       <div className={`transition-[padding] duration-[240ms] ease-out ${collapsed ? 'lg:pl-[var(--sidebar-w-collapsed)]' : 'lg:pl-[var(--sidebar-w)]'}`}>
         <header className="topbar sticky top-0 z-20" data-stuck={stuck}>
           <div className="topbar-in flex h-[var(--topbar-h)] items-center gap-3 bg-surface-subtle px-4 md:px-6">
-          <button type="button" className="btn-ghost -ml-2 !p-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label="開啟選單" aria-expanded={drawerOpen}>
+          <button type="button" className="btn-ghost -ml-2 !p-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label={t("開啟選單")} aria-expanded={drawerOpen}>
             <Menu size={20} />
           </button>
-          <Link href="/" className="lg:hidden" aria-label="Settle402 首頁">
+          <Link href="/" className="lg:hidden" aria-label={t("Settle402 首頁")}>
             <BrandMark iconOnly />
           </Link>
           <p className="hidden min-w-0 truncate text-sm text-text-muted sm:block">
-            主控台
-            {current && (
+            {t("主控台")}{current && (
               <>
                 <span className="mx-2 text-line-strong">/</span>
                 <span className="font-medium text-ink">{current.label}</span>
@@ -250,6 +250,12 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
               <NetworkStatus />
             </span>
             <WalletControl />
+            <span className="hidden sm:inline-flex">
+              <LanguageSwitcher />
+            </span>
+            <span className="sm:hidden">
+              <LanguageSwitcher compact />
+            </span>
           </div>
           </div>
         </header>

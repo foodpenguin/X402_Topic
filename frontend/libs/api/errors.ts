@@ -1,3 +1,4 @@
+import { t, lazy } from '@/libs/i18n'
 /**
  * Gateway API 錯誤型別與中文訊息（TASK-FE-A3）。
  *
@@ -24,64 +25,64 @@ export interface ApiErrorInit {
   serverMessage?: string | null
 }
 
-export const GATEWAY_UNREACHABLE_MESSAGE = '無法連線至 Gateway'
+export const GATEWAY_UNREACHABLE_MESSAGE = t("無法連線至 Gateway")
 
-const CODE_MESSAGES: Record<number, string> = {
-  40001: '請求格式錯誤',
-  40010: '地址格式錯誤',
-  40402: '此地址尚未註冊為供應商',
-  40404: '找不到這筆跨鏈入金',
-  40405: '找不到這筆代送請求',
-  40401: '找不到這張憑證',
-  40016: '不支援的鏈',
-  40011: '金額格式錯誤或不足以支付費用',
-  40012: '可用餘額不足',
-  40013: '簽名無效或已超過有效時間，請重新簽名',
-  40018: '這份簽名已經使用過',
-  40031: '供應商有進行中的爭議，出金暫停',
-  40043: '超過每日出金上限',
-  40044: '低於最低出金金額',
-  40047: '金額超過鏈上已結算的餘額，請等下一批結算（每小時）後再試',
-  40048: '帳戶帳本有差額待對帳，暫停資金操作',
-  40049: '帳戶有進行中的 Exit，暫停簽發與出金',
-  40051: '手續費低於目前的下限',
-  40052: '授權尚未生效或有效時間太短，請重新簽名',
-  40053: '錢包中的 USDC 不足以支付授權的金額',
-  40054: '找不到把這個代幣換成 USDC 的路徑',
-  40100: '簽名驗證失敗（帳戶、時間或簽名不符）',
-  40300: '沒有權限查詢這筆資料',
-  40902: 'Nonce 已被使用，需要人工處理',
-  40908: '這張憑證屬於先前的部署，無法在此處理',
-  50003: '此部署未啟用這項功能',
-  42901: '請求過於頻繁',
-  42902: '此帳戶的代送次數已用完，請自行送出交易或稍後再試',
-  50000: 'Gateway 內部錯誤',
-  50002: 'Gateway 的簽署服務暫時無法使用',
-  50301: '鏈上狀態暫時無法取得，資金操作已暫停',
-  50302: 'Indexer 有未處理的缺口影響此帳戶，資金操作已暫停',
-}
+const CODE_MESSAGES: Record<number, string> = lazy(() => ({
+  40001: t("請求格式錯誤"),
+  40010: t("地址格式錯誤"),
+  40402: t("此地址尚未註冊為供應商"),
+  40404: t("找不到這筆跨鏈入金"),
+  40405: t("找不到這筆代送請求"),
+  40401: t("找不到這張憑證"),
+  40016: t("不支援的鏈"),
+  40011: t("金額格式錯誤或不足以支付費用"),
+  40012: t("可用餘額不足"),
+  40013: t("簽名無效或已超過有效時間，請重新簽名"),
+  40018: t("這份簽名已經使用過"),
+  40031: t("供應商有進行中的爭議，出金暫停"),
+  40043: t("超過每日出金上限"),
+  40044: t("低於最低出金金額"),
+  40047: t("金額超過鏈上已結算的餘額，請等下一批結算（每小時）後再試"),
+  40048: t("帳戶帳本有差額待對帳，暫停資金操作"),
+  40049: t("帳戶有進行中的 Exit，暫停簽發與出金"),
+  40051: t("手續費低於目前的下限"),
+  40052: t("授權尚未生效或有效時間太短，請重新簽名"),
+  40053: t("錢包中的 USDC 不足以支付授權的金額"),
+  40054: t("找不到把這個代幣換成 USDC 的路徑"),
+  40100: t("簽名驗證失敗（帳戶、時間或簽名不符）"),
+  40300: t("沒有權限查詢這筆資料"),
+  40902: t("Nonce 已被使用，需要人工處理"),
+  40908: t("這張憑證屬於先前的部署，無法在此處理"),
+  50003: t("此部署未啟用這項功能"),
+  42901: t("請求過於頻繁"),
+  42902: t("此帳戶的代送次數已用完，請自行送出交易或稍後再試"),
+  50000: t("Gateway 內部錯誤"),
+  50002: t("Gateway 的簽署服務暫時無法使用"),
+  50301: t("鏈上狀態暫時無法取得，資金操作已暫停"),
+  50302: t("Indexer 有未處理的缺口影響此帳戶，資金操作已暫停"),
+}))
 
 function defaultMessage(init: ApiErrorInit): string {
   switch (init.kind) {
     case 'network':
-      return GATEWAY_UNREACHABLE_MESSAGE
+      return t("無法連線至 Gateway")
     case 'timeout':
-      return 'Gateway 回應逾時'
+      return t("Gateway 回應逾時")
     case 'aborted':
-      return '請求已取消'
+      return t("請求已取消")
     case 'invalid_response':
-      return 'Gateway 回應格式不符預期'
+      return t("Gateway 回應格式不符預期")
     case 'config':
-      return '前端設定錯誤，請求未送出'
+      return t("前端設定錯誤，請求未送出")
     case 'http': {
       if (typeof init.code === 'number' && CODE_MESSAGES[init.code]) return CODE_MESSAGES[init.code]
       const status = init.status ?? 0
-      if (status === 400) return '請求格式錯誤'
-      if (status === 404) return '找不到資源（請確認 API 位址是否包含 /v1）'
+      if (status === 400) return t("請求格式錯誤")
+      if (status === 404) return t("找不到資源（請確認 API 位址是否包含 /v1）")
       if (status === 429) return CODE_MESSAGES[42901]
-      if (status === 503) return 'Gateway 服務暫時不可用'
-      if (status >= 500) return `Gateway 發生錯誤（HTTP ${status}）`
-      return `請求失敗（HTTP ${status}）`
+      if (status === 503) return t("Gateway 服務暫時不可用")
+      if (status >= 500) return t("Gateway 發生錯誤（HTTP {0}）", status)
+      return t("請求失敗（HTTP {0}）", status)
     }
   }
 }
@@ -116,7 +117,7 @@ export function toApiError(value: unknown): ApiError {
   if (isApiError(value)) return value
   if (value instanceof Error && value.name === 'AbortError') return new ApiError({ kind: 'aborted' })
   if (value instanceof TypeError) return new ApiError({ kind: 'network' })
-  return new ApiError({ kind: 'invalid_response', message: '發生未預期的錯誤' })
+  return new ApiError({ kind: 'invalid_response', message: t("發生未預期的錯誤") })
 }
 
 const RETRY_AFTER_MAX_SEC = 300
@@ -191,9 +192,9 @@ export function isRateLimited(error: unknown): boolean {
 export function describeApiError(error: ApiError): string {
   if (isRateLimited(error)) {
     return error.retryAfterSec !== null
-      ? `請求過於頻繁，${error.retryAfterSec} 秒後自動重試`
-      : '請求過於頻繁，稍後自動重試'
+      ? t("請求過於頻繁，{0} 秒後自動重試", error.retryAfterSec)
+      : t("請求過於頻繁，稍後自動重試")
   }
-  if (error.kind === 'timeout') return 'Gateway 回應逾時（10 秒）'
+  if (error.kind === 'timeout') return t("Gateway 回應逾時（10 秒）")
   return error.message
 }

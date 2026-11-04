@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 跨鏈入金的純函式（規格 v3 §12）：金額解析、hookData 編碼、intentId、進度步驟。
  * 不含任何 React 或網路請求，可直接以 node 測試。金額一律以 BigInt（USDC 最小單位）計算。
@@ -29,7 +30,7 @@ export function parseUsdcInput(text: string): bigint | null {
 
 /** 地址 → 左側補零的 bytes32（CCTP 的 mintRecipient／destinationCaller 格式）。 */
 export function addressToBytes32(address: string): `0x${string}` {
-  if (!ADDRESS_RE.test(address)) throw new Error('地址格式錯誤')
+  if (!ADDRESS_RE.test(address)) throw new Error(t("地址格式錯誤"))
   return `0x${'0'.repeat(24)}${address.slice(2).toLowerCase()}`
 }
 
@@ -42,9 +43,9 @@ export function randomSalt(): `0x${string}` {
 
 /** hookData = abi.encode(address beneficiary, bytes32 salt)，固定 64 bytes。 */
 export function encodeHookData(beneficiary: string, salt: string): `0x${string}` {
-  if (!ADDRESS_RE.test(beneficiary)) throw new Error('受益人地址格式錯誤')
-  if (/^0x0{40}$/.test(beneficiary)) throw new Error('受益人不可為零地址')
-  if (!BYTES32_RE.test(salt)) throw new Error('salt 必須是 32 bytes')
+  if (!ADDRESS_RE.test(beneficiary)) throw new Error(t("受益人地址格式錯誤"))
+  if (/^0x0{40}$/.test(beneficiary)) throw new Error(t("受益人不可為零地址"))
+  if (!BYTES32_RE.test(salt)) throw new Error(t("salt 必須是 32 bytes"))
   return `${addressToBytes32(beneficiary)}${salt.slice(2).toLowerCase()}`
 }
 
@@ -164,26 +165,26 @@ export function crossChainConfigProblems(
   scope: { chainId: number; vault: string }
 ): string[] {
   const problems: string[] = []
-  if (config.destination.chainId !== scope.chainId) problems.push('跨鏈設定的目標鏈與目前的部署不同')
-  if (!sameAddress(config.destination.vault, scope.vault)) problems.push('跨鏈設定的 Vault 與目前的部署不同')
+  if (config.destination.chainId !== scope.chainId) problems.push(t("跨鏈設定的目標鏈與目前的部署不同"))
+  if (!sameAddress(config.destination.vault, scope.vault)) problems.push(t("跨鏈設定的 Vault 與目前的部署不同"))
   const destPin = cctpPin(config.destination.chainId)
   if (destPin) {
-    if (destPin.domain !== config.destination.domain) problems.push('目標鏈的 CCTP domain 與 Circle 公布的不同')
-    if (!sameAddress(destPin.usdc, config.destination.usdc)) problems.push('目標鏈的 USDC 位址與 Circle 公布的不同')
+    if (destPin.domain !== config.destination.domain) problems.push(t("目標鏈的 CCTP domain 與 Circle 公布的不同"))
+    if (!sameAddress(destPin.usdc, config.destination.usdc)) problems.push(t("目標鏈的 USDC 位址與 Circle 公布的不同"))
   } else if (!isLocalChain(config.destination.chainId)) {
-    problems.push('前端沒有目標鏈的 Circle 合約位址可供核對')
+    problems.push(t("前端沒有目標鏈的 Circle 合約位址可供核對"))
   }
   for (const source of config.sources) {
     const pin = cctpPin(source.chainId)
     if (!pin) {
-      if (!isLocalChain(source.chainId)) problems.push(`前端沒有來源鏈 ${source.chainId} 的 Circle 合約位址可供核對`)
+      if (!isLocalChain(source.chainId)) problems.push(t("前端沒有來源鏈 {0} 的 Circle 合約位址可供核對", source.chainId))
       continue
     }
-    if (pin.domain !== source.domain) problems.push(`來源鏈 ${source.chainId} 的 CCTP domain 與 Circle 公布的不同`)
+    if (pin.domain !== source.domain) problems.push(t("來源鏈 {0} 的 CCTP domain 與 Circle 公布的不同", source.chainId))
     if (!sameAddress(pin.tokenMessenger, source.tokenMessenger)) {
-      problems.push(`來源鏈 ${source.chainId} 的 TokenMessenger 位址與 Circle 公布的不同`)
+      problems.push(t("來源鏈 {0} 的 TokenMessenger 位址與 Circle 公布的不同", source.chainId))
     }
-    if (!sameAddress(pin.usdc, source.usdc)) problems.push(`來源鏈 ${source.chainId} 的 USDC 位址與 Circle 公布的不同`)
+    if (!sameAddress(pin.usdc, source.usdc)) problems.push(t("來源鏈 {0} 的 USDC 位址與 Circle 公布的不同", source.chainId))
   }
   return problems
 }

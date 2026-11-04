@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 資金操作的送出按鈕：進行中改成像素進度條（顯示目前步驟），完成時播放一次成功動畫
@@ -32,7 +33,7 @@ export default function TxActionButton({ status, steps, onClick, disabled, class
 
   if (status === 'running') {
     const active = steps.find((step) => step.state === 'active')
-    return <PixelProgress label={active ? `${active.label}…` : '處理中…'} className={wide ? 'w-full' : ''} />
+    return <PixelProgress label={active ? `${active.label}…` : t("處理中…")} className={wide ? 'w-full' : ''} />
   }
 
   return (
