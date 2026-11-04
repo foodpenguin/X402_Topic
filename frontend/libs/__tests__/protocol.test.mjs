@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -13,14 +14,17 @@ import {
   disputeTimeline,
   evidenceHashOf,
   exitPhase,
+  exitProgress,
   exitWindowSec,
   parseDecimalInput,
   parsePubKeyInput,
   receiveAuthorizationTypedData,
+  signatureTimestamp,
   splitSignature,
   validateEndpointInput,
   withdrawRequestTypedData,
 } from '../protocol.ts'
+import { fetchMeta } from '../api/endpoints.ts'
 
 // ── 以後端的實作交叉核對（Backend/src/core/eip712.js，ethers v6）──────────────
 // 需要先在 Backend/ 安裝套件（npm ci）；沒有安裝時，交叉核對的測試標為略過，其餘照常執行。
@@ -173,4 +177,102 @@ test('任意小數位的數量輸入：不經過浮點數', () => {
   assert.equal(parseDecimalInput('-1', 6), null)
   assert.equal(parseDecimalInput('1e3', 6), null)
   assert.equal(parseDecimalInput('7', 0), BigInt(7))
+})
+
+test('Exit 進度只用這次 Exit 自己的發起與可領取時間：挑戰期在途中被調整，進度不變（F-8）', () => {
+  // 發起於 1000、可領取於 1000 + 46800；之後 owner 把挑戰期改短，getExitWindow() 變成 10000，但這次 Exit 不受影響
+  const requestedAt = 1000
+  const claimableAt = 1000 + 46800
+  assert.equal(exitProgress(requestedAt, claimableAt, 1000 + 23400), 50)
+  assert.equal(exitProgress(requestedAt, claimableAt, 0), 0)
+  assert.equal(exitProgress(requestedAt, claimableAt, claimableAt + 1), 100)
+  assert.equal(exitProgress(500, 500, 400), 0)
+  assert.equal(exitProgress(500, 500, 500), 100)
+})
+
+test('簽名時間戳以 /meta 的 serverTime 校正：本機時鐘快 600 秒時仍落在 Gateway 的 300 秒窗口內（F-3）', async () => {
+  const skewSec = 600
+  const serverNow = () => Math.floor(Date.now() / 1000) - skewSec
+  const fetchImpl = async () =>
+    new Response(
+      JSON.stringify({
+        chainId: 84532,
+        caip2: 'eip155:84532',
+        deployment: { deployBlock: 1, contracts: { vault: VAULT } },
+        usdcDecimals: 6,
+        params: {},
+        indexer: { status: 'synced' },
+        serverTime: serverNow(),
+      }),
+      { status: 200 }
+    )
+  const meta = await fetchMeta({ baseUrl: 'http://gateway.test/v1', fetchImpl })
+  assert.equal(typeof meta.fetchedAtMs, 'number')
+  assert.ok(Math.abs(meta.fetchedAtMs - Date.now()) < 5_000)
+  const timestamp = signatureTimestamp(meta, Date.now())
+  assert.ok(Math.abs(timestamp - serverNow()) <= 300, `時間戳 ${timestamp} 與伺服器時間 ${serverNow()} 相差超過 300 秒`)
+  // 未校正（舊行為）會差 600 秒，Gateway 拒絕
+  assert.ok(Math.abs(Math.floor(Date.now() / 1000) - serverNow()) > 300)
+  // 沒有 meta 或 serverTime 時退回本機時間
+  assert.equal(signatureTimestamp(null, 1_790_000_000_500), 1_790_000_000)
+})
+
+test('前端手寫的 ABI（函式、事件、自訂錯誤）與後端由合約產生的 ABI 一致；合約新增的項目不影響', async () => {
+  const generated = JSON.parse(readFileSync(path.resolve(here, '../../../Backend/src/chain/abis.generated.json'), 'utf8'))
+  const { CONTRACT_ERRORS, DEPOSIT_ROUTER_ABI, DISPUTE_ABI, EXIT_MANAGER_ABI, REGISTRY_ABI, VAULT_ABI } = await import('../contracts.ts')
+  const type = (x) => (x.type.startsWith('tuple') ? `(${x.components.map(type).join(',')})${x.type.slice(5)}` : x.type)
+  const sig = (f) =>
+    `${f.type} ${f.name}(${(f.inputs ?? []).map((i) => type(i) + (f.type === 'event' && i.indexed ? ' indexed' : '')).join(',')})` +
+    `${f.outputs?.length ? `->(${f.outputs.map(type).join(',')})` : ''}${f.stateMutability ? ` ${f.stateMutability}` : ''}`
+  const handwritten = { ExitManager: EXIT_MANAGER_ABI, Vault: VAULT_ABI, DepositRouter: DEPOSIT_ROUTER_ABI, Dispute: DISPUTE_ABI, Registry: REGISTRY_ABI }
+  for (const [contract, abi] of Object.entries(handwritten)) {
+    for (const entry of abi) {
+      const match = generated[contract].find((g) => g.type === entry.type && g.name === entry.name && (g.inputs ?? []).length === (entry.inputs ?? []).length)
+      assert.ok(match, `${contract}.${entry.name} 不在合約的 ABI 中`)
+      assert.equal(sig(entry), sig(match), `${contract}.${entry.name}`)
+    }
+  }
+  // Exit 新版（C-1／C-2）的函式與事件都在
+  for (const name of ['releaseChallenges', 'finalizeExitWithRelease', 'getOutstandingChallenged', 'getChallengedIds', 'getChallengeInfo', 'MAX_RELEASE_ITEMS', 'ExitChallengeRecorded', 'ChallengeReleased']) {
+    assert.ok(EXIT_MANAGER_ABI.some((f) => f.name === name), name)
+  }
+  const errors = new Set(Object.values(generated).flat().filter((x) => x.type === 'error').map((x) => `${x.name}(${x.inputs.map(type).join(',')})`))
+  for (const error of CONTRACT_ERRORS) assert.ok(errors.has(`${error.name}(${error.inputs.map(type).join(',')})`), error.name)
+})
+
+test('Exit 領取計畫（C-1／C-2）：挑戰不扣申報額；已結算或過期的挑戰釋放後才領取', async () => {
+  const { exitClaimPlan, isChallengeReleasable } = await import('../protocol.ts')
+  const id = (n) => '0x' + String(n).padStart(64, '0')
+  const usdc = (n) => BigInt(n) * BigInt(1_000_000)
+  // C-1：餘額 100、requestExit(50)、挑戰 30（仍可能結算）→ 實付 50（舊版只付 20）
+  const c1 = exitClaimPlan({ amount: usdc(50), available: usdc(100), outstanding: usdc(30), items: [{ macaroonId: id(1), cap: usdc(30), settleDeadline: 2000, settled: false }], chainNowSec: 1000, maxItems: 500 })
+  assert.equal(c1.payout, usdc(50))
+  assert.deepEqual(c1.chunks, [])
+  // C-2：requestExit(100)、挑戰 30、領取前結算 30（餘額剩 70）→ 釋放後實付 70（舊版只付 40）
+  const c2 = exitClaimPlan({ amount: usdc(100), available: usdc(70), outstanding: usdc(30), items: [{ macaroonId: id(1), cap: usdc(30), settleDeadline: 2000, settled: true }], chainNowSec: 1000, maxItems: 500 })
+  assert.equal(c2.payout, usdc(70))
+  assert.deepEqual(c2.chunks, [[id(1)]])
+  // 過了結算期限未結算 → 釋放後全額；剛好等於期限時仍可能結算
+  const item = { macaroonId: id(2), cap: usdc(30), settleDeadline: 1000, settled: false }
+  assert.equal(isChallengeReleasable(item, 1000), false)
+  assert.equal(isChallengeReleasable(item, 1001), true)
+  assert.equal(exitClaimPlan({ amount: usdc(100), available: usdc(100), outstanding: usdc(30), items: [item], chainNowSec: 1001, maxItems: 500 }).payout, usdc(100))
+  // 已釋放（cap 0）的略過；上限大於餘額時飽和為 0，不會出現負數
+  const saturated = exitClaimPlan({ amount: usdc(10), available: usdc(5), outstanding: usdc(30), items: [{ ...item, cap: BigInt(0), settled: true }], chainNowSec: 5000, maxItems: 500 })
+  assert.equal(saturated.payout, BigInt(0))
+  assert.equal(saturated.releasable.length, 0)
+  // 超過每批上限時分批
+  const many = Array.from({ length: 7 }, (_, i) => ({ macaroonId: id(i + 10), cap: usdc(1), settleDeadline: 0, settled: false }))
+  const chunked = exitClaimPlan({ amount: usdc(10), available: usdc(10), outstanding: usdc(7), items: many, chainNowSec: 1, maxItems: 3 })
+  assert.deepEqual(chunked.chunks.map((c) => c.length), [3, 3, 1])
+  assert.equal(chunked.outstandingAfter, BigInt(0))
+})
+
+test('舊版 ExitManager 偵測：合約 revert 或回傳空資料才算「沒有這個函式」，RPC 連線錯誤不算', async () => {
+  const { ContractFunctionZeroDataError, ContractFunctionRevertedError, HttpRequestError } = await import('viem')
+  const { isMissingContractFunction } = await import('../onchain.ts')
+  assert.equal(isMissingContractFunction(new ContractFunctionZeroDataError({ functionName: 'getOutstandingChallenged' })), true)
+  assert.equal(isMissingContractFunction(new ContractFunctionRevertedError({ abi: [], functionName: 'getOutstandingChallenged' })), true)
+  assert.equal(isMissingContractFunction(new HttpRequestError({ url: 'http://rpc.invalid' })), false)
+  assert.equal(isMissingContractFunction(new Error('boom')), false)
 })

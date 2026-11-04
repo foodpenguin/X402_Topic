@@ -191,6 +191,7 @@ export default function ProviderDashboardView() {
                 value={data ? formatUsdc(data.totalEarned) : null}
                 unit="USDC"
                 loading={loading && !data}
+                hint={t("含待上鏈收益；爭議退款後扣減")}
               />
               <Stat
                 tone="panel"

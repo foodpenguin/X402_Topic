@@ -4,13 +4,13 @@ import { t } from '@/libs/i18n'
 /**
  * 簽名查詢（AuthQuery，規格 v3 §4）：結算證據只給憑證的使用者或供應商本人下載。
  * 由錢包簽署 {account, macaroonId, timestamp}；macaroonId 為請求路徑上的 ID，整批匯出為 "*"。
- * 簽名只用於這一次查詢（Gateway 以時間窗驗證），不授權任何資金操作。
+ * 簽名只用於這一次查詢（Gateway 以 300 秒的時間窗驗證；整批匯出時間較長時會再簽一次），不授權任何資金操作。
  */
 import { useCallback } from 'react'
 import type { AuthHeaders } from '@/libs/api/funds'
 import type { EnvironmentState } from '@/libs/environment'
 import { FlowError } from '@/libs/onchain'
-import { authQueryTypedData, requestTimestamp } from '@/libs/protocol'
+import { authQueryTypedData, signatureTimestamp } from '@/libs/protocol'
 import { useWalletSession } from '@/libs/hooks/useTxFlow'
 
 export function useAuthQuery(env: EnvironmentState) {
@@ -19,7 +19,8 @@ export function useAuthQuery(env: EnvironmentState) {
     async (scopeId: string): Promise<AuthHeaders> => {
       if (env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊，無法簽名。"))
       const session = await getSession(env.meta.chainId)
-      const timestamp = requestTimestamp(env.meta.serverTime, null, Date.now())
+      // 以 /meta 的 serverTime 校正本機時鐘（F-3）：電腦時間偏差超過 300 秒時仍在 Gateway 的時間窗內
+      const timestamp = signatureTimestamp(env.meta, Date.now())
       const typed = authQueryTypedData({
         chainId: env.meta.chainId,
         vault: env.meta.deployment.contracts.vault,

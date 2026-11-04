@@ -122,11 +122,18 @@ test('結算狀態：鏈上未知（null）與未結算分開；開爭議參數�
   )
 })
 
-test('結算證據：只接受 x402-evidence-v3，原始 JSON 原樣保留', () => {
+test('結算證據：只接受 x402-evidence-v3；證據包原樣保留；nextCursor 缺漏（舊版 Gateway）與 null 分開', () => {
   const body = { data: [{ macaroonId: ticket.macaroonId, status: 'SETTLED', onChainStatus: 'QUEUED', evidence: { version: 'x402-evidence-v3', chainId: 84532 } }], pagination: page }
   const parsed = parseEvidencePage(body)
-  assert.equal(parsed.raw, body)
+  assert.equal(parsed.data[0].evidence, body.data[0].evidence)
   assert.equal(parsed.data[0].onChainStatus, 'QUEUED')
+  // N-10：不再有「下載時原樣寫入」卻沒人使用的 raw 欄位
+  assert.equal('raw' in parsed, false)
+  assert.equal(parsed.nextCursor, undefined)
+  assert.equal(parseEvidencePage({ ...body, nextCursor: null }).nextCursor, null)
+  assert.equal(parseEvidencePage({ ...body, nextCursor: 'MjAyNi0xMC0yN1Q=:5b0f' }).nextCursor, 'MjAyNi0xMC0yN1Q=:5b0f')
+  assert.throws(() => parseEvidencePage({ ...body, nextCursor: 'a b&c' }), /nextCursor/)
+  assert.throws(() => parseEvidencePage({ ...body, nextCursor: 12 }), /nextCursor/)
   assert.throws(() => parseEvidencePage({ ...body, data: [{ ...body.data[0], evidence: { version: 'v2' } }] }), /version/)
 })
 
@@ -204,9 +211,12 @@ test('Zap：只解析目標鏈；報價的金額與路徑必須合法', () => {
     value: '1000000000000000',
     deadline: 1_760_000_600,
     approval: null,
-    route: { tokens: [PROV, USDC], fees: [500] },
+    route: { path: '0xabcdef', tokens: [PROV, USDC], fees: [500] },
   }
   assert.equal(parseZapQuote(quote).minUsdcOut, '2487500')
+  assert.equal(parseZapQuote(quote).route.path, '0xabcdef')
+  assert.equal(parseZapConfig({ destination: { enabled: true, chainId: 84532, router: VAULT, usdc: USDC, weth: PROV, quoter: USER, tokens: [] } }).destination?.quoter, USER)
+  assert.throws(() => parseZapQuote({ ...quote, route: { tokens: [PROV, USDC], fees: [500] } }), /route\.path/)
   assert.throws(() => parseZapQuote({ ...quote, swaps: [{ ...quote.swaps[0], path: 'zz' }] }), /path/)
   assert.throws(() => parseZapQuote({ ...quote, minUsdcOut: 2487500 }), /minUsdcOut/)
 })

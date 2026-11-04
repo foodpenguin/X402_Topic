@@ -109,7 +109,8 @@ export default function WhitepaperPage() {
             <span className="font-medium text-ink">{t("Gasless：")}</span>{t("使用者只簽 USDC 的轉帳授權（EIP-3009），由沒有任何鏈上特權的代送者送出交易， 手續費寫在簽名裡、從金額中扣除；代送者改動任何條件都會讓簽名失效。出金可由 Gateway 免費代送，款項只會付給帳戶本人。")}</p>
           <p>
             <span className="font-medium text-ink">{t("Zap：")}</span>{t("一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC 後入金（同鏈）或跨鏈燒毀； 交易由使用者自己送出，Gateway 只提供報價。Vault 仍只持有 USDC。")}</p>
-          <p className="text-sm text-text-muted">{t("這兩項功能已在測試網以 API 與 SDK 驗證，本網站尚未提供操作頁面。")}</p>
+          <p className="text-sm text-text-muted">
+            {t("這兩項功能已在測試網以 API 與 SDK 驗證。本網站的入金頁提供 Gasless 入金與同鏈 Zap、出金頁提供免費代送；網站的錢包流程尚未以真實錢包完整驗收。 Zap 送出前會以建置時釘選的 QuoterV2 在瀏覽器獨立估價，核對最少收到的金額；沒有釘選時正式建置停用 Zap。")}</p>
         </DocSection>
 
         <DocSection id="provider" title={t("供應商整合")}>

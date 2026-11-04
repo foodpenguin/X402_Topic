@@ -30,12 +30,15 @@ import {MockUSDC} from "../test/helpers/MockUSDC.sol";
  *   EVIDENCE_PERIOD     選填  預設 2 天
  *   CHALLENGE_PERIOD    選填  預設 12 小時（須 > 結算總期限 4 小時）
  *   SETTLEMENT_FEE_BPS  選填  預設 0
+ *   預設值與協議規格 v3 §2 一致，只在本機（31337）與測試網（84532、11155111）使用；
+ *   其他 chainId（例如主網）上 OWNER 與上面每個參數都必須明確設定，否則部署失敗（FIX_PLAN CP-9）。
+ *   ABI_VERSION         選填  後端 ABI 檔（Backend/src/chain/abis.generated.json）的 keccak256；寫入 manifest 供核對
  *
  * 執行（本機 anvil）：
  *   forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --private-key <測試私鑰>
  *
  * 產出 deployments/<chainId>.json，供 Gateway 與前端 `/meta` 使用。
- * 腳本最後會讀回全部角色與參數並 require；任何不符即整個部署失敗。
+ * 腳本最後會讀回全部角色與參數並 require；任何不符即整個部署失敗。manifest 寫入的是讀回的鏈上值（FIX_PLAN CP-8）。
  */
 contract Deploy is Script {
     struct Deployed {
@@ -76,18 +79,31 @@ contract Deploy is Script {
         vm.stopBroadcast();
 
         _verify(d, p);
-        _writeManifest(d, p, deployer, deployBlock);
+        _writeManifest(d, deployer, deployBlock);
     }
 
     function _readParams() private view returns (Params memory p) {
+        bool strict = !_isTestChain();
+        require(!strict || vm.envExists("OWNER"), "Deploy: OWNER must be set explicitly on this chain");
         p.owner = vm.envOr("OWNER", address(0));
         p.withdrawSigner = vm.envAddress("WITHDRAW_SIGNER");
         p.attestationSigner = vm.envAddress("ATTESTATION_SIGNER");
-        p.minStake = vm.envOr("MIN_STAKE", uint256(100e6));
-        p.maxSlashBps = vm.envOr("MAX_SLASH_BPS", uint256(5000));
-        p.evidencePeriod = vm.envOr("EVIDENCE_PERIOD", uint256(2 days));
-        p.challengePeriod = vm.envOr("CHALLENGE_PERIOD", uint256(12 hours));
-        p.feeBps = vm.envOr("SETTLEMENT_FEE_BPS", uint256(0));
+        p.minStake = _uintParam("MIN_STAKE", 100e6, strict);
+        p.maxSlashBps = _uintParam("MAX_SLASH_BPS", 5000, strict);
+        p.evidencePeriod = _uintParam("EVIDENCE_PERIOD", 2 days, strict);
+        p.challengePeriod = _uintParam("CHALLENGE_PERIOD", 12 hours, strict);
+        p.feeBps = _uintParam("SETTLEMENT_FEE_BPS", 0, strict);
+    }
+
+    /// @dev 本機與測試網可用預設值；其他鏈（例如主網）每個參數都要明確指定
+    function _isTestChain() private view returns (bool) {
+        return block.chainid == 31337 || block.chainid == 84532 || block.chainid == 11155111;
+    }
+
+    function _uintParam(string memory name, uint256 fallback_, bool strict) private view returns (uint256) {
+        if (vm.envExists(name)) return vm.envUint(name);
+        require(!strict, string.concat("Deploy: ", name, " must be set explicitly on this chain"));
+        return fallback_;
     }
 
     function _resolveUsdc() private returns (address usdc) {
@@ -157,6 +173,7 @@ contract Deploy is Script {
         require(d.registry.getVault() == address(v), "verify: registry.vault");
         require(d.registry.getStakeToken() == d.usdc, "verify: stake token");
         require(d.registry.getMinStake() == p.minStake, "verify: minStake");
+        require(d.registry.getMaxSlashPercentage() == p.maxSlashBps, "verify: maxSlashBps");
         require(d.registry.owner() == p.owner, "verify: registry owner");
 
         require(d.dispute.getVault() == address(v), "verify: dispute.vault");
@@ -172,7 +189,9 @@ contract Deploy is Script {
         require(d.exitManager.owner() == p.owner, "verify: exit owner");
     }
 
-    function _writeManifest(Deployed memory d, Params memory p, address deployer, uint256 deployBlock) private {
+    /// @dev 參數與角色一律寫入讀回的鏈上值（_verify 已確認與輸入相同；這裡寫讀回值，讓 manifest 本身就是部署證據）
+    function _writeManifest(Deployed memory d, address deployer, uint256 deployBlock) private {
+        Vault v = d.vault;
         string memory c = "contracts";
         vm.serializeAddress(c, "usdc", d.usdc);
         vm.serializeAddress(c, "vault", address(d.vault));
@@ -185,32 +204,33 @@ contract Deploy is Script {
         string memory contractsJson = vm.serializeAddress(c, "exitManagerImplementation", d.exitManagerImpl);
 
         string memory s = "params";
-        vm.serializeUint(s, "minStake", p.minStake);
-        vm.serializeUint(s, "maxSlashBps", p.maxSlashBps);
-        vm.serializeUint(s, "evidencePeriod", p.evidencePeriod);
-        vm.serializeUint(s, "challengePeriod", p.challengePeriod);
-        vm.serializeUint(s, "settlementFeeBps", p.feeBps);
-        vm.serializeUint(s, "maxMacaroonTtl", d.vault.MAX_MACAROON_TTL());
-        vm.serializeUint(s, "settlementGrace", d.vault.SETTLEMENT_GRACE());
-        vm.serializeUint(s, "selfSettleWindow", d.vault.SELF_SETTLE_WINDOW());
+        vm.serializeUint(s, "minStake", d.registry.getMinStake());
+        vm.serializeUint(s, "maxSlashBps", d.registry.getMaxSlashPercentage());
+        vm.serializeUint(s, "evidencePeriod", d.dispute.getEvidencePeriod());
+        vm.serializeUint(s, "challengePeriod", d.exitManager.getChallengePeriod());
+        vm.serializeUint(s, "settlementFeeBps", v.getSettlementFeeBps());
+        vm.serializeUint(s, "maxMacaroonTtl", v.MAX_MACAROON_TTL());
+        vm.serializeUint(s, "settlementGrace", v.SETTLEMENT_GRACE());
+        vm.serializeUint(s, "selfSettleWindow", v.SELF_SETTLE_WINDOW());
         vm.serializeUint(s, "disputeWindow", d.dispute.getDisputeWindow());
         string memory paramsJson = vm.serializeUint(s, "arbitrationPeriod", d.dispute.getArbitrationPeriod());
 
         string memory r = "roles";
-        vm.serializeAddress(r, "owner", p.owner);
-        vm.serializeAddress(r, "withdrawSigner", p.withdrawSigner);
-        vm.serializeAddress(r, "attestationSigner", p.attestationSigner);
-        vm.serializeAddress(r, "roleDispute", address(d.dispute));
-        vm.serializeAddress(r, "roleExit", address(d.exitManager));
-        vm.serializeAddress(r, "rolePaymentGateway", address(0));
-        string memory rolesJson = vm.serializeAddress(r, "roleCrossChain", address(0));
+        vm.serializeAddress(r, "owner", v.owner());
+        vm.serializeAddress(r, "withdrawSigner", v.getWithdrawSigner());
+        vm.serializeAddress(r, "attestationSigner", v.getAttestationSigner());
+        vm.serializeAddress(r, "roleDispute", v.getAuthorizedContract(v.ROLE_DISPUTE()));
+        vm.serializeAddress(r, "roleExit", v.getAuthorizedContract(v.ROLE_EXIT()));
+        vm.serializeAddress(r, "rolePaymentGateway", v.getAuthorizedContract(v.ROLE_PAYMENT_GATEWAY()));
+        string memory rolesJson = vm.serializeAddress(r, "roleCrossChain", v.getAuthorizedContract(v.ROLE_CROSS_CHAIN()));
 
         string memory root = "manifest";
         vm.serializeString(root, "protocolVersion", "v3");
         vm.serializeUint(root, "chainId", block.chainid);
         vm.serializeUint(root, "deployBlock", deployBlock);
         vm.serializeAddress(root, "deployer", deployer);
-        vm.serializeUint(root, "usdcDecimals", 6);
+        vm.serializeUint(root, "usdcDecimals", IERC20Metadata(d.usdc).decimals());
+        vm.serializeString(root, "abiVersion", vm.envOr("ABI_VERSION", string("unrecorded")));
         vm.serializeString(root, "contracts", contractsJson);
         vm.serializeString(root, "params", paramsJson);
         string memory out = vm.serializeString(root, "roles", rolesJson);

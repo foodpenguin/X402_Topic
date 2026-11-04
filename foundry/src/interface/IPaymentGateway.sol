@@ -3,7 +3,7 @@ pragma solidity ^0.8.20;
 
 /**
  * @title IPaymentGateway
- * @dev ERC-4337 Gas 代付結算介面
+ * @dev 舊的 ERC-4337 Gas 代付結算介面。**已停用：不部署、不授予 ROLE_PAYMENT_GATEWAY**（D10 修訂；見 PaymentGateway.sol）。
  * @notice 不直接持有資金，透過 IVault.debitUserToTreasury 將使用者餘額轉入國庫。
  *
  * v2.0 變更（純支付定位 + F6/F7 修復）:

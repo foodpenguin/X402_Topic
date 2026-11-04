@@ -12,6 +12,11 @@ import { t } from '@/libs/i18n'
  *   「交易已送出」不等於「已入帳」；「鏈上已入帳」不等於「帳本已反映」。
  * - 送出後交易雜湊立即存入 sessionStorage：重新整理後憑雜湊向 Gateway 登記並接續進度。
  * - Gateway 沒有代送入帳交易時，使用者可取得 Circle 的證明後自行送出（selfSettle）。
+ *   Gateway 停機時也可以（FIX_PLAN FP-3、N-8）：入金紀錄拿不到就用 sessionStorage 保存的雜湊，或手動輸入來源鏈的雜湊；
+ *   跨鏈設定（Solver、來源 domain、Circle 證明服務）改用建置時釘選的值。Circle 的服務無法從瀏覽器存取時，
+ *   畫面另列指令列的做法。
+ * - 有釘選部署位址時，Gateway 回報的 Solver 與來源鏈設定必須與釘選值一致，否則停用入金。
+ * - 送出任何交易前，在要簽名的那條鏈上確認錢包是 EOA（D12、FP-10）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -23,6 +28,7 @@ import WalletNotice from '@/js/components/status/WalletNotice'
 import { dataText, depositText as text } from '@/lang/app'
 import { registerCrossChainDeposit } from '@/libs/api/crosschain'
 import { describeApiError, toApiError } from '@/libs/api/errors'
+import { appConfig } from '@/libs/config'
 import type { CrossChainConfig, CrossChainDeposit as Deposit, CrossChainMode, CrossChainSource } from '@/libs/api/types'
 import { cctpPin, chainDisplayName, getKnownChain, isLocalChain } from '@/libs/chains'
 import {
@@ -36,16 +42,22 @@ import {
   depositSteps,
   encodeHookData,
   parseUsdcInput,
+  pinnedCrossChainProblems,
   randomSalt,
+  selfSettleConfig,
+  selfSettleRequest,
+  selfSettleTxHash,
   type StepState,
 } from '@/libs/crosschain'
 import { fetchCircleProof } from '@/libs/crosschain/proof'
 import { dateFromUnixSeconds, formatDateTime, formatUsdc, shortAddress } from '@/libs/format'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 import { useCrossChainConfig, useCrossChainDeposit, useCrossChainDeposits, useCrossChainQuote } from '@/libs/hooks/useCrossChain'
+import { chainDeployment } from '@/libs/environment'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
 import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
-import { isUserRejection } from '@/libs/wallet-select'
+import { sameAddress, sleep } from '@/libs/relay'
+import { confirmEoa, isUserRejection } from '@/libs/wallet-select'
 
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
 
@@ -67,7 +79,6 @@ const CARD = 'card p-6'
 
 const REGISTER_ATTEMPTS = 20
 const REGISTER_INTERVAL_MS = 3_000
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function storageKey(scope: DeploymentScope, address: string): string {
   return `x402:crosschain-pending:${scope.chainId}:${scope.vault.toLowerCase()}:${address.toLowerCase()}`
@@ -232,6 +243,11 @@ export default function CrossChainDeposit() {
   const wallet = useActiveWallet()
   const queryClient = useQueryClient()
   const scope = envResult.environment.status === 'ready' ? envResult.environment.scope : null
+  // 進行中的入金以「部署」為範圍保存；Gateway 停機但有釘選時仍讀得到（N-8）
+  const chainScope = chainDeployment(envResult.environment)?.scope ?? null
+  // Gateway 停機或與釘選的部署不符：只能走自行入帳
+  const gatewayUnusable = chainDeployment(envResult.environment)?.offline ?? false
+  const gatewayReady = scope !== null
   const address = wallet.status === 'connected' ? wallet.address : null
 
   const configQuery = useCrossChainConfig(scope)
@@ -242,7 +258,12 @@ export default function CrossChainDeposit() {
   const sourceChain = source ? getKnownChain(source.chainId) : null
   const destChain = config ? getKnownChain(config.destination.chainId) : null
   // Gateway 回報的位址必須與前端可獨立核對的資料一致；否則不送出任何交易
-  const configProblems = useMemo(() => (config && scope ? crossChainConfigProblems(config, scope) : []), [config, scope])
+  const configProblems = useMemo(
+    () => (config && scope ? [...crossChainConfigProblems(config, scope), ...pinnedCrossChainProblems(config, appConfig.deployment)] : []),
+    [config, scope]
+  )
+  // 自行入帳的參數：Gateway 的設定通過核對才用，否則（含 Gateway 停機）改用建置時釘選的值
+  const settleSource = useMemo(() => selfSettleConfig(config && configProblems.length === 0 ? config : null, appConfig.deployment), [config, configProblems])
 
   // ── 表單 ──
   const [amountText, setAmountText] = useState('')
@@ -255,8 +276,10 @@ export default function CrossChainDeposit() {
   // ── 進行中的入金（重新整理後接續）──
   const [flow, setFlow] = useState<Flow>({ step: 'idle' })
   const [trackedId, setTrackedId] = useState<string | null>(null)
+  // sessionStorage 中保存的進行中入金（Gateway 的入金紀錄拿不到時，自行入帳仍可用它的雜湊）
+  const [storedPending, setStoredPending] = useState<PendingRecord | null>(null)
   const busy = useRef(false)
-  const pendingKey = scope && address ? storageKey(scope, address) : null
+  const pendingKey = chainScope && address ? storageKey(chainScope, address) : null
 
   const register = useCallback(
     async (sourceChainId: number, txHash: string, key: string | null): Promise<void> => {
@@ -268,6 +291,7 @@ export default function CrossChainDeposit() {
           if (result.deposits.length > 0) {
             const id = result.deposits[0].id
             if (key) writePending(key, { sourceChainId, txHash, depositId: id })
+            setStoredPending({ sourceChainId, txHash, depositId: id })
             setTrackedId(id)
             setFlow({ step: 'idle' })
             return
@@ -292,17 +316,18 @@ export default function CrossChainDeposit() {
     // 換帳戶或換部署：畫面上的進行中狀態不再適用
     setTrackedId(null)
     setFlow({ step: 'idle' })
-    if (!pendingKey) return
+    if (!pendingKey) return setStoredPending(null)
     const pending = readPending(pendingKey)
+    setStoredPending(pending)
     if (!pending) return
     if (pending.depositId) setTrackedId(pending.depositId)
-    else if (!busy.current) {
+    else if (!busy.current && gatewayReady) {
       busy.current = true
       void register(pending.sourceChainId, pending.txHash, pendingKey).finally(() => {
         busy.current = false
       })
     }
-  }, [pendingKey, register])
+  }, [pendingKey, register, gatewayReady])
 
   const start = useCallback(async () => {
     if (busy.current) return
@@ -331,7 +356,7 @@ export default function CrossChainDeposit() {
           setFlow({ step: 'error', message: text.solverUnverified })
           return
         }
-        const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+        const same = sameAddress
         const ok =
           same(onChain[0], scope.vault) &&
           pin !== null &&
@@ -359,6 +384,8 @@ export default function CrossChainDeposit() {
       // 錢包實際所在的鏈必須是來源鏈；否則不送任何交易
       const walletChainId = await publicClient.getChainId()
       if (walletChainId !== source.chainId) throw new Error(text.stepSwitching(chainDisplayName(source.chainId)))
+      // 合約錢包的程式碼逐鏈部署：在來源鏈上確認是 EOA 才送交易（FP-10）
+      if (!wallet.isEmbedded) await confirmEoa((args) => provider.request(args), account)
 
       setFlow({ step: 'checking' })
       const balance = await publicClient.readContract({ address: usdcAddress, abi: ERC20_ABI, functionName: 'balanceOf', args: [account] })
@@ -406,6 +433,7 @@ export default function CrossChainDeposit() {
       })
       // 交易已送出：先記下雜湊，之後任何一步失敗都能憑它接續
       writePending(pendingKey, { sourceChainId: source.chainId, txHash, depositId: null })
+      setStoredPending({ sourceChainId: source.chainId, txHash, depositId: null })
       setTrackedId(null)
       setFlow({ step: 'confirming', txHash })
       // 使用者可能在錢包加速（同一筆交易換 gas 價格）或取消（換成另一筆交易）。
@@ -428,7 +456,10 @@ export default function CrossChainDeposit() {
         return
       }
       const minedHash = receipt.transactionHash
-      if (minedHash !== txHash) writePending(pendingKey, { sourceChainId: source.chainId, txHash: minedHash, depositId: null })
+      if (minedHash !== txHash) {
+        writePending(pendingKey, { sourceChainId: source.chainId, txHash: minedHash, depositId: null })
+        setStoredPending({ sourceChainId: source.chainId, txHash: minedHash, depositId: null })
+      }
       setAmountText('')
       await register(source.chainId, minedHash, pendingKey)
       if (scope) void queryClient.invalidateQueries({ queryKey: queryKeys.crossChainDeposits(scope, address) })
@@ -463,47 +494,71 @@ export default function CrossChainDeposit() {
   })
   useEffect(() => setSelfSettle({ state: 'idle' }), [trackedId])
 
-  // Gateway 無法登記時（register-failed）沒有入金資料，但只憑交易雜湊就能向 Circle 取得證明
-  const selfSettleTxHash = deposit ? deposit.source.txHash : flow.step === 'register-failed' ? flow.txHash : null
+  // 要自行入帳的來源鏈交易：手動輸入 → Gateway 的入金紀錄 → 本頁剛送出的 → sessionStorage 保存的（N-8）
+  const [manualTxHash, setManualTxHash] = useState('')
+  const txChoice = selfSettleTxHash({
+    manual: manualTxHash,
+    deposit: deposit ? deposit.source.txHash : null,
+    flow: flow.step === 'register-failed' || flow.step === 'confirming' || flow.step === 'registering' ? flow.txHash : null,
+    session: storedPending?.txHash ?? null,
+  })
+  const settleChain = settleSource ? getKnownChain(settleSource.destinationChainId) : null
 
   const runSelfSettle = useCallback(async () => {
-    if (busy.current || !selfSettleTxHash || !config || !source || !destChain || !address) return
+    if (busy.current || !settleSource || !address) return
+    if (!txChoice || !txChoice.ok) {
+      setSelfSettle({ state: 'error', message: txChoice && !txChoice.ok ? txChoice.error : t("請輸入來源鏈的交易雜湊。") })
+      return
+    }
+    if (!settleChain) {
+      setSelfSettle({ state: 'error', message: t("前端沒有 {0} 的鏈設定，無法送出入帳交易。", chainDisplayName(settleSource.destinationChainId)) })
+      return
+    }
+    const assembled = selfSettleRequest(settleSource, txChoice.txHash)
     busy.current = true
     setSelfSettle({ state: 'pending' })
     try {
       // 優先直接向 Circle 取：快速轉帳的證明有期限，Gateway 保存的那一份可能已經過期。
-      // Circle 的服務連不上時才退而使用 Gateway 提供的。
+      // Circle 的服務連不上時才退而使用 Gateway 提供的（只在它就是這筆交易時）。
       let proof: { message: `0x${string}`; attestation: `0x${string}` } | null = null
-      if (config.attestationApi) {
+      if (assembled.ok) {
         try {
           proof = await fetchCircleProof({
-            attestationApi: config.attestationApi,
-            sourceDomain: source.domain,
-            txHash: selfSettleTxHash,
-            mintRecipient: addressToBytes32(config.destination.solver),
+            attestationApi: assembled.request.attestationApi,
+            sourceDomain: assembled.request.sourceDomain,
+            txHash: assembled.request.txHash,
+            mintRecipient: assembled.request.mintRecipient,
           })
         } catch {
           proof = null
         }
       }
-      if (!proof && deposit && deposit.attestation.message && deposit.attestation.attestation) {
+      if (
+        !proof &&
+        deposit &&
+        deposit.attestation.message &&
+        deposit.attestation.attestation &&
+        deposit.source.txHash?.toLowerCase() === txChoice.txHash.toLowerCase()
+      ) {
         proof = { message: deposit.attestation.message as `0x${string}`, attestation: deposit.attestation.attestation as `0x${string}` }
       }
       if (!proof) {
-        setSelfSettle({ state: 'error', message: text.selfSettleNoProof })
+        setSelfSettle({ state: 'error', message: assembled.ok ? text.selfSettleNoProof : assembled.error })
         return
       }
-      if (wallet.chainId !== config.destination.chainId) await wallet.switchToChain(config.destination.chainId)
+      if (wallet.chainId !== settleSource.destinationChainId) await wallet.switchToChain(settleSource.destinationChainId)
       const provider = await wallet.getProvider()
       if (!provider) throw new Error(text.needWallet)
       const transport = custom(provider)
-      const publicClient = createPublicClient({ chain: destChain, transport })
-      if ((await publicClient.getChainId()) !== config.destination.chainId) {
-        throw new Error(text.stepSwitching(chainDisplayName(config.destination.chainId)))
+      const publicClient = createPublicClient({ chain: settleChain, transport })
+      if ((await publicClient.getChainId()) !== settleSource.destinationChainId) {
+        throw new Error(text.stepSwitching(chainDisplayName(settleSource.destinationChainId)))
       }
-      const walletClient = createWalletClient({ account: address as `0x${string}`, chain: destChain, transport })
+      // 簽名前在目標鏈確認是 EOA（FP-10）
+      if (!wallet.isEmbedded) await confirmEoa((args) => provider.request(args), address)
+      const walletClient = createWalletClient({ account: address as `0x${string}`, chain: settleChain, transport })
       const hash = await walletClient.writeContract({
-        address: config.destination.solver as `0x${string}`,
+        address: settleSource.solver as `0x${string}`,
         abi: SOLVER_SETTLE_ABI,
         functionName: 'settle',
         args: [proof.message, proof.attestation],
@@ -520,7 +575,23 @@ export default function CrossChainDeposit() {
     } finally {
       busy.current = false
     }
-  }, [selfSettleTxHash, deposit, config, source, destChain, address, wallet, depositQuery])
+  }, [txChoice, deposit, settleSource, settleChain, address, wallet, depositQuery])
+
+  /** 指令列的替代做法（Circle 的證明服務無法從瀏覽器存取，或沒有證明服務的網址時） */
+  const cliCommands = settleSource
+    ? [
+        `curl -s "${settleSource.attestationApi ?? t("<Circle 證明服務網址>")}/v2/messages/${settleSource.sourceDomain}?transactionHash=${txChoice && txChoice.ok ? txChoice.txHash : t("<來源鏈交易雜湊>")}"`,
+        t("# 取回應中 status 為 complete 的 message 與 attestation，再在 {0} 送出：", chainDisplayName(settleSource.destinationChainId)),
+        `cast send ${settleSource.solver} "settle(bytes,bytes)" <message> <attestation> --rpc-url <${chainDisplayName(settleSource.destinationChainId)} RPC> --interactive`,
+      ].join('\n')
+    : null
+  // 只在需要退路時顯示：Gateway 停機、本頁有保存的進行中入金，或入金紀錄取不到
+  const showManual =
+    settleSource !== null &&
+    address !== null &&
+    !deposit &&
+    depositQuery.view.state !== 'loading' &&
+    (gatewayUnusable || storedPending !== null || depositQuery.view.state === 'error')
 
   // ── 畫面 ──
   const inFlight = flow.step !== 'idle' && flow.step !== 'error' && flow.step !== 'register-failed'
@@ -712,7 +783,7 @@ export default function CrossChainDeposit() {
                 <Notice tone="warning" action={<TextButton onClick={retryRegister}>{text.retryRegister}</TextButton>}>
                   <p>{text.registerFailed}</p>
                   <p className="text-xs">{flow.message}</p>
-                  {config && destChain && (
+                  {settleSource && settleChain && (
                     <p className="text-xs">
                       {text.selfSettleHint}{' '}
                       <TextButton onClick={() => void runSelfSettle()} disabled={selfSettle.state === 'pending'}>
@@ -757,6 +828,52 @@ export default function CrossChainDeposit() {
             </p>
           )}
         </div>
+
+        {showManual && settleSource && (
+          <div className={`${CARD} space-y-3`}>
+            <h2 className="font-display text-lg text-text-primary">{text.manualTitle}</h2>
+            <p className="text-xs text-text-secondary">{text.manualHint}</p>
+            <div>
+              <label htmlFor="selfsettle-tx" className="block text-micro text-text-muted mb-1">
+                {text.manualTxHash}
+              </label>
+              <input
+                id="selfsettle-tx"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={manualTxHash}
+                onChange={(event) => setManualTxHash(event.target.value)}
+                placeholder={text.manualTxHashPlaceholder(storedPending?.txHash ?? null)}
+                className="input font-mono text-xs"
+                aria-invalid={txChoice !== null && !txChoice.ok}
+              />
+              {txChoice && !txChoice.ok && <p className="text-xs text-red-700 mt-1">{txChoice.error}</p>}
+              {txChoice && txChoice.ok && txChoice.origin !== 'manual' && (
+                <p className="text-xs text-text-muted mt-1">{text.manualSource(text.manualOrigin[txChoice.origin] ?? txChoice.origin)}</p>
+              )}
+            </div>
+            <TextButton onClick={() => void runSelfSettle()} disabled={selfSettle.state === 'pending' || !txChoice || !txChoice.ok}>
+              {selfSettle.state === 'pending' ? text.selfSettleSending : text.selfSettle}
+            </TextButton>
+            {selfSettle.state === 'error' && <p className="text-xs text-red-700">{selfSettle.message}</p>}
+            {selfSettle.state === 'done' && (
+              <p className="text-xs text-text-secondary">
+                {text.selfSettleDone} <TxLink chain={settleChain} hash={selfSettle.txHash ?? null} />
+              </p>
+            )}
+            {cliCommands && (
+              <details className="text-xs text-text-secondary">
+                <summary className="cursor-pointer">{text.cliTitle}</summary>
+                <p className="mt-2">{text.cliHint}</p>
+                <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-subtle p-3 font-mono text-2xs">{cliCommands}</pre>
+              </details>
+            )}
+          </div>
+        )}
+        {!settleSource && gatewayUnusable && (
+          <div className={`${CARD} text-sm text-text-secondary`}>{text.manualUnavailable}</div>
+        )}
 
         {address && config && (
           <div className={`${CARD} space-y-4`}>

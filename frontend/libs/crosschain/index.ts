@@ -11,7 +11,9 @@ import { t } from '@/libs/i18n'
 import { encodeAbiParameters, keccak256 } from 'viem'
 import type { CrossChainConfig, CrossChainDeposit, CrossChainPhase } from '../api/types'
 import { cctpPin, isLocalChain } from '../chains'
+import type { PinnedDeployment } from '../config'
 import { USDC_DECIMALS } from '../format'
+import { sameAddress } from '../relay'
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/
@@ -150,8 +152,6 @@ export function canSelfSettle(deposit: CrossChainDeposit): boolean {
 
 // ── 設定核對 ────────────────────────────────────────────────────────────────
 
-const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
-
 /**
  * 送出交易前，核對 Gateway 回報的跨鏈設定。回傳問題清單；非空時不得送出任何交易。
  *
@@ -187,6 +187,135 @@ export function crossChainConfigProblems(
     if (!sameAddress(pin.usdc, source.usdc)) problems.push(t("來源鏈 {0} 的 USDC 位址與 Circle 公布的不同", source.chainId))
   }
   return problems
+}
+
+/**
+ * 有釘選部署位址（NEXT_PUBLIC_DEPLOYMENT）時，Gateway 回報的跨鏈設定必須與釘選值一致。
+ * 只在鏈上核對 Solver 指向的 Vault 不夠：假的 Solver 一樣能回報真的 Vault 與 Circle 合約，
+ * 而燒毀的 USDC 會鑄給 mintRecipient（Solver）。沒有釘選時回傳空陣列（維持原行為並由畫面揭露）。
+ */
+export function pinnedCrossChainProblems(config: Extract<CrossChainConfig, { enabled: true }>, pin: PinnedDeployment | null): string[] {
+  if (!pin) return []
+  const x = pin.crosschain
+  if (!x) return [t("建置時沒有釘選跨鏈設定（Solver 位址），無法核對 Gateway 回報的 Solver")]
+  const problems: string[] = []
+  if (config.destination.chainId !== pin.chainId) problems.push(t("跨鏈設定的目標鏈與釘選的不同"))
+  if (!sameAddress(config.destination.solver, x.solver)) problems.push(t("Gateway 回報的 Solver 與建置時釘選的不同"))
+  const source = config.sources[0]
+  if (!source) problems.push(t("Gateway 沒有回報來源鏈"))
+  else {
+    if (source.chainId !== x.sourceChainId) problems.push(t("來源鏈與建置時釘選的不同"))
+    if (source.domain !== x.sourceDomain) problems.push(t("來源鏈的 CCTP domain 與建置時釘選的不同"))
+    if (!sameAddress(source.tokenMessenger, x.sourceTokenMessenger)) problems.push(t("來源鏈的 TokenMessenger 與建置時釘選的不同"))
+  }
+  return problems
+}
+
+// ── 自行送出入帳交易（Gateway 停機時的退路；FIX_PLAN FP-3、N-8）────────────────
+
+const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
+
+/** 手動輸入的來源鏈交易雜湊：0x ＋ 64 個十六進位字元（前後空白忽略）；不符回傳 null。 */
+export function parseTxHashInput(text: string): `0x${string}` | null {
+  const value = typeof text === 'string' ? text.trim() : ''
+  return TX_HASH_RE.test(value) ? (value.toLowerCase() as `0x${string}`) : null
+}
+
+export interface SelfSettleConfig {
+  destinationChainId: number
+  /** 目標鏈的 Solver：settle 的對象，也是 Circle 訊息的 mintRecipient */
+  solver: string
+  sourceChainId: number
+  sourceDomain: number
+  /** Circle 證明服務（Iris）；沒有時只能改用指令列取得證明 */
+  attestationApi: string | null
+  /** 參數來自 Gateway 的 /crosschain/config 或建置時的釘選 */
+  origin: 'gateway' | 'pinned'
+}
+
+/**
+ * 自行入帳需要的參數。優先用 Gateway 的跨鏈設定（呼叫端須已確認它通過 crossChainConfigProblems 與
+ * pinnedCrossChainProblems）；Gateway 停機或設定取不到時改用建置時釘選的值。兩者都沒有回傳 null。
+ */
+export function selfSettleConfig(
+  gateway: Extract<CrossChainConfig, { enabled: true }> | null,
+  pin: PinnedDeployment | null
+): SelfSettleConfig | null {
+  const pinned = pin?.crosschain ?? null
+  const source = gateway?.sources[0] ?? null
+  if (gateway && source) {
+    return {
+      destinationChainId: gateway.destination.chainId,
+      solver: gateway.destination.solver,
+      sourceChainId: source.chainId,
+      sourceDomain: source.domain,
+      attestationApi: gateway.attestationApi ?? pinned?.irisUrl ?? null,
+      origin: 'gateway',
+    }
+  }
+  if (pin && pinned) {
+    return {
+      destinationChainId: pin.chainId,
+      solver: pinned.solver,
+      sourceChainId: pinned.sourceChainId,
+      sourceDomain: pinned.sourceDomain,
+      attestationApi: pinned.irisUrl,
+      origin: 'pinned',
+    }
+  }
+  return null
+}
+
+export type SelfSettleTxHash =
+  | { ok: true; txHash: `0x${string}`; origin: 'manual' | 'gateway' | 'flow' | 'session' }
+  | { ok: false; error: string }
+  | null
+
+/**
+ * 決定要用哪一筆來源鏈交易：手動輸入（有填就以它為準，格式錯誤即報錯）→ Gateway 的入金紀錄 →
+ * 本頁剛送出的交易 → sessionStorage 保存的雜湊（N-8：Gateway 停機後重新整理，入金紀錄拿不到時仍可接續）。
+ */
+export function selfSettleTxHash(args: { manual: string; deposit: string | null; flow: string | null; session: string | null }): SelfSettleTxHash {
+  if (args.manual.trim() !== '') {
+    const manual = parseTxHashInput(args.manual)
+    return manual ? { ok: true, txHash: manual, origin: 'manual' } : { ok: false, error: t("交易雜湊必須是 0x 開頭的 64 個十六進位字元") }
+  }
+  const candidates: [string | null, 'gateway' | 'flow' | 'session'][] = [
+    [args.deposit, 'gateway'],
+    [args.flow, 'flow'],
+    [args.session, 'session'],
+  ]
+  for (const [value, origin] of candidates) {
+    const txHash = value ? parseTxHashInput(value) : null
+    if (txHash) return { ok: true, txHash, origin }
+  }
+  return null
+}
+
+export interface SelfSettleRequest {
+  attestationApi: string
+  sourceDomain: number
+  txHash: `0x${string}`
+  /** Solver 的 bytes32 形式：只取鑄給它的 Circle 訊息 */
+  mintRecipient: `0x${string}`
+  solver: `0x${string}`
+  destinationChainId: number
+}
+
+/** 組出向 Circle 取證明並送出 Solver.settle 的參數；缺少證明服務網址時回傳錯誤（改用指令列）。 */
+export function selfSettleRequest(config: SelfSettleConfig, txHash: `0x${string}`): { ok: true; request: SelfSettleRequest } | { ok: false; error: string } {
+  if (!config.attestationApi) return { ok: false, error: t("沒有 Circle 證明服務（Iris）的網址，無法在網頁取得證明；請改用下方的指令列方式。") }
+  return {
+    ok: true,
+    request: {
+      attestationApi: config.attestationApi,
+      sourceDomain: config.sourceDomain,
+      txHash,
+      mintRecipient: addressToBytes32(config.solver),
+      solver: config.solver as `0x${string}`,
+      destinationChainId: config.destinationChainId,
+    },
+  }
 }
 
 /** Solver 合約的唯讀函式：在目標鏈上核對它確實指向目前部署的 Vault 與 Circle 的合約 */

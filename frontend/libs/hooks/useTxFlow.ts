@@ -15,6 +15,7 @@ import { getKnownChain, chainDisplayName } from '@/libs/chains'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 import { fetchMeta } from '@/libs/api/endpoints'
 import { FlowError, flowErrorMessage } from '@/libs/onchain'
+import { confirmEoa } from '@/libs/wallet-select'
 
 export type FlowStepState = 'pending' | 'active' | 'done' | 'failed' | 'skipped'
 
@@ -119,6 +120,8 @@ export interface WalletSession {
 
 /**
  * 取得可送交易的錢包。呼叫時才請錢包切換網路（使用者按下按鈕之後），不在載入頁面時打擾。
+ * 切到目標鏈之後、任何簽名之前，在那條鏈上確認錢包是 EOA（D12、FP-10）：頁面上的 accountKind
+ * 只在錢包已在預期鏈上時才查，切鏈前是 unknown；這裡不採信 unknown，查不到也不放行。
  */
 export function useWalletSession() {
   const wallet = useActiveWallet()
@@ -139,6 +142,13 @@ export function useWalletSession() {
       const actual = await publicClient.getChainId()
       if (actual !== chainId) {
         throw new FlowError(t("錢包目前在 {0}，需要切換到 {1} 後再試。", chainDisplayName(actual), chainDisplayName(chainId)))
+      }
+      if (!wallet.isEmbedded) {
+        try {
+          await confirmEoa((args) => provider.request(args), account)
+        } catch (error) {
+          throw new FlowError(error instanceof Error ? error.message : String(error))
+        }
       }
       const walletClient = createWalletClient({ account, chain, transport })
       return { account, chain, walletClient, publicClient }

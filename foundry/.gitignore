@@ -20,8 +20,6 @@ docs/
 .env.*
 !.env.example
 
-# Library dependencies installed via forge without submodule
-lib/openzeppelin-contracts-upgradeable/
 
 
 # 本機鏈部署 manifest（每次重新產生）

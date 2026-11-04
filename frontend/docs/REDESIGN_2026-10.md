@@ -53,7 +53,7 @@ V1 的介面與現行協議差異過大（狀態通道、模擬錢包），V2 �
 | 統計：「6+ 鏈支援」「10s 儲值」「90% GAS 節省」「<1s 驗證延遲」（無依據） | **實測數據**：每項附評估報告出處 |
 | 「技術優勢」卡片：Macaroons 委派、跨鏈路由等 | **運作方式**：入金 → 簽發憑證 → 使用與回報 → 結算 → 出金或 Exit，依規格 v3 |
 | Macaroon PoC 互動積木（含協議沒有的「次數限制」「用途限制」） | 移除；改為**設計原則**（純支付、無須許可、降低信任依賴） |
-| 「支援的區塊鏈」列出 Solana 等 | **即時部署資訊**：從 `GET /meta` 讀 chainId、合約地址、Indexer 進度；Gateway 不通時改顯示規格值並明確標示 |
+| 「支援的區塊鏈」列出 Solana 等 | 移除（2026-10-27 更正：原規劃的首頁部署資訊沒有實作，首頁不讀 `/meta`；網路與同步狀態在頁首與主控台頁尾，治理是否有 timelock 顯示在主控台頁尾） |
 | — | **新增「目前狀態與限制」**：已在測試網驗證的流程，以及單一管理者治理、尚無 timelock、未經第三方審計、依賴 Circle CCTP 等限制 |
 
 ### 3.2 帳戶總覽 `/dashboard`（原「儀表板」）
@@ -110,7 +110,7 @@ V1 的介面與現行協議差異過大（狀態通道、模擬錢包），V2 �
 
 | 類別 | 項目 |
 |---|---|
-| 功能 | 支付憑證清單（使用者端、供應商端）、憑證時間線與階段倒數、鏈上活動時間軸、唯讀觀察模式 `?address=`、供應商搜尋與可分享選取 `?p=`、導覽列網路狀態、首頁即時部署資訊 |
+| 功能 | 支付憑證清單（使用者端、供應商端）、憑證時間線與階段倒數、鏈上活動時間軸、唯讀觀察模式 `?address=`、供應商搜尋與可分享選取 `?p=`、導覽列網路狀態 |
 | 介面元件 | `ui/primitives.tsx`（StatusBadge、Stat、EmptyState、Pagination、CopyButton、AddressText、TxHashLink、Usdc）、`ui/AddressAvatar`、`BrandMark`、`NetworkStatus`、`account/AccountBar`、`docs/DocsLayout` |
 | 資料層 | `fetchUserMacaroons`、`fetchProviderMacaroons`、`fetchUserTransactions` 與對應 hooks（每 30 秒更新）；回應格式檢查 `parseTicketList`、`parseChainTxList`；不認得的狀態值一律顯示「未知」 |
 | 邏輯與測試 | `libs/credentials.ts`（狀態文字、使用比例以 BigInt 計算、規格 §3 時間線、活動方向與金額）＋ 8 項單元測試 |
@@ -156,7 +156,7 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 | Exit 挑戰 | 任何人可對結算期限晚於可領取時間的圈存發起 `challenge`；正常情況不會出現，介面暫未提供 |
 | 雙簽罰沒 | `slashEquivocation` 需要兩份衝突的 UsageReport 簽名；明細抽屜已標示衝突，送出介面未做 |
 | 跨鏈 Gasless 燒毀、跨鏈 Zap | 後端已有 `/gasless/burn` 與來源鏈 Zap 報價；目前只做目標鏈的 Gasless 與 Zap |
-| Vault 位址釘選 | 合約位址目前信任 Gateway 的 `/meta`（另在鏈上核對彼此一致）；可加 `NEXT_PUBLIC_VAULT_ADDRESS` 讓前端獨立釘選 |
+| 部署位址釘選 | 2026-10-27 已改為 `NEXT_PUBLIC_DEPLOYMENT`（不是只釘 Vault：DepositRouter 與 QuoterV2 也要釘，否則假 Router 回報真 Vault 照樣過關，N-11），見 §8 |
 
 ### 5.2 資訊與體驗
 
@@ -218,7 +218,7 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 | `/exit` | 鏈上直接讀取 Exit 狀態；發起、倒數、領取、取消 | §3「Exit 與結算」 |
 | `/disputes` | 爭議清單與明細；開啟爭議（保證金、72 小時窗口）；供應商提交證據；任何人觸發 autoResolve／resolveByTimeout | §6、D1～D3、D5 |
 | `/provider-dashboard/settings` | 質押註冊、更新端點、暫停／恢復、解質押 | §1、§2（冷卻與爭議窗口） |
-| `/provider-dashboard/evidence` | 簽一次 AuthQuery（`*`）匯出全部證據到本機檔案 | §3、§11「Gateway 失聯」 |
+| `/provider-dashboard/evidence` | 簽 AuthQuery（`*`）匯出全部證據到本機檔案（2026-10-27 起：游標分頁、節流、簽名快到期時再簽一次、不完整時標示並可下載已取得的部分，見 §8） | §3、§11「Gateway 失聯」 |
 | `/about` | 計畫完整名稱、研究目標、系統組成、計畫書預期與實測對照 | AGENTS.md、評估報告 §1 |
 
 ### 7.4 安全設計
@@ -228,6 +228,7 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 - 授權（approve）一律恰好等於這次需要的金額，不做無上限授權。
 - 出金：核對 Gateway 回傳的 proof 與申請內容（帳戶、金額、Vault、鏈、函式）一致才送出；proof 存在本機，關掉頁面後仍可接續送出。
 - 唯讀檢視與合約錢包（D12）不能進行任何簽名操作。
+- （2026-10-27 補充）上面的核對擋不住「整組一致的假合約」，Router 自己回報的 `vault()`／`usdc()` 也能偽造；有設定 `NEXT_PUBLIC_DEPLOYMENT` 時改以釘選值為準，見 §8。
 
 ### 7.5 驗證
 
@@ -238,3 +239,47 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 | `npm run build` | 通過（20 條路由） |
 | 瀏覽器（假 Gateway＋真實測試網合約） | 假 Gateway 的 `/meta` 回報真實的 Base Sepolia 部署位址，因此 Exit 與註冊頁的鏈上讀取是真的：Exit 視窗讀到 13 小時（3600＋43200 秒）、最低質押 10 USDC、地址的錢包餘額。17 個頁面在 375px 寬度沒有整頁水平捲動；抽屜、Esc、側欄收合、手機選單、Zap 報價互動正常 |
 | 尚未驗證 | 所有需要錢包簽名的流程（本機沒有可用的錢包與測試網 ETH／USDC）；對真實 Gateway 的串接 |
+
+## 8. 錯誤修正（2026-10-27，FIX_PLAN_2026-10-27 前端部分）
+
+依根目錄 `FIX_PLAN_2026-10-27.md`（審查報告 `CODE_REVIEW_2026-10-27.md`）修正。只改既有頁面的行為與必要的狀態提示，沒有新增頁面或視覺改版。
+
+### 8.1 釘選部署位址與 Gateway 停機時的鏈上退路（FP-2、F-2、N-11）
+
+| 項目 | 內容 |
+|---|---|
+| 設定 | 公開環境變數 `NEXT_PUBLIC_DEPLOYMENT`（JSON）：`chainId`、`vault`、`exitManager`、`registry`、`dispute`、選填 `depositRouter`、`quoter`、`weth`，以及跨鏈的 `solver`、`sourceChainId`、`sourceDomain`、`sourceTokenMessenger`、`sourceRouter`、`irisUrl`。格式與來源見 `config/env.example`；格式錯誤是阻擋性的設定錯誤 |
+| 有釘選、`/meta` 一致 | 照常運作；頁尾標示「合約位址已與建置時的釘選值核對」 |
+| 有釘選、`/meta` 不符（或鏈不一致、內容無效） | 環境狀態「部署不符」等：停止業務資料與需要 Gateway 的操作，列出不同的位址；Exit、續送出金憑證與爭議的鏈上操作仍以釘選位址運作 |
+| 有釘選、`/meta` 取不到 | 環境狀態「Gateway 停機」：Exit（查看／發起／領取／取消）、續送本機保存的出金憑證、爭議的鏈上查詢與操作（以爭議或憑證的 bytes32 編號直接讀鏈）改用釘選位址與公開 RPC；其餘需要 Gateway 的功能顯示停機 |
+| Router 與 Quoter | Gasless 與 Zap 的 Router 必須等於 `depositRouter`；Zap 的獨立估價一律用 `quoter` |
+| 跨鏈 | Gateway 回報的 Solver 與來源鏈設定必須等於釘選值；沒有釘選跨鏈欄位時停用跨鏈入金 |
+| 未釘選 | 維持原行為，主控台每頁上方揭露「合約位址取自 Gateway 的 /meta」 |
+
+### 8.2 其他修正
+
+| 編號 | 頁面 | 修正 |
+|---|---|---|
+| FP-1、N-10 | `/provider-dashboard/evidence` | 組檔抽成 `libs/evidence-export.ts`；檔案加 `totalItems`、`complete`；與後端以共用 fixture（`Backend/test/fixtures/evidence-export-v1.json`）核對；刪除沒有使用的 `EvidencePage.raw` |
+| F-7、F-4、N-9 | 同上 | 「等待上鏈」含 SENDING；游標分頁（舊版 Gateway 退回頁碼）、每頁 200、每分鐘 50 次以下、429 等待後重試同一頁；簽名滿 4 分鐘才請錢包再簽；未完成時不顯示「備份完成」，提供「下載已取得的部分」 |
+| F-1、N-6、N-7 | `/deposit?method=zap` | 送出前逐欄位核對報價（一筆兌換、路徑頭尾與中段只經 WETH、費率檔位、ETH 數量、授權金額與對象、滑價），最少收到以釘選 QuoterV2 獨立估價核對；路徑由實際送出的 `swaps[0].path` 解碼顯示；沒有釘選 Quoter 時正式建置停用 Zap |
+| FP-3、N-8 | `/deposit?method=crosschain` | 自行入帳不再依賴 Gateway：入金紀錄拿不到時用 sessionStorage 的雜湊，可手動輸入來源鏈雜湊；設定改用釘選值；另列指令列做法 |
+| F-3 | 出金、證據下載 | 簽名時間戳以 `/meta` 的 serverTime 與取得時間校正本機時鐘 |
+| F-5、F-6 | `/withdraw` | 代送確認後重試取收據，查不到顯示「已確認，等待節點同步」；未送出的憑證依身分與編號分開保存、可同時多張；代送逾時先查 `isNonceUsed` |
+| F-8 | `/exit` | 進度只用這次 Exit 自己的發起與可領取時間 |
+| F-9 | 入金、出金 | 代送輪詢與 `sameAddress`、`sleep` 共用 `libs/relay.ts` |
+| FP-7 | `/providers` | `?p=` 的供應商不在第一頁時直接查詢；找不到時顯示「找不到這個供應商」，不改顯示其他供應商 |
+| FP-10 | 所有簽名流程 | 帳戶型別未確認時不放行；切到目標鏈後先以 `eth_getCode` 確認是 EOA 才簽名（跨鏈入金與自行入帳也一樣） |
+| 第二輪審查 | `/deposit?method=zap` | 滑價只用固定選項；WETH／USDC 讀 Router、小數位讀 `decimals()`；瀏覽器試算 20 條候選路徑，報價路徑不得比最佳少超過 0.5%；期限用校正後的時鐘 |
+| 第二輪審查 | 主控台 | 有釘選時，Gateway 不符、鏈不一致或內容無效也保留 Exit、續送出金憑證與爭議的鏈上退路 |
+| 第二輪審查 | `/provider-dashboard/evidence` | 簽名年齡以簽名時間戳對伺服器時間計算；重簽換帳戶即停止；網路錯誤或 5xx 重試一次 |
+| C-1、C-2 | `/exit` | 新版 ExitManager：列出被挑戰的項目與可否釋放，預計領回依新公式，領取用 `finalizeExitWithRelease` |
+| FP-4、FP-5、FP-6、FP-9 | 首頁、文件、供應商後台 | 首頁與審查頁宣稱一致；測試網驗證註明是以腳本與 SDK 完成；刪除不實的首頁部署資訊描述，頁尾顯示 timelock 揭露；「累計收益」註明含待上鏈 |
+
+### 8.3 驗證
+
+| 項目 | 結果 |
+|---|---|
+| `npm test` | 見 CHANGELOG 2026-10-27 |
+| `npm run build` | 通過 |
+| 尚未驗證 | 所有錢包簽名流程仍未以真實錢包實測（FE-ACC-02）；Gateway 停機模式、游標分頁與 `onChainStatus` 多值只以單元測試與型別檢查驗證，未對真實 Gateway 與測試網執行；Circle 證明服務的瀏覽器跨來源存取未驗證 |

@@ -9,6 +9,7 @@
 //
 // 參數（可用環境變數覆寫）：MIN_STAKE 預設 10 USDC、EVIDENCE_PERIOD 預設 1 天（合約下限）、
 // CHALLENGE_PERIOD 預設 12 小時（合約下限）、SETTLEMENT_FEE_BPS 預設 0。
+// 部署前先確認後端的 ABI 檔與要部署的合約一致，並把它的雜湊寫入 manifest（abiVersion；Gateway 啟動時核對）。
 
 "use strict";
 
@@ -54,8 +55,23 @@ async function main() {
   p.destroy();
   if (chainId !== chain.chainId) throw new Error(`RPC chainId 為 ${chainId}，預期 ${chain.chainId}；中止`);
 
+  // 先編譯，再確認 src/chain/abis.generated.json 與編譯產物一致：不一致時部署的合約與 Gateway 的 ABI 不同版
+  const build = spawnSync("forge", ["build"], { cwd: FOUNDRY, encoding: "utf8", shell: process.platform === "win32" });
+  if (build.status !== 0) {
+    console.error(String(build.stderr || build.stdout).split(/\r?\n/).slice(-20).join("\n"));
+    process.exit(1);
+  }
+  const abiCheck = spawnSync(process.execPath, [path.join(__dirname, "..", "gen-abis.js"), "--check"], { encoding: "utf8" });
+  if (abiCheck.status !== 0) {
+    console.error("[deploy] 後端 ABI 與合約編譯產物不一致：先執行 npm run abis:gen 並提交，再部署");
+    process.exit(1);
+  }
+  // 在 gen-abis --check 之後才載入，讀到的是已確認一致的檔案
+  const { ABI_VERSION } = require("../../src/chain/abis");
+
   const env = {
     ...process.env,
+    ABI_VERSION,
     WITHDRAW_SIGNER: addrs.withdrawSigner,
     ATTESTATION_SIGNER: addrs.attestationSigner,
     USDC_ADDRESS: chain.usdc,
@@ -95,6 +111,7 @@ async function main() {
         contracts: manifest.contracts,
         params: manifest.params,
         roles: manifest.roles,
+        abiVersion: manifest.abiVersion,
         owner: addrs.owner,
         manifest: `foundry/deployments/${chain.chainId}.json`,
         archivedPreviousDeployment: archived,

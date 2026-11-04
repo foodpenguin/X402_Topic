@@ -4,11 +4,14 @@
 "use strict";
 
 const { serializeBigInt } = require("../core/db");
+const alerts = require("../core/alerts");
 
 function log(level, component, msg, extra = {}) {
   const line = JSON.stringify(serializeBigInt({ level, component, msg, ...extra }));
   if (level === "error" || level === "alert") console.error(line);
   else console.log(line);
+  // 告警另外送到 ALERT_WEBHOOK_URL（有設定時；同一類節流）；不等待，不影響呼叫端
+  if (level === "alert") alerts.notify(`${component}:${msg}`, { level, component, msg, ...extra });
 }
 
 /**

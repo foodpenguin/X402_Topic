@@ -275,6 +275,9 @@
 - [x] 由 PG 分錄／快照重建 balance、holds、pending、去重所需狀態及 Exit 凍結；使用可驗證的重建版本和切換方法。
 - [x] 固定鏈上區塊對帳，解釋尚未上鏈／未同步的合法差額；只自動修復 Redis 投影，不用它反向覆寫 PG 或鏈上事實。
 - [x] 驗收：已有歷史消費、進行中爭議／出金／Exit 的 fixture 重建前後相同；腳本可重跑，未知差異會告警並阻擋不安全操作。
+  > 2026-10-27 更正（FIX_PLAN BP-1、B-8）：此項原本勾選時，鏈上與 PG 不符只告警、不阻擋。現在「帳本高於鏈上」的帳戶寫入 `ReconciliationHold`，
+  > 在解除前停止簽發與出金（`RECONCILIATION_HOLD`，40909）；無法讀取鏈上餘額時以 `'*'` 全部停止（決策 D-h）；對帳快照以 REPEATABLE READ
+  > 對齊 scannedBlock，Indexer 一輪的中途不比對。證據：`Backend/test/integration/e13-risk-controls.test.js`（本機 anvil）。
 
 ### TASK-IX-03 — L2 safe 與重組恢復
 
@@ -311,6 +314,9 @@
 - [x] 對出金簽名請求建立具期限的原子防重放，鍵使用 canonical message digest／nonce，避免 compact／標準簽名繞過；Redis 不可用時寫入 fail closed。
 - [x] 定義重試是返回同一結果還是拒絕，避免失敗請求永久耗盡合法重試；和 BE-05 的持久 nonce／交易紀錄協調。
 - [x] 以驗證後身份作限流，避免可偽造地址繞過；清除未實際驗證的 batchSignature 要求，admin key 比對改為安全固定時間方式。
+  > 2026-10-27 更正（FIX_PLAN BP-5）：此項原本勾選時，中介層用的是**未驗證**的地址加來源 IP 總量上限，只是緩解。現在簽發（`auth_macaroon`、`x402_settle`）、
+  > 出金與 Gasless 送出在簽名驗證通過後另以 `rateLimiter.assertVerified(routeId, 已驗證地址)` 限流；中介層的未驗證限流保留為第一道總量上限。
+  > 其餘只讀端點仍以 IP／未驗證參數限流（不涉及資金）。
 - [x] 保持既有公開讀取；證據下載、管理與寫入接口按各自授權保護，不把 D18 擴大解讀。
 - [x] 驗收：重送、換簽名編碼、偽造地址、並行請求與 cache 故障不繞過規則；429 可被前端理解且能合理重試。
 
@@ -472,7 +478,9 @@
 依賴：TASK-FE-A3、TASK-IX-01、TASK-IX-05、TASK-TST-01。檔案：`frontend/index_html/providers/page.tsx`、`js/data/providers.ts`、對應文案。
 對照：既有卡片 → `GET /v1/providers` → Registry／Indexer Provider 投影。
 
-- [x] 移除頁面對 mockProviders 的業務依賴；名稱顯示有效 endpoint hostname 及縮寫地址，tags 有值才顯示，不捏造名稱／分類。
+- [ ] 移除頁面對 mockProviders 的業務依賴；名稱顯示有效 endpoint hostname 及縮寫地址，tags 有值才顯示，不捏造名稱／分類。
+  > 2026-10-27 改回未勾（FIX_PLAN FP-8）：mock 依賴已移除、名稱與地址照常顯示，但後端沒有任何寫入 `tags` 的來源（Registry 沒有此欄位），
+  > 因此決定**不顯示**標籤，而不是「有值才顯示」。要顯示標籤需先有 B6 Provider metadata 的規格與安全抓取。
 - [x] 價格欄改「質押」並按 USDC 格式顯示，鏈取實際 chainId；isActive 表示註冊／支付可用狀態，不宣稱服務端健康或人工審核。
 - [x] 保留既有卡片與版面；若僅顯示前 24 筆，正確提示總數及顯示範圍，不以新分頁頁面擴張範圍。空清單與失敗分開，錯誤不得回退 mock。
 - [ ] 驗收：鏈上註冊、罰沒、停用後，在 Indexer 同步加一個輪詢週期內反映；無錢包也能查詢，壞 URL 不致整頁崩潰。
@@ -508,6 +516,14 @@
 - [ ] 主網門檻：部署並驗證 timelock ≥ 實際 Exit 窗口＋2 小時寬限，驗證治理交接／緊急路徑無旁路；決定的多簽／兩步 owner 交接策略須演練。
 - [ ] 驗收：測試網明確揭露治理信任且變更可見；主網子項未完成就保留未完成，不以測試網豁免勾掉整項主網要求。
 
+### TASK-SC-12 — 主網 UUPS 升級的資料遷移（2026-10-29 審查 R-8；主網阻擋項）
+
+依賴：TASK-SC-08、FIX_PLAN 階段 3（596b91d、9ce1d5e）。檔案：`foundry/src/ExitManager.sol`、`Dispute.sol`（reinitializer 或相容邏輯）、升級腳本與演練紀錄、`Backend/docs/Runbook_v3_Cutover.md` §3.1。
+
+- [ ] 決定作法：資料遷移（reinitializer 依事件重建 `_outstandingChallenged`、`_challengeInfo`、`_challengedIds`、`_disputeRefunded`）、相容邏輯，或升級前置條件（沒有進行中的 Exit 與相關的已結案爭議）。
+- [ ] 實作並以 fork 或測試網演練：升級前建立進行中的 Exit（含挑戰）與已結案的爭議，升級後領取與雙簽補償的金額與升級前規則一致、不多付。
+- [ ] 驗收：未完成前不得以 UUPS 升級主網既有部署；測試網依 D21 重新部署，不以本項豁免。
+
 ### TASK-BE-13 — 簽名金鑰與角色分離
 
 依賴：TASK-SC-02、TASK-BE-16。檔案：`Backend/src/signer/index.js`、`core/config.js`、密鑰設定與輪替 runbook。
@@ -531,7 +547,10 @@
 依賴：TASK-IX-02、TASK-IX-03、TASK-BE-12、TASK-BE-14。檔案：workers／Indexer metrics、維運配置與 runbook（新增／調整）。
 
 - [ ] 本階段：建立可被實際接收的告警，涵蓋 Indexer lag／gaps、Outbox 死信、未知交易、對帳差額、Exit／仲裁 deadline、治理變更與結算積壓。
+  > 2026-10-27（FIX_PLAN BP-6）：已有接收端：`ALERT_WEBHOOK_URL`（`src/core/alerts.js`，依 `ALERT_THROTTLE_SECONDS` 節流），涵蓋 worker／Indexer 的 alert 級日誌、
+  > 對帳差額與暫停、Exit 放款超過帳本、出金滑動窗（改存 Redis，多行程共享、重啟不歸零）。Exit／仲裁 deadline 的主動提醒與治理事件的讀取 API 仍未做，此項維持未勾。
 - [x] 本階段：提供死信查詢／安全重放工具、RPC 故障判斷、Redis AOF／備份設定、PG 備份與恢復演練；設定明確告警與恢復條件。
+  > 2026-10-27 更正（FIX_PLAN BP-6）：此項勾選時「告警」只是 `console.error` 的 JSON、沒有接收端；接收端見上一項的說明。
 - [ ] 主網門檻：HA、備援 RPC、權限隔離、容量與 RPO／RTO 指標，演練切換過程不降級 finality 或重送資金效果。
 - [ ] 驗收：刻意製造停擺／死信／差額能收到可追查告警，修復後回復正常；備份實際還原並對帳，不只確認檔案存在。
 
@@ -597,6 +616,10 @@
 ## 11. 後續階段清單（不混入本階段前端驗收）
 
 以下是保留的產品工作，均未開始，並不因「採納推薦」自動取得實作授權。
+
+> 2026-10-27 註（FIX_PLAN「文件過時」）：下列前四項的頁面已在 2026-10-14 的前端改版中實作（同鏈與 Gasless 入金、Zap、出金、供應商註冊、
+> 支付爭議、Exit、支付憑證與鏈上活動頁；見 [前端改版說明 §7](frontend/docs/REDESIGN_2026-10.md)），其中的「依賴」說明保留為歷史紀錄。
+> 這些頁面只有 mock／單元測試與建置驗證，**尚未以真實錢包在測試網走過**，因此不勾選。
 
 - [ ] **前端入金／使用者出金**（2026-10-04：跨鏈入金頁 `/deposit` 已實作，見 §14；同鏈入金與出金頁仍未做）：新增必要 approve／deposit／proof／withdraw 操作及狀態，依賴 BE-05／10、SC-07、完整帳本與 Indexer。原頁面沒有入口，另行安排。
 - [ ] **前端 Provider 註冊／更新／解質押／出金**：處理 stake、冷卻與爭議保留；依賴 SC-03、BE-17 及 Registry 真實狀態。
@@ -770,3 +793,407 @@ API／ABI／簽名／schema 相容性：既有端點與簽名不變。新增 /ga
 - 計畫書的兩項預期沒有照原樣成立：跨鏈入金 10 秒內可用（實測 22～33 秒到 Vault 入帳）、批次結算節省 90%（要一張憑證涵蓋約 14～22 次以上的呼叫）。見評估報告 §1。
 
 待使用者決定：是否執行 EXP-6；前端何時串接 Gasless 與 Zap（契約見 `API_v3_Frontend_Contract.md`）；是否提交與開 PR。
+
+## 16. 交付紀錄：依審查與修正規劃修正三層（2026-10-27）
+
+範圍：[FIX_PLAN_2026-10-27.md](FIX_PLAN_2026-10-27.md) 的階段 0～4（審查原文見 [CODE_REVIEW_2026-10-27.md](CODE_REVIEW_2026-10-27.md)）。
+決策 D-a～D-i 採規劃的建議選項；D-a（C-8 手續費與爭議退款）在 `settlementFeeBps > 0` 前才需要實作，本次未改。
+**本次沒有部署、沒有送出任何測試網交易**：合約修正（階段 3）要在測試網重新部署後才生效（規劃 §7.6），之前測試網上的仍是舊合約。
+
+```text
+任務 ID／負責人：FIX_PLAN 階段 0～4／Claude
+狀態：本機驗證完成；測試網重新部署與重跑（§7.6）未執行
+基準 commit：ea119c5（規劃）；分支 claude/lucid-thompson-gnaym6
+API／ABI／簽名／schema 相容性：簽名型別不變。ABI 新增 ExitManager.releaseChallenges／finalizeExitWithRelease／getOutstandingChallenged／
+  getChallengeInfo／getChallengedIds 與事件 ExitChallengeRecorded、ChallengeReleased；Dispute.claimEquivocationCompensation／
+  owedEquivocationCompensation／getProvenLowerAmount／getDisputeRefunded／previewResolution 與事件 EquivocationCompensated；
+  Vault.isRelayConsentUsed、RELAY_CONSENT_MAX_SKEW。ExitChallenged.remainingClaimable 的語意改為 amount − 仍有效的挑戰。
+  新狀態變數都附加在既有變數之後（check-storage-layout）。migration 0007、0008 只新增資料表與有預設值的欄位。
+  API：/provider/{address}/evidence 增加 cursor／nextCursor 與多值 onChainStatus；/user/{address}/exit 增加 outstandingChallenged；新錯誤碼 40909。
+歷史資料與未完成義務處理：測試網依 D21 重新部署（§7.6 的舊部署收尾步驟）；舊 manifest 若無 abiVersion，Gateway 不核對。
+```
+
+| 階段 | 項目 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|------|
+| 0 | C-12／CP-14 OZ submodule、N-1 根目錄 CI、N-2、package.json、README | 完成 | commit 41dae98；以 v5.6.1 編譯的 ABI 與 layout 與既有相同 | CI 尚未在 GitHub 上實際跑過；`forge fmt --check` 未啟用（41 個檔案不符） |
+| 1 | B-1／N-3 自行結算分批、B-4／B-7、B-6／N-5、FP-1 讀檔器、F-4／F-7 游標、B-3 | 完成（本機） | commit 7824c12；unit `selfsettle`、`sdk`；整合 e12（區塊上限 3M 下 61 張分多筆上鏈）、e08 | 沒有在測試網上重現「中斷跨過寬限期」 |
+| 2 | B-2、B-9／B-10、B-8／BP-1、BP-2／4／5／6／7、BP-8、N-4、B-5、N-13 | 完成（本機） | commit 5f40409；e13（9 項）、e09、x03 | 告警接收端只有 webhook；B-5 的回歸測試在舊程式上也會通過（舊程式每頁固定 200） |
+| 1、2 前端 | FP-1～3、FP-7～10、F-1～9、N-6～11 | 完成（單元與建置） | commit d6dc5ed；`npm test` 170、tsc、build；兩輪獨立審查 | 沒有以真實錢包走過；Gateway 停機模式未對真實 Gateway 驗證 |
+| 3 | C-1／C-2、C-3／C-4／CP-5／CP-6、C-6、C-7、C-11、CP-7、CP-8、CP-12、CP-13、N-12 | 完成（本機） | commit 596b91d，以及獨立審查後的修正（雙簽先補償再罰沒；挑戰的結算期限超過 uint64 時截到上限，兩項回歸測試在修正前失敗）；forge 317 通過；e09（含 N-12）、e10（600 筆挑戰分批釋放後全額領取） | **未部署**；C-9 實測最多省 1.8%，依規劃不做；CP-12 的 Vault 凍結入口保留（三份 manifest 的凍結角色皆為零地址），測試網資料庫的歷史 `FROZEN_MODULE_BALANCE_ADJUSTED` 稽核紀錄未查（本機無此資料庫） |
+| 4 | CP-1、CP-2、CP-9、FP-4～6、FP-9、文件過時、TODO 勾選更正、F5 | 完成 | CP-1／CP-2／CP-9 與 F5 在 commit 596b91d（與合約同檔）；FP-4～6、FP-9 在 d6dc5ed；TODO 更正與本節在其後的文件 commit。CP-9 以 chainId 1 的 anvil 確認缺少參數時部署失敗 | — |
+| 5 | C-5、C-8、CP-3、CP-4、CP-10、CP-11、BP-9～14、FP-11～18 | 未開始 | — | 主網門檻與待決策事項，依規劃 §9 |
+
+驗證命令與結果（本機；不是測試網）：
+
+| 命令 | 結果 |
+|------|------|
+| `cd foundry && forge test` | 317 通過、4 略過（fork 測試需要 RPC） |
+| `cd foundry && node scripts/check-storage-layout.js` | 五個合約與快照一致（Vault、Dispute、ExitManager 只附加新變數） |
+| `cd Backend && npm test` | ABI、OpenAPI 一致；單元 64 通過 |
+| `cd Backend && npm run test:int` | 135／136 通過；E7 需要 `docker exec pg_dump`，本環境沒有 Docker daemon（以本機 PostgreSQL 16 與 Redis 代替 docker-compose） |
+| `cd frontend && npm test && npx tsc --noEmit && npm run build` | 170／170；通過；通過 |
+
+Foundry 以 npm 套件 `@foundry-rs/forge`、`@foundry-rs/anvil` 1.7.1 取得（本環境不允許執行 foundryup 安裝腳本）。
+
+待執行：規劃 §7.6 的測試網重新部署（舊部署收尾、新資料庫、t01～t06 與 t03 定時情境重跑、至少 3 小時運轉並刻意停掉 Gateway 超過寬限期）；
+前端以真實錢包在測試網走過入出金、Exit（含釋放挑戰）、爭議與證據匯出。
+主網若以 UUPS 原地升級套用階段 3，須先處理進行中 Exit 的舊挑戰與已結案爭議的退款紀錄（規格 §6.4「升級限制」）。
+
+### 16.1 審查後修正（R-1～R-10，2026-10-29）
+
+對整個分支（41dae98～9ce1d5e）的審查找到 R-1～R-10。每項修正都先寫回歸測試，在修正前的程式上確認失敗，再修正。
+**本次沒有修改合約**（`foundry/` 無變更）、沒有部署、沒有送出任何測試網或主網交易。
+
+| R | 狀態 | 修正 | 證據（回歸測試） | 修正前 | 未完成／限制 |
+|---|------|------|------------------|--------|------|
+| R-1（高） | 完成（本機） | SDK 自行結算每一輪重送最新一個沒有被節點拒絕的在途版本；第一次廣播失敗時同一次呼叫先重送；already known、nonce too low 視為正常 | `selfsettle.test.js`：「R-1：第一次廣播失敗…」「R-1：手續費已到上限、交易被移出交易池…」 | 失敗（0／3 結算；仍在途） | 替身節點；沒有在公開測試網重現交易被移出交易池 |
+| R-2（中） | 完成（本機） | `EquivocationSlashed` 只在簽名者等於 ticket 的供應商時標 conflict，其他只寫稽核（`signerIsTicketProvider`） | e09「R-2 任何人以自己的金鑰對別人的憑證簽兩份回報…」 | 失敗（conflict 被設為 true） | 其他 `conflict: true` 的寫入來自鏈上結算紀錄（供應商即 rec.provider），已核對不受影響 |
+| R-3（中） | 完成（本機） | Gateway `bumpFee` 與 SDK `_bump`：maxFee 與 tip 都必須 ≥ 前一版 × 1.10，做不到不建立新版本並發 alert；REPLACEMENT_UNDERPRICED 記為 underpriced，重送改用較早被接受的版本 | `settlement-poster.test.js` 兩項；`selfsettle.test.js` 兩項 R-3 | 失敗（建立了 +8% 的版本；沒有 underpriced 紀錄） | 節點以替身模擬（+10%／+25% 的替換規則）；anvil 的交易池規則未測 |
+| R-4（中） | 完成（本機） | 免費代送名額只在沒有任何交易上鏈時退回：新增 `RelayRequest.gasSpent`（migration 0009）；有收據（即使執行失敗）或結果未判明時不退 | x03「R-4 代送出金的交易上鏈但執行失敗…」；「從未廣播退一次」由既有的 B-9 測試涵蓋 | 失敗（budgetRefunded 為 true） | 遷移前就在進行中、曾有交易上鏈後 revert 的請求無法回溯判定（只影響名額計數） |
+| R-5（中） | 完成（本機） | `relay: true` 的出金請求，時間戳不得晚於伺服器時間 + 240 秒（Vault 300 − 60）；回 40052 並帶 `maxFutureSeconds`；`SIGNATURE_WINDOW_SECONDS` > 300 時啟動警告；啟動核對比對 Vault 的 `RELAY_CONSENT_MAX_SKEW` | x03「R-5 代送出金的時間戳…」 | 失敗（+290 秒被受理） | 合約不改（依要求） |
+| R-6（中） | 完成（本機） | `reconcileTx` 在 nonce 已被用掉時，判為 DROPPED 之前再查一次所有版本的收據 | e04「R-6 判定結果時第一次查不到收據…」（RPC 代理讓第一次查詢回 null） | 失敗（判為 DROPPED） | — |
+| R-7（低） | 完成 | `provider-settle.js` 的重試迴圈改為 `settleUntilDone`：5 秒起加倍到 60 秒；連續 `--max-rpc-errors`（預設 5）輪 RPC 錯誤即以非零結束 | `provider-settle-script.test.js` 兩項 | 失敗（舊腳本在 require 時就執行 main，迴圈不可測，也沒有間隔） | — |
+| R-8（中，文件） | 完成（文件） | FIX_PLAN §7.6 第 5 點、Runbook §3.1、TASK-SC-12：主網 UUPS 升級前必須補資料遷移或相容邏輯，否則為阻擋項 | 文件 | — | 遷移本身未實作（TASK-SC-12 未勾） |
+| R-9（低） | 完成（單元） | 前端 Exit 頁以 Multicall3 每 100 個項目合併讀取；沒有 Multicall3 或失敗時逐筆讀取、同時最多 4 個 | `frontend/libs/__tests__/exit-read.test.mjs` 兩項 | 失敗（模組不存在；舊程式每項兩次讀取、同時 10 個） | Base Sepolia 上的 Multicall3 未實測 |
+| R-10（低） | 完成 | SDK 依位元組切批改為逐筆累加 ABI 編碼長度 | `selfsettle.test.js`「R-10：…每筆只編碼一次」 | 失敗（60 筆編碼了 865 筆次） | — |
+
+驗證命令與結果（本機；Docker 測試環境以 `npm run test:env:up` 啟動）：見下方「16.2」。
+
+### 16.2 審查後修正的驗證（2026-10-29，本機）
+
+| 命令 | 結果 |
+|------|------|
+| `cd foundry && forge test` | 317 通過、4 略過（fork 測試需要 RPC）；本次沒有修改合約 |
+| `cd foundry && node scripts/check-storage-layout.js` | 五個合約與快照一致 |
+| `cd Backend && npx prisma generate && npm test` | ABI、OpenAPI 一致；單元 73 通過 |
+| `cd Backend && npm run test:env:up && npm run test:int` | 140／140 通過（含 E7 的 pg_dump 還原；這次的環境有 Docker） |
+| `cd frontend && npm test && npm run build` | 172／172；建置通過（`NEXT_PUBLIC_API_BASE_URL=https://gateway.invalid/v1`、`NEXT_PUBLIC_CHAIN_ID=84532`） |
+
+第一次整套 `test:int` 為 139／140：R-5 的測試假設 provider2 沒有任何代送請求，但同檔前面的 B-9 測試已建立過一筆（單獨執行時通過）。
+已改為比較前後差，x03 整檔 23／23，之後重跑整套 140／140。
+
+仍未驗證：公開測試網上的行為（交易被移出交易池、替換規則、Multicall3、Vault 暫停時的代送）；合約修正仍待 §7.6 重新部署。
+
+### 16.3 第二輪審查後修正（S-0～S-10，2026-10-29）
+
+對 R-1～R-10 修正（36493bb～04dde0f）的審查與本機重跑找到 S-0～S-10。每項修正都先寫回歸測試、在修正前的程式上確認失敗，再修正。
+**本次沒有修改合約**（`foundry/` 無變更）、沒有部署、沒有送出任何測試網或主網交易。
+
+**S-0 的原因**：`e13-risk-controls.test.js`「E13 /meta 與資金操作對 Indexer 健康的判斷一致」以資料庫的時鐘寫入 `updatedAt = now() − 1 小時`，
+而產品以 Gateway 行程的 `Date.now()` 判斷停滯（`Date.now() − updatedAt > INDEXER_STALE_MS`；正式環境的 `updatedAt` 由 Prisma 的 `@updatedAt`
+以同一種時鐘寫入）。測試環境的 `INDEXER_STALE_MS` 恰好是 1 小時（`harness.js`），所以兩邊的差只剩寫入到讀取之間的幾毫秒，
+再加上 `timestamptz(3)` 的捨入與 `now()` 取交易開始時間：本機量測這個餘裕在 −1.00～+5.00 毫秒之間，可能為負。資料庫的時鐘只要比 Node 快幾毫秒
+（例如 Docker Desktop 的 VM），就判為未停滯、回報 synced。
+證據：以 `NODE_OPTIONS=--require <把 Date.now 減 20 毫秒的預載檔>` 執行舊測試（模擬資料庫時鐘較快），必定在同一個斷言失敗；不偏移時通過。
+餘裕的量測方式：以 pg 連線反覆執行 `SELECT clock_timestamp(), (now() - interval '1 hour')::timestamptz(3)`，與 Node 的 `Date.now()` 比較。產品本身沒有混用時鐘（Indexer 寫入與 Gateway 判斷都用行程的時鐘），
+所以修的是測試：以產品判斷時用的時鐘、依設定的門檻設定 `updatedAt`（門檻內 1 分鐘 → synced、門檻外 1 分鐘 → 非 synced），沒有放寬斷言、重試或 sleep。
+修正後在時鐘偏移 0、±20 毫秒、±5 秒下都通過；單獨執行連續 10 次通過。
+
+| S | 狀態 | 修正 | 證據（回歸測試） | 修正前 | 未完成／限制 |
+|---|------|------|------------------|--------|------|
+| S-0（高） | 完成 | 見上：測試改用產品的時鐘並與門檻保持明確距離 | e13「E13 /meta 與資金操作對 Indexer 健康的判斷一致」；單獨 10／10；整套 2 次 | 失敗（時鐘偏移 20 毫秒時必定失敗；原報告 3 次失敗 2 次） | 原報告的環境未能取得；以時鐘偏移重現 |
+| S-1（中） | 完成 | SDK 區分可重試（連線、逾時、限流）與節點明確拒絕；明確拒絕連續 `maxRejections`（預設 5）次、或被拒且最早的結算期限只剩 `abandonMarginSeconds`（預設 900）以內，且 nonce 確定未被用掉時，放棄在途紀錄並發 `inflight_abandoned`；餘額不足另發 `insufficient_funds`（reason 寫明帳戶）；放棄後這一輪不再送後面的批次 | `selfsettle.test.js`「S-1：節點一直明確拒絕…」「S-1：被明確拒絕、且…安全邊際…」「S-1：同一輪的批次被放棄後…」 | 失敗（不放棄） | 「S-1：連線錯誤不會觸發放棄」在修正前也通過（守住不誤放棄） |
+| S-2（中） | 完成 | `settleSent` 判定「被取代且沒有收據」後讓同一輪繼續判斷（到期就結束並依規則退名額）；`RECLAIMED` 分支結案前先判定在途交易（不重送過期的 proof）：被取代沒有收據 → 退一次；有收據 → 不退；仍可能在池中 → 不退 | x03「S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易用掉…」 | 失敗（未退名額） | — |
+| S-3（中） | 完成 | `finish` 在同一個交易內以 `SELECT … FOR UPDATE` 鎖住該列後判斷；另一個行程的 SENT 更新會等到結案後因終態而更新不到（不會廣播） | x03「S-3 判斷要不要退名額時鎖住該列…」（以 Proxy 在第一次讀取後讓另一個行程更新） | 失敗（另一個行程改成 SENT 後仍退了名額） | — |
+| S-4（中） | 完成 | Gateway 與 SDK 的重送只送手續費最高、沒有被明確拒絕的版本；送不出去或回 underpriced 時不往下退回，也不標記較低的版本；更正錯誤的註解 | `settlement-poster.test.js`「S-4（Gateway）…」；`selfsettle.test.js`「S-4：…」 | 失敗（v1 被標為 underpriced） | — |
+| S-5（低） | 完成 | Gateway 的替換被拒時，這一輪實際重送先前被接受的版本；被拒的版本不作為下一次提高的基準與計時起點；與基準算出相同交易時不重複建立。SDK 採同一套規則 | `settlement-poster.test.js`「S-5（Gateway）…」；`selfsettle.test.js`「R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕…」（改為行情上漲後由被接受的版本提高、不必再等一輪） | 失敗（這一輪沒有重送；下一次提高要再等 feeBumpAfterMs） | 節點要求的替換漲幅高於 `feeBumpPercent` 而行情不變時，不會再提高（等行情或上限改變；geth／op-geth 為 10%，預設 20%） |
+| S-6（低） | 完成 | 證據與設定的錯誤（`INVALID_EVIDENCE`）與其他非連線類錯誤立即以非零結束並顯示原始訊息；只有連線、逾時、限流才重試 | `provider-settle-script.test.js`「S-6：證據與設定的錯誤（鏈不符）立即以非零結束…」 | 失敗（重試 5 輪後誤報 rpc-errors） | — |
+| S-7（低） | 完成 | `selfSettle` 的結果帶出這一輪的 `rpcErrors`（含在途交易的查收據、查 nonce、重送）；腳本以它累計，不比對原因字串 | `provider-settle-script.test.js`「S-7：交易在途而 RPC 完全斷線時…」 | 失敗（一路等到逾時） | — |
+| S-8（低） | 完成 | 所有批次與逐筆補讀以同一個 blockNumber 讀取（ExitView 傳入讀到的區塊）；只把失敗的那一批改成逐筆；逐筆時兩個呼叫並行、同時 10 個項目；`hasMulticall` 依 chainId 快取 | `frontend/libs/__tests__/exit-read.test.mjs` 的四項 S-8 | 失敗（4 項） | Base Sepolia 上的 Multicall3 仍未實測 |
+| S-9（低） | 完成 | 節點錯誤的分類、+10% 替換規則、替換手續費計算與「最後一個沒被拒的版本」抽成 `sdk/common/txpool.js`；Gateway 引用 sdk（sdk 不引用 src 的單元測試仍通過） | `txpool.test.js` 三項（含「Gateway 與 SDK 都使用共用的規則」） | 失敗（模組不存在） | — |
+| S-10（低） | 完成 | provider-settle.js 的 rpcErrors 只在一處重置（S-7 改寫）；`finish` 不再重複判斷 gasSpent，由 `refundBudget` 的條件把關（S-3 改寫） | 由 S-3、S-7 的測試涵蓋 | — | — |
+
+S-1 新增的設定是 SDK 的 `limits.maxRejections`、`limits.abandonMarginSeconds`（`selfSettle` 與 `autoSettle.limits` 的選項），不是環境變數，
+已寫入 `Backend/docs/Provider_Guide_v3.md`；`Backend/.env.example` 是 Gateway 的設定，沒有對應的項目，不需修改。
+
+### 16.4 第二輪審查後修正的驗證（2026-10-29，本機；HEAD e8a76bc 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI、OpenAPI 一致；單元 85 通過（含「sdk 不引用 Gateway 的程式」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 2 次） | 142／142、142／142（整合測試由 140 增為 142：x03 的 S-2、S-3） |
+| `node --test --test-concurrency=1 --test-name-pattern="BP-7" test/integration/e13-risk-controls.test.js`（單獨 10 次） | 10／10 通過 |
+| 同上，以 `Date.now()` 偏移 0、±20 毫秒、±5 秒 | 皆通過（修正前偏移 20 毫秒即失敗） |
+| `cd frontend && npm test && npm run build` | 175／175；建置通過 |
+| `cd foundry` | 沒有修改合約，本輪未重跑 forge（上一輪 317 通過、4 略過） |
+
+另：修改途中跑過一次整套（中途換了 SDK 的程式，不計入驗收）為 142／142。
+
+### 16.5 第三輪：交易重送與加價的重新設計（T-1～T-10，2026-10-29）
+
+依第三輪審查，這一輪不再逐條修補：先把規則寫進 [協議規格 §17](Backend/docs/Protocol_Spec_v3.md)，實作成單一模組，三個呼叫端都改用它，
+再以 anvil 的真實交易池驗證。沒有修改合約（`foundry/src`）。
+
+**設計摘要**
+
+- `Backend/sdk/common/txpool.js`：純函式的狀態機。`step(紀錄, 這一輪的觀察, 參數) → { action, record, alerts }`；觀察包括 nonce、各版本的收據、
+  （需要時）是否在交易池與手續費行情、本輪廣播的結果；動作只有 close、rebroadcast、bump、replaced、abandon、wait（與要求額外觀察的 need）。不呼叫 RPC、不讀時鐘。
+  節點回應的分類也只在這裡（`classifyBroadcastError`，§17.3 的表）。
+- `Backend/sdk/common/txrunner.js`：一輪「先查 nonce、再查收據 → 狀態機 → 執行 → 比較後寫回」；寫入衝突時重新讀取、重新判定，保存失敗的新版本不廣播。
+- 在途紀錄保存同一個 nonce 的所有已簽版本（hash、原始交易、手續費、簽名時間、每次廣播的分類與節點訊息），只增不刪。
+  SDK 存在 `pendingTx` store（`_v` 比較後寫入）；Gateway 存在新欄位 `SettlementTx.txState`／`txRev`、`RelayRequest.txState`／`txRev`（migration 0010；
+  既有的列沒有 txState 時由舊欄位組出，不需要搬移）。
+- 三個呼叫端改為「觀察 → 狀態機 → 執行」並刪除各自的分支：SDK 的 `_resolveInflight`／`_bump`／`_rebroadcast`／`_send`；Gateway 的 `bumpFee`／
+  `markReplacement`／`findReceipt` 與 `sendBatch` 的直接廣播；Gasless 代送 `settleSent` 與 proof 已回收分支的「被取代」判定。Gateway 引用 sdk 的模組，sdk 不引用 `src`。
+- `scripts/provider-settle.js`：每張憑證都有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）才以 0 結束；等待超過上限 3、連續 RPC 錯誤 4（Provider_Guide §4）。
+- 前端 Exit 頁：所有鏈上讀取同一個區塊；節點沒有那個區塊時退到 head − 2，再退到 latest 並提示；逐筆讀取同時最多 4 個 eth_call。
+
+**與規則的差異或詮釋（理由）**
+
+1. 規則 2「每一輪重送」：同一個版本兩次廣播至少相隔 `rebroadcastMs`（預設 15 秒）。SDK 與 Gateway 的等待迴圈每 0.5～1 秒一輪，每輪都廣播會被公開 RPC 限流。
+2. 規則 4 的「明確拒絕達到 N 次」以**連續**計（節點接受或回 already known 時歸零），與第二輪 S-1 相同；期限條件成立時不要求拒絕次數（依原文的「或」）。
+3. 規則 7 的「被拒的加價」定義為：最後一個版本是加價版本、廣播過、從沒被接受、而且被節點拒絕過。只有這時「低於最低價格」的立即加價才要等滿間隔；計時一律從最後一個版本的建立時間起算。
+4. reth 的 `txpool is full` 歸為「低於節點最低價格」（它涵蓋交易池滿被擠掉；我們每個帳戶只有一筆在途，不會是帳戶過多）。無法辨認的錯誤歸為「其他明確拒絕」（只滿足放棄的三個條件之一）。
+5. Gasless 代送不加價（`bump: false`；成本由使用者簽名的手續費支付，過高的 gas 由 `GASLESS_MAX_GAS_PRICE_GWEI` 暫停送出）；proof 已回收的分支不重送、不放棄，只判定結果。
+6. anvil 1.7.1 的替換規則與 geth／reth 不同：只要 maxFee 嚴格較高就接受（`crates/anvil/src/eth/pool/transactions.rs`），沒有 +10%。所以情境 B 用「池中已有同 nonce、手續費更高的交易」
+   取得 anvil 真實的 `replacement transaction underpriced`；「+10% 以內被拒」只在單元測試以 geth／reth 的規則驗證。
+7. `SettlementTx.txHash` 的唯一性改為只限在途的列：放棄（nonce 未用）後重新預檢組出的交易可能與放棄的那一筆逐位元組相同（同項目、同 nonce、同行情），原本的唯一索引會讓它永遠送不出去（e14 E 發現）。
+8. 規則 5 的寬限期讓 Gateway 判定 DROPPED 至少要兩輪；`sendBatch` 的等待迴圈內兩輪相隔 0.5 秒，之外是每小時一輪（D19），最多晚一小時把項目放回佇列。
+
+**T 項目的處理**
+
+| T | 怎麼處理 | 測試 | 修正前 |
+|---|---|---|---|
+| T-1 被拒一次後以較舊的版本為基準，算出重複的交易並停止加價 | 規則 1：基準是簽過的手續費最高的版本（`highestVersion`），新版本一定比所有既有版本高 ≥10% | e14「B SDK（T-1）」「B Gateway（T-1）」；單元「規則 1：T-1 基準是…」「規則 1：新版本的雜湊不會與既有版本重複」 | e14 兩項失敗（版本停在 2 個）；單元測試針對新的函式，舊程式沒有這個 API |
+| T-2 放棄後腳本以 0 結束 | 迴圈只在所有項目 `final` 時結束；結束狀態 0／1／2／3／4 | 單元「T-2：在途交易被放棄後不結束…」「T-2：等待超過上限…（3）」「T-2：結束狀態…」；e11 的 s2 改為斷言結束狀態 3 | 前兩項在舊腳本上失敗（只跑 1 輪就 done）；第三項舊腳本沒有 `exitCodeOf` |
+| T-3 `transaction underpriced` 被當成替換價格不足 | 分類分開；替換價格不足先比對；每個類別對應有出處的字串 | 單元「規則 3（T-3）…」「規則 3：每一筆有出處的真實節點字串…」（34 筆）；e14「B2 SDK（T-3）」「B2 Gateway（T-3）」（注入 reth 字串） | e14 兩項失敗（沒有立即加價）；舊的分類函式把它歸為 underpriced |
+| T-4 放棄時沒有考慮仍在交易池的版本 | 規則 4：nonce 未用＋兩次相隔的檢查所有版本都不在池中＋拒絕或期限 | e14「E SDK」「E2 SDK（T-4）」「E Gateway」「E2 Gateway（T-4）」「E3 SDK」（餘額不足不計入）；單元 RULE4 十列、「S-1：期限已近但版本仍在交易池時不放棄」 | E SDK、E2 SDK、E3 SDK、E Gateway 失敗（舊 SDK 版本仍在池中就放棄、餘額不足也放棄；舊 Gateway 從不放棄）；E2 Gateway 舊程式也通過 |
+| T-5 代送出金的回收分支沒有寬限期與第二次收據查詢 | 規則 5：所有呼叫端都用 `step` 的同一個判定；回收分支在寬限期內回 pending | e14「G …（T-5）」；也見「D／D2 SDK」「D／D2 Gateway」；x03 S-2 依寬限期改為兩輪；單元 RULE5 六列 | e14 G 失敗（收據落後時退回名額）；D、D2 的 SDK 與 Gateway 共四項失敗（立即判定被取代／DROPPED） |
+| T-6 Gateway 被拒的加價每一輪都建立新版本 | 規則 7：計時從最後一個版本的建立時間起算；每輪最多一個新版本 | e14「T-6 SDK」「T-6 Gateway」（行情在被拒之後上漲）；單元 RULE7 七列 | e14 兩項失敗（被拒之後立刻又建立新版本） |
+| T-7 Exit 頁釘選的區塊在落後的公開 RPC 上讀不到 | 整組改讀 head − 2；仍失敗讀 latest 並提示「資料可能不在同一個區塊」 | 前端「T-7：…（header not found／block not found: …／unknown block）」三項、「head − 2 也沒有時改讀 latest…」、「其他錯誤…不觸發退回」 | 舊模組沒有這個函式；以舊的 `readChallengeItems` 重現：落後的節點上直接拋出 `header not found`（頁面顯示讀取失敗） |
+| T-8 只有項目釘在同一個區塊 | `readExitSnapshot`：Exit、視窗、可用餘額、挑戰上限與清單、MAX_RELEASE_ITEMS、項目與鏈上時間都在同一個區塊 | 前端「T-8：…都以同一個區塊讀取」 | 舊程式的 `ExitView.readExitState` 以 latest 讀取這些欄位（52a7edc 的 `ExitView.tsx`）；測試針對新的函式 |
+| T-9 `markReplacement` 的寫入衝突後重送被拒的版本 | 規則 6：衝突就重新讀取、重新判定；版本不再有「被拒」標記，重送一律是最高版本 | e14「F SDK（T-9）」「F Gateway（T-9）」；單元「規則 6（T-9）：新版本保存失敗…不廣播」「規則 6：寫入衝突用完重試…」 | F SDK 失敗（兩個行程都看到收據時，後清除的一方拋出 STORE_CONFLICT）；F Gateway 舊程式也通過 |
+| T-10 逐筆讀取同時 20 個 eth_call | 所有呼叫排成一列，同時最多 4 個 | 前端「T-10：沒有 Multicall3…最多 4 個」「T-10：某一批合併呼叫失敗…」 | 舊模組實測同時 20 個；第二輪的測試本身斷言「≤ 20」，已改寫 |
+
+**真實節點的情境（`Backend/test/integration/e14-txpool-real-node.test.js`，anvil 1.7.1，關閉自動出塊）**
+
+| 情境 | 供應商 SDK | Gateway | 修正前（同一份測試在 52a7edc 的程式上） |
+|---|---|---|---|
+| A base fee 上漲、版本被移出交易池 → 加價 → 只有一個版本上鏈 | 通過 | 通過 | 兩者皆通過 |
+| B 替換被 anvil 以 `replacement transaction underpriced` 拒絕 → 之後以最高版本為基準（T-1） | 通過 | 通過 | 兩者皆失敗 |
+| B2 重送得到 reth 的 `transaction underpriced`（注入）→ 立即加價（T-3） | 通過 | 通過 | 兩者皆失敗 |
+| C 最高版本從交易池消失 → 重送最高版本 → 上鏈 | 通過 | 通過 | 兩者皆通過 |
+| D nonce 被同一把金鑰的另一筆交易用掉 → 寬限期後才判定、項目重新預檢、不重複付款 | 通過 | 通過 | 兩者皆失敗 |
+| D2 自己的版本已上鏈但收據落後 → 寬限期內不判定被取代 | 通過 | 通過 | 兩者皆失敗 |
+| E 持續明確拒絕（anvil 的 `intrinsic gas too high -- tx.gas_limit > env.block.gas_limit`）、兩次都不在池中 → 放棄 → 下一批上鏈 | 通過 | 通過 | 兩者皆失敗 |
+| E2 一直被拒（注入 reth 的 `exceeds block gas limit`／`tx fee … exceeds the configured cap`）但版本在池中 → 不放棄（T-4） | 通過 | 通過 | SDK 失敗；Gateway 通過（舊 Gateway 不會放棄） |
+| E3 付 gas 的帳戶沒有 ETH（anvil 的 `Insufficient funds for gas * price + value`）→ 告警、不放棄、補足後上鏈 | 通過 | — | 失敗 |
+| F 兩個行程共用紀錄、同時判定要加價 → 只有一個新版本、只有一筆上鏈（T-9） | 通過 | 通過 | SDK 失敗；Gateway 通過 |
+| T-6 被拒的加價之後行情上漲 → 仍等滿間隔 | 通過 | 通過 | 兩者皆失敗 |
+| G 代送出金的交易上鏈但 revert，proof 回收時收據落後 → 寬限期後查到收據：EXPIRED、`gasSpent`、不退名額（T-5） | — | 通過 | 失敗 |
+
+合計：新程式 22／22 通過；修正前的程式 16 項失敗、6 項通過（A×2、C×2、E2 Gateway、F Gateway）。要求在舊程式上失敗的 B、D、E（SDK 與 Gateway 各一）全部失敗。
+注入的字串都取自 `Backend/test/fixtures/node-errors.js`（reth v2.5.2——Base 公開端點 `web3_clientVersion` 回報的版本——的
+`crates/rpc/rpc-eth-types/src/error/mod.rs`；geth v1.17.10 的 `core/txpool/errors.go`、`core/error.go`、`core/txpool/validation.go`、`internal/ethapi/api.go`；
+op-geth v1.101702.3 的同名檔案；nitro v3.12.2 的 `execution/gethexec/sequencer.go`；anvil 1.7.1 的實測回應）。
+
+**改寫或刪除的替身測試**
+
+| 測試 | 處理 | 原因 |
+|---|---|---|
+| `test/unit/settlement-poster.test.js`（R-3 兩項、S-4、S-5） | 刪除（誤併入 commit d3681b3） | 替身節點沒有交易池查詢、nonce 固定；S-4／S-5 斷言「重送最後一個被接受的版本」「被拒的版本不是加價的基準」，與規則 1、2 相反。改由狀態機的表格測試與 e14 的 Gateway 情境涵蓋 |
+| selfsettle「R-3：節點以 REPLACEMENT_UNDERPRICED 拒絕替換時，該版本標為被拒…重送改用前一個被接受的版本」 | 刪除 | 與規則 1、2 相反；對真實節點重送較低的版本只會得到 underpriced。e14 B 涵蓋 |
+| selfsettle「S-1：節點一直明確拒絕（付 gas 的帳戶沒有餘額）…放棄」 | 刪除 | 餘額不足不計入放棄（§17.3）。e14 E3 以 anvil 的真實回應涵蓋 |
+| selfsettle「S-1：…最早的結算期限只剩不到安全邊際時立即放棄」 | 改寫 | 放棄要求兩次相隔的檢查都不在交易池；錯誤字串改用 geth 的 `tx fee (…) exceeds the configured cap (…)` |
+| selfsettle「S-1：期限已近但版本仍在交易池時不放棄」 | 新增 | T-4 的替身版本 |
+| selfsettle「S-1：同一輪的批次被放棄後，後面的批次這一輪不再送」 | 改寫 | 拒絕原因由餘額不足改為 reth 的 `exceeds block gas limit` |
+| selfsettle「S-4」 | 改寫 | 不再有 `status` 標記；斷言重送的是最高版本、廣播結果有記錄 |
+| selfsettle「等待逾時保留在途紀錄…」 | 改寫斷言 | 等待期間依規則 2 重送同一筆，斷言改為「只有一筆交易」 |
+| 替身鏈 `fakeChain` | 新增 `getTransaction` | 規則 4 需要查詢是否在交易池 |
+| `test/unit/txpool.test.js`（S-9 三項） | 改寫為表格測試（46 項） | 舊的測試斷言 `transaction underpriced` 屬於 underpriced（T-3）；`broadcast()` 已移除 |
+| e04「逾時後重送同一筆」 | 改寫 | 重送的間隔改由 `SETTLEMENT_REBROADCAST_MS` 控制 |
+| e04「被同 nonce 的其他交易替換」、x03 S-2 | 改寫 | 規則 5：第一輪只記下時間，下一輪才判定 |
+| e11「沒有結算附署者不能送」 | 改寫 | 這張憑證不是最終結果：`--max-wait-minutes 0`、斷言結束狀態 3 |
+| 前端 exit-read「S-8：…同時處理 10 個項目」 | 改寫為 T-10 | 原本斷言最多 20 個呼叫同時進行，正是 T-10 |
+
+**限制與未驗證**
+
+- 沒有在公開測試網或主網送任何交易；reth、geth、nitro 的回應以原始碼中的字串注入驗證，只有 anvil 的回應是實測。Base 的公開端點只做了 `web3_clientVersion` 的唯讀查詢。
+- anvil 沒有 +10% 的替換規則，也不會回 `transaction underpriced`、`txpool is full`、priority fee 下限；這些只以注入或替身驗證。
+- 放棄會重用未用掉的 nonce。被放棄的版本若其實還在別的節點的交易池而之後上鏈，重送的批次會變成「被取代」、項目重新預檢後以 `ALREADY_SETTLED` 略過：不會重複付款，但多付一筆 gas。
+- Gasless 代送跨行程時只有在途紀錄以版本號比較後寫入；既有的「兩個行程同時把 QUEUED 改成 SENT」不是原子的（§13.5：同一把金鑰只應由一個行程使用）。
+- 單元測試針對新的純函式，無法在舊程式上執行；修正前的行為以 e14 與上表的重現（T-7、T-10）為準。
+- commit 順序：e14（0e6e4d4）在實作（7689a2f）之前，兩者之間的 commit 上 e14 會失敗；`settlement-poster.test.js` 的刪除誤併入規格的 commit（d3681b3）。依「不做 reset」沒有改寫歷史。
+
+### 16.6 第三輪的驗證（2026-10-29，本機；HEAD 7689a2f 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI、OpenAPI 一致（42 個端點）；單元 126／126 通過（含「sdk 不引用 Gateway 的程式」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 2 次） | 164／164、164／164（新增 e14 的 22 項） |
+| `node --test --test-concurrency=1 test/integration/e14-txpool-real-node.test.js`（單獨 5 次） | 22／22 × 5（每次約 43 秒） |
+| 同一份 e14 在修正前的程式（52a7edc 的 worktree，只換入測試檔、harness 與 fixture） | 6 通過、16 失敗，失敗原因見 §16.5 |
+| `cd frontend && npm test && npm run build` | 182／182；建置通過 |
+| `prisma migrate diff`（全部 migration 對 schema） | 只有既有的兩個 GIN 索引（Prisma 不管理）；0010 沒有造成差異 |
+| `cd foundry` | 沒有修改合約，本輪未重跑 forge |
+
+另：實作途中跑過一次整套整合測試（中途修改了代送錯誤訊息的文字，不計入驗收）為 163／164，失敗的是 x03 斷言 `lastError` 含 `outcome unknown`；已改回原本對外的文字後 x03 25／25。
+
+### 16.7 第四輪：修正與減法（U-0～U-10，2026-10-30）
+
+第一部分修正第四輪審查的 U-0～U-10；第二部分在不改行為的前提下做減法。規格見 [協議規格 §17](Backend/docs/Protocol_Spec_v3.md)
+（2026-10-30 的修訂：規則 1、4、7、§17.1 的廣播紀錄與「曾被接受」、§17.3、§17.4）。
+
+#### 第一部分：U-0～U-10
+
+| U | 原因 | 修了什麼 | 回歸測試 | 修正前是否失敗 |
+|---|------|----------|----------|----------------|
+| U-0（高） | 測試的時間戳碰撞，不是產品程式的錯：出金請求以 (帳戶, 金額, 時間戳) 識別，E7 第二次請求用 `nowSec() - 5`，與 before 的請求剛好相隔約 5 秒時兩者相同，Gateway 正確地回傳同一張 proof（`replay: true`、nonce 1），再執行就 revert `Vault__NonceAlreadyUsed`。第三輪讓 `settlement.runOnce` 多等一次輪詢，兩次請求的間隔落到 4～4.5 秒，碰撞因此常常發生 | 測試由第一張的時間戳加 1、2 秒決定之後的請求，並斷言 `replay` 為 false（`e07-redis-loss-pg-restore.test.js`） | E7「PG 由較舊的備份還原…」 | 是，不定期：fafaca1 的程式 3 次中 2 次失敗（見下方證據） |
+| U-1（高） | 兩個機制。① `forge script` 沒有 `--slow` 時同時送出同一個帳戶的多筆交易，anvil 1.7.1 偶爾把 nonce 已補齊的交易永遠留在 queued，forge 一直等收據；② 建立環境失敗時已啟動的伺服器與 anvil 沒有關閉，測試行程結束不了，只能等到 600 秒的檔案逾時，被執行器以信號結束時沒有 hook 收掉 anvil | harness：每一步有上限（「等待 X 超過 N 秒」），forge 逾時附上 anvil 的 `txpool_status`；forge 一律 `--slow`；建立環境失敗時依相反順序收掉已啟動的資源；子行程登記並在 exit／SIGTERM／SIGINT／SIGHUP 時結束；anvil 由看守的 shell 啟動，測試行程被 SIGKILL 時 1 秒內結束 anvil | `h01-harness-cleanup.test.js`（4 項） | 是：舊 harness 上建立環境失敗時等到檔案逾時並留下 2 個 anvil；逾時與 SIGKILL 都留下 anvil；沒有 `runSync` |
+| U-2（中） | 放棄只看拒絕次數或期限，不看交易是否曾被節點接受；被接受過的版本可能仍在別的節點的交易池、之後上鏈 | 拒絕次數與「期限已近」只對從未被接受的紀錄成立；曾被接受的紀錄在期限過了（`chainNow > settleBy`）之前不放棄。沒有逐次結果的舊資料：SDK 依版本的舊 `status` 轉換；Gateway 第三輪之前的列第一版視為可能已被接受 | `txpool.test.js` 規則 4（第四輪）U-2 五列；`settlement-tx.test.js`「U-2：舊資料列…」；e14「E SDK（U-2）」「E Gateway（U-2）」 | 是：曾被接受的三列與兩個 e14 情境在舊程式放棄；舊資料列那項在舊程式放棄 |
+| U-3（中） | `_runOnce` 只在 pending 或 contended 時結束；批次在等待中被放棄（DROPPED）後，同樣的項目立刻組成新批次再被拒，一輪內重建 `maxBatchesPerRun` 次 | sendBatch 的結果不是 mined 時結束這一輪（與 SDK 相同） | e14「U-3 Gateway：…一次執行只建立一筆在途紀錄」 | 是：舊程式一輪建立 4 筆 |
+| U-4（中） | 同一輪廣播之後再呼叫狀態機時，沿用廣播前觀察的交易池：被接受而清除的 `absentSince` 又被記上 | 這一輪已有新的廣播結果時不判定放棄、不更新 `absentSince`（放棄的判斷在每一輪廣播之前做） | 規則 4（第四輪）U-4 兩列 | 是 |
+| U-5（中） | 計時到期就加價，不論版本是否被接受：餘額不足的期間每 `bumpAfterMs` 加一次價，補足後上鏈的是上限的手續費 | 只在有版本被接受過或出現低於最低價格時加價；計時從最後一個版本與第一次被接受中較晚者起算 | 規則 1、7（第四輪）U-5 五列；「U-5 餘額不足一段時間後補足：上鏈的是第一版的手續費」；e14「E3 SDK」 | 是：舊程式上鏈的是加價到上限的版本；e14 舊程式建立了多個版本 |
+| U-6（中） | 收據查詢有錯誤時仍判定放棄：nonce 可能讀自落後的節點 | `receiptsKnown === false` 的一輪不判定放棄 | 規則 4（第四輪）U-6 | 是 |
+| U-7（中） | `io.sign` 與非衝突的 `io.save` 錯誤直接拋出：SDK 整個 `selfSettle` 失敗，這一輪的結果遺失 | txrunner 計入 `ioErrors`、以 pending（`sign-failed`／`save-failed`／`load-failed`）結束；沒保存成功的新版本不廣播。SDK 的 `out.ioErrors`；結案清除失敗也照常回報 | 「U-7 簽名逾時…」「U-7 保存失敗（EIO）…」「U-7 只是等待時的保存失敗」；selfsettle「U-7：pendingTx store 寫入失敗…」 | 是：四項在舊程式拋錯 |
+| U-8（低） | `broadcasts` 只合併連續相同的結果：結果交替時每次廣播多一筆，紀錄無限增長 | 每一種結果一筆（次數、第一次與最後一次的時間、最後一次的訊息），最近的排在最後；舊紀錄在下一次記錄時合併 | 「U-8 廣播紀錄的大小有上限：KNOWN／RETRYABLE 交替 1000 次」「U-8 第四輪之前的紀錄…合併」 | 是：舊程式 1000 筆 |
+| U-9（低） | 每一輪都讀鏈上時間、逐一查收據、到上限仍讀行情；Gateway 送出後每 500ms 輪詢 | 鏈上時間由狀態機要求時才讀；各版本的收據同時查；已到上限不讀行情；Gateway 的輪詢改為 1 秒（Base 約 2 秒一個區塊）。SDK 的 1 秒維持（見下） | 「U-9 一輪的 RPC 次數…」；規則 4（第四輪）U-9 兩列；規則 1、7（第四輪）U-9 | 是 |
+| U-10（低） | Gateway 專屬的轉換與比較後寫入只在整合測試中被執行 | `recordOf`（含舊資料列）、保存的 where／data、DROPPED 的 txRev 條件、MINED 時 txHash／replacements 的改寫抽到 `src/workers/settlementTx.js` | `settlement-tx.test.js`（6 項） | 抽出之前沒有這些函式（測試無法載入）；行為由整合測試涵蓋，抽出時逐一保持 |
+
+**U-0 的根因與證據**：以除錯版的 E7 量測（5／5 次）：第二次請求回應 `"nonce":1,"replay":true`，兩次請求的時間戳相同。
+
+| 程式 | `settlement.runOnce`（一批） | before 的請求到測試 4 的請求 | 時間戳 | 結果 |
+|---|---|---|---|---|
+| 52a7edc（第三輪之前） | 約 176～189 ms | 3.0～3.3 秒 | 第二次早 1～2 秒 | 3／3 通過 |
+| fafaca1 | 約 750～769 ms（第一輪廣播後等 500 ms 再查收據） | 4.0～4.5 秒 | 3 次中 2 次相同 | 2／3 失敗 |
+
+產品的行為正確（同一個請求重送得到同一張 proof 是冪等設計）；e01 的 `early` 請求回 402、不寫入資料，不受影響。
+
+**U-1 的根因與證據**：
+- 卡住的位置：harness 加上每一步的上限與追蹤後，整套測試的第 2 次執行在 e14 的建立環境中以「等待 forge script script/DeployRouters.s.sol:DeployDepositRouter 超過 180 秒」失敗（同一個腳本平常約 1 秒）。之前回報的 x03（兩次）與 e05（一次）都卡在建立環境，而 x03 的建立環境同樣執行這個腳本，e05 執行 Deploy.s.sol。
+- forge 的送出方式：在 forge 與 anvil 之間放記錄的代理量測 DeployDepositRouter 的 7 筆交易：沒有 `--slow` 時同一個帳戶的 `eth_sendRawTransaction` 最多 2 筆同時在途，`--slow` 時 1 筆（各 3 次，結果相同）。
+- anvil 的行為：同一個帳戶並行、亂序送出 8 筆，200 輪中有 1 輪只上鏈 2 筆、6 筆永遠留在 `queued`（`txpool_status` 為 `queued: 0x6`），即使 nonce 已補齊。按順序同時送 2 筆的 1000 輪沒有重現；所以 forge 卡住的確切狀態（是否就是留在 queued）沒有在真正卡住的那一次被記下——之後若再發生，錯誤訊息會附上 anvil 的 `txpool_status`。測試網的部署腳本本來就加 `--slow`。
+- 卡住之後的第二個問題：e14 的 before 失敗後，行程又停了 4 分鐘以上沒有結束（已啟動的證明服務、RPC 代理與 anvil 沒有關閉），舊程式會一直等到 600 秒的檔案逾時；舊 harness 在逾時時以 SIGTERM 結束、沒有 hook，留下 anvil。
+- 修正後：不加 `--slow` 的整套測試（為了觀察而暫時關閉）與加上的整套測試都沒有再卡住；H01 驗證失敗或卡住時行程在幾秒內結束、不留下 anvil。
+
+**U-9 的 RPC 次數**（`txpool.test.js`「U-9 一輪的 RPC 次數」）：
+
+| 一輪 | 修正前 | 修正後 |
+|---|---|---|
+| 有收據（上鏈），1 個版本 | nonce、收據、鏈上時間：3 次 | nonce、收據：2 次 |
+| 2 個版本、加價到期、已到上限 | nonce、收據 ×2（依序）、鏈上時間、行情：5 次 | nonce、收據 ×2（同時）、鏈上時間：4 次 |
+| 在途、有期限（settleBy） | nonce、收據 ×n、鏈上時間 | 相同（期限條件需要鏈上時間） |
+
+輪詢間隔：Gateway 送出後等待收據由 500ms 改為 1 秒（`POLL_MS`；每輪 2＋n 次呼叫，Base 約 2 秒一個區塊，500ms 有一半以上是空查）。
+SDK 的 `pollMs` 預設 1 秒維持：自行結算在 Gateway 停機時才用、`waitTimeoutMs` 預設 60 秒，每輪 2～3 次呼叫，在公開 RPC 的限流內；可由 `limits.pollMs` 調整。
+
+**行為改變的影響**：曾被接受的在途交易在期限前不再因為一直被拒而放棄；拒絕的原因（例如節點的手續費上限設定）排除之前，同一個付 gas 的帳戶不送新批次。
+Runbook §4.4 與供應商指南 §4 已寫明如何辨認（「曾被接受」看 `broadcasts[].result` 是否出現 `accepted`／`known`）。
+
+#### 第二部分：減法與整理
+
+不改 API、ABI、OpenAPI、資料庫 schema、簽名格式、錯誤碼與對外的錯誤訊息；沒有修改 `foundry/src`；`Vault` 的 `creditUser`、`creditTreasury`、
+`debitUserToTreasury` 未動（FIX_PLAN CP-12）；`Backend/sdk/` 仍不引用 `Backend/src/`（單元測試「sdk 不引用 Gateway 的程式」）。
+
+| 項目 | 刪除／合併 | 證據 |
+|---|---|---|
+| 在途紀錄的欄位 | `recordOf`、`relayRecord`、SDK `_normalize` 各寫一份的 §17.1 欄位預設值 → `txpool.normalizeRecord` | 三處的欄位與預設值逐一相同；nonce 為 null（Gasless 舊列）時保持 null |
+| 紀錄 → txState | `stateOf` 與 `relayState` → `src/chain/txversion.js` 的 `stateOf` | 兩個函式內容相同 |
+| `ACCEPTED_LIKE` | 兩個 worker 各一份 → `txpool.ACCEPTED_LIKE` | 同一個集合（accepted、known） |
+| 最近一次的廣播結果 | 各處取 `broadcasts` 最後一筆 → `txpool.latestBroadcast` | 第四輪的格式最近的在最後；舊格式合併後最後一筆相同 |
+| 遮掉網址 | 七處相同的正規式（txrunner、SDK settle 與 index、provider-settle、gaslessRelayer 兩處、alerts）→ `sdk/common/redact.js` | 只合併「網址換成 `<url>`」這一步；各處的文字來源、長度與空白處理不變（這些訊息出現在 API 與 SDK 的結果中，所以三個 `shortError`／`errText`／`_short` 不合成一個） |
+| 沒有呼叫者的函式 | `settlementService.invalidateFeeCache`、`alerts._resetThrottle`、`eip712.recoverSettlementAttestationSigner`、`ledger.lockAccounts`、`indexer/handlers.resetInterfaces`、`reconciliation.lastResult`（與 `_last`）、`abis.EXIT_STATUS`、`chain.getRegistry`；`txrunner` 的 `shortError` 從匯出移除 | 以名稱搜尋整個 repo（Backend 的 src、sdk、scripts、test、examples、experiments，frontend，文件）：除了定義與匯出之外沒有引用 |
+| 測試輔助 | e11／e12 的 `providerRun` → `env.providerRun`；x03／e14 的 `withdraw` → `env.requestWithdraw`（加 `extra`）；x03／e14 的 `todayBudget` → `xc.relayWithdrawBudgetUsed()` | 送出的請求內容、時間戳的預設值與錯誤處理逐一相同（e12 以 `expectFail: true` 保持不拋錯） |
+| 過時的註解 | settlementPoster、SDK settle、gaslessRelayer 開頭與 SDK 預設值的放棄條件；provider-settle 的字面值 `"retryable"` → `txpool.CLASS.RETRYABLE` | 第三輪的說明與第四輪的規則不符 |
+
+行數（不含 `abis.generated.json`；`src`、`sdk`、`scripts` 不含測試，`test` 另計）：
+
+| | fafaca1（開始） | 第一部分之後（bd0eced） | 第二部分之後 | 第二部分的變化 |
+|---|---|---|---|---|
+| `Backend/src` | 10,802 | 10,857 | 10,798 | −59 |
+| `Backend/sdk` | 3,365 | 3,511 | 3,545 | +34（新增共用的 `redact.js` 與 `normalizeRecord`，取代 src 與 sdk 中的重複） |
+| `Backend/scripts` | 1,653 | 1,653 | 1,654 | +1 |
+| `Backend/test` | 13,595 | 14,310 | 14,291 | −19（之後另加 H01 與其測試對象 128 行，最後為 14,419） |
+
+**沒有處理的候選與原因**：
+- `provider-settle.js` 與 `settle.js` 的重試／計數：兩者在不同層——`settle.js` 回報一次呼叫內的 `rpcErrors`／`ioErrors`，腳本計算連續失敗的輪數並退避；最終狀態由 `settle.js` 的 `items[].final` 決定、腳本只彙整。沒有找到重複的邏輯，不合併。
+- 三個錯誤文字函式（`txrunner.shortError`、gaslessRelayer `errText`、SDK `_short`）：輸出不同（來源、300／160 字、是否壓縮空白），合成一個會改變對外的訊息；只合併了遮掉網址的規則。
+- 只在檔內使用、但仍被匯出的名稱（例如 `ledger.COLUMN`、`indexer.processLog`、`expiryCron.expireLocked`、`luaScripts.*`、`scripts/testnet/lib.js` 的 `KEYS_FILE` 等）：刪掉匯出不減少任何邏輯，部分供維運時手動呼叫；SDK 對外的 `AgentError`、`e2ee.VERSION`、`EXPORT_FORMAT`、`REJECT_REASONS` 屬於參考實作的介面，保留。
+- `.env.example`：逐一搜尋每個鍵，全部仍被程式讀取，沒有可刪的設定。
+- 超過 150 行的函式：`selfSettle`（約 180 行）與 `runRound`（約 150 行）。拆分需要搬動在途紀錄與項目狀態的共用變數，風險大於收益，本輪不拆。
+- 測試中的一行常數與小函式（`USDC`、`sleep`、`newSalt`）：各檔一行，合併不減少邏輯。
+- 單元測試中三個 `fakeChain`（selfsettle、provider-settle-script、txpool）：模擬的對象不同（ethers provider、腳本的 run、txrunner 的 io），不是重複。
+
+### 16.8 第四輪的驗證（2026-10-30，本機；HEAD adb717c 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI 與編譯產物一致、OpenAPI 一致（42 個端點）；單元 156／156 通過（含「sdk 不引用 Gateway 的程式：sdk/ 與 examples/ 內沒有對 src/ 的 require」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 3 次，每次後列出 anvil 行程） | 171／171、171／171、171／171；沒有逾時；每次結束後 anvil 行程 0 個（每次約 8 分鐘） |
+| E7 單獨連續 10 次 | 4／4 × 10（每次 17～18 秒），anvil 0 個 |
+| x03 單獨 1 次 | 25／25（36 秒），anvil 0 個 |
+| e14 單獨 5 次 | 25／25 × 5（每次 52～56 秒），anvil 0 個 |
+| 新的 e14 在修正前的產品程式上（暫時換回 fafaca1 的 `Backend/sdk`、`Backend/src`，測試與 harness 用新的；跑完還原） | 21 通過、4 失敗：E SDK（U-2）被放棄；E3 SDK（U-5）餘額不足期間簽了 7 個版本；E Gateway（U-2）被標為 DROPPED；U-3 一次執行建立 4 筆 DROPPED |
+| 新的單元測試在修正前的程式上（txpool.test.js、selfsettle.test.js） | txpool：18 項失敗（U-2、U-4、U-5、U-6、U-7、U-8、U-9 各列）；selfsettle：U-7 失敗 |
+| H01 在修正前的 harness 上（fafaca1 的 harness.js、crosschain-harness.js） | 4／4 失敗：建立環境失敗時等到 120 秒的檔案逾時；逾時與 SIGKILL 後留下 anvil（這次共 6 個，事後清除）；沒有 `runSync` |
+| `cd frontend && npm test && npm run build` | 182／182；建置通過 |
+| 第一部分加上前兩項減法（c26230e）之後的整套整合測試 | 167／167（之後的減法：刪除沒有呼叫者的函式、合併測試輔助、註解，由上面 3 次整套測試涵蓋；每一項減法後都跑過單元測試） |
+
+觀察 U-1 時的額外紀錄：加上每一步的上限後，第 2 次整套測試在 e14 的 DeployDepositRouter 卡住 180 秒（見 §16.7）；為了觀察而暫時拿掉 `--slow` 的
+一次整套測試 164／164 沒有卡住（卡住是偶發的）；加上 `--slow` 之後的 4 次整套測試都沒有卡住。合約沒有修改，本輪未重跑 forge test。
+
+另：整理期間在工作用的 git worktree 中以 `git add -A` 誤把 `Backend/node_modules` 的符號連結一併提交（058fb3a），cherry-pick 回主要的工作目錄時
+把本機的 `node_modules` 換成了連結；已以 877e6c7 從版本庫移除，並以 `npm ci` 依 package-lock 重新安裝。依「不做 reset」的規則，沒有改寫歷史。
+
+
+### 16.9 第五輪：Windows 與 CI、舊格式紀錄、加價與重組（V-0～V-11，2026-11-02）
+
+範圍鎖定在第五輪審查的 V-0～V-11，不加新功能；目標是 PR #22 的 CI 全綠。規格見 [協議規格 §17](Backend/docs/Protocol_Spec_v3.md)
+（2026-11-02 的修訂：17.1 舊格式紀錄的期限、規則 1 與 7 的加價條件、17.5 的放棄後與執行失敗）。
+
+| V | 原因 | 修了什麼 | 回歸測試 | 修正前是否失敗 |
+|---|------|----------|----------|----------------|
+| V-0 | CI 第一次執行（[run 41384061202](https://github.com/foodpenguin/X402_Topic/actions/runs/41384061202)，HEAD d5360e8）四個 Linux 工作全部通過（整合測試 171／171）。之後 [run 41388101177](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177) 的 Linux 單元測試偶發失敗：「FileStore：同一個基準版本的 put 只有一個成功」第 18 輪兩個 put 都成功。原因是 FileStore 的心跳間隔為 `max(1000, staleLockMs/3)`：staleLockMs 小於 3 秒時，活著的持有者在臨界區內停留超過 staleLockMs（CI 的 fsync 較慢）就被判定過期並被清除，被清除的持有者之後仍照常寫入 | 鎖與破鎖鎖的心跳都依 `staleLockMs/3`（下限 5ms）；`put` 在資料落盤後、取代檔案前確認鎖仍是自己的，不是就以 StoreConflict 失敗並刪除暫存檔，不覆蓋別人寫入的版本；失敗的 put 不改呼叫端的 `_v`。殘餘的時間假設（在「確認」與「改名」之間停住超過 staleLockMs）寫在 store.js 的註解 | sdk「FileStore：活著的持有者在臨界區內停留超過 staleLockMs 時，鎖不會被判定過期…」「持有者停住、鎖被別人清除並取得後，它的 put 不寫入…」 | 是：兩項在修正前都失敗。原 50 輪測試在本機持續磁碟負載（dd＋fsync）下：修正前 6 次中 5 次失敗，修正後 12 次（每次 6 個 FileStore 測試）全部通過 |
+| V-1 | CI 沒有 Windows 執行環境，使用者電腦上的 Windows 問題沒有被測到 | 新增 `backend-windows`：後端單元測試與整合測試全部。PostgreSQL 用映像內建的 17（服務預設停用，這裡啟動），Redis 用 Redis 7 相容的 Memurai Developer；E7 的備份還原用內建的 pg_dump／pg_restore（`TEST_PG_BIN`）；forge／anvil 用 foundry-toolchain（在 windows-latest 上安裝原生的 forge.exe／anvil.exe，已確認可用，所以沒有保留 npm 備援；需要時可改用 `@foundry-rs/forge`、`@foundry-rs/anvil`，harness 會以 node 執行 `.cmd` 指向的進入點）。第一次執行時 `resolveCommand` 把絕對路徑（node.exe、PGBIN 下的 pg_dump）當成命令名稱，整合測試 172 項中 3 項失敗（[run 41385604417](https://github.com/foodpenguin/X402_Topic/actions/runs/41385604417)），2d2d673 修正 | 整個 Windows 工作 | 見 V-2、V-3 |
+| V-2 | Windows 上 anvil 由 `shell: true` 直接啟動，沒有看守；測試行程被強制結束（TerminateProcess）時不會執行任何 hook，每次逾時都留下 anvil；SIGKILL 的情境在 Windows 上被略過 | anvil 改由 node 的看守行程（`anvil-watchdog.js`）啟動：每 500ms 確認測試行程還在，不在就結束 anvil；Linux、macOS、Windows 相同。H01 不再略過 Windows | H01「測試執行器因逾時結束測試檔」「測試行程被強制結束」 | 是：Windows 的 CI 上以第五輪之前的 harness 執行 H01：「測試執行器因逾時結束測試檔」失敗（anvil still running on 61332, 61335），強制結束的情境被略過，結束後留下 2 個 anvil（見下方 CI）；與使用者電腦上的結果相同 |
+| V-3 | `runSync` 在 Windows 上 `shell: true`，參數經過 cmd.exe：`>` 被當成重新導向，在 repo 內產生 `Backend/{}`；逾時只結束 cmd.exe，真正的子行程佔著輸出管道，`execFileSync` 不會返回 | 外部命令改由 `proc.run`：不經過 shell；Windows 上 npm 的 `.cmd` 包裝改以 node 執行它指向的 .js 進入點，prisma 直接執行 `prisma/build/index.js`；逾時時結束整個行程樹（Windows：`taskkill /T /F`；其他平台：行程群組），不等輸出管道 | H01「外部命令逾時…並結束整個行程樹」（子行程再啟動孫行程）、「參數含 > & \| ^ \" 時原樣傳給子行程，而且沒有產生任何檔案」 | 是：Windows 的 CI 上以第五輪之前的 harness 執行 H01：「每一步有上限」失敗，結束後 `git status` 出現 `?? Backend/{}`（見下方 CI） |
+| V-4 | 0010 之前的 `SettlementTx`（txState 為 `{}`）與第三輪之前的 SDK 在途紀錄沒有 `settleBy`；第一版被當成「可能已被接受」，`abandonReason` 在 `settleBy == null` 時一律回 null，永遠不放棄，Gateway 的結算全部停住 | Gateway：由所含項目的 ticket 的 `settleDeadline` 取最早的；SDK：由證據中對應憑證的 expiresAt + 寬限期 + 自行結算時段取最早的。算不出來時視為從未被接受（連續被拒的規則可以生效）並告警 | settlement-tx「V-4 舊資料列…」（3 項）；selfsettle「V-4：舊格式的在途紀錄…」（2 項）；e14「V-4 Gateway」 | 是：單元 4＋2 項、e14 1 項在修正前失敗 |
+| V-5 | U-5 之後，從未被接受、也沒有低於最低價格時不啟動加價計時；池中有同 nonce 的其他交易時每一版都得到 replacement transaction underpriced，永遠推不進去 | 從未被接受、但出現過替換交易出價過低時，與低於最低價格相同，從最後一個版本的建立時間起計時加價 | txpool「V-5」3 列；e14「V-5 Gateway：同一把金鑰、同一個 nonce 的交易佔住交易池…」 | 是：單元 2 列、e14 在修正前失敗（一直不加價） |
+| V-6 | 上一輪的在途交易在 `reconcileOutstanding` 被判為放棄或被取代時算成 dropped，`inFlight = 0`，同一輪立刻以同樣的項目送出新批次（與 SDK、與註解不一致） | `reconcileOutstanding` 回傳 `{pending, dropped, reverted}`；有放棄或被取代時這一輪不送新批次 | e14「E Gateway（V-6）」「D Gateway」；e04「交易被同 nonce 的其他交易替換」 | 是：e14 兩項在修正前失敗（同一輪建立了新的交易） |
+| V-7 | `finishMined` 在 `receipt.status !== 1` 時也回 mined，項目回到 QUEUED、不在 exclude 中，同一輪最多重組 `maxBatchesPerRun` 次、每次都付 gas | 執行失敗回報 reverted：這些項目在這一輪剩下的迭代中排除並告警；同一張憑證連續兩輪都失敗時，下一輪以上次的一半大小送出（逐次對半；狀態存在行程內） | e14「V-7 Gateway：預檢通過、上鏈後執行失敗的批次…」（以 RPC 代理讓 gas 估計不足） | 是：修正前一輪送出 4 次 |
+| V-8 | harness 載入時登記的 SIGINT／SIGTERM 處理先呼叫 `process.exit()`，dev-stack 自己的清理（等 1.6 秒、刪資料庫、關 Redis）永遠來不及執行 | `onShutdown()` 登記清理，收到信號時依相反順序執行完（每項最多 15 秒）才結束子行程與行程；dev-stack 改用它 | `test/integration/dev-stack-shutdown.check.js`（啟動 dev-stack、送 SIGINT、檢查資料庫已刪除、Redis 已關閉、anvil 已結束） | 是：舊 harness 上 `databaseDropped: false`、`redisClosed: false` |
+| V-9 | U-7 之後 txrunner 不再拋出簽名與保存錯誤，改回傳 ioErrors；gaslessRelayer 與 SDK 的 `_autoSettle` 沒有讀取，PostgreSQL 寫入失敗時沒有任何訊號 | txrunner 另回傳最後一次的訊息 `ioError`；gaslessRelayer、settlementPoster 在 ioErrors > 0 時發 alert（附原因；依類別節流）；SDK 的 `autoSettle` 告警 `self-settle: io_errors`（每個行程每 5 分鐘最多一次） | io-error-alerts「V-9 Gasless 代送…」；sdk「V-9 供應商…」 | 是：兩項在修正前失敗 |
+| V-10 | `step()` 與 `runSync` 在 finally 寫 done，失敗的步驟也顯示完成；廣播紀錄在每一步重新整理多次，`wasRefused`、`lastBroadcastAt` 讀原始清單；`legacy` 標記在第一次整理時遺失 | 步驟成功寫「done（N ms）」、失敗寫「failed（N ms）：原因」；廣播紀錄在 `normalizeRecord`（SDK 的 `_normalize` 也經過它）整理一次，所有讀取用同一個結果，並保留 `legacy` 標記。行為不變 | txpool「V-10 廣播紀錄在 normalizeRecord 整理一次…」；既有測試全部通過 | 是（legacy 標記與整理） |
+| V-11 | 使用者電腦上 E7 單獨 22 次失敗 1 次（當時沒有保留輸出） | CI 的 Linux 工作暫時以迴圈單獨執行 E7 30 次並保留每次的輸出（共 3 次 CI 執行）；沒有重現，迴圈已移除 | — | 沒有重現（見下方） |
+
+**V-11 的結果**：沒有重現。CI 的 Linux 工作在 [run 41385604417](https://github.com/foodpenguin/X402_Topic/actions/runs/41385604417)、[run 41388101177](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177)、
+[run 41388464365](https://github.com/foodpenguin/X402_Topic/actions/runs/41388464365) 各單獨執行 E7 30 次，共 90 次，失敗 0 次（每次的輸出存為 artifact `e07-runs`，保留 7 天）；
+另外兩個平台的整套整合測試中 E7 也都通過（Windows 上使用內建的 pg_dump／pg_restore）。沒有修改 E7 或產品程式，也沒有加重試或放寬斷言；
+暫時的迴圈與 artifact 已在 f70e489 移除。
+可能的方向（未證實）：使用者的電腦是 Windows，第四輪的 harness 在 Windows 上經過 cmd.exe 執行外部命令、逾時無效（V-3），
+E7 是唯一以 docker exec 執行 pg_dump／pg_restore 的測試；第五輪改為不經過 shell 之後，Windows 的 CI 上 E7 通過。
+
+**V-8 的驗證**：`node test/integration/dev-stack-shutdown.check.js`（本機，Linux；f70e489 起也在 CI 的 Linux 整合工作執行）：
+新程式 `{ exit: 130, databaseDropped: true, redisClosed: true, cleanupLogged: true, anvilStopped: true }`；
+第五輪之前的 harness 與 dev-stack：`{ databaseDropped: false, redisClosed: false, cleanupLogged: false, anvilStopped: true }`。
+Windows 無法對其他行程送 SIGINT，這個檢查只在其他平台執行；Windows 以 `POST /shutdown`（同樣經由 `harness.shutdown`）結束。
+
+**CI（PR #22，GitHub Actions）**
+
+| 執行 | HEAD | 結果 |
+|------|------|------|
+| [41384061202](https://github.com/foodpenguin/X402_Topic/actions/runs/41384061202) | d5360e8（第五輪之前） | 四個 Linux 工作全部通過；沒有 Windows 工作 |
+| [41385604417](https://github.com/foodpenguin/X402_Topic/actions/runs/41385604417) | 第五輪的 harness 與 Windows 工作 | Windows 整合測試 3 項失敗（`resolveCommand` 的絕對路徑，見 V-1）；E7 ×30：0 次失敗 |
+| [41388101177](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177) | 333cf67 | Windows 工作通過（單元 167／167；整合 175／175，略過 0 項；沒有留下 anvil）。同一個工作的暫時步驟以第五輪之前的 harness 執行 H01（[job 125093310439](https://github.com/foodpenguin/X402_Topic/actions/runs/41388101177/job/125093310439)）：1 通過、2 失敗、1 略過，留下 2 個 anvil，產生 `Backend/{}`。Linux 單元測試 FileStore 偶發失敗（V-0，39559d2 修正）；E7 ×30：0 次失敗 |
+| [41388464365](https://github.com/foodpenguin/X402_Topic/actions/runs/41388464365) | e01e154 | 五個工作全部通過；E7 ×30：0 次失敗 |
+| [41392488682](https://github.com/foodpenguin/X402_Topic/actions/runs/41392488682) | f70e489（FileStore 修正與移除暫時步驟之後） | 五個工作全部通過：合約 317 通過、4 略過；Linux 單元 169／169；Linux 整合 175／175，dev-stack 清理檢查 `databaseDropped／redisClosed／cleanupLogged／anvilStopped` 皆為 true；Windows 單元 169／169、整合 175／175（略過 0 項），沒有留下 anvil；前端 182 項中 178 通過、4 略過 |
+
+本紀錄所在的文件提交另有一次 CI 執行，結果見本輪的交付回覆。前端工作的 4 項略過是第五輪之前就有的：跨語言簽名向量測試需要 `Backend/node_modules`，前端工作沒有安裝後端套件（本機 182／182 通過）；不在本輪範圍，列為後續。
+
+**Windows 工作的涵蓋範圍**：後端 ABI 與 OpenAPI 一致性、單元測試全部；整合測試全部（`npm run test:int`：E1～E14、X 系列、H01，略過 0 項）。
+PostgreSQL 是映像內建的 17（Linux 工作是 docker-compose.test.yml 的容器），Redis 換成 Redis 7 相容的 Memurai Developer。
+不涵蓋：`schema-paths.check.js`（手動檢查用，不在 test:int 中，兩個平台的 CI 都沒有執行）、`dev-stack-shutdown.check.js`
+（Windows 無法對其他行程送 SIGINT；在 Linux 工作執行）、合約與前端（只在 Linux 工作）。
+
+### 16.10 第五輪的驗證（2026-11-02，本機；HEAD f70e489 的程式）
+
+| 命令 | 結果 |
+|------|------|
+| `cd Backend && npx prisma generate && npm test` | ABI 與編譯產物一致、OpenAPI 一致（42 個端點）；單元 169／169 通過（含「sdk 不引用 Gateway 的程式」） |
+| `cd Backend && npm run test:env:up && npm run test:int`（連續 2 次，每次後列出 anvil 行程） | 175／175、175／175（各約 8.5 分鐘）；略過 0 項；每次結束後 anvil 行程 0 個 |
+| `node test/integration/dev-stack-shutdown.check.js` | 新程式：資料庫已刪除、Redis 已關閉、清理已記錄、anvil 已結束（結束碼 130）；第五輪之前的 harness：資料庫與 Redis 都沒有清理 |
+| 新的 e14 在修正前的產品程式上（暫時換回 d5360e8 的 `Backend/sdk`、`Backend/src`，測試與 harness 用新的；跑完還原） | 5 項失敗：D Gateway、E Gateway（V-6 同一輪建立新交易）、V-4 Gateway（舊資料列永不放棄）、V-5 Gateway（一直不加價）、V-7 Gateway（一輪送出 4 次）；新程式 28／28 |
+| 新的單元測試在修正前的程式上 | txpool：V-5 2 列、V-10 1 項失敗；settlement-tx：V-4 4 項失敗；selfsettle：V-4 2 項失敗；V-9 2 項失敗；FileStore（V-0）2 項失敗 |
+| `cd frontend && npm test && npm run build` | 182／182；建置通過 |
+
+合約（`foundry/src`）沒有修改；沒有部署、沒有送任何測試網或主網交易。

@@ -16,9 +16,15 @@ import {
   depositSteps,
   encodeHookData,
   isTerminalPhase,
+  parseTxHashInput,
   parseUsdcInput,
+  pinnedCrossChainProblems,
   randomSalt,
+  selfSettleConfig,
+  selfSettleRequest,
+  selfSettleTxHash,
 } from '../crosschain/index.ts'
+import { parseDeploymentPin } from '../config.ts'
 import { fetchCircleProof } from '../crosschain/proof.ts'
 
 const USER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
@@ -310,4 +316,86 @@ test('crossChainConfigProblems：Gateway 回報的位址必須與前端固定的
   local.destination = { chainId: 31337, domain: 6, solver: SOLVER, vault: VAULT_ADDR, usdc: TOKEN }
   local.sources[0] = { ...local.sources[0], chainId: 31338, usdc: TOKEN, tokenMessenger: TOKEN }
   assert.deepEqual(crossChainConfigProblems(local, { chainId: 31337, vault: VAULT_ADDR }), [])
+})
+
+// ── Gateway 停機時自行入帳（FIX_PLAN FP-3、N-8）──────────────────────────────
+
+const PINNED = parseDeploymentPin(
+  JSON.stringify({
+    chainId: 84532,
+    vault: '0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5',
+    exitManager: '0x36317f633D2c500c1cD0F2be7C3Cc3dD6c2916A3',
+    registry: '0x1dbd73643d4F0874F8Bca92c89e133583b0CB5F6',
+    dispute: '0x5cE7d5D4d939096D96A6f7Cbc2AbE25d7fD3706D',
+    solver: '0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23',
+    sourceChainId: 11155111,
+    sourceDomain: 0,
+    sourceTokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
+    irisUrl: 'https://iris-api-sandbox.circle.com',
+  }),
+  84532
+).deployment
+
+const gatewayConfig = (solver = '0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23') =>
+  parseCrossChainConfig({
+    enabled: true,
+    destination: { chainId: 84532, domain: 6, solver, vault: '0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5', usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e' },
+    sources: [{ chainId: 11155111, name: 'Ethereum Sepolia', domain: 0, usdc: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', tokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA' }],
+    attestationApi: 'https://iris-api-sandbox.circle.com',
+  })
+
+test('手動輸入的來源鏈交易雜湊：0x ＋ 64 個十六進位字元', () => {
+  assert.equal(parseTxHashInput(`  ${TX.toUpperCase().replace('0X', '0x')}  `), TX)
+  assert.equal(parseTxHashInput(TX.slice(0, -1)), null)
+  assert.equal(parseTxHashInput(TX + 'a'), null)
+  assert.equal(parseTxHashInput(TX.slice(2)), null)
+  assert.equal(parseTxHashInput('0x' + 'zz'.repeat(32)), null)
+  assert.equal(parseTxHashInput(''), null)
+})
+
+test('自行入帳的交易雜湊：手動輸入優先（格式錯誤即報錯）；Gateway 拿不到入金紀錄時用 sessionStorage 保存的（N-8）', () => {
+  const other = '0x' + 'cd'.repeat(32)
+  assert.deepEqual(selfSettleTxHash({ manual: '0x123', deposit: TX, flow: null, session: null }), { ok: false, error: '交易雜湊必須是 0x 開頭的 64 個十六進位字元' })
+  assert.deepEqual(selfSettleTxHash({ manual: other, deposit: TX, flow: null, session: TX }), { ok: true, txHash: other, origin: 'manual' })
+  assert.deepEqual(selfSettleTxHash({ manual: '', deposit: TX, flow: other, session: other }), { ok: true, txHash: TX, origin: 'gateway' })
+  assert.deepEqual(selfSettleTxHash({ manual: '', deposit: null, flow: other, session: TX }), { ok: true, txHash: other, origin: 'flow' })
+  assert.deepEqual(selfSettleTxHash({ manual: ' ', deposit: null, flow: null, session: TX }), { ok: true, txHash: TX, origin: 'session' })
+  assert.equal(selfSettleTxHash({ manual: '', deposit: null, flow: null, session: null }), null)
+})
+
+test('Gateway 不可用、sessionStorage 有雜湊：以釘選的跨鏈設定組出自行入帳的參數', () => {
+  const config = selfSettleConfig(null, PINNED)
+  assert.deepEqual(config, {
+    destinationChainId: 84532,
+    solver: '0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23',
+    sourceChainId: 11155111,
+    sourceDomain: 0,
+    attestationApi: 'https://iris-api-sandbox.circle.com',
+    origin: 'pinned',
+  })
+  const tx = selfSettleTxHash({ manual: '', deposit: null, flow: null, session: TX })
+  const built = selfSettleRequest(config, tx.txHash)
+  assert.equal(built.ok, true)
+  assert.deepEqual(built.request, {
+    attestationApi: 'https://iris-api-sandbox.circle.com',
+    sourceDomain: 0,
+    txHash: TX,
+    mintRecipient: addressToBytes32('0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23'),
+    solver: '0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23',
+    destinationChainId: 84532,
+  })
+  // 沒有證明服務網址：改用指令列
+  assert.equal(selfSettleRequest({ ...config, attestationApi: null }, TX).ok, false)
+  // Gateway 可用時用 Gateway 的設定；兩者都沒有時無法自行入帳
+  assert.equal(selfSettleConfig(gatewayConfig(), PINNED).origin, 'gateway')
+  assert.equal(selfSettleConfig(null, null), null)
+  assert.equal(selfSettleConfig(null, { ...PINNED, crosschain: null }), null)
+})
+
+test('有釘選時，Gateway 回報的 Solver 與來源鏈設定必須等於釘選值；沒有釘選跨鏈欄位時停用', () => {
+  assert.deepEqual(pinnedCrossChainProblems(gatewayConfig(), null), [])
+  assert.deepEqual(pinnedCrossChainProblems(gatewayConfig(), PINNED), [])
+  assert.deepEqual(pinnedCrossChainProblems(gatewayConfig('0x6559A8B370aa2eede2f93a9f4c03c02844300E23'), PINNED), [])
+  assert.equal(pinnedCrossChainProblems(gatewayConfig(SOLVER), PINNED).length, 1)
+  assert.equal(pinnedCrossChainProblems(gatewayConfig(), { ...PINNED, crosschain: null }).length, 1)
 })

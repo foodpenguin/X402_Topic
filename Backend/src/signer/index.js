@@ -20,13 +20,15 @@
 const { ethers } = require("ethers");
 const { config } = require("../core/config");
 const eip712 = require("../core/eip712");
+const alerts = require("../core/alerts");
 
 let _withdrawWallet = null;
 let _attestationWallet = null;
 let _senderWallet = null;
 
-// 滑動窗告警用的出金簽名累計（行程內；跨行程的告警由監控彙整日誌）
-const _withdrawWindow = [];
+// 滑動窗告警用的出金簽名累計：放在 Redis（多個 API 行程共享、重啟不歸零；FIX_PLAN BP-6）。
+// Redis 不可用時退回行程內的視窗（只影響告警的準確度，不影響出金）
+const _localWindow = [];
 
 function init() {
   _withdrawWallet = config.signer.withdrawKey ? new ethers.Wallet(config.signer.withdrawKey) : null;
@@ -84,32 +86,43 @@ async function signWithdrawProof({ account, amount, deadline, nonce }) {
     deadline: BigInt(deadline),
     nonce: BigInt(nonce),
   });
-  return { signature: eip712.normalizeSignature(sig), signer: w.address, alert: _checkWithdrawAlert(amt) };
+  return { signature: eip712.normalizeSignature(sig), signer: w.address, alert: await _checkWithdrawAlert(amt) };
 }
 
-function _checkWithdrawAlert(amount) {
+/** 視窗內的出金總額（含這一筆）：Redis 共享；不可用時退回行程內 */
+async function _windowTotal(amount, now, windowMs) {
+  try {
+    const redis = require("../redis");
+    const member = `${now}:${Math.random().toString(36).slice(2, 10)}:${amount}`;
+    const members = await redis.getClient().withdrawWindow(redis.keys.withdrawAlertWindow(), now, windowMs, member);
+    return { total: members.reduce((sum, m) => sum + BigInt(m.split(":")[2]), 0n), shared: true };
+  } catch {
+    while (_localWindow.length > 0 && now - _localWindow[0].at > windowMs) _localWindow.shift();
+    _localWindow.push({ at: now, amount });
+    return { total: _localWindow.reduce((sum, r) => sum + r.amount, 0n), shared: false };
+  }
+}
+
+async function _checkWithdrawAlert(amount) {
   const now = Date.now();
   const windowMs = config.withdraw.alertWindowSeconds * 1000;
-  while (_withdrawWindow.length > 0 && now - _withdrawWindow[0].at > windowMs) _withdrawWindow.shift();
-  _withdrawWindow.push({ at: now, amount });
-
-  let windowTotal = 0n;
-  for (const r of _withdrawWindow) windowTotal += r.amount;
+  const { total: windowTotal, shared } = await _windowTotal(amount, now, windowMs);
   const alert = {
     singleExceeded: amount >= config.withdraw.alertSingleAmount,
     windowExceeded: windowTotal >= config.withdraw.alertWindowAmount,
     windowTotal,
   };
   if (alert.singleExceeded || alert.windowExceeded) {
-    console.error(
-      JSON.stringify({
-        level: "alert",
-        type: "withdraw_threshold_exceeded",
-        amount: amount.toString(),
-        windowTotal: windowTotal.toString(),
-        hint: "超過閾值時應人工複核；必要時執行 Vault.pause() 停止 Gateway 簽名出金（Exit 不受影響）",
-      })
-    );
+    const event = {
+      level: "alert",
+      type: "withdraw_threshold_exceeded",
+      amount: amount.toString(),
+      windowTotal: windowTotal.toString(),
+      windowShared: shared,
+      hint: "超過閾值時應人工複核；必要時執行 Vault.pause() 停止 Gateway 簽名出金（Exit 不受影響）",
+    };
+    console.error(JSON.stringify(event));
+    alerts.notify("signer:withdraw_threshold_exceeded", event); // 不等待：告警不延誤出金
   }
   return alert;
 }

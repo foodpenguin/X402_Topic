@@ -46,6 +46,16 @@ export default function NetworkStatus({ compact = false }: { compact?: boolean }
       }
       break
     }
+    case 'offline':
+      tone = 'bad'
+      label = t("Gateway 停機")
+      detail = t("只開放 Exit、續送出金憑證與爭議的鏈上操作（使用釘選的合約位址）")
+      break
+    case 'deployment-mismatch':
+      tone = 'bad'
+      label = t("部署不符")
+      detail = t("Gateway 回報的合約位址與建置時釘選的不同，已停止寫入操作")
+      break
     case 'chain-mismatch':
       tone = 'bad'
       label = t("網路不一致")

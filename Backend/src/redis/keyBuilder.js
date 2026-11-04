@@ -29,6 +29,10 @@ const keys = {
   rateLimit(routeId, key) {
     return `${prefix()}:rl:${routeId}:${String(key).toLowerCase()}`;
   },
+  /** 出金告警的滑動窗（Sorted Set；只用於告警） */
+  withdrawAlertWindow() {
+    return `${prefix()}:alert:withdraw-window`;
+  },
   /** 本命名空間的全部 key（重建時清除用；只作用於本部署） */
   allPattern() {
     return `${prefix()}:*`;

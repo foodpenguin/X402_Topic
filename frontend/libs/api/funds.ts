@@ -350,17 +350,32 @@ function authHeaderRecord(auth: AuthHeaders): Record<string, string> {
   }
 }
 
-/** 證據包原樣保存（之後由供應商自行送鏈結算時使用），這裡只檢查最外層結構。 */
+/**
+ * 一頁結算證據。證據包（evidence）原樣保存，之後由供應商自行送鏈結算時使用；這裡只檢查最外層結構。
+ * 匯出檔的組成見 libs/evidence-export.ts（buildEvidenceExport）。
+ */
 export interface EvidencePage {
   data: { macaroonId: string; status: string; onChainStatus: string; evidence: unknown }[]
   pagination: Pagination
-  /** Gateway 回傳的原始 JSON，下載時原樣寫入檔案 */
-  raw: unknown
+  /**
+   * 游標分頁的下一頁（帶 `cursor` 查詢時才有）：字串＝還有下一頁，null＝沒有更多。
+   * `undefined` 代表回應沒有這個欄位（舊版 Gateway 只支援頁碼分頁），呼叫端改以頁碼逐頁取得。
+   */
+  nextCursor: string | null | undefined
 }
+
+/** 游標是 Gateway 產生的不透明字串：只檢查是不含空白的可列印 ASCII、長度有上限（送出時由 URLSearchParams 編碼）。 */
+const CURSOR_RE = /^[\x21-\x7E]{1,1024}$/
 
 export function parseEvidencePage(body: unknown, requestId: string | null = null): EvidencePage {
   const rec = check.asRecord(body, 'evidence', requestId)
   if (!Array.isArray(rec.data)) check.invalid('data', requestId)
+  let nextCursor: EvidencePage['nextCursor'] = undefined
+  if (rec.nextCursor === null) nextCursor = null
+  else if (rec.nextCursor !== undefined) {
+    if (typeof rec.nextCursor !== 'string' || !CURSOR_RE.test(rec.nextCursor)) check.invalid('nextCursor', requestId)
+    nextCursor = rec.nextCursor as string
+  }
   return {
     data: (rec.data as unknown[]).map((item) => {
       const row = check.asRecord(item, 'evidence.item', requestId)
@@ -375,21 +390,42 @@ export function parseEvidencePage(body: unknown, requestId: string | null = null
       }
     }),
     pagination: parsePagination(rec.pagination, requestId),
-    raw: body,
+    nextCursor,
   }
 }
 
-/** `GET /provider/{address}/evidence`：AuthQuery 的 macaroonId 為 "*"。每頁最多 50 筆。 */
+/** 證據匯出每頁上限（Gateway 的 `/provider/{address}/evidence` 接受 1～200；舊版 Gateway 會自行降到它的上限）。 */
+export const EVIDENCE_PAGE_SIZE = 200
+
+export interface EvidencePageQuery {
+  /**
+   * 游標分頁：空字串＝從頭開始，之後帶上一頁的 nextCursor。省略（undefined）時改用 `page` 的頁碼分頁。
+   */
+  cursor?: string
+  page?: number
+  pageSize?: number
+  /** 以逗號分隔的上鏈狀態（NONE、QUEUED、SENDING、POSTED、VOID）；省略為全部 */
+  onChainStatus?: string
+}
+
+/** `GET /provider/{address}/evidence`：AuthQuery 的 macaroonId 為 "*"。 */
 export async function fetchProviderEvidence(
   address: string,
-  args: { page: number; onChainStatus?: string },
+  args: EvidencePageQuery,
   auth: AuthHeaders,
   options: FetchOptions = {}
 ): Promise<EvidencePage> {
+  if (args.cursor !== undefined && args.cursor !== '' && !CURSOR_RE.test(args.cursor)) {
+    throw new ApiError({ kind: 'config', message: t("分頁游標格式錯誤，請求未送出") })
+  }
+  const pageSize = Math.min(EVIDENCE_PAGE_SIZE, Math.max(1, Math.floor(args.pageSize ?? EVIDENCE_PAGE_SIZE)))
   const { body, requestId } = await apiGet(`/provider/${requireAddress(address)}/evidence`, {
     ...options,
     headers: authHeaderRecord(auth),
-    query: { page: Math.max(1, Math.floor(args.page)), pageSize: 50, onChainStatus: args.onChainStatus },
+    query:
+      args.cursor !== undefined
+        ? { cursor: args.cursor, pageSize, onChainStatus: args.onChainStatus }
+        : { page: Math.max(1, Math.floor(args.page ?? 1)), pageSize, onChainStatus: args.onChainStatus },
   })
   return parseEvidencePage(body, requestId)
 }
@@ -579,6 +615,8 @@ export interface ZapSide {
   router: Address
   usdc: Address
   weth: Address
+  /** Gateway 報價使用的 QuoterV2；只用來與釘選值比對，獨立估價一律用釘選值（libs/zap-validate.ts） */
+  quoter: Address | null
   tokens: ZapToken[]
 }
 
@@ -601,6 +639,7 @@ export function parseZapConfig(body: unknown, requestId: string | null = null): 
       router: reqAddress(d, 'router', requestId),
       usdc: reqAddress(d, 'usdc', requestId),
       weth: reqAddress(d, 'weth', requestId),
+      quoter: check.optAddress(d, 'quoter'),
       tokens: (d.tokens as unknown[]).map((item) => {
         const t = check.asRecord(item, 'token', requestId)
         if (typeof t.symbol !== 'string' || typeof t.decimals !== 'number') check.invalid('token', requestId)
@@ -642,7 +681,8 @@ export interface ZapQuote {
   value: string
   deadline: UnixSeconds
   approval: { token: Address; spender: Address; amount: string } | null
-  route: { tokens: Address[]; fees: number[] }
+  /** Gateway 的路徑說明；畫面一律顯示由 swaps[0].path 解碼的路徑，這裡只用來核對兩者一致（N-7） */
+  route: { path: string; tokens: Address[]; fees: number[] }
   quotedAtBlock: number | null
 }
 
@@ -651,6 +691,7 @@ export function parseZapQuote(body: unknown, requestId: string | null = null): Z
   if (!Array.isArray(rec.swaps) || rec.swaps.length === 0) check.invalid('swaps', requestId)
   const route = check.asRecord(rec.route, 'route', requestId)
   if (!Array.isArray(route.tokens) || !Array.isArray(route.fees)) check.invalid('route', requestId)
+  if (typeof route.path !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(route.path)) check.invalid('route.path', requestId)
   let approval: ZapQuote['approval'] = null
   if (rec.approval) {
     const a = check.asRecord(rec.approval, 'approval', requestId)
@@ -674,6 +715,7 @@ export function parseZapQuote(body: unknown, requestId: string | null = null): Z
     deadline: check.reqCount(rec, 'deadline', requestId),
     approval,
     route: {
+      path: route.path as string,
       tokens: (route.tokens as unknown[]).filter(isAddress) as Address[],
       fees: (route.fees as unknown[]).filter((f): f is number => typeof f === 'number'),
     },

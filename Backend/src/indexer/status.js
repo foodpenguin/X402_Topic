@@ -13,6 +13,22 @@ function stateId() {
   return `${config.chain.chainId}:${config.chain.contracts.vault.toLowerCase()}`;
 }
 
+/**
+ * Indexer 是否健康的唯一判斷（FIX_PLAN BP-7、N-4）：/meta 的狀態與資金操作的阻擋都用這裡，兩邊不會給出相反的結論。
+ *   - 停滯：進度列超過 INDEXER_STALE_MS 沒有更新（行程停止或卡住）
+ *   - 錯誤：最近一輪有任何錯誤（finality／RPC／重組，或 "handler retry pending" 這類事件處理的重試）
+ * 兩者任一成立：/meta 不回報 synced，簽發與出金停止。
+ * @returns {{ stale: boolean, error: string|null, rpcDown: boolean, blocksFundOps: boolean, reason: string|null }}
+ */
+function indexerHealth(state, nowMs = Date.now()) {
+  if (!state) return { stale: true, error: null, rpcDown: false, blocksFundOps: true, reason: "indexer has not reported any progress" };
+  const stale = nowMs - state.updatedAt.getTime() > config.indexer.staleMs;
+  const error = state.lastError || null;
+  const rpcDown = !!error && /^(finality|rpc|reorg)/.test(error);
+  const reason = error || (stale ? "indexer progress is stale" : null);
+  return { stale, error, rpcDown, blocksFundOps: stale || !!error, reason };
+}
+
 async function getStatus(prisma) {
   const state = await prisma.indexerState.findUnique({ where: { id: stateId() } });
   if (!state) {
@@ -42,19 +58,19 @@ async function getStatus(prisma) {
   const safe = state.safeBlock === null ? null : Number(state.safeBlock);
   const head = state.headBlock === null ? null : Number(state.headBlock);
 
-  // 進度列久未更新代表 Indexer 行程停止或卡住；此時 head／safe 是舊值，不能據以回報 synced
-  const staleMs = Math.max(30000, config.indexer.pollMs * 10);
-  const stale = Date.now() - state.updatedAt.getTime() > staleMs;
-  const rpcDown = !!state.lastError && /^(finality|rpc|reorg)/.test(state.lastError);
+  // 進度列久未更新代表 Indexer 行程停止或卡住；此時 head／safe 是舊值，不能據以回報 synced。
+  // 停滯與錯誤的判斷與資金操作的阻擋相同（indexerHealth）
+  const health = indexerHealth(state);
+  const { stale, rpcDown } = health;
 
   let status;
   let reason = null;
   if (gapCount > 0) {
     status = "degraded";
     reason = `${gapCount} unprocessed event(s); lowest at block ${lowest}`;
-  } else if (rpcDown) {
+  } else if (health.error) {
     status = "degraded";
-    reason = state.lastError;
+    reason = health.error;
   } else if (stale) {
     status = "lagging";
     reason = "indexer progress is stale";
@@ -79,4 +95,4 @@ async function getStatus(prisma) {
   };
 }
 
-module.exports = { getStatus, stateId };
+module.exports = { getStatus, stateId, indexerHealth };

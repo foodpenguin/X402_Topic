@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 「目前使用哪一個錢包」的選擇規則（TASK-FE-A2）。純函式，可直接以 node 測試。
  *
@@ -93,4 +94,27 @@ export function classifyAccountCode(code: unknown): AccountKind {
   if (code === '0x') return 'eoa'
   if (/^0xef0100[0-9a-fA-F]{40}$/i.test(code)) return 'eoa'
   return 'contract'
+}
+
+export const EOA_CHECK_FAILED_MESSAGE = '無法確認這個錢包是 EOA（讀取帳戶程式碼失敗），沒有簽名。請確認錢包的網路連線後再試。'
+export const CONTRACT_WALLET_MESSAGE = '此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名（D12），沒有簽名。'
+
+/**
+ * 簽名前的帳戶型別確認（D12、FP-10）：只有確定是 EOA 才放行；合約錢包與「無法判讀」都不放行。
+ * `request` 是錢包在「要簽名的那條鏈」上的 EIP-1193 request（合約錢包的程式碼是逐鏈部署的，
+ * 所以必須在切換到目標鏈之後才查）。嵌入式錢包必為 EOA，由呼叫端略過。
+ * 不符時拋出 Error（訊息已是中文）。
+ */
+export async function confirmEoa(
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>,
+  address: string
+): Promise<void> {
+  let kind: AccountKind
+  try {
+    kind = classifyAccountCode(await request({ method: 'eth_getCode', params: [address, 'latest'] }))
+  } catch {
+    kind = 'unknown'
+  }
+  if (kind === 'contract') throw new Error(t(CONTRACT_WALLET_MESSAGE))
+  if (kind !== 'eoa') throw new Error(t(EOA_CHECK_FAILED_MESSAGE))
 }

@@ -123,7 +123,7 @@ paths:
         "400": { description: 簽名無效（40017）、與 prepare 不符或已逾時（40019）、金額無效（40011） }
         "402": { description: 可動用餘額不足（40012） }
         "403": { description: 供應商無效（40020）或曝險上限（40050） }
-        "409": { description: ID 已存在（40906）、Exit 進行中（40049）、帳戶為負餘額待對帳（40048） }
+        "409": { description: ID 已存在（40906）、Exit 進行中（40049）、帳戶為負餘額待對帳（40048）、對帳發現帳本高於鏈上或無法讀取鏈上餘額（40909） }
         "503": { description: Indexer 有缺口或停滯（50302） }
 
   /provider/report:
@@ -218,16 +218,25 @@ paths:
     get:
       tags: [settlement]
       summary: 供應商整批匯出自己的結算證據
-      description: 需 `AuthQuery{account = address, macaroonId = "*", timestamp}` 簽名。
+      description: |
+        需 `AuthQuery{account = address, macaroonId = "*", timestamp}` 簽名。
+        帶 `cursor`（第一頁為空字串）時以 (createdAt, macaroonId) 的游標分頁，回應帶 `nextCursor`；
+        匯出期間有憑證新增或狀態改變時不漏不重。不帶 `cursor` 時以頁碼分頁（相容舊版）。每頁最多 200 筆。
       parameters:
         - { $ref: "#/components/parameters/AddressPath" }
         - { $ref: "#/components/parameters/AuthAccount" }
         - { $ref: "#/components/parameters/AuthTimestamp" }
         - { $ref: "#/components/parameters/AuthSignature" }
         - { name: since, in: query, schema: { type: integer }, description: Unix 秒；只回傳此後建立的憑證 }
-        - { name: onChainStatus, in: query, schema: { $ref: "#/components/schemas/OnChainStatus" } }
+        - name: onChainStatus
+          in: query
+          description: 一個或以逗號分隔的多個 OnChainStatus（例如 `QUEUED,SENDING`）
+          schema: { type: string, example: "QUEUED,SENDING" }
+        - { name: cursor, in: query, schema: { type: string }, description: 上一頁回應的 nextCursor；第一頁為空字串 }
         - { $ref: "#/components/parameters/Page" }
-        - { $ref: "#/components/parameters/PageSize" }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
       responses:
         "200":
           description: OK
@@ -246,6 +255,11 @@ paths:
                         onChainStatus: { $ref: "#/components/schemas/OnChainStatus" }
                         evidence: { $ref: "#/components/schemas/Evidence" }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+                  nextCursor:
+                    type: string
+                    nullable: true
+                    description: 只在請求帶 cursor 時出現；null 表示沒有下一頁
+        "400": { description: 未知的 onChainStatus 或無效的 cursor }
         "401": { description: 缺少或無效的 AuthQuery 簽名 }
         "403": { description: 簽署者不是該供應商 }
 
@@ -286,9 +300,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WithdrawProof" }
-        "400": { description: 簽名無效（40013）、金額無效（40011）、低於最低出金額（40044） }
+        "400": { description: 簽名無效（40013）、金額無效（40011）、低於最低出金額（40044）、代送出金的時間戳晚於伺服器時間 + 240 秒（40052；回應帶 maxFutureSeconds、serverTime） }
         "402": { description: 可動用餘額不足（40012）或超過鏈上可動用額（40047） }
-        "409": { description: 簽名請求已使用（40018）、Exit 進行中（40049）、鏈上 nonce 超前（40902） }
+        "409": { description: 簽名請求已使用（40018）、帳戶為負餘額待對帳（40048）、Exit 進行中（40049）、鏈上 nonce 超前（40902）、對帳發現帳本高於鏈上或無法讀取鏈上餘額（40909） }
         "429": { description: 限流（42901）或今日免費代送次數已用完（42902，僅 relay=true） }
         "501": { description: FEATURE_DISABLED（50003）：要求代送但此部署未啟用 }
         "503": { description: 鏈上狀態不可用（50301）或 Indexer 缺口／停滯（50302） }
@@ -352,7 +366,12 @@ paths:
                       properties:
                         exitId: { type: string }
                         amount: { $ref: "#/components/schemas/Amount" }
-                        claimable: { $ref: "#/components/schemas/Amount" }
+                        claimable:
+                          allOf: [{ $ref: "#/components/schemas/Amount" }]
+                          description: 顯示用：amount − outstandingChallenged（下限 0）。實際放款 = min(amount, 領取當下可用餘額 − outstandingChallenged)，以鏈上為準
+                        outstandingChallenged:
+                          allOf: [{ $ref: "#/components/schemas/Amount" }]
+                          description: 仍有效的被挑戰上限總和；被挑戰的圈存結算或過了結算期限後，任何人可呼叫 ExitManager.releaseChallenges 釋放
                         requestedAt: { type: integer }
                         claimableAt: { type: integer }
                         status: { type: string, enum: [ACTIVE, FINALIZED, CANCELLED] }
@@ -425,6 +444,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WithdrawProof" }
+        "400": { description: 同 /user/{address}/withdraw（含代送出金的時間戳上限 40052） }
         "402": { description: 可提領額不足（已扣除爭議保留額與尚未上鏈的收益） }
 
   /provider/{address}/macaroons:

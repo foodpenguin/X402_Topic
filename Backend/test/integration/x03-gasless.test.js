@@ -104,13 +104,7 @@ async function signBurn(name, o) {
 }
 
 /** 出金請求（帳戶簽 WithdrawRequest）；extra 可帶 relay */
-async function withdraw(name, role, amount, extra = {}, timestamp = env.clock.nowSec()) {
-  const account = env.address(name);
-  const signature = await env
-    .rawWallet(name)
-    .signTypedData(env.eip712.domain(), env.eip712.WITHDRAW_REQUEST_TYPES, { account, amount: BigInt(amount), timestamp: BigInt(timestamp) });
-  return env.api("POST", `/${role}/${account}/withdraw`, { amount: String(amount), timestamp, signature, ...extra });
-}
+const withdraw = (name, role, amount, extra = {}, timestamp) => env.requestWithdraw(name, role, amount, timestamp, extra);
 
 test("設定：兩條鏈的 Router、USDC 的簽名 domain 與費用下限；Vault 沒有授予代付或跨鏈角色", async () => {
   assert.equal(cfg.enabled, true, j(cfg));
@@ -728,4 +722,250 @@ test("結束時：周邊合約不留資金，沒有未結案的請求，三方�
   assert.ok(byStatus.length > 0);
   // 代送沒有寫過帳本：帳本的每一筆入帳都對得到 Vault 的事件（由對帳確認）
   await env.assertReconciled(assert);
+});
+
+// ── FIX_PLAN B-9、B-10 的回歸 ─────────────────────────────
+
+test("全體每日免費名額（B-9）：不同帳戶並行請求時恰好用完；沒有上鏈的請求退回名額且只退一次", async () => {
+  const names = ["other", "provider2", "arbiter"];
+  for (const n of names) await env.mintAndDeposit(n, USDC(5));
+  await env.sync();
+  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const budget = async () => (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
+  const original = env.config.gasless.withdrawGlobalDailyLimit;
+  env.config.gasless.withdrawGlobalDailyLimit = (await budget()) + 1;
+  try {
+    // 三個不同帳戶同時要求代送：只剩一個名額
+    const res = await Promise.all(names.map((n) => withdraw(n, "user", USDC(1), { relay: true })));
+    const ok = res.filter((r) => r.status === 200);
+    assert.equal(ok.length, 1, j(res.map((r) => [r.status, r.body.code])));
+    assert.ok(res.filter((r) => r.status !== 200).every((r) => r.body.code === 42902));
+    const used = await budget();
+    assert.equal(used, env.config.gasless.withdrawGlobalDailyLimit);
+
+    // 那一筆代送失敗（Vault 暫停，重試到上限）→ FAILED，名額退回
+    const owner = env.contracts(env.wallets.owner).vault;
+    await env.send(owner.pause());
+    try {
+      for (let i = 0; i < 3; i++) await gw.runOnce();
+    } finally {
+      await env.send(owner.unpause());
+    }
+    const r = await env.prisma.relayRequest.findUnique({ where: { id: ok[0].body.relay.requestId } });
+    assert.deepEqual([r.status, r.budgetRefunded], ["FAILED", true]);
+    assert.equal(await budget(), used - 1, "refunded");
+    await gw.runOnce();
+    assert.equal(await budget(), used - 1, "refunded once");
+
+    // 退回的名額可以再用
+    const loser = names[res.findIndex((x) => x.status !== 200)];
+    const again = await withdraw(loser, "user", USDC(1), { relay: true });
+    assert.equal(again.status, 200, j(again.body));
+    assert.equal(await budget(), used);
+  } finally {
+    env.config.gasless.withdrawGlobalDailyLimit = original;
+  }
+});
+
+test("FAILED 的請求重新送件（B-10）：與新的請求一樣受排隊上限限制", async () => {
+  const amount = USDC(3);
+  const fee = USDC(0.02);
+  await mintDest("user2", amount);
+  const usdcAsUser2 = new ethers.Contract(cfg.deposit.usdc, TRANSFER_ABI, env.wallets.user2);
+  const failing = await signDeposit("user2", { amount, fee });
+  const first = await env.api("POST", "/gasless/deposit", failing.body);
+  assert.equal(first.status, 200, j(first.body));
+  // 把錢包裡的 USDC 全部轉走（之前的測試可能留有餘額）：模擬時 revert
+  await env.send(usdcAsUser2.transfer(env.address("owner"), await destUsdc().balanceOf(env.address("user2"))));
+  for (let i = 0; i < 3; i++) await gw.runOnce();
+  assert.equal((await request(first.body.id)).status, "FAILED");
+
+  // 帳戶已有上限數量的待處理請求
+  const max = env.config.gasless.maxPendingPerAccount;
+  await mintDest("user2", amount * BigInt(max + 1));
+  const queued = [];
+  for (let i = 0; i < max; i++) {
+    const s = await signDeposit("user2", { amount, fee });
+    const r = await env.api("POST", "/gasless/deposit", s.body);
+    assert.equal(r.status, 200, j(r.body));
+    queued.push(r.body.id);
+  }
+  const requeue = await env.api("POST", "/gasless/deposit", failing.body);
+  assert.deepEqual([requeue.status, requeue.body.code], [429, 42902], j(requeue.body));
+  assert.equal((await request(first.body.id)).status, "FAILED", "not requeued past the limit");
+
+  // 處理完後可以重新排入
+  assert.equal((await gw.runOnce()).confirmed, max);
+  const later = await env.api("POST", "/gasless/deposit", failing.body);
+  assert.deepEqual([later.status, later.body.requeued], [200, true], j(later.body));
+  assert.equal((await gw.runOnce()).confirmed, 1);
+  await env.sync();
+});
+
+test("R-4 代送出金的交易上鏈但執行失敗（Gateway 已付 gas）：最後 FAILED 時不退回免費名額", async () => {
+  await env.mintAndDeposit("arbiter", USDC(5));
+  await env.sync();
+  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const budget = async () => (await env.prisma.relayBudget.findUnique({ where: { chainId_kind_day: { chainId: 31337, kind: "WITHDRAW", day: today } } }))?.used ?? 0;
+  const res = await withdraw("arbiter", "user", USDC(1), { relay: true });
+  assert.equal(res.status, 200, j(res.body));
+  const used = await budget();
+
+  // Vault 暫停：交易一定 revert。讓 Gateway 的 gas 估算照常回傳數值，交易因此被送出、上鏈並執行失敗（真的付了 gas）
+  const vaultAddr = env.manifest.contracts.vault.toLowerCase();
+  const rule = { method: "eth_estimateGas", match: (p) => String(p[0]?.to || "").toLowerCase() === vaultAddr, mode: "result", result: "0x7a120" };
+  env.faults.rules.push(rule);
+  const owner = env.contracts(env.wallets.owner).vault;
+  await env.send(owner.pause());
+  try {
+    for (let i = 0; i < 3; i++) await gw.runOnce();
+  } finally {
+    await env.send(owner.unpause());
+    env.faults.rules.splice(env.faults.rules.indexOf(rule), 1);
+  }
+  const r = await env.prisma.relayRequest.findUnique({ where: { id: res.body.relay.requestId } });
+  assert.equal(r.status, "FAILED", j(r));
+  assert.equal(r.budgetRefunded, false, "gas was paid: the free relay is not handed back");
+  assert.equal(await budget(), used);
+  assert.equal(r.gasSpent, true, "a relay transaction was mined (and reverted)");
+  // 鏈上確實有執行失敗的交易
+  const reverted = env.faults.log.filter((l) => l.method === "eth_estimateGas" && l.mode === "result").length;
+  assert.ok(reverted >= 1);
+});
+
+test("R-5 代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MAX_SKEW − 60 秒（Vault 只容許 300 秒）；不代送的請求照原本的窗口", async () => {
+  await env.mintAndDeposit("provider2", USDC(5));
+  await env.sync();
+  const relaysBefore = await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } });
+  const withdrawalsBefore = await env.prisma.withdrawal.count({ where: { account: env.address("provider2") } });
+  // +290 秒：在 SIGNATURE_WINDOW_SECONDS（300）內，但送上鏈時很可能已超過 Vault 的 300 秒（區塊時間落後於伺服器時鐘）
+  const far = await withdraw("provider2", "user", USDC(1), { relay: true }, env.clock.nowSec() + 290);
+  assert.equal(far.status, 400, j(far.body));
+  assert.equal(far.body.code, 40052);
+  assert.match(far.body.message, /future/i);
+  assert.equal(far.body.maxFutureSeconds, 240);
+  assert.equal(await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } }), relaysBefore, "no relay request");
+  assert.equal(await env.prisma.withdrawal.count({ where: { account: env.address("provider2") } }), withdrawalsBefore, "no proof was signed");
+
+  // 安全邊際內的代送請求照常受理
+  const near = await withdraw("provider2", "user", USDC(1), { relay: true }, env.clock.nowSec() + 230);
+  assert.equal(near.status, 200, j(near.body));
+  assert.ok(near.body.relay);
+  // 不代送的請求（由帳戶自己送出，Vault 不檢查這份簽名）沿用原本的窗口
+  const self = await withdraw("provider2", "user", USDC(1), {}, env.clock.nowSec() + 290);
+  assert.equal(self.status, 200, j(self.body));
+  assert.equal(self.body.relay, null);
+});
+
+// ── 第二輪審查 S-2、S-3 ─────────────────────────────────────
+
+const todayBudget = () => xc.relayWithdrawBudgetUsed();
+
+test("S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易用掉：proof 到期回收後，請求結束並退回一次名額", async () => {
+  await env.mintAndDeposit("other", USDC(5));
+  await env.sync();
+  const res = await withdraw("other", "user", USDC(1), { relay: true });
+  assert.equal(res.status, 200, j(res.body));
+  const id = res.body.relay.requestId;
+  const used = await todayBudget();
+
+  // 代送者的交易沒有送達節點（之後的重送也一樣）：請求停在 SENT、帶著交易雜湊
+  const drop = { method: "eth_sendRawTransaction", mode: "drop" };
+  env.faults.rules.push(drop);
+  try {
+    await gw.runOnce();
+  } finally {
+    env.faults.rules.splice(env.faults.rules.indexOf(drop), 1);
+  }
+  const sent = await env.prisma.relayRequest.findUnique({ where: { id } });
+  assert.equal(sent.status, "SENT", j(sent));
+  assert.ok(sent.txHash);
+
+  // 代送者帳戶的這個 nonce 被另一筆交易用掉（直接送到節點）
+  await env.send(env.wallets.sender.sendTransaction({ to: env.address("sender"), value: 0n, nonce: sent.txNonce }));
+  // proof 到期，回收流程在 finality 區塊確認出金 nonce 未使用後回收
+  await env.warp(env.config.withdraw.proofTtlSeconds + 200);
+  await env.sync();
+  const rc = await env.workers.reclaim.runOnce();
+  assert.ok(rc.reclaimed >= 1, j(rc));
+  assert.equal((await env.prisma.withdrawal.findUnique({ where: { id: sent.withdrawalId } })).status, "RECLAIMED");
+
+  // 代送者的下一輪：nonce 已用、沒有收據。依規格 v3 §17 規則 5，第一次觀察只記下時間，寬限期後的一輪再查一次收據仍沒有，
+  // 才判定「被取代且沒有收據」——什麼都沒上鏈，結束並退回名額（第三輪審查 T-5；寬限期在測試設為 0）。
+  // （時間推進也讓同檔先前測試留下的請求過期；全體名額的變化等於這幾輪退回的列數）
+  const refundedRows = () => env.prisma.relayRequest.count({ where: { kind: "WITHDRAW", budgetRefunded: true } });
+  const budget0 = await todayBudget();
+  const refunded0 = await refundedRows();
+  const grace = env.config.gasless.replacedGraceMs;
+  env.config.gasless.replacedGraceMs = 0;
+  try {
+    await gw.runOnce();
+    const mid = await env.prisma.relayRequest.findUnique({ where: { id } });
+    assert.equal(mid.status, "SENT", "not judged replaced on the first observation");
+    assert.equal(mid.budgetRefunded, false);
+    await gw.runOnce();
+  } finally {
+    env.config.gasless.replacedGraceMs = grace;
+  }
+  const r = await env.prisma.relayRequest.findUnique({ where: { id } });
+  assert.equal(r.status, "EXPIRED", j(r));
+  assert.equal(r.budgetRefunded, true, "nothing reached the chain: the free relay is handed back");
+  assert.equal(r.txHash, null);
+  const refunded1 = await refundedRows();
+  assert.ok(refunded1 > refunded0);
+  assert.equal(budget0 - (await todayBudget()), refunded1 - refunded0, "each refunded row gives back exactly one");
+  assert.ok(used >= 1);
+  await gw.runOnce();
+  assert.equal(await refundedRows(), refunded1, "refunded once");
+});
+
+/** 在 finish 的交易內第一次讀取後，讓「另一個行程」動作（模擬兩個 Gateway 行程交錯） */
+function interleave(prisma, hook) {
+  let fired = false;
+  const after = async (p) => {
+    const v = await p;
+    if (!fired) {
+      fired = true;
+      await hook();
+    }
+    return v;
+  };
+  const wrapDelegate = (d) => new Proxy(d, { get: (t, k) => (typeof t[k] === "function" ? (...a) => after(t[k](...a)) : t[k]) });
+  const wrapTx = (tx) =>
+    new Proxy(tx, {
+      get: (t, k) => {
+        if (k === "$queryRawUnsafe" || k === "$queryRaw") return (...a) => after(t[k](...a));
+        if (k === "relayRequest") return wrapDelegate(t[k]);
+        return t[k];
+      },
+    });
+  return new Proxy(prisma, { get: (t, k) => (k === "$transaction" ? (fn, opts) => t.$transaction((tx) => fn(wrapTx(tx)), opts) : t[k]) });
+}
+
+test("S-3 判斷要不要退名額時鎖住該列：另一個行程在中間把請求改成 SENT（之後就廣播）時，不會依舊的快照退名額", async () => {
+  await env.mintAndDeposit("user2", USDC(3));
+  await env.sync();
+  const res = await withdraw("user2", "user", USDC(1), { relay: true });
+  assert.equal(res.status, 200, j(res.body));
+  const id = res.body.relay.requestId;
+  const r = await env.prisma.relayRequest.findUnique({ where: { id } });
+  assert.equal(r.status, "QUEUED");
+  const { _test } = require("../../src/workers/gaslessRelayer");
+
+  // 這個行程判定請求過期；另一個行程在它讀取之後、更新之前，把請求改成 SENT（改成功就會廣播）
+  let other;
+  const hooked = interleave(env.prisma, async () => {
+    other = env.prisma.relayRequest
+      .updateMany({ where: { id, status: { in: ["QUEUED", "SENT"] } }, data: { status: "SENT", txHash: "0x" + "ab".repeat(32), rawTx: "0x01", txNonce: 999, sentAt: new Date() } })
+      .then((x) => x.count);
+    await Promise.race([other, new Promise((ok) => setTimeout(ok, 300))]);
+  });
+  await _test.finish(hooked, r, "EXPIRED", { lastError: "authorization expired (test)" });
+  const broadcastWouldHappen = (await other) === 1;
+  const row = await env.prisma.relayRequest.findUnique({ where: { id } });
+  assert.ok(!(broadcastWouldHappen && row.budgetRefunded), `refunded although the other process moved it to SENT: ${j({ status: row.status, txHash: row.txHash, budgetRefunded: row.budgetRefunded })}`);
+  // 有鎖時，另一個行程等到這邊結案後才更新，因為已是終態而更新不到（不會廣播）
+  assert.equal(broadcastWouldHappen, false);
+  assert.equal(row.status, "EXPIRED");
+  assert.equal(row.budgetRefunded, true);
 });

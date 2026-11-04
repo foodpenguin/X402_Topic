@@ -52,5 +52,23 @@
     "offset": 0,
     "label": "_challengedTotal",
     "type": "mapping(uint256 => uint256)"
+  },
+  {
+    "slot": "9",
+    "offset": 0,
+    "label": "_challengeInfo",
+    "type": "mapping(uint256 => mapping(bytes32 => struct IExitManager.ChallengeInfo))"
+  },
+  {
+    "slot": "10",
+    "offset": 0,
+    "label": "_outstandingChallenged",
+    "type": "mapping(uint256 => uint256)"
+  },
+  {
+    "slot": "11",
+    "offset": 0,
+    "label": "_challengedIds",
+    "type": "mapping(uint256 => bytes32[])"
   }
 ]

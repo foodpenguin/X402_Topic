@@ -1,0 +1,94 @@
+{
+  "data": [
+    {
+      "macaroonId": "5b0f6a52-0f1e-4c39-9d4d-7d0e2b7f0a01",
+      "status": "SETTLED",
+      "onChainStatus": "QUEUED",
+      "evidence": {
+        "version": "x402-evidence-v3",
+        "chainId": 84532,
+        "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+        "macaroonId": "0x94c997d010cbaf26494575d41237b424acd95da6534933db7344d8074fa0cbfd",
+        "authorization": {
+          "user": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provider": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "macaroonId": "0x94c997d010cbaf26494575d41237b424acd95da6534933db7344d8074fa0cbfd",
+          "maxCap": "1000000",
+          "chainId": "84532",
+          "expiresAt": "1793000000",
+          "nonce": "3694315120262958077"
+        },
+        "userSignature": "0xd67425941bf275f3b42370713ba637af7888251c556b60a86111a6befea0297059bc8d25467ea915512f6039633b2da4ee48cd9ec94376af70548b37855932681c",
+        "lockAttestation": "0x30d8ea7cb78697f8a27a17bc577360d563fea7c20a769fe809be67458f088f630cbee77baa74cc0e7cadae8c4f417086e35536d201a10727478f71c86e4b615e1b",
+        "report": {
+          "macaroonId": "0x94c997d010cbaf26494575d41237b424acd95da6534933db7344d8074fa0cbfd",
+          "actualAmount": "400000",
+          "reportedAt": "1792999940"
+        },
+        "providerSignature": "0xe7c9a4a74fe5408774db746a019d5b1d427288d08423831373d761ff1efd3f0d0b9522f6f28a5189c340fece8ebc7de71c4e7c1e80fa41cacf23622f159197691c",
+        "settlementAttestation": "0x6c9c2a5cf20fc0b78662b7edcb32537dc2ee65033880c8346aadb7e46adac91139c340067607df8850780fa9035d32ebea8002f4c5444b6a87fbcdc63b9e31971b"
+      }
+    },
+    {
+      "macaroonId": "5b0f6a52-0f1e-4c39-9d4d-7d0e2b7f0a02",
+      "status": "SETTLED",
+      "onChainStatus": "SENDING",
+      "evidence": {
+        "version": "x402-evidence-v3",
+        "chainId": 84532,
+        "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+        "macaroonId": "0x1b1a70d27b813f5af68e12c49de2f7eca31ce3028ae66554acc29a8d1d45f135",
+        "authorization": {
+          "user": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provider": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "macaroonId": "0x1b1a70d27b813f5af68e12c49de2f7eca31ce3028ae66554acc29a8d1d45f135",
+          "maxCap": "1000000",
+          "chainId": "84532",
+          "expiresAt": "1793000001",
+          "nonce": "3225310214022885685"
+        },
+        "userSignature": "0xda2838249af0226f622aff488109e47f53c5935df2b4a0bd5d2536df9d48aae71f8c03db7d38380bafa40ea6a9c2fd67e60493e7f3a00c4d0f51ad0b10544a201c",
+        "lockAttestation": "0xa945f3be24cca5a3a870eb0f16222a7f5a1643886f03a528a63c877e4d347ade2a88cd1fcec3e7b0b78dfc7df713fec1cb95a098211a4c8d8d4b72c9a12418181b",
+        "report": {
+          "macaroonId": "0x1b1a70d27b813f5af68e12c49de2f7eca31ce3028ae66554acc29a8d1d45f135",
+          "actualAmount": "250000",
+          "reportedAt": "1792999941"
+        },
+        "providerSignature": "0xffdba2eb1dbcd3f4dba6fb985c92a8eea96ec46f1040d2946f641c0e47e6c63457d669bb96cec949af4c7f2c42c1ef2871f20c63c7e840206be3757d1f4d2a241b",
+        "settlementAttestation": "0x5e96e6708b3cfdb1ad46592d76bf141876eaf230ed8bd6f9a72967b97c34205f46f55dea5857605f3ee8c807dba81f207ee3af5173d7d5372fdf57b3ae1f23201c"
+      }
+    },
+    {
+      "macaroonId": "5b0f6a52-0f1e-4c39-9d4d-7d0e2b7f0a03",
+      "status": "LOCKED",
+      "onChainStatus": "NONE",
+      "evidence": {
+        "version": "x402-evidence-v3",
+        "chainId": 84532,
+        "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+        "macaroonId": "0x91c31e43c5301dff853d21090688195838e2fd032739380260e486b6d8432402",
+        "authorization": {
+          "user": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provider": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "macaroonId": "0x91c31e43c5301dff853d21090688195838e2fd032739380260e486b6d8432402",
+          "maxCap": "1000000",
+          "chainId": "84532",
+          "expiresAt": "1793000002",
+          "nonce": "2370167423774172162"
+        },
+        "userSignature": "0x6afde6c17900c5fbb47822feebdaed9a0cec5de08fb7efe4bffe735d5ccb373c253628dbee41cda4d221c53d42208998bb0b2e0302267290e4e92b40ebeed1c41c",
+        "lockAttestation": "0xa09c086516145c3b69b985f631661d4ed4baa9dd7dce319cea49b9ce87bb0822447513d409e85418545b664e7a2e924961028c14a89801ca828c65d0044129791c",
+        "report": null,
+        "providerSignature": null,
+        "settlementAttestation": null
+      }
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 200,
+    "totalItems": 3,
+    "totalPages": 1
+  },
+  "nextCursor": null
+}

@@ -8,11 +8,10 @@
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { setup, teardown, j, BACKEND } = require("./harness");
+const { setup, teardown, j } = require("./harness");
 
 let env;
 let dir;
@@ -30,21 +29,8 @@ after(async () => {
   await teardown(env);
 });
 
-/** 以供應商的立場執行腳本：乾淨的環境，只有 RPC 與私鑰 */
-function providerRun(script, args, { expectFail = false } = {}) {
-  const cleanEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PROVIDER_KEY: env.keys[env.ROLE.provider] };
-  try {
-    const out = execFileSync(process.execPath, [path.join(BACKEND, "scripts", script), "--rpc", env.anvil.rpcUrl, ...args], {
-      env: cleanEnv,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
-    return { code: 0, out: JSON.parse(out) };
-  } catch (e) {
-    if (!expectFail) throw new Error(script + " failed: " + (e.stdout || "") + (e.stderr || ""));
-    return { code: e.status, out: e.stdout ? JSON.parse(e.stdout) : null, err: e.stderr };
-  }
-}
+/** 以供應商的立場執行腳本（harness 的 providerRun：乾淨的環境，只有 RPC 與私鑰） */
+const providerRun = (script, args, opts) => env.providerRun(script, args, opts);
 
 function save(name, obj) {
   const f = path.join(dir, name);
@@ -115,10 +101,12 @@ test("E11 Gateway 停機：供應商仍可離線驗證憑證，並在階段一�
   assert.equal(s1.out.applied, 1, j(s1.out));
   assert.equal(await env.read.vault.isSettled(saved.t1.macaroonIdHash), true);
 
-  // 階段一：沒有結算附署者不能送（腳本事先說明；合約也會拒絕）
-  const s2 = providerRun("provider-settle.js", ["--evidence", saved.t2.file]);
+  // 階段一：沒有結算附署者不能送（腳本事先說明；合約也會拒絕）。這張憑證還沒有最終結果：不等待（--max-wait-minutes 0），以 3 結束（第三輪審查 T-2）
+  const s2 = providerRun("provider-settle.js", ["--evidence", saved.t2.file, "--max-wait-minutes", "0"], { expectFail: true });
+  assert.equal(s2.code, 3, j(s2.out));
   assert.equal(s2.out.posted, 0);
   assert.match(s2.out.items[0].reason, /settlement attestation/);
+  assert.equal(s2.out.items[0].final, false);
   assert.equal(await env.read.vault.isSettled(saved.t2.macaroonIdHash), false);
   const { toSettlementItem } = env.eip712;
   const ev2 = JSON.parse(fs.readFileSync(saved.t2.file, "utf8"));

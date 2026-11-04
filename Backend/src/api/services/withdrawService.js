@@ -20,6 +20,7 @@ const eip712 = require("../../core/eip712");
 const signer = require("../../signer");
 const chain = require("../../chain");
 const guards = require("./guards");
+const { rateLimiter } = require("../../redis");
 const gaslessService = require("../../gasless/service");
 
 const TX_OPTS = { timeout: 15000, maxWait: 5000 };
@@ -70,6 +71,15 @@ async function requestWithdraw({ role, account, amount, timestamp, signature, re
   if (!Number.isInteger(ts) || Math.abs(nowSec - ts) > config.auth.signatureWindowSeconds) {
     throw new ApiError("INVALID_SIGNATURE", "Request timestamp is outside the accepted window");
   }
+  // 代送時這份簽名就是帳戶在鏈上的同意：Vault 拒絕晚於區塊時間 RELAY_CONSENT_MAX_SKEW 以上的時間戳（FIX_PLAN C-7）。
+  // 區塊時間可能落後伺服器時鐘，再留安全邊際；否則 proof 簽出後代送必定 revert（審查 R-5）
+  const maxFuture = config.gasless.relayConsentMaxSkewSeconds - config.gasless.relayConsentSafetySeconds;
+  if (relay && ts > nowSec + maxFuture) {
+    throw new ApiError("AUTHORIZATION_WINDOW", `Request timestamp is too far in the future to be relayed: at most ${maxFuture}s ahead of server time`, {
+      maxFutureSeconds: maxFuture,
+      serverTime: nowSec,
+    });
+  }
 
   const req = { account: addr, amount: amt, timestamp: BigInt(ts) };
   let recovered;
@@ -79,6 +89,7 @@ async function requestWithdraw({ role, account, amount, timestamp, signature, re
     throw new ApiError("INVALID_SIGNATURE");
   }
   if (recovered !== addr) throw new ApiError("INVALID_SIGNATURE");
+  await rateLimiter.assertVerified(`${role}_withdraw`, recovered); // 以簽名者本人限流（BP-5）
   const digest = eip712.withdrawRequestDigest(req);
   // 代送出金時 Vault 會驗證這份簽名（帳戶本人的同意）；保存為鏈上可驗證的標準形式
   const consent = { timestamp: ts, signature: eip712.normalizeSignature(signature) };

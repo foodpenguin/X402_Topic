@@ -131,7 +131,7 @@ stub 驗證通過：以上各狀態；兩帳戶切換時舊帳戶的延遲回應
 
 已實作：
 - 名稱＝endpoint 的主機名稱＋縮寫地址；URL 不合法或不是 http(s) 時以縮寫地址為標題並註明「端點格式無效」。
-- `tags[0]` 有值才顯示；價格欄改「質押」；鏈名稱取自 `supportedChains[0]`。
+- 不顯示 Provider 標籤（2026-10-27 決定：後端沒有任何寫入 `tags` 的來源，`validate.ts` 仍解析但沒有元件顯示）；價格欄改「質押」；鏈名稱取自 `supportedChains[0]`。
 - 移除「審核中」；`isActive=false` 顯示「未接受新憑證」。
 - 只顯示第一頁 24 筆，超過時顯示「依質押額顯示前 24 筆，共 N 筆」。
 - 空清單、失敗、載入中分開呈現；失敗不會退回任何範例資料。
@@ -355,7 +355,7 @@ cd frontend && NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1 NEXT_PUBLIC_CHA
 |---|---|
 | 設計系統 | `tailwind.config.ts`、`css/globals.css` 全面改寫，見 `docs/DESIGN.md` |
 | 頁首 | 標誌、主要導覽、網路與同步狀態（`GET /meta`）、錢包按鈕；行動版選單 |
-| `/` | 首頁改寫：即時部署資訊（`/meta` 的網路、Vault、同步、協議參數）、評估報告的實測數據（標明條件）、運作方式、設計原則、現況與限制 |
+| `/` | 首頁改寫：評估報告的實測數據（標明條件）、運作方式、設計原則、現況與限制。首頁不讀 `/meta`（2026-10-27 更正：原本寫的首頁從 `/meta` 讀取部署資訊並沒有實作；網路與同步狀態改在頁首與主控台頁尾顯示，治理是否有 timelock 顯示在主控台頁尾的資料來源旁） |
 | `/dashboard` | Vault 餘額（可用／圈存中／已結算待上鏈／鏈上）＋支付憑證清單（`GET /user/{addr}/macaroons`，可依狀態篩選、分頁、展開詳情）＋鏈上活動時間軸（`GET /user/{addr}/transactions`） |
 | `/provider-dashboard` | 收益與可提領＋收到的憑證（`GET /provider/{addr}/macaroons`）；未註冊顯示空狀態 |
 | `/providers` | 主從詳情：清單＋搜尋（端點或地址），右側為 `GET /providers/{addr}` 的完整資料 |

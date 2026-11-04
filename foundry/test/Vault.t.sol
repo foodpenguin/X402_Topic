@@ -207,6 +207,69 @@ contract VaultTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 90e6);
     }
 
+    /// @dev C-7：未來時間戳的同意會讓有效期從未來才起算，只容許 RELAY_CONSENT_MAX_SKEW 的時鐘誤差
+    function test_C7_withdrawFor_revert_consentFromFuture() public {
+        _deposit(user1, 100e6);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        uint256 far = block.timestamp + 365 days;
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__RelayConsentFromFuture.selector, far));
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, far, _consentAt(user1Pk, user1, 10e6, far));
+
+        uint256 justOver = block.timestamp + vault.RELAY_CONSENT_MAX_SKEW() + 1;
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__RelayConsentFromFuture.selector, justOver));
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, justOver, _consentAt(user1Pk, user1, 10e6, justOver));
+
+        // 誤差內可以
+        uint256 skewed = block.timestamp + vault.RELAY_CONSENT_MAX_SKEW();
+        vm.prank(relayer);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, skewed, _consentAt(user1Pk, user1, 10e6, skewed));
+        assertEq(vault.getUserBalance(user1), 90e6);
+    }
+
+    /// @dev C-7：同一份同意只能用於一次出金，即使搭配另一張有效的 proof（不同 nonce）
+    function test_C7_withdrawFor_revert_consentReused() public {
+        _deposit(user1, 100e6);
+        _deposit(provider1, 100e6);
+        uint256 ts = block.timestamp;
+        bytes memory consent = _consentAt(user1Pk, user1, 10e6, ts);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory sig1 = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 1);
+        bytes memory sig2 = _signWithdrawProof(gatewayPk, user1, 10e6, deadline, 2);
+        bytes32 digest = keccak256(
+            abi.encodePacked(
+                "\x19\x01",
+                X402Types.domainSeparator(address(vault)),
+                keccak256(abi.encode(X402Types.WITHDRAW_REQUEST_TYPEHASH, user1, uint256(10e6), ts))
+            )
+        );
+        assertFalse(vault.isRelayConsentUsed(digest));
+
+        vm.prank(relayer);
+        vault.userWithdrawFor(user1, 10e6, deadline, 1, sig1, ts, consent);
+        assertTrue(vault.isRelayConsentUsed(digest));
+
+        vm.warp(ts + 1 hours);
+        vm.prank(relayer);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__RelayConsentUsed.selector, digest));
+        vault.userWithdrawFor(user1, 10e6, deadline, 2, sig2, ts, consent);
+        assertEq(vault.getUserBalance(user1), 90e6);
+        assertFalse(vault.isNonceUsed(user1, 2));
+
+        // 被 revert 的嘗試不會把同意標為已用：proof 無效時同意仍可留待之後使用
+        bytes memory consentP = _consentAt(provider1Pk, provider1, 10e6, block.timestamp);
+        bytes memory badSig = _signWithdrawProof(provider1Pk, provider1, 10e6, block.timestamp + 1 hours, 1);
+        vm.prank(relayer);
+        vm.expectRevert(Vault.Vault__InvalidSignature.selector);
+        vault.providerWithdrawFor(provider1, 10e6, block.timestamp + 1 hours, 1, badSig, block.timestamp, consentP);
+        bytes memory goodSig = _signWithdrawProof(gatewayPk, provider1, 10e6, block.timestamp + 1 hours, 1);
+        vm.prank(relayer);
+        vault.providerWithdrawFor(provider1, 10e6, block.timestamp + 1 hours, 1, goodSig, block.timestamp, consentP);
+        assertEq(vault.getUserBalance(provider1), 90e6);
+    }
+
     /// @dev 任何人可送出，款項只到帳戶本人；送出者一毛都拿不到
     function test_userWithdrawFor_paysOnlyTheAccount() public {
         _deposit(user1, 100e6);
@@ -237,6 +300,8 @@ contract VaultTest is TestSetup {
         vm.prank(user1);
         vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
         vault.userWithdraw(10e6, deadline, 1, sig);
+        // 新的同意（每份同意只能用一次，C-7）配上同一張 proof 仍被 nonce 擋下
+        vm.warp(block.timestamp + 1);
         vm.prank(relayer);
         vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
         vault.userWithdrawFor(user1, 10e6, deadline, 1, sig, block.timestamp, _consent(user1, 10e6));

@@ -237,8 +237,30 @@
     },
     {
       "type": "error",
+      "name": "Vault__RelayConsentFromFuture",
+      "inputs": [
+        {
+          "name": "requestTimestamp",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
       "name": "Vault__RelayConsentInvalid",
       "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "Vault__RelayConsentUsed",
+      "inputs": [
+        {
+          "name": "digest",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ]
     },
     {
       "type": "error",
@@ -1358,6 +1380,25 @@
     },
     {
       "type": "function",
+      "name": "isRelayConsentUsed",
+      "inputs": [
+        {
+          "name": "digest",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "isSettled",
       "inputs": [
         {
@@ -1643,6 +1684,19 @@
           "name": "",
           "type": "bytes32",
           "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "RELAY_CONSENT_MAX_SKEW",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "stateMutability": "view"
@@ -3101,6 +3155,17 @@
     },
     {
       "type": "error",
+      "name": "Dispute__DisputeActive",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ]
+    },
+    {
+      "type": "error",
       "name": "Dispute__DisputeNotFound",
       "inputs": [
         {
@@ -3171,6 +3236,22 @@
           "name": "macaroonId",
           "type": "bytes32",
           "internalType": "bytes32"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "Dispute__NoProvenEquivocation",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "provider",
+          "type": "address",
+          "internalType": "address"
         }
       ]
     },
@@ -3487,6 +3568,37 @@
     },
     {
       "type": "event",
+      "name": "EquivocationCompensated",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "provider",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "user",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
       "name": "EquivocationSlashed",
       "inputs": [
         {
@@ -3649,6 +3761,25 @@
         }
       ],
       "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "claimEquivocationCompensation",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "paid",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
     },
     {
       "type": "function",
@@ -3840,6 +3971,25 @@
     },
     {
       "type": "function",
+      "name": "getDisputeRefunded",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "getDisputeWindow",
       "inputs": [],
       "outputs": [
@@ -3884,6 +4034,35 @@
           "name": "disputeId",
           "type": "bytes32",
           "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getProvenLowerAmount",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "provider",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "proven",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "stateMutability": "view"
@@ -4034,6 +4213,25 @@
     },
     {
       "type": "function",
+      "name": "owedEquivocationCompensation",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "owner",
       "inputs": [],
       "outputs": [
@@ -4041,6 +4239,50 @@
           "name": "",
           "type": "address",
           "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "previewResolution",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "refundAmount",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "slashAmount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "paidFromBalance",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "paidFromStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "unpaid",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "slashApplied",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "stateMutability": "view"
@@ -4447,6 +4689,17 @@
     },
     {
       "type": "error",
+      "name": "Exit__TooManyItems",
+      "inputs": [
+        {
+          "name": "count",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
       "name": "Exit__WrongChain",
       "inputs": [
         {
@@ -4545,6 +4798,37 @@
     },
     {
       "type": "event",
+      "name": "ChallengeReleased",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
       "name": "ExitCancelled",
       "inputs": [
         {
@@ -4595,6 +4879,43 @@
           "type": "address",
           "indexed": true,
           "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ExitChallengeRecorded",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "cap",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "settleDeadline",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
         }
       ],
       "anonymous": false
@@ -4781,6 +5102,38 @@
     },
     {
       "type": "function",
+      "name": "finalizeExitWithRelease",
+      "inputs": [
+        {
+          "name": "macaroonIds",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "getChallengedIds",
+      "inputs": [
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "getChallengedTotal",
       "inputs": [
         {
@@ -4794,6 +5147,42 @@
           "name": "",
           "type": "uint256",
           "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getChallengeInfo",
+      "inputs": [
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct IExitManager.ChallengeInfo",
+          "components": [
+            {
+              "name": "cap",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "settleDeadline",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
         }
       ],
       "stateMutability": "view"
@@ -4866,6 +5255,25 @@
       "type": "function",
       "name": "getExitWindow",
       "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getOutstandingChallenged",
+      "inputs": [
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
       "outputs": [
         {
           "name": "",
@@ -4950,6 +5358,19 @@
     },
     {
       "type": "function",
+      "name": "MAX_RELEASE_ITEMS",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "MIN_CHALLENGE_PERIOD",
       "inputs": [],
       "outputs": [
@@ -4986,6 +5407,30 @@
         }
       ],
       "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "releaseChallenges",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "macaroonIds",
+          "type": "bytes32[]",
+          "internalType": "bytes32[]"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "released",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
     },
     {
       "type": "function",

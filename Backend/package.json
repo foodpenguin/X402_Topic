@@ -2,7 +2,9 @@
   "name": "x402-backend",
   "version": "3.0.0",
   "description": "X402 AI Cross-chain Micropayment System — Backend",
-  "main": "index.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -39,9 +41,7 @@
     "ethers": "^6.17.0",
     "express": "^5.2.1",
     "ioredis": "^5.11.1",
-    "pg": "^8.21.0",
-    "pino": "^10.3.1",
-    "ws": "^8.21.1"
+    "pg": "^8.21.0"
   },
   "devDependencies": {
     "prisma": "^7.8.0"

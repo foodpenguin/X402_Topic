@@ -75,6 +75,8 @@ export interface ActiveWalletState {
   isEmbedded: boolean
   /** EOA／合約錢包；只在正確的鏈上檢查，其餘為 unknown。 */
   accountKind: AccountKind
+  /** 重新查詢帳戶型別（查詢失敗而停在 unknown 時使用） */
+  recheckAccountKind: () => void
   options: WalletOption[]
   selectWallet: (sourceKey: string) => void
   login: (method?: 'wallet' | 'email') => void
@@ -108,6 +110,7 @@ export function unavailableWalletState(reason: string): ActiveWalletState {
     walletLabel: null,
     isEmbedded: false,
     accountKind: 'unknown',
+    recheckAccountKind: noop,
     options: [],
     selectWallet: noop,
     login: noop,
@@ -338,7 +341,8 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
       return classifyAccountCode(code)
     },
     enabled: status === 'connected' && isCorrectChain && !isEmbedded,
-    retry: false,
+    // 查不到時帳戶型別是 unknown，簽名會被擋（FP-10）；暫時性的 RPC 錯誤多試兩次
+    retry: 2,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   })
@@ -370,6 +374,9 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
       : null,
     isEmbedded: Boolean(isEmbedded),
     accountKind,
+    recheckAccountKind: () => {
+      void kindQuery.refetch()
+    },
     options: status === 'connected' ? options : [],
     selectWallet,
     login,

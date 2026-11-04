@@ -58,5 +58,17 @@
     "offset": 0,
     "label": "_equivocationPunished",
     "type": "mapping(bytes32 => bool)"
+  },
+  {
+    "slot": "10",
+    "offset": 0,
+    "label": "_provenLower",
+    "type": "mapping(bytes32 => struct IDispute.ProvenAmount)"
+  },
+  {
+    "slot": "11",
+    "offset": 0,
+    "label": "_disputeRefunded",
+    "type": "mapping(bytes32 => uint256)"
   }
 ]

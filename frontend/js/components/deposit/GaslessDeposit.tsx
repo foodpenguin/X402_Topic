@@ -8,6 +8,7 @@ import { t, lazy } from '@/libs/i18n'
  * 代送者更改其中任何一項，Router 算出的 nonce 就不是你簽的，USDC 會拒絕；手續費從金額中扣除，其餘存入你的 Vault 帳戶。
  *
  * 送出前核對：Router 指向目前的 Vault 與 USDC、USDC 的 EIP-712 domain 就是 Vault 的 USDC、nonce 標籤與鏈上 Router 的計算一致。
+ * 有釘選部署位址時，Router 必須等於釘選的 depositRouter（N-11）：Router 自己回報的 vault()／usdc() 可以偽造。
  */
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -21,12 +22,15 @@ import { fetchRelayRequest, submitGaslessDeposit, type RelayRequest } from '@/li
 import { DEPOSIT_ROUTER_ABI, ERC20_ABI } from '@/libs/contracts'
 import { parseUsdcInput } from '@/libs/crosschain'
 import { formatUsdc, parseAmount } from '@/libs/format'
+import { appConfig } from '@/libs/config'
+import { routerPinProblems } from '@/libs/environment'
 import { useConsole } from '@/libs/hooks/useConsole'
 import { useGaslessConfig } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession } from '@/libs/hooks/useTxFlow'
 import { FlowError, verifyDeployment } from '@/libs/onchain'
 import { DEPOSIT_TAG, depositRouterNonce, randomBytes32, receiveAuthorizationTypedData } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
+import { pollRelay, sameAddress as same, sleep } from '@/libs/relay'
 
 type Address = `0x${string}`
 
@@ -37,9 +41,6 @@ const STEPS = lazy(() => ([
   { key: 'relay', label: t("代送上鏈") },
   { key: 'sync', label: t("Gateway 入帳") },
 ]))
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export default function GaslessDeposit() {
   const c = useConsole()
@@ -77,6 +78,8 @@ export default function GaslessDeposit() {
         if (config.chainId !== meta.chainId) throw new FlowError(t("Gasless 設定的鏈與目前的部署不同。"))
         if (!same(config.vault, meta.deployment.contracts.vault)) throw new FlowError(t("Gasless 設定的 Vault 與目前的部署不同。"))
         if (!same(config.nonceTag, DEPOSIT_TAG)) throw new FlowError(t("Gateway 回報的 nonce 標籤與合約不同。"))
+        const pinProblems = routerPinProblems(appConfig.deployment, { router: config.router })
+        if (pinProblems.length > 0) throw new FlowError(t("{0}，沒有簽名。", pinProblems.join(t("；"))))
         const { usdc } = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { router: config.router })
         if (!same(config.usdc, usdc)) throw new FlowError(t("Gasless 設定的 USDC 與 Vault 的不同。"))
         const domain = config.usdcDomain
@@ -132,20 +135,23 @@ export default function GaslessDeposit() {
         return r
       })
 
-      // 等待代送與入帳：同一個請求持續查詢
+      // 等待代送與入帳：同一個請求持續查詢（共用的代送輪詢，終態與逾時規則與出金相同）
       let latest: RelayRequest = accepted
       await ctx.step('relay', async () => {
-        const deadline = Date.now() + 10 * 60_000
-        while (Date.now() < deadline) {
-          latest = await fetchRelayRequest(accepted.id).catch(() => latest)
-          setRequest(latest)
-          if (latest.txHash) ctx.tx('relay', latest.txHash)
-          ctx.detail('relay', t("代送狀態：{0}{1}", latest.status, latest.external ? t("（由其他送出者完成）") : ''))
-          if (latest.status === 'CONFIRMED') return
-          if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(latest.status)) {
-            throw new FlowError(t("代送沒有完成（{0}）。資金沒有變動{1}。", latest.status, latest.lastError ? t("：{0}", latest.lastError.slice(0, 120)) : ''))
-          }
-          await sleep(4_000)
+        const outcome = await pollRelay({
+          fetch: () => fetchRelayRequest(accepted.id),
+          initial: accepted,
+          onUpdate: (r) => {
+            latest = r
+            setRequest(r)
+            if (r.txHash) ctx.tx('relay', r.txHash)
+            ctx.detail('relay', t("代送狀態：{0}{1}", r.status, r.external ? t("（由其他送出者完成）") : ''))
+          },
+        })
+        if (outcome.kind === 'confirmed') return
+        if (outcome.kind === 'failed') {
+          const r = outcome.request
+          throw new FlowError(t("代送沒有完成（{0}）。資金沒有變動{1}。", r.status, r.lastError ? t("：{0}", r.lastError.slice(0, 120)) : ''))
         }
         throw new FlowError(t("代送等待逾時。授權過期前仍可能被送出，請稍後到總覽確認餘額。"))
       })

@@ -50,6 +50,15 @@ export const envText = lazy(() => ({
   chainMismatchDetail: (expected: string, expectedId: number, actual: string, actualId: number) =>
     t("前端預期 {0}（chainId {1}），Gateway 回報 {2}（chainId {3}）。請修正 NEXT_PUBLIC_CHAIN_ID 或 Gateway 設定後重試。", expected, expectedId, actual, actualId),
   invalidMetaTitle: t("Gateway 回報的部署資訊不符預期，已暫停顯示業務資料"),
+  deploymentMismatchTitle: t("部署不符：Gateway 回報的合約位址與建置時釘選的不同，已停止需要 Gateway 的操作"),
+  deploymentMismatchDetail: t("請確認 Gateway 與網站是同一個部署（NEXT_PUBLIC_DEPLOYMENT 與 foundry/deployments）。在確認之前不要依 Gateway 提供的任何資訊操作資金。"),
+  pinnedFallback:
+    t("Gateway 的資料不可採信，但鏈上退出（Exit）、續送本機已保存的出金憑證，以及爭議的鏈上查詢與操作仍以建置時釘選的合約位址與公開 RPC 運作。"),
+  fallbackLabel: (fallback: string | null) => (fallback === 'untrusted' ? t("Gateway 的資料與釘選的部署不符") : t("Gateway 停機中")),
+  offlineTitle: t("Gateway 停機中：只開放不需要 Gateway 的鏈上操作"),
+  offlineDetail:
+    t("鏈上退出（Exit）、續送本機已保存的出金憑證，以及爭議的鏈上查詢與操作，改用建置時釘選的合約位址與公開 RPC 繼續運作；其餘需要 Gateway 的功能暫停。"),
+  unpinnedDisclosure: t("本網站建置時沒有釘選合約位址：合約位址取自 Gateway 的 /meta，送出前只能在鏈上互相核對，擋不住整組被換掉的合約。"),
   retry: t("重試"),
   retrying: t("重試中…"),
   requestId: (id: string) => t("Request ID：{0}", id),
@@ -65,51 +74,11 @@ export const dataText = lazy(() => ({
   rateLimitedLoading: t("請求過於頻繁，稍後自動重試"),
 }))
 
-export const userDashboardText = lazy(() => ({
-  available: t("可用餘額"),
-  credentialTotal: t("憑證總數"),
-  credentialActive: t("進行中憑證"),
-  unitUsdc: 'USDC',
-  unitCredential: t("張"),
-  locked: (amount: string) => t("圈存中 {0} USDC", amount),
-  onChain: (amount: string) => t("鏈上 {0} USDC", amount),
-  onChainUnknown: t("鏈上餘額暫時無法取得"),
-  allZero: t("此地址目前在 Gateway 帳本中沒有餘額與憑證。"),
-  deficit: t("Gateway 回報此帳戶帳本有差額（deficit），數字可能不完整，請勿據此操作資金。"),
-  asOf: (block: string) => t("餘額反映至已套用區塊 {0}", block),
-}))
-
-export const providerListText = lazy(() => ({
-  stake: t("質押"),
-  running: t("運行中"),
-  inactive: t("未接受新憑證"),
-  invalidEndpoint: t("端點格式無效"),
-  empty: t("目前尚無已註冊的供應商"),
-  truncated: (shown: number, total: number) => t("依質押額顯示前 {0} 筆，共 {1} 筆。", shown, total),
-  statusNote: t("「運行中」代表已質押註冊且可接受新憑證，不代表服務健康或經人工審核。"),
-}))
-
-export const providerDashboardText = lazy(() => ({
-  totalEarned: t("累計收益（含待上鏈）"),
-  withdrawable: t("鏈上可提領"),
-  onChainBalance: t("鏈上餘額"),
-  credentialActive: t("進行中憑證"),
-  unitUsdc: 'USDC',
-  unitCredential: t("張"),
-  pending: (amount: string) => t("其中待上鏈 {0} USDC", amount),
-  onChain: (amount: string) => t("鏈上餘額 {0} USDC", amount),
-  onChainUnknown: t("鏈上餘額暫時無法取得"),
-  reserved: (amount: string) => t("爭議保留 {0} USDC", amount),
-  notRegistered: t("此地址尚未註冊為供應商"),
-  notRegisteredDetail: t("以下欄位沒有資料可顯示。供應商註冊需在鏈上質押，本階段前端不提供註冊操作。"),
-  registered: (stake: string) => t("已註冊供應商 · 質押 {0} USDC", stake),
-  notAccepting: t("目前不接受新憑證"),
-  cooldown: (time: string) => t("解質押冷卻中，至 {0}", time),
-  cooldownEnded: (time: string) => t("解質押冷卻期已於 {0} 結束", time),
-}))
-
 export const syncText = lazy(() => ({
   source: (chain: string, chainId: number, vault: string) => t("資料來源：{0}（chainId {1}）· Vault {2}", chain, chainId, vault),
+  pinned: t("合約位址已與建置時的釘選值核對"),
+  noTimelock: t("治理：沒有 timelock，管理者可即時升級或變更設定"),
+  timelock: t("治理：變更經 timelock 延遲"),
   synced: t("已同步"),
   lagging: (blocks: string) => t("同步中，落後 {0} 個區塊；數值可能過期", blocks),
   laggingUnknown: t("同步中，落後區塊數未知；數值可能過期"),
@@ -204,6 +173,16 @@ export const depositText = lazy(() => ({
   selfSettleNoProof: t("Circle 的證明尚未完成，請稍後再試。"),
   selfSettleSending: t("等待入帳交易確認…"),
   selfSettleDone: t("入帳交易已確認；Gateway 帳本會在區塊達到 safe finality 後反映。"),
+  manualTitle: t("Gateway 無法使用時：自行送出入帳交易"),
+  manualHint:
+    t("只要有來源鏈的燒毀交易雜湊，就能直接向 Circle 取得證明，再由你的錢包在目標鏈送出 Solver.settle。Gateway 停機時合約位址使用建置時釘選的值。"),
+  manualTxHash: t("來源鏈交易雜湊"),
+  manualTxHashPlaceholder: (stored: string | null) => (stored ? t("留空則使用本頁保存的 {0}…", stored.slice(0, 10)) : t("0x…（64 個十六進位字元）")),
+  manualSource: (origin: string) => t("使用{0}的交易雜湊", origin),
+  manualOrigin: { manual: t("手動輸入"), gateway: t("Gateway 入金紀錄"), flow: t("本頁剛送出"), session: t("本頁保存") } as Record<string, string>,
+  manualUnavailable: t("沒有可用的跨鏈設定（Gateway 停機，且建置時沒有釘選跨鏈位址），無法在網頁自行入帳。"),
+  cliTitle: t("改用指令列（Circle 的服務無法從瀏覽器存取時）"),
+  cliHint: t("本機執行，以 Foundry 的 cast 送出；--interactive 會在終端機詢問私鑰，不要把私鑰貼到網頁或指令歷史中。"),
   historyTitle: t("最近的跨鏈入金"),
   historyEmpty: t("此地址還沒有跨鏈入金紀錄。"),
   view: t("查看進度"),

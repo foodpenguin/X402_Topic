@@ -62,13 +62,17 @@ export const homeText = lazy(() => ({
   trust: {
     title: t("目前狀態與限制"),
     body: t("研究計畫的測試網部署。"),
-    verified: [t("核心流程、跨鏈入金、Gasless 與 Zap 已在 Base Sepolia 實跑"), t("出金、自行結算、Exit、爭議已在測試網驗證"), t("內部審查發現的問題皆已修正")],
-    limits: [t("單一管理者治理，測試網無 timelock"), t("尚未經第三方安全審計"), t("跨鏈入金依賴 Circle CCTP")],
+    verified: [
+      t("核心流程、跨鏈入金、Gasless 與 Zap 已在 Base Sepolia 以腳本與 SDK 實跑"),
+      t("出金、自行結算、Exit、爭議已在測試網以腳本與 SDK 驗證"),
+      t("內部審查的發現已處理或列為限制"),
+    ],
+    limits: [t("單一管理者治理，測試網無 timelock"), t("尚未經第三方安全審計"), t("跨鏈入金依賴 Circle CCTP"), t("本網站的錢包操作尚未以真實錢包完整驗收")],
     link: t("查看安全與審查"),
   },
   cta: {
-    title: t("用測試網 USDC 試一次完整流程"),
-    body: t("連接錢包、入金，再到主控台查看每一筆的狀態。"),
+    title: t("用測試網 USDC 試用"),
+    body: t("連接錢包、入金，再到主控台查看每一筆的狀態。網站的錢包流程仍在驗收中，請只使用測試網資產。"),
     primary: t("開始入金"),
     secondary: t("供應商列表"),
   },
