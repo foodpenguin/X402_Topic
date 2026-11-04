@@ -1,0 +1,19 @@
+{
+  "name": "x402-interop-review-2026-11",
+  "private": true,
+  "description": "x402 官方 SDK 與本專案（batch-settlement 自訂實作）的互通性測試；只在本機執行，不送鏈上交易",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node run-all.js"
+  },
+  "dependencies": {
+    "@x402/core": "2.29.0",
+    "@x402/evm": "2.29.0",
+    "@x402/fetch": "2.29.0",
+    "@x402/express": "2.29.0",
+    "@x402/extensions": "2.29.0",
+    "express": "^4.21.2",
+    "ethers": "^6.13.0",
+    "viem": "^2.21.0"
+  }
+}
