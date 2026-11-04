@@ -11,7 +11,7 @@ import { toApiError } from '@/libs/api/errors'
 import { appConfig, blockingIssues } from '@/libs/config'
 import { deriveEnvironment, type EnvironmentState } from '@/libs/environment'
 import { queryKeys } from '@/libs/query-keys'
-import { POLL_INTERVAL_MS, STALE_TIME_MS, pollIntervalMs, retryDelayMs, shouldRetry } from '@/libs/query-policy'
+import { META_QUERY_POLICY, POLL_INTERVAL_MS, STALE_TIME_MS, pollIntervalMs } from '@/libs/query-policy'
 
 const configUsable =
   blockingIssues(appConfig).length === 0 && appConfig.apiBaseUrl !== null && appConfig.expectedChainId !== null
@@ -24,8 +24,7 @@ export function useMetaQuery() {
     staleTime: STALE_TIME_MS,
     refetchInterval: (query) => pollIntervalMs(POLL_INTERVAL_MS.meta, query.state.error),
     refetchIntervalInBackground: false,
-    retry: shouldRetry,
-    retryDelay: retryDelayMs,
+    ...META_QUERY_POLICY,
   })
 }
 
