@@ -5,7 +5,7 @@ import { t, lazy } from '@/libs/i18n'
  * （libs/__tests__/protocol.test.mjs 以後端的 ethers 實作交叉核對 digest）。
  * 金額一律以 BigInt（USDC 最小單位）計算。
  */
-import { encodeAbiParameters, keccak256, parseSignature, stringToBytes, type Hex } from 'viem'
+import { domainSeparator, encodeAbiParameters, keccak256, parseSignature, stringToBytes, type Hex } from 'viem'
 
 type Address = `0x${string}`
 
@@ -49,6 +49,17 @@ export function authQueryTypedData(args: { chainId: number; vault: string; accou
     primaryType: 'AuthQuery' as const,
     message: { account: args.account as Address, macaroonId: args.macaroonId, timestamp: BigInt(args.timestamp) },
   }
+}
+
+/**
+ * Gateway 回報的 USDC 簽名 domain 能否重建鏈上的 DOMAIN_SEPARATOR。
+ * name 或 version 錯誤時，簽出來的授權在鏈上會無效；與後端、SDK 做相同的核對，簽名前就擋下。
+ */
+export function usdcDomainMatches(
+  domain: { name: string; version: string; chainId: number; verifyingContract: string },
+  separator: string
+): boolean {
+  return domainSeparator({ domain: { ...domain, verifyingContract: domain.verifyingContract as Address } }).toLowerCase() === separator.toLowerCase()
 }
 
 // ── Gasless 入金（§13.2）──────────────────────────────────────────────────────

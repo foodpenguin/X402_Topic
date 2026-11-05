@@ -74,7 +74,7 @@ export default function DashboardView() {
         <AccountBar account={c.account} />
 
         {activeExit && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <LogOut size={16} aria-hidden />
             <span className="flex-1">{t("有進行中的 Exit，暫停簽發與出金。")}</span>
             <Link href={withWatch('/exit', c.address, watch)} className="font-medium underline underline-offset-2">

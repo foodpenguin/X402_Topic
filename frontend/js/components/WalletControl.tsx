@@ -127,7 +127,7 @@ export default function WalletControl() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-[calc(100vw-2rem)] max-w-xs rounded-xl border border-line bg-surface p-1.5 shadow-pop sm:w-80">
+        <div className="absolute right-0 z-50 mt-2 w-[calc(100vw-2rem)] max-w-xs rounded-[12px] bg-surface p-1.5 shadow-pop sm:w-80">
           {wallet.status === 'connected' && wallet.address ? (
             <div className="space-y-2 px-2.5 py-2.5">
               <div className="flex items-center gap-2.5">
@@ -155,7 +155,7 @@ export default function WalletControl() {
             <p className="px-2.5 py-2 text-xs text-text-muted">{walletText.needsWallet}</p>
           )}
 
-          <div className="border-t border-line pt-1">
+          <div className="border-t-2 border-dashed border-line pt-1">
             {wrongChain && (
               <button
                 type="button"
@@ -182,7 +182,7 @@ export default function WalletControl() {
           </div>
 
           {wallet.options.length > 1 && (
-            <div className="mt-1 border-t border-line pt-1">
+            <div className="mt-1 border-t-2 border-dashed border-line pt-1">
               <p className="px-2.5 py-1 eyebrow">{walletText.chooseWallet}</p>
               {wallet.options.map((option) => (
                 <button
@@ -200,7 +200,7 @@ export default function WalletControl() {
             </div>
           )}
 
-          <div className="mt-1 border-t border-line pt-1">
+          <div className="mt-1 border-t-2 border-dashed border-line pt-1">
             <button type="button" className={menuItemClass} onClick={() => void wallet.disconnect()} disabled={wallet.isDisconnecting}>
               <LogOut size={15} aria-hidden />
               {wallet.isDisconnecting ? walletText.disconnecting : walletText.disconnect}

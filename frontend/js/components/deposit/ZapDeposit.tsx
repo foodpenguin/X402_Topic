@@ -384,7 +384,7 @@ export default function ZapDeposit() {
               </div>
 
               {quote ? (
-                <dl className="space-y-1.5 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
+                <dl className="space-y-1.5 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm">
                   <div className="flex justify-between">
                     <dt className="text-text-secondary">{t("試算可得")}</dt>
                     <dd className="tabular-nums text-ink">{formatUsdc(quote.amountOut)} USDC</dd>

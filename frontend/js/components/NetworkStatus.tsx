@@ -76,7 +76,7 @@ export default function NetworkStatus({ compact = false }: { compact?: boolean }
 
   return (
     <span
-      className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary"
+      className="inline-flex items-center gap-2 rounded-full bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary"
       title={detail}
     >
       <span className={`dot ${toneClass[tone]}`} aria-hidden />

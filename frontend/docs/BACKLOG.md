@@ -77,7 +77,6 @@
 | FE-FIX-05 | P2 | 未釘選時仍擋不住「整組一致的假合約」 | 有設定 `NEXT_PUBLIC_DEPLOYMENT` 時已解決（地址必須等於釘選值，Router 與 Quoter 也釘選）。沒有設定時 `verifyDeployment` 仍只核對合約彼此一致與 Circle 的 USDC，畫面揭露「合約位址信任 /meta」 | 正式建置改為必須設定釘選（目前為選填；沒有 quoter 時正式建置已停用 Zap） |
 | FE-FIX-06 | P2 | 出金前沒有預先檢查鏈上已結算餘額 | 供應商收入尚未上鏈時，Gateway 回 `EXCEEDS_ONCHAIN_BALANCE`，畫面已有中文說明但要送出後才知道 | 顯示「待上鏈收益」並提示等下一批結算 |
 | FE-FIX-07 | P2 | 倒數與相對時間每 30 秒更新 | Zap 報價倒數已改為每秒；Exit 倒數以分鐘為單位，影響不大 | 需要時個別改用 1 秒時鐘 |
-| FE-FIX-08 | P2 | 舊類別名稱仍保留 | `globals.css` 末段的 `porcelain-card`、`btn-warm-primary` 等對應 | 確認沒有使用後移除 |
 | FE-FIX-09 | P2 | 簽名交叉核對測試需要後端套件 | 沒有在 `Backend/` 執行 `npm ci` 時，這 4 項標為略過 | CI 中先安裝後端套件 |
 | FE-FIX-11 | P2 | Gateway 停機時不能開新的爭議 | 2026-10-27 起停機時可用爭議編號或憑證 bytes32 直接讀鏈並提交證據、autoResolve、resolveByTimeout；開新爭議仍需要 Gateway 的結算資訊（`disputeParams`） | 鏈上讀 Vault 的結算紀錄後組出 `openDispute` 參數 |
 | FE-FIX-12 | P2 | Circle 證明服務（Iris）是否允許瀏覽器跨來源讀取未在本次驗證 | 先前紀錄（INTEGRATION_STATUS §跨鏈）寫允許，但 2026-10-27 的修正沒有網路可驗證；自行入帳頁同時列出指令列做法（curl＋cast） | 以真實瀏覽器確認 CORS 標頭；不允許時改為只提供指令列 |

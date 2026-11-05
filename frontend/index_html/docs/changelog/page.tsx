@@ -6,6 +6,18 @@ import DocsLayout from '@/js/components/docs/DocsLayout'
 /** 更新紀錄。依據：git 歷史、TODO.md §13～§15、IMPLEMENTATION_PROGRESS.md 的各階段交付紀錄。 */
 const ENTRIES = lazy(() => ([
   {
+    date: '2026-11-05',
+    title: t("自行結算、視覺風格與語言切換"),
+    items: [
+      t("結算證據頁可讀入證據檔直接送鏈結算，Gateway 停機時也能使用；尚待以真實錢包實際結算"),
+      t("視覺風格改為街機帳本 × 焙火；新增主控台入口 /console，主控台改用計分板與票券明細"),
+      t("所有頁面可切換繁體中文與 English"),
+      t("併入釘選合約位址、Gateway 停機時的退路、證據整批匯出、Zap 報價獨立核對與 Exit 釋放挑戰"),
+      t("修正 Gateway 停機時爭議頁的鏈上查詢無法使用"),
+      t("網站文案註明測試網合約早於 2026-10-27 的修正，並更新測試數與管理者權限的說明"),
+    ],
+  },
+  {
     date: '2026-10-22',
     title: t("介面調整與文件閱讀體驗"),
     items: [
@@ -88,7 +100,7 @@ export default function ChangelogPage() {
                   }`}
                   aria-hidden
                 />
-                <h2 className="font-semibold text-ink">{entry.title}</h2>
+                <h2 className="font-bold text-ink">{entry.title}</h2>
                 <ul className="mt-2 space-y-1.5 text-sm text-text-secondary">
                   {entry.items.map((item) => (
                     <li key={item} className="flex gap-2">

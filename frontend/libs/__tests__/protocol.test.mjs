@@ -8,6 +8,7 @@ import { hashTypedData, keccak256, stringToBytes } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import {
   DEPOSIT_TAG,
+  usdcDomainMatches,
   authQueryTypedData,
   depositRouterNonce,
   disputeBond,
@@ -275,4 +276,15 @@ test('舊版 ExitManager 偵測：合約 revert 或回傳空資料才算「沒�
   assert.equal(isMissingContractFunction(new ContractFunctionRevertedError({ abi: [], functionName: 'getOutstandingChallenged' })), true)
   assert.equal(isMissingContractFunction(new HttpRequestError({ url: 'http://rpc.invalid' })), false)
   assert.equal(isMissingContractFunction(new Error('boom')), false)
+})
+
+test('usdcDomainMatches：name 或 version 不對就無法重建 DOMAIN_SEPARATOR（Base Sepolia USDC 的鏈上值）', () => {
+  // Base Sepolia 的 USDC 0x036CbD53842c5426634e7929541eC2318f3dCF7e：name USDC、version 2
+  const domain = { name: 'USDC', version: '2', chainId: 84532, verifyingContract: '0x036CbD53842c5426634e7929541eC2318f3dCF7e' }
+  const separator = '0x71f17a3b2ff373b803d70a5a07c046c1a2bc8e89c09ef722fcb047abe94c9818'
+  assert.equal(usdcDomainMatches(domain, separator), true)
+  assert.equal(usdcDomainMatches(domain, separator.toUpperCase().replace('0X', '0x')), true)
+  assert.equal(usdcDomainMatches({ ...domain, name: 'USD Coin' }, separator), false)
+  assert.equal(usdcDomainMatches({ ...domain, version: '1' }, separator), false)
+  assert.equal(usdcDomainMatches({ ...domain, chainId: 1 }, separator), false)
 })

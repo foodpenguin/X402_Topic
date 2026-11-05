@@ -163,7 +163,6 @@ export const depositText = lazy(() => ({
   stepLedgerDone: t("已反映，可用於取得憑證"),
   stepReimburse: t("Solver 取回資金"),
   stepReimburseWaiting: t("等待 Circle 的證明（與你的餘額無關）"),
-  credited: (amount: string) => t("實收 {0} USDC", amount),
   phaseReorged: t("來源鏈交易已不在主鏈上（被重組）。若交易之後重新被納入，進度會自動恢復。"),
   phaseUnsupported: t("這筆燒毀無法經由本部署完成（例如指定了其他的 destinationCaller）。"),
   phaseAttention: t("這筆 CCTP 訊息未經 Solver 合約就被接收，款項在合約內但尚未入帳，需要營運方處理。"),

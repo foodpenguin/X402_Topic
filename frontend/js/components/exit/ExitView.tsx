@@ -390,7 +390,7 @@ export default function ExitView() {
                           {t("取消 Exit")}</button>
                       </div>
                     ) : (
-                      <div className="space-y-4 border-t border-line pt-5">
+                      <div className="space-y-4 border-t-2 border-dashed border-line pt-5">
                         <AmountField
                           id="exit-amount"
                           label={t("退出金額")}

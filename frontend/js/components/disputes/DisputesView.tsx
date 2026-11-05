@@ -16,6 +16,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
 import { FileText, Gavel, Scale } from 'lucide-react'
+import { isNotFound } from '@/libs/api/errors'
 import AccountBar from '@/js/components/account/AccountBar'
 import { Field, when } from '@/js/components/credentials/shared'
 import PageHeader from '@/js/components/PageHeader'
@@ -210,7 +211,7 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
           {settlement.view.state === 'loading' && <div className="skeleton h-24 w-full" />}
           <QueryFootnote view={settlement.view} retry={settlement.retry} />
           {sv && (
-            <dl className="grid grid-cols-2 gap-4 rounded-lg bg-surface-subtle px-4 py-3">
+            <dl className="grid grid-cols-2 gap-4 rounded-[12px] bg-surface-subtle px-4 py-3">
               <Field label={t("供應商")}>
                 <AddressText address={sv.ticket.providerAddress} />
               </Field>
@@ -219,7 +220,7 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
               <Field label={t("爭議窗口")}>{dp ? (windowOpen ? t("{0}截止", when(dp.windowEndsAt, c.nowSec)) : t("已結束")) : '—'}</Field>
             </dl>
           )}
-          {blocked && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{blocked}</p>}
+          {blocked && <p className="rounded-[12px] bg-amber-50 px-3 py-2 text-sm text-amber-900">{blocked}</p>}
 
           {sv && !blocked && (
             <>
@@ -339,6 +340,13 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
     )
 
   if (detail.view.state === 'loading') return <div className="card card-body"><div className="skeleton h-48 w-full" /></div>
+  // Gateway 找不到爭議時回的是憑證的錯誤碼（40401），訊息要說爭議
+  if (detail.view.state === 'error' && isNotFound(detail.view.error))
+    return (
+      <div className="card">
+        <EmptyState icon={<Scale size={18} />} title={t("找不到這筆爭議")} />
+      </div>
+    )
   if (!d)
     return (
       <div className="card card-body">
@@ -427,7 +435,7 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
         </div>
 
         {open && (
-          <div className="space-y-4 border-t border-line pt-5">
+          <div className="space-y-4 border-t-2 border-dashed border-line pt-5">
             {canSubmitEvidence && (
               <div className="space-y-2">
                 <label htmlFor="provider-evidence" className="label">
@@ -722,7 +730,7 @@ export default function DisputesView() {
               <EmptyState icon={<Scale size={18} />} title={t("沒有爭議")} />
             )}
             {data && data.data.length > 0 && (
-              <ul className="divide-y divide-line" role="listbox" aria-label={t("爭議")}>
+              <ul className="divide-y-2 divide-dashed divide-line" role="listbox" aria-label={t("爭議")}>
                 {data.data.map((d: Dispute) => {
                   const info = statusInfo(d.status)
                   const active = selected === d.id

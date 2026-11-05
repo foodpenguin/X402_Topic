@@ -1573,4 +1573,13 @@ export const EN: Record<string, string> = {
   "送出結算": "Submit settlement",
   "節點暫時無法模擬，這次沒有送出；稍後重新檢查": "The node could not simulate this right now, so it was not sent; check again later",
   "節點暫時無法模擬，沒有送出交易；稍後重新檢查。": "The node could not simulate right now, so nothing was sent; check again later.",
+  "找不到這筆爭議": "Dispute not found",
+  "自行結算、視覺風格與語言切換": "Self-settlement, visual style and language switching",
+  "結算證據頁可讀入證據檔直接送鏈結算，Gateway 停機時也能使用；尚待以真實錢包實際結算": "The settlement evidence page can load an evidence file and settle directly on-chain, even while the Gateway is down; an actual settlement with a real wallet is still pending",
+  "視覺風格改為街機帳本 × 焙火；新增主控台入口 /console，主控台改用計分板與票券明細": "New arcade-ledger visual style; added the /console entry page, and the console now uses scoreboards and ticket details",
+  "所有頁面可切換繁體中文與 English": "Every page can switch between Traditional Chinese and English",
+  "併入釘選合約位址、Gateway 停機時的退路、證據整批匯出、Zap 報價獨立核對與 Exit 釋放挑戰": "Merged pinned contract addresses, fallbacks while the Gateway is down, bulk evidence export, independent Zap quote checks and Exit challenge release",
+  "修正 Gateway 停機時爭議頁的鏈上查詢無法使用": "Fixed the on-chain dispute lookup being unusable while the Gateway is down",
+  "網站文案註明測試網合約早於 2026-10-27 的修正，並更新測試數與管理者權限的說明": "Site copy now notes that the testnet contracts predate the 2026-10-27 fixes, and updates test counts and admin power descriptions",
+  "Gateway 不可用時，以保存的證據自行結算：在本網站的「結算證據」頁讀入證據檔，或使用 {0}。到期後 2 小時內需要結算附署，之後的 2 小時不需要；再晚就不能結算。": "If the Gateway is unavailable, self-settle with your saved evidence: load the evidence file on this site's \"Settlement evidence\" page, or use {0}. For 2 hours after expiry this needs the settlement co-signature; for the 2 hours after that it does not; later than that nothing can settle.",
 }

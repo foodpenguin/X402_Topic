@@ -9,6 +9,7 @@ const address = <const N extends string>(name: N) => ({ name, type: 'address' })
 const uint = <const N extends string>(name: N) => ({ name, type: 'uint256' }) as const
 
 export const ERC20_ABI = [
+  { type: 'function', name: 'DOMAIN_SEPARATOR', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
   { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
   {
     type: 'function',

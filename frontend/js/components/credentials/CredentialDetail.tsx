@@ -25,7 +25,7 @@ const STAMP_TONE: Record<string, string> = {
   warning: 'border-amber-700 bg-amber-50 text-amber-800',
   danger: 'border-red-700 bg-red-50 text-red-700',
   info: 'border-sky-700 bg-sky-50 text-sky-800',
-  brand: 'border-ember bg-brand-soft text-[#8A3A10]',
+  brand: 'border-ember bg-brand-soft text-ember-deep',
   neutral: 'border-text-muted bg-surface-muted text-text-secondary',
 }
 

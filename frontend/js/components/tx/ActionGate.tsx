@@ -24,7 +24,7 @@ export interface GateResult {
 
 function Box({ icon, title, children, action }: { icon: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start gap-3 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-sm">
+    <div className="flex flex-wrap items-start gap-3 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm">
       <span className="mt-0.5 text-text-muted">{icon}</span>
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium text-ink">{title}</p>

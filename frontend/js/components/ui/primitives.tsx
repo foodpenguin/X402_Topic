@@ -29,7 +29,7 @@ export function StatusBadge({ tone, children, title }: { tone: Tone; children: R
 const STAT_TONE = {
   plain: { box: '', label: 'label', value: '', muted: 'text-text-muted' },
   // 深色計分板（每頁最多一個加角框，見 STYLE_DESIGN §7.1）
-  dark: { box: 'rounded-[14px] bg-ink-soft p-5', label: 'font-pixel text-[11px] uppercase text-marigold', value: '!text-surface-subtle', muted: 'text-[#D9C7A8]' },
+  dark: { box: 'rounded-[14px] bg-ink-soft p-5', label: 'font-pixel text-[11px] uppercase text-marigold', value: '!text-surface-subtle', muted: 'text-on-dark' },
   panel: { box: 'rounded-[14px] bg-surface-subtle p-5', label: 'font-pixel text-[11px] uppercase text-text-muted', value: '', muted: 'text-text-muted' },
   brand: { box: 'rounded-[14px] bg-brand p-5', label: 'font-pixel text-[11px] uppercase text-ink', value: '', muted: 'text-ink/75' },
 } as const
@@ -104,7 +104,7 @@ export function Pagination({
 }) {
   if (totalPages <= 1) return null
   return (
-    <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-xs text-text-muted">
+    <div className="flex items-center justify-between gap-3 border-t-2 border-dashed border-line px-5 py-3 text-xs text-text-muted">
       <span>
         {t("第 {0} / {1} 頁 · 共 {2} 筆", page, totalPages, totalItems.toLocaleString(getLang()))}</span>
       <div className="flex gap-1">

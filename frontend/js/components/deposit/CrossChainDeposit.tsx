@@ -1,5 +1,5 @@
 'use client'
-import { t } from '@/libs/i18n'
+import { t, tn } from '@/libs/i18n'
 
 /**
  * 跨鏈入金（規格 v3 §12）：在來源鏈燒毀 USDC，由 Solver 墊付或在 Circle 證明後入帳到目標鏈的 Vault。
@@ -18,9 +18,10 @@ import { t } from '@/libs/i18n'
  * - 有釘選部署位址時，Gateway 回報的 Solver 與來源鏈設定必須與釘選值一致，否則停用入金。
  * - 送出任何交易前，在要簽名的那條鏈上確認錢包是 EOA（D12、FP-10）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowDownToLine, Check, CircleDashed, Loader2, XCircle } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
+import { StepIndex } from '@/js/components/tx/FlowSteps'
 import { createPublicClient, createWalletClient, custom, http, type Chain } from 'viem'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import SyncStatus from '@/js/components/status/SyncStatus'
@@ -75,7 +76,16 @@ interface PendingRecord {
 }
 
 // 粗框卡片（css/globals.css）
-const CARD = 'card p-6'
+const CARD = 'card card-body'
+
+/** 卡片標題列：與其他入金方式的 card-header 相同（抵銷 card-body 的留白，讓分隔線貼齊卡片） */
+function CardTitle({ children }: { children: ReactNode }) {
+  return (
+    <div className="card-header -mx-5 -mt-4 mb-4">
+      <h2 className="card-title">{children}</h2>
+    </div>
+  )
+}
 
 const REGISTER_ATTEMPTS = 20
 const REGISTER_INTERVAL_MS = 3_000
@@ -115,13 +125,6 @@ function errorText(error: unknown): string {
 
 const usdc = (value: string | null | undefined): string => formatUsdc(value) ?? dataText.placeholder
 const reason = (code: string | null): string => (code ? text.reasonLabel[code] ?? code : dataText.unknown)
-
-function StepIcon({ state }: { state: StepState }) {
-  if (state === 'done') return <Check size={16} className="text-emerald-600" aria-hidden />
-  if (state === 'active') return <Loader2 size={16} className="text-brand animate-spin" aria-hidden />
-  if (state === 'failed') return <XCircle size={16} className="text-red-600" aria-hidden />
-  return <CircleDashed size={16} className="text-text-muted" aria-hidden />
-}
 
 function explorerTx(chain: Chain | null, hash: string | null): string | null {
   const base = chain?.blockExplorers?.default?.url
@@ -184,23 +187,24 @@ function Progress({
   return (
     <div className="space-y-4">
       <p className="text-sm text-text-secondary">
-        {usdc(deposit.amount)} USDC · {text.phaseLabel[deposit.phase] ?? deposit.phase}
-        {deposit.credit.userAmount !== null && ` · ${text.credited(usdc(deposit.credit.userAmount))}`}
+        <span className="tabular-nums">{usdc(deposit.amount)}</span> USDC · {text.phaseLabel[deposit.phase] ?? deposit.phase}
+        {deposit.credit.userAmount !== null && <> · {tn("實收 {0} USDC", <span className="tabular-nums">{usdc(deposit.credit.userAmount)}</span>)}</>}
       </p>
-      <ol className="space-y-3">
-        {steps.map((step) => {
+      <ol className="space-y-0">
+        {steps.map((step, index) => {
           const tx = txOf(step.key)
           const note = detail(step.key, step.state)
           return (
-            <li key={step.key} className="flex items-start gap-3">
-              <span className="mt-0.5">
-                <StepIcon state={step.state} />
-              </span>
-              <div className="min-w-0 text-sm">
-                <p className={step.state === 'pending' ? 'text-text-muted' : 'text-text-primary'}>{title[step.key]}</p>
-                {note && <p className="text-xs text-text-secondary">{note}</p>}
+            <li key={step.key} className="relative flex gap-3 pb-5 last:pb-0">
+              {index < steps.length - 1 && (
+                <span className={`absolute left-[11px] top-7 h-[calc(100%-1.5rem)] border-l-[3px] ${step.state === 'done' ? 'border-ink' : 'border-dotted border-line-strong'}`} aria-hidden />
+              )}
+              <StepIndex step={step} index={index} />
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className={`text-sm ${step.state === 'pending' ? 'text-text-muted' : 'font-medium text-ink'}`}>{title[step.key]}</p>
+                {note && <p className="mt-0.5 text-xs text-text-muted">{note}</p>}
                 {tx.hash && (
-                  <p className="text-xs text-text-muted">
+                  <p className="mt-1 text-xs text-text-muted">
                     <TxLink chain={tx.chain} hash={tx.hash} />
                   </p>
                 )}
@@ -219,7 +223,7 @@ function Progress({
       )}
 
       {canSelfSettle(deposit) && (
-        <div className="pt-3 border-t border-line space-y-2">
+        <div className="pt-3 border-t-2 border-dashed border-line space-y-2">
           <p className="text-xs text-text-secondary">{text.selfSettleHint}</p>
           <TextButton onClick={onSelfSettle} disabled={selfSettle.state === 'pending'}>
             {selfSettle.state === 'pending' ? text.selfSettleSending : text.selfSettle}
@@ -648,22 +652,19 @@ export default function CrossChainDeposit() {
       </div>
 
       <div className="space-y-6">
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className={CARD}>
           <div className="space-y-5">
-            <div className="flex items-center gap-3">
-              <ArrowDownToLine size={20} className="text-ink" aria-hidden />
-              <h2 className="font-display text-xl text-text-primary">{text.formTitle}</h2>
-            </div>
+            <CardTitle>{text.formTitle}</CardTitle>
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div>
-                <dt className="text-micro text-text-muted mb-1">{text.from}</dt>
-                <dd className="text-text-primary">{source ? source.name : dataText.placeholder}</dd>
+                <dt className="label mb-1">{text.from}</dt>
+                <dd className="text-ink">{source ? source.name : dataText.placeholder}</dd>
               </div>
               <div>
-                <dt className="text-micro text-text-muted mb-1">{text.to}</dt>
-                <dd className="text-text-primary">
+                <dt className="label mb-1">{text.to}</dt>
+                <dd className="text-ink">
                   {config && address
                     ? text.toVault(chainDisplayName(config.destination.chainId), shortAddress(address) ?? address)
                     : dataText.placeholder}
@@ -672,7 +673,7 @@ export default function CrossChainDeposit() {
             </dl>
 
             <div>
-              <label htmlFor="deposit-amount" className="block text-micro text-text-muted mb-1">
+              <label htmlFor="deposit-amount" className="label mb-1 block">
                 {text.amount}
               </label>
               <input
@@ -691,7 +692,7 @@ export default function CrossChainDeposit() {
             </div>
 
             <fieldset className="space-y-2" disabled={!config || inFlight}>
-              <legend className="text-micro text-text-muted mb-1">{text.mode}</legend>
+              <legend className="label mb-1">{text.mode}</legend>
               {(
                 [
                   ['solver', text.modeSolver, text.modeSolverHint],
@@ -707,7 +708,7 @@ export default function CrossChainDeposit() {
                     onChange={() => setMode(value)}
                   />
                   <span>
-                    <span className="text-text-primary">{label}</span>
+                    <span className="text-ink">{label}</span>
                     <span className="block text-xs text-text-secondary">{hint}</span>
                   </span>
                 </label>
@@ -715,8 +716,8 @@ export default function CrossChainDeposit() {
             </fieldset>
 
             {amountValid && config && (
-              <div className="rounded-lg border border-line bg-surface-subtle p-4 text-sm space-y-2" aria-live="polite">
-                <p className="text-micro text-text-muted">{text.quoteTitle}</p>
+              <div className="rounded-[12px] bg-surface-subtle p-4 text-sm space-y-2" aria-live="polite">
+                <p className="label">{text.quoteTitle}</p>
                 {quoteQuery.view.state === 'loading' && <p className="text-text-secondary">{text.quoteLoading}</p>}
                 {quoteQuery.view.state === 'error' && (
                   <p className="text-red-700">
@@ -728,13 +729,13 @@ export default function CrossChainDeposit() {
                     {quote.fronted.available ? (
                       <div>
                         <p className="text-text-secondary">{text.frontedRow}</p>
-                        <p className="text-text-primary">
+                        <p className="text-ink">
                           {text.receive} <span className="stat-number">{usdc(quote.fronted.userAmount)}</span> USDC
                           {quote.fronted.estimatedSeconds !== null && ` · ${text.eta(quote.fronted.estimatedSeconds)}`}
                         </p>
                         <p className="text-xs text-text-muted">
-                          {text.platformFee} {usdc(quote.fronted.platformFee)}  {t("／")} {text.solverSpread} {usdc(quote.fronted.solverSpread)}  {t("／")}{' '}
-                          {text.cctpFee} {usdc(quote.maxFee)}
+                          {text.platformFee} <span className="tabular-nums">{usdc(quote.fronted.platformFee)}</span>  {t("／")} {text.solverSpread} <span className="tabular-nums">{usdc(quote.fronted.solverSpread)}</span>  {t("／")}{' '}
+                          {text.cctpFee} <span className="tabular-nums">{usdc(quote.maxFee)}</span>
                         </p>
                       </div>
                     ) : (
@@ -742,12 +743,12 @@ export default function CrossChainDeposit() {
                     )}
                     <div>
                       <p className="text-text-secondary">{text.directRow}</p>
-                      <p className="text-text-primary">
+                      <p className="text-ink">
                         {text.receive} <span className="stat-number">{usdc(quote.direct.userAmount)}</span> USDC
                         {quote.direct.estimatedSeconds !== null && ` · ${text.eta(quote.direct.estimatedSeconds)}`}
                       </p>
                       <p className="text-xs text-text-muted">
-                        {text.platformFee} {usdc(quote.direct.platformFee)}  {t("／")} {text.cctpFee} {usdc(quote.direct.cctpMaxFee)}
+                        {text.platformFee} <span className="tabular-nums">{usdc(quote.direct.platformFee)}</span>  {t("／")} {text.cctpFee} <span className="tabular-nums">{usdc(quote.direct.cctpMaxFee)}</span>
                       </p>
                     </div>
                     <p className="text-xs text-text-muted">{text.etaNote}</p>
@@ -762,7 +763,7 @@ export default function CrossChainDeposit() {
 
             <button
               type="button"
-              className="btn-warm-primary w-full flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+              className="btn-primary w-full"
               onClick={() => void start()}
               disabled={!canSubmit}
             >
@@ -805,7 +806,7 @@ export default function CrossChainDeposit() {
 
         <div className="space-y-6">
         <div className={`${CARD} space-y-4`}>
-          <h2 className="font-display text-lg text-text-primary">{text.progressTitle}</h2>
+          <CardTitle>{text.progressTitle}</CardTitle>
           {!trackedId && <p className="text-sm text-text-secondary">{text.progressEmpty}</p>}
           {trackedId && depositQuery.view.state === 'loading' && <p className="text-sm text-text-secondary">{dataText.placeholder}</p>}
           {trackedId && depositQuery.view.state === 'error' && (
@@ -831,10 +832,10 @@ export default function CrossChainDeposit() {
 
         {showManual && settleSource && (
           <div className={`${CARD} space-y-3`}>
-            <h2 className="font-display text-lg text-text-primary">{text.manualTitle}</h2>
+            <CardTitle>{text.manualTitle}</CardTitle>
             <p className="text-xs text-text-secondary">{text.manualHint}</p>
             <div>
-              <label htmlFor="selfsettle-tx" className="block text-micro text-text-muted mb-1">
+              <label htmlFor="selfsettle-tx" className="label mb-1 block">
                 {text.manualTxHash}
               </label>
               <input
@@ -866,7 +867,7 @@ export default function CrossChainDeposit() {
               <details className="text-xs text-text-secondary">
                 <summary className="cursor-pointer">{text.cliTitle}</summary>
                 <p className="mt-2">{text.cliHint}</p>
-                <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-subtle p-3 font-mono text-2xs">{cliCommands}</pre>
+                <pre className="mt-2 overflow-x-auto rounded-[12px] bg-surface-subtle p-3 font-mono text-2xs">{cliCommands}</pre>
               </details>
             )}
           </div>
@@ -877,7 +878,7 @@ export default function CrossChainDeposit() {
 
         {address && config && (
           <div className={`${CARD} space-y-4`}>
-            <h2 className="font-display text-lg text-text-primary">{text.historyTitle}</h2>
+            <CardTitle>{text.historyTitle}</CardTitle>
             {listQuery.view.state === 'loading' && <p className="text-sm text-text-secondary">{dataText.placeholder}</p>}
             {listQuery.view.state === 'error' && (
               <p className="text-sm text-red-700">
@@ -888,14 +889,14 @@ export default function CrossChainDeposit() {
               <p className="text-sm text-text-secondary">{text.historyEmpty}</p>
             )}
             {listQuery.view.state === 'ready' && listQuery.view.data.data.length > 0 && (
-              <ul className="divide-y divide-line text-sm">
+              <ul className="divide-y-2 divide-dashed divide-line text-sm">
                 {listQuery.view.data.data.map((item) => (
                   <li key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-text-primary">
-                      {usdc(item.amount)} USDC
+                    <span className="text-ink">
+                      <span className="tabular-nums">{usdc(item.amount)}</span> USDC
                       <span className="text-text-muted">
                         {' · '}
-                        {formatDateTime(dateFromUnixSeconds(item.createdAt)) ?? dataText.placeholder}
+                        <span className="tabular-nums">{formatDateTime(dateFromUnixSeconds(item.createdAt)) ?? dataText.placeholder}</span>
                       </span>
                     </span>
                     <span className="flex items-center gap-3">

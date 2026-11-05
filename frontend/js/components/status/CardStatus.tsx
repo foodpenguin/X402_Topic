@@ -47,7 +47,7 @@ export function StatValue({ display, className }: { display: StatDisplay; classN
     case 'loading':
       return (
         <p className={className} aria-busy="true">
-          <span className="inline-block h-8 w-28 rounded bg-gray-200/80 animate-pulse align-middle" />
+          <span className="inline-block h-8 w-28 rounded bg-surface-muted animate-pulse align-middle" />
           <span className="sr-only">{t("載入中")}</span>
         </p>
       )

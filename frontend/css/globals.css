@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Sans:wght@400;500;600;700&family=Silkscreen&family=Space+Mono:wght@400;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Sans:wght@400;500;600;700&family=Silkscreen&family=Space+Mono:wght@400;700&family=Noto+Sans+TC:wght@400;500;600;700;800;900&display=swap');
 
 /* IBM Plex Sans 的拉丁字母比中文小一號：另開一個只涵蓋拉丁字元的字面放大 110%，中文仍由 Noto Sans TC 顯示 */
 @font-face {
@@ -35,6 +35,8 @@
   --c-brand-soft: 253 235 211; /* #FDEBD3 */
   --c-brand-line: 244 174 82; /* 萬壽菊 #F4AE52 */
   --c-marigold: 244 174 82;
+  --c-on-dark: 217 199 168; /* #D9C7A8：深色底上的次要文字 */
+  --c-ember-deep: 138 58 16; /* #8A3A10 */
   --c-sage: 176 186 153; /* #B0BA99 */
   --c-olive: 174 172 120; /* #AEAC78 */
   --c-caramel: 157 102 56; /* #9D6638：網點與裝飾 */
@@ -148,7 +150,7 @@ h1 {
     @apply flex items-center justify-between gap-3 border-b-2 border-dashed border-line px-5 py-4;
   }
   .card-title {
-    @apply text-sm font-semibold text-ink;
+    @apply text-sm font-bold text-ink;
   }
   .card-body {
     @apply px-5 py-4;
@@ -304,7 +306,7 @@ h1 {
     @apply sticky top-0 z-[1] bg-surface-muted px-4 py-2.5 font-pixel text-[11px] font-normal uppercase text-text-muted;
   }
   .data-table tbody td {
-    @apply h-12 border-b border-line px-4 align-middle text-text-secondary;
+    @apply h-12 border-b-2 border-dashed border-line px-4 align-middle text-text-secondary;
   }
   .data-table tbody tr {
     @apply cursor-pointer transition-colors hover:bg-surface-subtle;
@@ -384,51 +386,12 @@ h1 {
     background: linear-gradient(-45deg, transparent 8px, rgb(var(--c-surface)) 0) 0 0 / 16px 12px repeat-x,
       linear-gradient(45deg, transparent 8px, rgb(var(--c-surface)) 0) 0 0 / 16px 12px repeat-x;
   }
-
-  /* ── 舊類別名稱（尚未改寫的元件使用）對應到新元件 ───────────────────────── */
-  .porcelain-card,
-  .glass-card,
-  .retro-card,
-  .stat-glow-card,
-  .glow-card {
-    @apply card;
-  }
-  .porcelain-card {
-    @apply p-6;
-  }
-  .glow-card-inner {
-    @apply h-full;
-  }
-  .glass-card-hover {
-    @apply card-interactive;
-  }
-  .btn-warm-primary {
-    @apply btn-primary;
-  }
-  .btn-outline,
-  .btn-outline-warm,
-  .retro-btn {
-    @apply btn-secondary;
-  }
-  .badge-warm {
-    @apply badge-brand;
-  }
-  .badge-pending {
-    @apply badge-warning;
-  }
-  .text-micro {
-    @apply eyebrow;
-  }
-  .pulse-dot {
-    @apply dot;
-  }
 }
 
-/* 舊工具類別名稱 */
-.text-warm-primary { color: var(--ink); }
-.text-warm-secondary { color: var(--text-secondary); }
-.text-warm-muted { color: var(--text-muted); }
-.gradient-warm-text { color: var(--brand); }
+/* 金額、序號、區塊高度一律用 Space Mono（STYLE_DESIGN §6）；中文退回 Noto Sans TC */
+.tabular-nums {
+  font-family: 'Space Mono', 'Noto Sans TC', ui-monospace, monospace;
+}
 
 /* 頂部列：離開頁首後脫離成浮動圓角列，由上方滑下（規格 §8） */
 .topbar {

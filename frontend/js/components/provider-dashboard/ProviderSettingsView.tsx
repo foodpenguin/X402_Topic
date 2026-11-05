@@ -333,7 +333,7 @@ export default function ProviderSettingsView() {
                     </dl>
 
                     {!cooldownActive && (
-                      <div className="space-y-4 border-t border-line pt-5">
+                      <div className="space-y-4 border-t-2 border-dashed border-line pt-5">
                         <div className="space-y-1.5">
                           <label htmlFor="endpoint-edit" className="label">
                             {t("服務端點")}</label>

@@ -1,7 +1,7 @@
 # 介面設計系統
 
 > 2026-10-14 改版，同日第二輪加入 Settle402 品牌、官網／主控台兩種版面與資金操作頁。取代先前的「Luminous Prism」與暖色高光、復古粗框等版本（`DESIGN_RECONSTRUCTION_REPORT.md` 為歷史紀錄）。
-> 整體視覺風格尚未定案：目前的色彩與字體是暫定值，集中在一個地方，方便之後整套更換（見「色票」）。
+> 視覺風格已定案：街機帳本 v2.2 × 焙火。色票、字體、形狀與動態以 [STYLE_DESIGN.md](STYLE_DESIGN.md) 為準；這份文件只記錄版面架構與頁面排列。
 
 ## 品牌
 
@@ -24,24 +24,18 @@
 - **每一步分開呈現**：錢包簽名、Gateway 回應、交易確認、Indexer 同步是不同的事，進度上逐一標示。
 - **數字可對齊**：金額、區塊、筆數使用等寬數字（`tabular-nums`）；地址與雜湊使用等寬字體並可複製。
 
-## 色票（`css/globals.css` 的 `:root`）
+## 色票與字體
 
-色彩只定義在 `globals.css` 開頭的 `--c-*` 變數（RGB 三元組），`tailwind.config.ts` 以 `rgb(var(--c-*) / <alpha>)` 引用。
-**要換整體風格時只改這一段**，元件與頁面不需要動。
+見 [STYLE_DESIGN.md](STYLE_DESIGN.md) §5、§6。色彩定義在 `css/globals.css` 開頭的 `--c-*` 變數，頁面不寫死顏色；字體定義在 `tailwind.config.ts`。
 
-| 變數 | 目前的值 | 用途 |
+| 用途 | 類別 | 字體 |
 |---|---|---|
-| `--c-ink`／`--c-ink-soft` | `#0B1220`／`#1F2937` | 主文字、主按鈕 |
-| `--c-text-secondary`／`--c-text-muted` | `#4B5563`／`#6B7280` | 次要文字、說明 |
-| `--c-surface`／`-subtle`／`-muted` | `#FFF`／`#F7F8FA`／`#F1F3F6` | 卡片、頁面底色、強調底色 |
-| `--c-line`／`--c-line-strong` | `#E6E8EC`／`#D5D9E0` | 分隔線、輸入框邊框 |
-| `--c-brand`／`-soft`／`-line` | `#EA580C`／`#FFF4ED`／`#FED7C3` | 目前位置、焦點、選取列 |
+| 頁面、區段、卡片標題（h1、h2） | 預設 | Archivo 窄體＋Noto Sans TC |
+| 內文 | 預設 | IBM Plex Sans（拉丁字母放大 110%）＋Noto Sans TC |
+| 小標、表頭、狀態代碼 | `eyebrow`、`font-pixel` | Silkscreen＋Noto Sans TC |
+| 金額、序號、區塊高度、地址 | `tabular-nums`、`font-mono` | Space Mono＋Noto Sans TC |
 
-狀態色（綠、黃、紅、藍）沿用 Tailwind 色板，定義在 `.badge-*`。版面尺寸變數：`--sidebar-w`（240px）、`--sidebar-w-collapsed`（64px）、`--topbar-h`（56px）。
-
-## 字體
-
-Inter（英文與數字）、Noto Sans TC（中文）、JetBrains Mono（地址、雜湊、程式碼）。
+標題字重：頁面與區段標題 800，卡片標題 700。分隔用 2px 點線，提示區塊用純色底，不畫實線外框。
 
 ## 版面架構（參考版面圖鑑）
 

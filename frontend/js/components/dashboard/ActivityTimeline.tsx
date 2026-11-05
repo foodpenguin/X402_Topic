@@ -22,7 +22,7 @@ const icon = {
 
 const iconClass = {
   in: 'bg-sage text-ink',
-  out: 'bg-brand-soft text-[#8A3A10]',
+  out: 'bg-brand-soft text-ember-deep',
   none: 'bg-surface-muted text-text-muted',
 }
 
@@ -145,12 +145,12 @@ export default function ActivityTimeline({
         />
       )}
       {view.state === 'ready' && view.stale && (
-        <div className="border-t border-line px-5 py-2">
+        <div className="border-t-2 border-dashed border-line px-5 py-2">
           <QueryFootnote view={view} retry={query.retry} />
         </div>
       )}
       {page > 1 && list && list.data.length === 0 && (
-        <div className="border-t border-line px-5 py-3">
+        <div className="border-t-2 border-dashed border-line px-5 py-3">
           <button type="button" className="btn-secondary btn-sm" onClick={() => onPageChange(1)}>
             {t("回到第一頁")}</button>
         </div>
