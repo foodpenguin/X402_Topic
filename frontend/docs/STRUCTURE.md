@@ -119,9 +119,14 @@ frontend/
 |------|------|
 | `libs/crosschain/index.ts` | 純函式：金額解析、hookData 編碼、intentId、進度步驟、合約 ABI |
 | `libs/crosschain/proof.ts` | 直接向 Circle 的證明服務取得訊息與證明（Gateway 停機時的退路） |
+| `libs/crosschain/source-router.ts` | 純函式：經 SourceRouter 的燒毀條件、設定與報價核對 |
+| `libs/crosschain/verify.ts` | 送出前在鏈上核對 Solver 與 SourceRouter、等待燒毀交易的收據 |
 | `libs/api/crosschain.ts` | `/crosschain/*` 端點與回應檢查 |
 | `libs/hooks/useCrossChain.ts` | 設定、報價、單筆進度、清單的查詢 hooks |
 | `js/components/deposit/CrossChainDeposit.tsx` | 入金頁「跨鏈入金」分頁的表單、進度與自行入帳（Gateway 停機時用 sessionStorage 或手動輸入的雜湊，設定用釘選值） |
+| `js/components/deposit/CrossChainGaslessForm.tsx` | 跨鏈的免 gas 入金（簽 USDC 授權，代送者經 SourceRouter 燒毀；重新整理後接續追蹤） |
+| `js/components/deposit/CrossChainZapForm.tsx` | 跨鏈 Zap（一筆交易換成 USDC 並燒毀） |
+| `js/components/deposit/ZapFields.tsx` | 同鏈與跨鏈 Zap 共用的表單狀態、報價核對與欄位 |
 
 規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。
 

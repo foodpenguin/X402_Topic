@@ -6,6 +6,13 @@ import DocsLayout from '@/js/components/docs/DocsLayout'
 /** 更新紀錄。依據：git 歷史、TODO.md §13～§15、IMPLEMENTATION_PROGRESS.md 的各階段交付紀錄。 */
 const ENTRIES = lazy(() => ([
   {
+    date: '2026-11-06',
+    title: t("跨鏈的免 gas 與 Zap"),
+    items: [
+      t("跨鏈入金頁新增付款方式：在來源鏈免 gas 簽名授權，或一筆交易把其他代幣換成 USDC 後燒毀；尚待以真實錢包實際入金"),
+    ],
+  },
+  {
     date: '2026-11-05',
     title: t("自行結算、視覺風格與語言切換"),
     items: [

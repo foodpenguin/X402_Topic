@@ -57,6 +57,7 @@ test('NEXT_PUBLIC_DEPLOYMENT：合法的釘選值（含跨鏈欄位）', () => {
     sourceDomain: 0,
     sourceTokenMessenger: PIN.sourceTokenMessenger,
     sourceRouter: PIN.sourceRouter,
+    sourceQuoter: null,
     irisUrl: 'https://iris-api-sandbox.circle.com',
   })
   // 沒有 Router 與跨鏈欄位的部署

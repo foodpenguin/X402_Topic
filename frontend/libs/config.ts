@@ -40,8 +40,10 @@ export interface PinnedCrossChain {
   /** 來源鏈的 CCTP domain（向 Circle 查詢證明時使用） */
   sourceDomain: number
   sourceTokenMessenger: string
-  /** 來源鏈的 SourceRouter（跨鏈 Gasless／Zap；本前端尚未使用，只做格式檢查） */
+  /** 來源鏈的 SourceRouter（跨鏈 Gasless 與 Zap）：有釘選時 Gateway 回報的必須相同；沒有這個值就不提供這兩種方式 */
   sourceRouter: string | null
+  /** 來源鏈的 Uniswap QuoterV2：跨鏈 Zap 在瀏覽器獨立估價用；沒有時正式建置停用跨鏈 Zap */
+  sourceQuoter: string | null
   /** Circle 證明服務（Iris）；未設定為 null（Gateway 停機時改用指令列取得證明） */
   irisUrl: string | null
 }
@@ -97,9 +99,10 @@ const DEPLOYMENT_FIELDS = [
   'sourceDomain',
   'sourceTokenMessenger',
   'sourceRouter',
+  'sourceQuoter',
   'irisUrl',
 ]
-const CROSSCHAIN_FIELDS = ['solver', 'sourceChainId', 'sourceDomain', 'sourceTokenMessenger', 'sourceRouter', 'irisUrl']
+const CROSSCHAIN_FIELDS = ['solver', 'sourceChainId', 'sourceDomain', 'sourceTokenMessenger', 'sourceRouter', 'sourceQuoter', 'irisUrl']
 
 /**
  * 解析 NEXT_PUBLIC_DEPLOYMENT。未設定回傳 null 且沒有 issue；格式錯誤回傳 null 與阻擋性錯誤
@@ -155,6 +158,7 @@ export function parseDeploymentPin(
     const solver = required('solver')
     const sourceTokenMessenger = required('sourceTokenMessenger')
     const sourceRouter = optional('sourceRouter')
+    const sourceQuoter = optional('sourceQuoter')
     const sourceChainId = rec.sourceChainId
     if (typeof sourceChainId !== 'number' || !Number.isSafeInteger(sourceChainId) || sourceChainId <= 0) {
       problems.push(t("sourceChainId 必須是正整數"))
@@ -184,6 +188,7 @@ export function parseDeploymentPin(
       sourceDomain: sourceDomain as number,
       sourceTokenMessenger,
       sourceRouter,
+      sourceQuoter,
       irisUrl,
     }
   }
