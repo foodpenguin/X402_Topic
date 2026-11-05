@@ -1,3 +1,4 @@
+import { t, lazy } from '@/libs/i18n'
 /**
  * 協議的純函式（規格 v3 §2～§4、§6、§13）：EIP-712 型別資料、Gasless nonce、爭議保證金、Exit 時程。
  * 不含 React 與網路請求，可直接以 node 測試；型別欄位順序必須與 Backend/src/core/eip712.js、Solidity 完全一致
@@ -149,10 +150,10 @@ export function disputeBond(disputedAmount: bigint): bigint {
   return proportional > MIN_DISPUTE_BOND ? proportional : MIN_DISPUTE_BOND
 }
 
-export const DISPUTE_REASONS = [
-  { value: 0, key: 'OVERCHARGE', label: '收費超過實際用量', hint: '供應商回報並結算的金額高於你認為應付的金額。' },
-  { value: 1, key: 'SERVICE_NOT_DELIVERED', label: '已結算但未交付', hint: '這筆款項已上鏈結算，但你主張服務沒有交付。' },
-] as const
+export const DISPUTE_REASONS = lazy(() => ([
+  { value: 0, key: 'OVERCHARGE', label: t("收費超過實際用量"), hint: t("供應商回報並結算的金額高於你認為應付的金額。") },
+  { value: 1, key: 'SERVICE_NOT_DELIVERED', label: t("已結算但未交付"), hint: t("這筆款項已上鏈結算，但你主張服務沒有交付。") },
+] as const))
 
 /**
  * 證據雜湊：鏈上只保存雜湊，原文由當事人自行保存並在仲裁時出示。
@@ -294,25 +295,25 @@ export const UNSTAKE_COOLDOWN_SEC = 7 * 24 * 3600
 export function parsePubKeyInput(text: string): { ok: true; value: Hex } | { ok: false; reason: string } {
   const value = text.trim()
   if (value === '') return { ok: true, value: '0x' }
-  if (!/^0x[0-9a-fA-F]*$/.test(value)) return { ok: false, reason: '必須是 0x 開頭的十六進位字串' }
-  if (value.length !== 66) return { ok: false, reason: 'X25519 公鑰必須正好 32 bytes（64 個十六進位字元）' }
+  if (!/^0x[0-9a-fA-F]*$/.test(value)) return { ok: false, reason: t("必須是 0x 開頭的十六進位字串") }
+  if (value.length !== 66) return { ok: false, reason: t("X25519 公鑰必須正好 32 bytes（64 個十六進位字元）") }
   return { ok: true, value: value.toLowerCase() as Hex }
 }
 
 /** 服務端點：必須是 https 網址（本機測試允許 http://localhost）。長度上限與 Gateway 的顯示上限一致。 */
 export function validateEndpointInput(text: string): string | null {
   const value = text.trim()
-  if (value === '') return '請輸入服務端點'
-  if (value.length > 2048) return '網址太長'
+  if (value === '') return t("請輸入服務端點")
+  if (value.length > 2048) return t("網址太長")
   let url: URL
   try {
     url = new URL(value)
   } catch {
-    return '不是合法的網址'
+    return t("不是合法的網址")
   }
   const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
-  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return '必須使用 https'
-  if (url.username || url.password) return '網址不可包含帳號密碼'
+  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return t("必須使用 https")
+  if (url.username || url.password) return t("網址不可包含帳號密碼")
   return null
 }
 

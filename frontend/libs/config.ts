@@ -1,3 +1,4 @@
+import { lazy, t } from '@/libs/i18n'
 /**
  * 前端環境設定（TASK-FE-A1）。
  *
@@ -119,26 +120,26 @@ export function parseDeploymentPin(
   try {
     value = JSON.parse(raw)
   } catch {
-    return fail('不是合法的 JSON。')
+    return fail(t("不是合法的 JSON。"))
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return fail('必須是 JSON 物件。')
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return fail(t("必須是 JSON 物件。"))
   const rec = value as Record<string, unknown>
 
   const problems: string[] = []
   const chainId = rec.chainId
-  if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) problems.push('chainId 必須是正整數')
+  if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) problems.push(t("chainId 必須是正整數"))
   else if (expectedChainId !== null && chainId !== expectedChainId) {
-    problems.push(`chainId（${chainId}）與 NEXT_PUBLIC_CHAIN_ID（${expectedChainId}）不同`)
+    problems.push(t("chainId（{0}）與 NEXT_PUBLIC_CHAIN_ID（{1}）不同", chainId, expectedChainId))
   }
   const required = (key: string): string => {
     const v = rec[key]
-    if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) problems.push(`${key} 必須是非零的合約地址`)
+    if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) problems.push(t("{0} 必須是非零的合約地址", key))
     return typeof v === 'string' ? v : ''
   }
   const optional = (key: string): string | null => {
     const v = rec[key]
     if (v === undefined || v === null || v === '') return null
-    if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) problems.push(`${key} 必須是非零的合約地址或省略`)
+    if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) problems.push(t("{0} 必須是非零的合約地址或省略", key))
     return typeof v === 'string' ? v : null
   }
   const vault = required('vault')
@@ -156,11 +157,11 @@ export function parseDeploymentPin(
     const sourceRouter = optional('sourceRouter')
     const sourceChainId = rec.sourceChainId
     if (typeof sourceChainId !== 'number' || !Number.isSafeInteger(sourceChainId) || sourceChainId <= 0) {
-      problems.push('sourceChainId 必須是正整數')
+      problems.push(t("sourceChainId 必須是正整數"))
     }
     const sourceDomain = rec.sourceDomain
     if (typeof sourceDomain !== 'number' || !Number.isSafeInteger(sourceDomain) || sourceDomain < 0) {
-      problems.push('sourceDomain 必須是非負整數')
+      problems.push(t("sourceDomain 必須是非負整數"))
     }
     let irisUrl: string | null = null
     if (rec.irisUrl !== undefined && rec.irisUrl !== null && rec.irisUrl !== '') {
@@ -172,7 +173,7 @@ export function parseDeploymentPin(
       }
       const local = url !== null && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
       if (!url || !(url.protocol === 'https:' || (local && url.protocol === 'http:')) || url.search !== '' || url.username !== '') {
-        problems.push('irisUrl 必須是 https 網址（不含查詢字串）')
+        problems.push(t("irisUrl 必須是 https 網址（不含查詢字串）"))
       } else {
         irisUrl = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
       }
@@ -187,11 +188,11 @@ export function parseDeploymentPin(
     }
   }
 
-  if (problems.length > 0) return fail(`格式錯誤：${problems.join('；')}。`)
+  if (problems.length > 0) return fail(t("格式錯誤：{0}。", problems.join(t("；"))))
   const unknown = Object.keys(rec).filter((key) => !DEPLOYMENT_FIELDS.includes(key))
   const issues: ConfigIssue[] =
     unknown.length > 0
-      ? [{ level: 'warning', key: DEPLOYMENT_KEY, message: `${DEPLOYMENT_KEY} 有無法辨識的欄位（${unknown.join('、')}），已忽略；請確認沒有拼錯。` }]
+      ? [{ level: 'warning', key: DEPLOYMENT_KEY, message: t("{0} 有無法辨識的欄位（{1}），已忽略；請確認沒有拼錯。", DEPLOYMENT_KEY, unknown.join(t("、"))) }]
       : []
   return {
     deployment: { chainId: chainId as number, vault, exitManager, registry, dispute, depositRouter, quoter, weth, crosschain },
@@ -212,7 +213,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
       issues.push({
         level: 'error',
         key: 'NEXT_PUBLIC_API_BASE_URL',
-        message: `未設定 NEXT_PUBLIC_API_BASE_URL（需包含 /v1，例如 ${DEFAULT_API_BASE_URL}）。`,
+        message: t("未設定 NEXT_PUBLIC_API_BASE_URL（需包含 /v1，例如 {0}）。", DEFAULT_API_BASE_URL),
       })
     } else {
       apiBaseUrl = DEFAULT_API_BASE_URL
@@ -229,13 +230,13 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
       issues.push({
         level: 'error',
         key: 'NEXT_PUBLIC_API_BASE_URL',
-        message: 'NEXT_PUBLIC_API_BASE_URL 不是合法的 http(s) 網址。',
+        message: t("NEXT_PUBLIC_API_BASE_URL 不是合法的 http(s) 網址。"),
       })
     } else if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '') {
       issues.push({
         level: 'error',
         key: 'NEXT_PUBLIC_API_BASE_URL',
-        message: 'NEXT_PUBLIC_API_BASE_URL 不可包含帳號密碼、查詢字串或錨點。',
+        message: t("NEXT_PUBLIC_API_BASE_URL 不可包含帳號密碼、查詢字串或錨點。"),
       })
     } else {
       const path = parsed.pathname.replace(/\/+$/, '')
@@ -244,7 +245,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
         issues.push({
           level: 'warning',
           key: 'NEXT_PUBLIC_API_BASE_URL',
-          message: `NEXT_PUBLIC_API_BASE_URL（${apiBaseUrl}）未以 /v1 結尾；Gateway 的讀取端點位於 /v1 之下，請求可能全部回傳 404。`,
+          message: t("NEXT_PUBLIC_API_BASE_URL（{0}）未以 /v1 結尾；Gateway 的讀取端點位於 /v1 之下，請求可能全部回傳 404。", apiBaseUrl),
         })
       }
     }
@@ -263,7 +264,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
     issues.push({
       level: 'error',
       key: 'NEXT_PUBLIC_CHAIN_ID',
-      message: `NEXT_PUBLIC_CHAIN_ID（${rawChain}）不是合法的十進位 chainId。`,
+      message: t("NEXT_PUBLIC_CHAIN_ID（{0}）不是合法的十進位 chainId。", rawChain),
     })
   }
 
@@ -274,13 +275,13 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
     issues.push({
       level: 'warning',
       key: 'NEXT_PUBLIC_PRIVY_APP_ID',
-      message: '未設定 NEXT_PUBLIC_PRIVY_APP_ID，登入與錢包連線功能停用；公開資料仍可瀏覽。',
+      message: t("未設定 NEXT_PUBLIC_PRIVY_APP_ID，登入與錢包連線功能停用；公開資料仍可瀏覽。"),
     })
   } else if (/\s/.test(rawPrivy)) {
     issues.push({
       level: 'warning',
       key: 'NEXT_PUBLIC_PRIVY_APP_ID',
-      message: 'NEXT_PUBLIC_PRIVY_APP_ID 含有空白字元，登入功能停用。',
+      message: t("NEXT_PUBLIC_PRIVY_APP_ID 含有空白字元，登入功能停用。"),
     })
   } else {
     privyAppId = rawPrivy
@@ -309,12 +310,15 @@ export function blockingIssues(config: AppConfig): ConfigIssue[] {
  * Next.js 只會對「靜態屬性存取」的 process.env.NEXT_PUBLIC_* 做建置期替換，
  * 所以這裡必須逐一寫出完整名稱，不能用動態 key。
  */
-export const appConfig: AppConfig = parseAppConfig(
-  {
-    apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
-    chainId: process.env.NEXT_PUBLIC_CHAIN_ID,
-    privyAppId: process.env.NEXT_PUBLIC_PRIVY_APP_ID,
-    deployment: process.env.NEXT_PUBLIC_DEPLOYMENT,
-  },
-  { isProduction: process.env.NODE_ENV === 'production' }
+// lazy：設定問題的說明文字要隨介面語言產生（解析結果本身不變）
+export const appConfig: AppConfig = lazy(() =>
+  parseAppConfig(
+    {
+      apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL,
+      chainId: process.env.NEXT_PUBLIC_CHAIN_ID,
+      privyAppId: process.env.NEXT_PUBLIC_PRIVY_APP_ID,
+      deployment: process.env.NEXT_PUBLIC_DEPLOYMENT,
+    },
+    { isProduction: process.env.NODE_ENV === 'production' }
+  )
 )

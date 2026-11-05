@@ -1,3 +1,6 @@
+'use client'
+
+import { t } from '@/libs/i18n'
 import Link from 'next/link'
 import BrandMark from '@/js/components/brand/BrandMark'
 import { footerLinks, project, supportedChains } from '@/lang/zh-TW'
@@ -21,7 +24,7 @@ export default function Footer() {
 
         {Object.entries(footerLinks).map(([section, links]) => (
           <div key={section}>
-            <h2 className="eyebrow mb-3">{section}</h2>
+            <h2 className="eyebrow mb-3">{t(section)}</h2>
             <ul className="space-y-2">
               {links.map((link) => (
                 <li key={link.label}>
@@ -38,16 +41,16 @@ export default function Footer() {
       {/* 計畫完整名稱（中英文） */}
       <div className="border-t border-line">
         <div className="page py-5">
-          <p className="eyebrow mb-1.5">研究計畫</p>
-          <p className="text-sm font-medium text-ink">{project.titleZh}</p>
-          <p className="mt-0.5 text-xs text-text-muted">{project.titleEn}</p>
+          <p className="eyebrow mb-1.5">{t("研究計畫")}</p>
+          <p className="text-sm font-medium text-ink">{project.primary}</p>
+          <p className="mt-0.5 text-xs text-text-muted">{project.secondary}</p>
         </div>
       </div>
 
       <div className="border-t border-line">
         <div className="page flex flex-col gap-2 py-5 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between">
-          <p>© 2026 Settle402 · 研究計畫原型</p>
-          <p>目前為測試網部署，合約治理為單一管理者、尚未部署 timelock，請勿存入有價值的資產。</p>
+          <p>{t("© 2026 Settle402 · 研究計畫原型")}</p>
+          <p>{t("目前為測試網部署，合約治理為單一管理者、尚未部署 timelock，請勿存入有價值的資產。")}</p>
         </div>
       </div>
     </footer>

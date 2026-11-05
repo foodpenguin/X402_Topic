@@ -84,6 +84,14 @@ export function retryDelayMs(attemptIndex: number, error: unknown): number {
 }
 
 /**
+ * `/meta` 的查詢設定。retryOnMount 必須是 false：Gateway 停機時查詢處於「出錯且沒有資料」，
+ * 預設行為是每個新掛載的元件都重新請求，狀態跳回載入中。依環境狀態才顯示、自己又讀環境狀態的元件
+ * （例如爭議頁的離線面板）會因此不斷掛載與卸載，畫面用不了，還會持續對 Gateway 發請求。
+ * 恢復連線靠輪詢、視窗取得焦點與手動重試。
+ */
+export const META_QUERY_POLICY = { retry: shouldRetry, retryDelay: retryDelayMs, retryOnMount: false } as const
+
+/**
  * 下一次輪詢的間隔。上一次結果是 429 時，間隔至少為 Retry-After，避免在被限流期間繼續打。
  */
 export function pollIntervalMs(baseMs: number, lastError: unknown): number {

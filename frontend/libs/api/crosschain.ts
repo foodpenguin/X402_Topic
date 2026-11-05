@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 跨鏈入金的 Gateway 端點與回應檢查（規格 v3 §12；Backend/docs/Gateway_interface.yaml 的 /crosschain/*）。
  *
@@ -36,7 +37,7 @@ const PHASES: readonly CrossChainPhase[] = [
 ]
 
 function invalid(field: string, requestId: string | null): never {
-  throw new ApiError({ kind: 'invalid_response', requestId, message: `Gateway 回應格式不符預期（欄位 ${field}）` })
+  throw new ApiError({ kind: 'invalid_response', requestId, message: t("Gateway 回應格式不符預期（欄位 {0}）", field) })
 }
 
 function rec(value: unknown, field: string, requestId: string | null): Rec {
@@ -218,7 +219,7 @@ export async function fetchCrossChainQuote(
   mode: CrossChainMode,
   options: FetchOptions = {}
 ): Promise<CrossChainQuote> {
-  if (!/^[1-9]\d{0,20}$/.test(amount)) throw new ApiError({ kind: 'config', message: '金額格式錯誤，請求未送出' })
+  if (!/^[1-9]\d{0,20}$/.test(amount)) throw new ApiError({ kind: 'config', message: t("金額格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet('/crosschain/quote', { ...options, query: { amount, mode } })
   return parseCrossChainQuote(body, requestId)
 }
@@ -228,14 +229,14 @@ export async function registerCrossChainDeposit(
   txHash: string,
   options: FetchOptions = {}
 ): Promise<CrossChainRegisterResult> {
-  if (!TX_HASH_RE.test(txHash)) throw new ApiError({ kind: 'config', message: '交易雜湊格式錯誤，請求未送出' })
+  if (!TX_HASH_RE.test(txHash)) throw new ApiError({ kind: 'config', message: t("交易雜湊格式錯誤，請求未送出") })
   const { body, requestId } = await apiPost('/crosschain/deposits', { sourceChainId, txHash }, options)
   const r = rec(body, 'register', requestId)
   return { found: r.found === true, deposits: parseDeposits(r.data, requestId) }
 }
 
 export async function fetchCrossChainDeposit(id: string, options: FetchOptions = {}): Promise<CrossChainDeposit> {
-  if (!UUID_RE.test(id)) throw new ApiError({ kind: 'config', message: '入金編號格式錯誤，請求未送出' })
+  if (!UUID_RE.test(id)) throw new ApiError({ kind: 'config', message: t("入金編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/crosschain/deposits/${id}`, options)
   return parseCrossChainDeposit(body, requestId)
 }
@@ -246,7 +247,7 @@ export async function fetchCrossChainDeposits(
   pageSize: number,
   options: FetchOptions = {}
 ): Promise<CrossChainDepositList> {
-  if (!isAddress(address)) throw new ApiError({ kind: 'config', message: '地址格式錯誤，請求未送出' })
+  if (!isAddress(address)) throw new ApiError({ kind: 'config', message: t("地址格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/user/${address}/crosschain/deposits`, { ...options, query: { page, pageSize } })
   const r = rec(body, 'deposits', requestId)
   return { data: parseDeposits(r.data, requestId), pagination: parsePagination(r.pagination, requestId) }

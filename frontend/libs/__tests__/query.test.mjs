@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError } from '../api/errors.ts'
@@ -9,7 +10,7 @@ import {
   isStaleAccountQueryKey,
   queryKeys,
 } from '../query-keys.ts'
-import { MAX_RETRIES, POLL_INTERVAL_MS, pollIntervalMs, retryDelayMs, shouldRetry } from '../query-policy.ts'
+import { MAX_RETRIES, POLL_INTERVAL_MS, pollIntervalMs, retryDelayMs, shouldRetry, META_QUERY_POLICY } from '../query-policy.ts'
 
 const SCOPE = { chainId: 31337, vault: '0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD' }
 const ALICE = '0x1111111111111111111111111111111111111111'
@@ -193,4 +194,41 @@ test('供應商頁：分享連結的供應商不在第一頁時直接查詢；�
   // 沒有 ?p= 時預設清單第一筆
   assert.deepEqual(resolveProviderSelection(null, listed, BOB), { kind: 'address', address: BOB, inList: true })
   assert.deepEqual(resolveProviderSelection('', [], null), { kind: 'none' })
+})
+
+test('META_QUERY_POLICY：/meta 出錯後，新掛載的元件不會再觸發請求（否則離線面板會無限掛載與卸載）', async () => {
+  const failing = (policy) => {
+    const client = new QueryClient()
+    let calls = 0
+    const options = {
+      queryKey: ['meta'],
+      queryFn: async () => {
+        calls += 1
+        throw new Error('down')
+      },
+      ...policy,
+      retry: false,
+    }
+    return { client, options, calls: () => calls }
+  }
+  const mountTwice = async ({ client, options }) => {
+    const first = new QueryObserver(client, options)
+    const stop = first.subscribe(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const second = new QueryObserver(client, options)
+    const stopSecond = second.subscribe(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const status = second.getCurrentResult().status
+    stop()
+    stopSecond()
+    client.clear()
+    return status
+  }
+  const fixed = failing(META_QUERY_POLICY)
+  assert.equal(await mountTwice(fixed), 'error')
+  assert.equal(fixed.calls(), 1)
+  // 對照：預設行為正是這個問題（第二個元件掛載時又請求一次）
+  const defaults = failing({ retryOnMount: true })
+  await mountTwice(defaults)
+  assert.equal(defaults.calls(), 2)
 })

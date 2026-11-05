@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 本階段使用的 Gateway 讀取端點（TASK-FE-A3）。皆為公開 GET，不帶認證。
  * 路徑與欄位以 Backend/docs/API_v3_Frontend_Contract.md 為準。
@@ -22,7 +23,7 @@ type FetchOptions = Omit<ApiGetOptions, 'query'>
 /** 地址格式不對就不送出請求（省一次限流額度，也避免把任意字串拼進路徑）。 */
 function requireAddress(address: string): string {
   if (!isAddress(address)) {
-    throw new ApiError({ kind: 'config', message: '地址格式錯誤，請求未送出' })
+    throw new ApiError({ kind: 'config', message: t("地址格式錯誤，請求未送出") })
   }
   return address
 }

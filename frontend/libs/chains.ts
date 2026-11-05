@@ -1,3 +1,4 @@
+import { t, lazy } from '@/libs/i18n'
 /**
  * chainId 對應的鏈定義與顯示名稱（TASK-FE-A1）。
  *
@@ -21,14 +22,14 @@ const localSource = defineChain({
   rpcUrls: { default: { http: ['http://127.0.0.1:8546'] } },
 })
 
-const KNOWN_CHAINS: Record<number, KnownChain> = {
+const KNOWN_CHAINS: Record<number, KnownChain> = lazy(() => ({
   [baseSepolia.id]: { chain: baseSepolia, label: 'Base Sepolia' },
   [base.id]: { chain: base, label: 'Base' },
   [foundry.id]: { chain: foundry, label: 'Anvil' },
   // 跨鏈入金的來源鏈：只用於在來源鏈送出燒毀交易，帳戶資料仍以預期鏈為準
   [sepolia.id]: { chain: sepolia, label: 'Ethereum Sepolia' },
-  [localSource.id]: { chain: localSource, label: 'Anvil（來源鏈）' },
-}
+  [localSource.id]: { chain: localSource, label: t("Anvil（來源鏈）") },
+}))
 
 /**
  * 預期鏈對應的跨鏈入金來源鏈。錢包只能切換到登入元件已知的鏈，所以這份清單在建置時固定；
@@ -97,7 +98,7 @@ export function explorerUrl(chainId: number | null | undefined): string | null {
 
 /** 未知的 chainId 不捏造名稱，直接顯示數字。 */
 export function chainDisplayName(chainId: number | null | undefined): string {
-  if (typeof chainId !== 'number' || !Number.isFinite(chainId)) return '未知網路'
+  if (typeof chainId !== 'number' || !Number.isFinite(chainId)) return t("未知網路")
   return KNOWN_CHAINS[chainId]?.label ?? `chainId ${chainId}`
 }
 

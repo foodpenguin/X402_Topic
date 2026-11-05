@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 直接向 Circle 的證明服務取得 CCTP 訊息與證明（規格 v3 §12 的退路）。
  *
@@ -33,7 +34,7 @@ export async function fetchCircleProof(args: {
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }): Promise<CircleProof | null> {
-  if (!/^0x[0-9a-fA-F]{64}$/.test(args.txHash)) throw new Error('交易雜湊格式錯誤')
+  if (!/^0x[0-9a-fA-F]{64}$/.test(args.txHash)) throw new Error(t("交易雜湊格式錯誤"))
   const base = args.attestationApi.replace(/\/+$/, '')
   const fetchImpl = args.fetchImpl ?? globalThis.fetch
   const response = await fetchImpl(`${base}/v2/messages/${args.sourceDomain}?transactionHash=${args.txHash}`, {
@@ -42,10 +43,10 @@ export async function fetchCircleProof(args: {
     cache: 'no-store',
   })
   if (response.status === 404) return null
-  if (!response.ok) throw new Error(`Circle 證明服務回應 HTTP ${response.status}`)
+  if (!response.ok) throw new Error(t("Circle 證明服務回應 HTTP {0}", response.status))
   const body: unknown = await response.json()
   const messages = (body as { messages?: unknown })?.messages
-  if (!Array.isArray(messages)) throw new Error('Circle 證明服務回應格式不符預期')
+  if (!Array.isArray(messages)) throw new Error(t("Circle 證明服務回應格式不符預期"))
   for (const item of messages) {
     const rec = item as { message?: unknown; attestation?: unknown; status?: unknown }
     if (rec.status !== 'complete') continue

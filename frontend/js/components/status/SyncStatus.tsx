@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 資料同步狀態（TASK-FE-A7）。資料來自 `GET /meta` 的 indexer 欄位。
@@ -38,7 +39,7 @@ function statusLabel(meta: Meta): { text: string; dot: string; detail: string | 
         parts.push(syncText.degradedGaps(indexer.gaps.count, formatBlock(indexer.gaps.lowestBlock)))
       }
       if (indexer.reason) parts.push(indexer.reason)
-      return { text: syncText.degraded, dot: 'bg-red-500', detail: parts.length > 0 ? parts.join('；') : null }
+      return { text: syncText.degraded, dot: 'bg-red-500', detail: parts.length > 0 ? parts.join(t("；")) : null }
     }
     case 'unknown':
       return {

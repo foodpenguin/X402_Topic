@@ -1,3 +1,4 @@
+import { t, lazy } from '@/libs/i18n'
 /**
  * 結算證據的整批匯出（FIX_PLAN FP-1、N-10、F-7、F-4、N-9）。純函式：查詢、簽名、等待與時鐘都由呼叫端注入，
  * 可直接以 node 測試（libs/__tests__/evidence-export.test.mjs）。
@@ -59,7 +60,7 @@ export function buildEvidenceExport(args: {
   complete: boolean
 }): EvidenceExportFile {
   const exportedAt = typeof args.exportedAt === 'string' ? new Date(args.exportedAt) : args.exportedAt
-  if (Number.isNaN(exportedAt.getTime())) throw new Error('exportedAt 不是合法的時間')
+  if (Number.isNaN(exportedAt.getTime())) throw new Error(t("exportedAt 不是合法的時間"))
   const items = args.items.map((item) => ({
     macaroonId: item.macaroonId,
     status: item.status,
@@ -81,11 +82,11 @@ export function buildEvidenceExport(args: {
 }
 
 /** 匯出範圍。「等待上鏈」必須同時含 QUEUED 與 SENDING：交易在途或結果未知的憑證最需要備份（F-7）。 */
-export const EVIDENCE_FILTERS = [
-  { value: 'ALL', label: '全部（圈存中與已結算）', statuses: null },
-  { value: 'PENDING', label: '等待上鏈（排隊中與交易在途）', statuses: ['QUEUED', 'SENDING'] },
-  { value: 'NONE', label: '尚未進入上鏈佇列', statuses: ['NONE'] },
-] as const
+export const EVIDENCE_FILTERS = lazy(() => ([
+  { value: 'ALL', label: t("全部（圈存中與已結算）"), statuses: null },
+  { value: 'PENDING', label: t("等待上鏈（排隊中與交易在途）"), statuses: ['QUEUED', 'SENDING'] },
+  { value: 'NONE', label: t("尚未進入上鏈佇列"), statuses: ['NONE'] },
+] as const))
 
 export type EvidenceFilter = (typeof EVIDENCE_FILTERS)[number]['value']
 
@@ -296,7 +297,7 @@ export async function collectEvidence(deps: CollectEvidenceDeps): Promise<Eviden
       deps.onProgress?.({ fetched: items.length, totalItems })
       if (page.nextCursor === undefined) {
         // 游標分頁中途回應格式改變（例如 Gateway 在匯出途中換成舊版）：無法確定是否完整
-        return finish('error', false, cursorMode, new Error('Gateway 的分頁回應在匯出途中改變'))
+        return finish('error', false, cursorMode, new Error(t("Gateway 的分頁回應在匯出途中改變")))
       }
     }
     return finish('done', true, cursorMode)

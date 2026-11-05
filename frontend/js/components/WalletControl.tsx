@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 頁首的錢包按鈕（TASK-FE-A2）。未連線時點擊即開啟登入；
@@ -57,7 +58,7 @@ export default function WalletControl() {
   // ── 未連線 ────────────────────────────────────────────────────────────────
   if (wallet.status === 'unavailable') {
     return (
-      <button type="button" className="btn-primary btn-sm" disabled title={wallet.unavailableReason ?? walletText.unavailable}>
+      <button type="button" className="btn-secondary btn-sm" disabled title={wallet.unavailableReason ?? walletText.unavailable}>
         <Wallet size={15} aria-hidden />
         {walletText.connect}
       </button>
@@ -66,7 +67,7 @@ export default function WalletControl() {
 
   if (wallet.status === 'loading') {
     return (
-      <button type="button" className="btn-primary btn-sm" disabled aria-busy="true">
+      <button type="button" className="btn-secondary btn-sm" disabled aria-busy="true">
         <Wallet size={15} aria-hidden />
         {walletText.connect}
       </button>
@@ -77,7 +78,7 @@ export default function WalletControl() {
     return (
       <button
         type="button"
-        className="btn-primary btn-sm"
+        className="btn-secondary btn-sm"
         onClick={() => wallet.login()}
         disabled={wallet.isLoginPending}
         title={wallet.loginError ?? undefined}
@@ -144,7 +145,7 @@ export default function WalletControl() {
               )}
               {wallet.switchState.state === 'error' && (
                 <p className="break-words text-xs text-red-700">
-                  {walletText.switchFailed}：{wallet.switchState.message}
+                  {walletText.switchFailed}{t("：")}{wallet.switchState.message}
                 </p>
               )}
               {wallet.accountKind === 'contract' && <p className="text-xs text-amber-800">{walletText.contractWallet}</p>}

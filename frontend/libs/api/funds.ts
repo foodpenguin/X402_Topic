@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 資金操作與爭議相關的 Gateway 端點：出金、Exit、爭議、結算狀態、結算證據、Gasless、Zap。
  * 路徑與欄位以 Backend/src/api/routes/index.js 為準（規格 v3 §4、§6、§13、§14）。
@@ -18,7 +19,7 @@ const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/
 const SIG_RE = /^0x[0-9a-fA-F]{130}$/
 
 function requireAddress(address: string): string {
-  if (!isAddress(address)) throw new ApiError({ kind: 'config', message: '地址格式錯誤，請求未送出' })
+  if (!isAddress(address)) throw new ApiError({ kind: 'config', message: t("地址格式錯誤，請求未送出") })
   return address
 }
 
@@ -264,7 +265,7 @@ export async function fetchDisputes(
 
 /** `GET /disputes/{id}`：id 可為 Gateway 的 UUID 或鏈上的 disputeId（bytes32）。 */
 export async function fetchDispute(id: string, options: FetchOptions = {}): Promise<DisputeDetail> {
-  if (!/^[0-9a-fA-Fx-]{1,80}$/.test(id)) throw new ApiError({ kind: 'config', message: '爭議編號格式錯誤，請求未送出' })
+  if (!/^[0-9a-fA-Fx-]{1,80}$/.test(id)) throw new ApiError({ kind: 'config', message: t("爭議編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/disputes/${id}`, options)
   return parseDisputeDetail(body, requestId)
 }
@@ -328,7 +329,7 @@ export function parseSettlementView(body: unknown, requestId: string | null = nu
 
 /** `GET /settlements/{macaroonId}`（公開讀取）。 */
 export async function fetchSettlement(macaroonId: string, options: FetchOptions = {}): Promise<SettlementView> {
-  if (!/^[0-9a-zA-Z-]{1,80}$/.test(macaroonId)) throw new ApiError({ kind: 'config', message: '憑證編號格式錯誤，請求未送出' })
+  if (!/^[0-9a-zA-Z-]{1,80}$/.test(macaroonId)) throw new ApiError({ kind: 'config', message: t("憑證編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/settlements/${macaroonId}`, options)
   return parseSettlementView(body, requestId)
 }
@@ -415,7 +416,7 @@ export async function fetchProviderEvidence(
   options: FetchOptions = {}
 ): Promise<EvidencePage> {
   if (args.cursor !== undefined && args.cursor !== '' && !CURSOR_RE.test(args.cursor)) {
-    throw new ApiError({ kind: 'config', message: '分頁游標格式錯誤，請求未送出' })
+    throw new ApiError({ kind: 'config', message: t("分頁游標格式錯誤，請求未送出") })
   }
   const pageSize = Math.min(EVIDENCE_PAGE_SIZE, Math.max(1, Math.floor(args.pageSize ?? EVIDENCE_PAGE_SIZE)))
   const { body, requestId } = await apiGet(`/provider/${requireAddress(address)}/evidence`, {
@@ -431,7 +432,7 @@ export async function fetchProviderEvidence(
 
 /** `GET /macaroons/{id}/evidence`：單張憑證的證據（使用者或供應商本人）。原樣回傳 JSON。 */
 export async function fetchMacaroonEvidence(macaroonId: string, auth: AuthHeaders, options: FetchOptions = {}): Promise<unknown> {
-  if (!/^[0-9a-zA-Z-]{1,80}$/.test(macaroonId)) throw new ApiError({ kind: 'config', message: '憑證編號格式錯誤，請求未送出' })
+  if (!/^[0-9a-zA-Z-]{1,80}$/.test(macaroonId)) throw new ApiError({ kind: 'config', message: t("憑證編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/macaroons/${macaroonId}/evidence`, { ...options, headers: authHeaderRecord(auth) })
   const rec = check.asRecord(body, 'evidence', requestId)
   check.asRecord(rec.evidence, 'evidence.evidence', requestId)
@@ -593,7 +594,7 @@ export async function submitGaslessDeposit(payload: GaslessDepositSubmission, op
 }
 
 export async function fetchRelayRequest(id: string, options: FetchOptions = {}): Promise<RelayRequest> {
-  if (!/^[0-9a-fA-F-]{36}$/.test(id)) throw new ApiError({ kind: 'config', message: '代送請求編號格式錯誤，請求未送出' })
+  if (!/^[0-9a-fA-F-]{36}$/.test(id)) throw new ApiError({ kind: 'config', message: t("代送請求編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/gasless/requests/${id}`, options)
   return parseRelayRequest(body, requestId)
 }

@@ -1,4 +1,5 @@
 'use client'
+import { lazy, t, tn } from '@/libs/i18n'
 
 /**
  * 鏈上退出（Exit，規格 v3 §3「Exit 與結算」）：Gateway 不配合或不可用時，使用者不經 Gateway 取回資金。
@@ -76,54 +77,50 @@ function legacyPayout(ex: ChainExit): bigint {
 
 type Action = 'request' | 'finalize' | 'cancel'
 
-const ACTION_STEPS: Record<Action, { key: string; label: string }[]> = {
+const ACTION_STEPS: Record<Action, { key: string; label: string }[]> = lazy(() => ({
   request: [
-    { key: 'check', label: '核對合約與餘額' },
-    { key: 'send', label: '送出 Exit 交易' },
-    { key: 'sync', label: 'Gateway 同步' },
+    { key: 'check', label: t("核對合約與餘額") },
+    { key: 'send', label: t("送出 Exit 交易") },
+    { key: 'sync', label: t("Gateway 同步") },
   ],
   finalize: [
-    { key: 'check', label: '確認可領取' },
-    { key: 'send', label: '送出領取交易' },
-    { key: 'sync', label: 'Gateway 同步' },
+    { key: 'check', label: t("確認可領取") },
+    { key: 'send', label: t("送出領取交易") },
+    { key: 'sync', label: t("Gateway 同步") },
   ],
   cancel: [
-    { key: 'check', label: '核對 Exit' },
-    { key: 'send', label: '送出取消交易' },
-    { key: 'sync', label: 'Gateway 同步' },
+    { key: 'check', label: t("核對 Exit") },
+    { key: 'send', label: t("送出取消交易") },
+    { key: 'sync', label: t("Gateway 同步") },
   ],
-}
+}))
 
-const phaseInfo: Record<ExitPhase, { label: string; tone: 'neutral' | 'warning' | 'success' | 'info' }> = {
-  none: { label: '沒有進行中的 Exit', tone: 'neutral' },
-  waiting: { label: '挑戰期中', tone: 'warning' },
-  claimable: { label: '可以領取', tone: 'success' },
-  finalized: { label: '已領取', tone: 'neutral' },
-  cancelled: { label: '已取消', tone: 'neutral' },
-  unknown: { label: '狀態未知', tone: 'neutral' },
-}
+const phaseInfo: Record<ExitPhase, { label: string; tone: 'neutral' | 'warning' | 'success' | 'info' }> = lazy(() => ({
+  none: { label: t("沒有進行中的 Exit"), tone: 'neutral' },
+  waiting: { label: t("挑戰期中"), tone: 'warning' },
+  claimable: { label: t("可以領取"), tone: 'success' },
+  finalized: { label: t("已領取"), tone: 'neutral' },
+  cancelled: { label: t("已取消"), tone: 'neutral' },
+  unknown: { label: t("狀態未知"), tone: 'neutral' },
+}))
 
 function formatDuration(sec: number): string {
-  if (sec <= 0) return '0 分'
+  if (sec <= 0) return t("0 分")
   const d = Math.floor(sec / 86400)
   const h = Math.floor((sec % 86400) / 3600)
   const m = Math.floor((sec % 3600) / 60)
-  return [d ? `${d} 天` : '', h ? `${h} 小時` : '', !d && m ? `${m} 分` : ''].filter(Boolean).join(' ') || '不到 1 分'
+  return [d ? t("{0} 天", d) : '', h ? t("{0} 小時", h) : '', !d && m ? t("{0} 分", m) : ''].filter(Boolean).join(' ') || t("不到 1 分")
 }
 
 /** 被挑戰、尚未釋放的圈存：已上鏈結算或過了結算期限的，領取時一併釋放；其餘保留到結算期限。 */
 function ChallengeList({ ex, plan, chainNow }: { ex: ChainExit; plan: ExitClaimPlan | null; chainNow: number }) {
   const active = ex.items.filter((item) => item.cap > BigInt(0))
   return (
-    <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+    <div className="space-y-2 rounded-[12px] bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
       <p>
-        被挑戰、尚未釋放的上限共 <span className="font-medium tabular-nums">{formatUsdc(ex.outstanding.toString())} USDC</span>
-        {plan && plan.releasable.length > 0 && (
-          <>
-            ；其中 {plan.releasable.length} 筆（{formatUsdc(plan.releasableAmount.toString())} USDC）已可釋放，領取時會一併釋放
-          </>
-        )}
-        。仍可能結算的部分保留在 Vault，之後可再出金或 Exit。
+        {tn("被挑戰、尚未釋放的上限共 {0}", <span className="font-medium tabular-nums">{formatUsdc(ex.outstanding.toString())} USDC</span>)}
+        {plan && plan.releasable.length > 0 && t("；其中 {0} 筆（{1} USDC）已可釋放，領取時會一併釋放", plan.releasable.length, formatUsdc(plan.releasableAmount.toString()))}
+        {t("。仍可能結算的部分保留在 Vault，之後可再出金或 Exit。")}
       </p>
       {active.length > 0 && (
         <ul className="max-h-48 space-y-1 overflow-y-auto">
@@ -137,17 +134,17 @@ function ChallengeList({ ex, plan, chainNow }: { ex: ChainExit; plan: ExitClaimP
                 <span className="tabular-nums">{formatUsdc(item.cap.toString())} USDC</span>
                 <span className={releasable ? 'text-emerald-700' : ''}>
                   {item.settled
-                    ? '已上鏈結算，可釋放'
+                    ? t("已上鏈結算，可釋放")
                     : releasable
-                      ? '已過結算期限，可釋放'
-                      : `仍可能結算，保留到 ${formatDateTime(dateFromUnixSeconds(item.settleDeadline)) ?? '—'}`}
+                      ? t("已過結算期限，可釋放")
+                      : t("仍可能結算，保留到 {0}", formatDateTime(dateFromUnixSeconds(item.settleDeadline)) ?? '—')}
                 </span>
               </li>
             )
           })}
         </ul>
       )}
-      {ex.itemsTruncated && <p>挑戰項目超過 {MAX_ITEMS} 筆，只列出並釋放前 {MAX_ITEMS} 筆；其餘可在下次領取前再釋放。</p>}
+      {ex.itemsTruncated && <p>{t("挑戰項目超過 {0} 筆，只列出並釋放前 {1} 筆；其餘可在下次領取前再釋放。", MAX_ITEMS, MAX_ITEMS)}</p>}
     </div>
   )
 }
@@ -180,8 +177,8 @@ export default function ExitView() {
   const amount = parseUsdcInput(amountText)
   const amountError = useMemo(() => {
     if (amountText.trim() === '') return null
-    if (amount === null || amount <= BigInt(0)) return '請輸入大於 0 的金額，小數最多 6 位。'
-    if (ex && amount > ex.available) return '超過 Vault 中目前的可用餘額。'
+    if (amount === null || amount <= BigInt(0)) return t("請輸入大於 0 的金額，小數最多 6 位。")
+    if (ex && amount > ex.available) return t("超過 Vault 中目前的可用餘額。")
     return null
   }, [amountText, amount, ex])
 
@@ -203,7 +200,7 @@ export default function ExitView() {
           if (!access.ok) throw new FlowError(access.message)
           const deployment = access.deployment
           const em = deployment.contracts.exitManager as Address | null
-          if (!em) throw new FlowError('此部署沒有回報 ExitManager 位址。')
+          if (!em) throw new FlowError(t("此部署沒有回報 ExitManager 位址。"))
           const session = await getSession(deployment.chainId)
           const checked = await ctx.step('check', async () => {
             await verifyDeployment(session.publicClient, deployment.chainId, deployment.contracts, { exitManager: true })
@@ -211,31 +208,31 @@ export default function ExitView() {
             const state = await readExitState(session.publicClient, em, deployment.contracts.vault as Address, session.account)
             const nowOnChain = Math.floor(Date.now() / 1000) + state.chainOffsetSec
             const p = exitPhase(state.status, state.claimableAt, nowOnChain)
-            if (which === 'request' && (p === 'waiting' || p === 'claimable')) throw new FlowError('已經有進行中的 Exit。')
-            if (which === 'finalize' && p !== 'claimable') throw new FlowError('尚未到可領取時間，或沒有進行中的 Exit。')
-            if (which === 'cancel' && p !== 'waiting' && p !== 'claimable') throw new FlowError('沒有進行中的 Exit。')
+            if (which === 'request' && (p === 'waiting' || p === 'claimable')) throw new FlowError(t("已經有進行中的 Exit。"))
+            if (which === 'finalize' && p !== 'claimable') throw new FlowError(t("尚未到可領取時間，或沒有進行中的 Exit。"))
+            if (which === 'cancel' && p !== 'waiting' && p !== 'claimable') throw new FlowError(t("沒有進行中的 Exit。"))
             const claimPlan = planOf(state, nowOnChain)
             if (which === 'finalize') {
               const payout = claimPlan ? claimPlan.payout : legacyPayout(state)
-              if (payout <= BigInt(0)) throw new FlowError('目前沒有可領取的金額：被挑戰、仍可能結算的圈存上限占用了全部可用餘額。等它們結算或過期後再領取。')
+              if (payout <= BigInt(0)) throw new FlowError(t("目前沒有可領取的金額：被挑戰、仍可能結算的圈存上限占用了全部可用餘額。等它們結算或過期後再領取。"))
               if (claimPlan) {
                 ctx.detail(
                   'check',
                   claimPlan.releasable.length > 0
-                    ? `釋放 ${claimPlan.releasable.length} 筆已結算或已過期的挑戰，預計領回 ${formatUsdc(claimPlan.payout.toString())} USDC`
-                    : `預計領回 ${formatUsdc(claimPlan.payout.toString())} USDC`
+                    ? t("釋放 {0} 筆已結算或已過期的挑戰，預計領回 {1} USDC", claimPlan.releasable.length, formatUsdc(claimPlan.payout.toString()))
+                    : t("預計領回 {0} USDC", formatUsdc(claimPlan.payout.toString()))
                 )
               }
             }
             if (which === 'request') {
-              if (amount === null || amount <= BigInt(0)) throw new FlowError('請輸入金額。')
+              if (amount === null || amount <= BigInt(0)) throw new FlowError(t("請輸入金額。"))
               const avail = await session.publicClient.readContract({
                 address: deployment.contracts.vault as Address,
                 abi: VAULT_ABI,
                 functionName: 'getAvailableBalance',
                 args: [session.account],
               })
-              if (amount > avail) throw new FlowError(`超過 Vault 中目前的可用餘額（${formatUsdc(avail.toString())} USDC）。`)
+              if (amount > avail) throw new FlowError(t("超過 Vault 中目前的可用餘額（{0} USDC）。", formatUsdc(avail.toString())))
             }
             return claimPlan
           })
@@ -244,7 +241,7 @@ export default function ExitView() {
             const chunks = which === 'finalize' && checked ? checked.chunks : []
             // 可釋放的項目超過一批時，先以 releaseChallenges 分批釋放，最後一批與領取同一筆交易
             for (let i = 0; i < chunks.length - 1; i++) {
-              ctx.detail('send', `釋放第 ${i + 1}／${chunks.length - 1} 批挑戰（${chunks[i].length} 筆）…`)
+              ctx.detail('send', t("釋放第 {0}／{1} 批挑戰（{2} 筆）…", i + 1, chunks.length - 1, chunks[i].length))
               const releaseHash = await session.walletClient.writeContract({
                 ...common,
                 functionName: 'releaseChallenges',
@@ -263,20 +260,20 @@ export default function ExitView() {
                     : await session.walletClient.writeContract({ ...common, functionName: 'finalizeExit' })
                   : await session.walletClient.writeContract({ ...common, functionName: 'cancelExit' })
             ctx.tx('send', hash)
-            ctx.detail('send', '交易已送出，等待區塊確認…')
+            ctx.detail('send', t("交易已送出，等待區塊確認…"))
             const { blockNumber } = await waitForSuccess(session.publicClient, hash)
-            ctx.detail('send', `已在區塊 ${blockNumber.toString()} 確認`)
+            ctx.detail('send', t("已在區塊 {0} 確認", blockNumber.toString()))
             return blockNumber
           })
           refresh()
           if (deployment.offline) {
-            ctx.skip('sync', 'Gateway 無法使用，略過同步（不影響 Exit 本身；Gateway 恢復後會自動補上紀錄）')
+            ctx.skip('sync', t("Gateway 無法使用，略過同步（不影響 Exit 本身；Gateway 恢復後會自動補上紀錄）"))
             if (which === 'request') setAmountText('')
             return
           }
           ctx.mark('sync', 'active')
           const synced = await waitForIndexer(block)
-          ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : '交易已在鏈上生效；Gateway 尚未同步（Gateway 失聯時不影響 Exit 本身）。')
+          ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : t("交易已在鏈上生效；Gateway 尚未同步（Gateway 失聯時不影響 Exit 本身）。"))
           refresh()
           if (which === 'request') setAmountText('')
         }, ACTION_STEPS[which])
@@ -289,8 +286,8 @@ export default function ExitView() {
   return (
     <>
       <PageHeader
-        title="鏈上退出（Exit）"
-        description="不經 Gateway，直接向合約領回餘額。"
+        title={t("鏈上退出（Exit）")}
+        description={t("不經 Gateway，直接向合約領回餘額。")}
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
@@ -304,38 +301,36 @@ export default function ExitView() {
             <section className="card" aria-labelledby="exit-status">
               <div className="card-header">
                 <h2 id="exit-status" className="card-title">
-                  目前狀態
-                </h2>
+                  {t("目前狀態")}</h2>
                 {ex && <StatusBadge tone={phaseInfo[phase].tone}>{phaseInfo[phase].label}</StatusBadge>}
               </div>
               <div className="card-body space-y-5">
-                {!exitManager && c.deployment && <p className="text-sm text-text-muted">此部署沒有回報 ExitManager 位址，無法使用 Exit。</p>}
+                {!exitManager && c.deployment && <p className="text-sm text-text-muted">{t("此部署沒有回報 ExitManager 位址，無法使用 Exit。")}</p>}
                 {c.offline && (
-                  <p className="text-xs text-text-muted">{envText.fallbackLabel(c.deployment?.fallback ?? null)}：狀態以公開 RPC 直接讀鏈，合約位址使用建置時的釘選值。</p>
+                  <p className="text-xs text-text-muted">{t("{0}：狀態以公開 RPC 直接讀鏈，合約位址使用建置時的釘選值。", envText.fallbackLabel(c.deployment?.fallback ?? null))}</p>
                 )}
                 {chainExit.view.state === 'loading' && <div className="skeleton h-20 w-full" />}
                 {chainExit.view.state === 'idle' && !c.waiting && (c.address ? <p className="text-sm text-text-muted">{c.idleMessage}</p> : gate.notice)}
                 <QueryFootnote view={chainExit.view} retry={chainExit.retry} />
 
                 {ex && !ex.consistent && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
-                    資料可能不在同一個區塊：RPC 節點暫時沒有最新的區塊，以下數值改以各自讀到的最新狀態顯示，彼此可能有落差。稍後重新整理即可。
-                  </p>
+                  <p className="rounded-[12px] bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+                    {t("資料可能不在同一個區塊：RPC 節點暫時沒有最新的區塊，以下數值改以各自讀到的最新狀態顯示，彼此可能有落差。稍後重新整理即可。")}</p>
                 )}
                 {ex && (
                   <>
                     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                       <div>
-                        <p className="label">Vault 可用餘額（鏈上）</p>
+                        <p className="label">{t("Vault 可用餘額（鏈上）")}</p>
                         <p className="mt-0.5 font-semibold tabular-nums text-ink">{formatUsdc(ex.available.toString())} USDC</p>
                       </div>
                       <div>
-                        <p className="label">{active ? '這次 Exit 的視窗' : 'Exit 視窗'}</p>
+                        <p className="label">{active ? t("這次 Exit 的視窗") : t("Exit 視窗")}</p>
                         <p className="mt-0.5 tabular-nums text-ink">{formatDuration(active ? ex.claimableAt - ex.requestedAt : ex.window)}</p>
                       </div>
                       {active && (
                         <div>
-                          <p className="label">申報金額</p>
+                          <p className="label">{t("申報金額")}</p>
                           <p className="mt-0.5 tabular-nums text-ink">{formatUsdc(ex.amount.toString())} USDC</p>
                         </div>
                       )}
@@ -344,8 +339,8 @@ export default function ExitView() {
                     {active && (
                       <div className="space-y-2">
                         <div className="flex items-baseline justify-between text-xs text-text-muted">
-                          <span>發起於 {formatDateTime(dateFromUnixSeconds(ex.requestedAt)) ?? '—'}</span>
-                          <span>可領取 {formatDateTime(dateFromUnixSeconds(ex.claimableAt)) ?? '—'}</span>
+                          <span>{t("發起於")} {formatDateTime(dateFromUnixSeconds(ex.requestedAt)) ?? '—'}</span>
+                          <span>{t("可領取")} {formatDateTime(dateFromUnixSeconds(ex.claimableAt)) ?? '—'}</span>
                         </div>
                         <div className="h-2 overflow-hidden rounded-full bg-surface-muted" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}>
                           <div className={`h-full rounded-full ${phase === 'claimable' ? 'bg-emerald-600' : 'bg-ink'}`} style={{ width: `${progress}%` }} />
@@ -353,25 +348,27 @@ export default function ExitView() {
                         <p className="flex items-center gap-2 text-sm text-ink">
                           {phase === 'waiting' ? (
                             <>
-                              <Hourglass size={15} aria-hidden /> 還需 {formatDuration(remaining)}
-                              <span className="text-xs text-text-muted">（{relativeTime(ex.claimableAt, chainNow) ?? ''}）</span>
+                              <Hourglass size={15} aria-hidden /> {t("還需 {0}", formatDuration(remaining))}
+                              <span className="text-xs text-text-muted">{t("（")}{relativeTime(ex.claimableAt, chainNow) ?? ''}{t("）")}</span>
                             </>
                           ) : (
                             <>
-                              <CircleCheck size={15} className="text-emerald-600" aria-hidden /> 已可領取，預計領回{' '}
+                              <CircleCheck size={15} className="text-emerald-600" aria-hidden />  {t("已可領取，預計領回")}{' '}
                               <span className="font-semibold tabular-nums">{formatUsdc((expectedPayout ?? BigInt(0)).toString())} USDC</span>
                             </>
                           )}
                         </p>
                         {phase === 'waiting' && expectedPayout !== null && (
                           <p className="text-xs text-text-secondary">
-                            以目前的鏈上狀態估算，到期時可領回約 <span className="tabular-nums">{formatUsdc(expectedPayout.toString())} USDC</span>（實際以領取當下的合約計算為準）。
+                            {tn(
+                              "以目前的鏈上狀態估算，到期時可領回約 {0}（實際以領取當下的合約計算為準）。",
+                              <span className="tabular-nums">{formatUsdc(expectedPayout.toString())} USDC</span>
+                            )}
                           </p>
                         )}
                         {!ex.v2 && ex.outstanding > BigInt(0) && (
                           <p className="text-xs text-amber-800">
-                            有 {formatUsdc(ex.outstanding.toString())} USDC 被挑戰（仍可能被結算的圈存），領取時會保留在 Vault，之後可再出金或 Exit。
-                            此部署的 ExitManager 是舊版，被挑戰的金額不會在結算後釋放。
+                            {t("有 {0} USDC 被挑戰（仍可能被結算的圈存），領取時會保留在 Vault，之後可再出金或 Exit。此部署的 ExitManager 是舊版，被挑戰的金額不會在結算後釋放。", formatUsdc(ex.outstanding.toString()))}
                           </p>
                         )}
                         {ex.v2 && ex.outstanding > BigInt(0) && <ChallengeList ex={ex} plan={plan} chainNow={chainNow} />}
@@ -387,23 +384,21 @@ export default function ExitView() {
                           disabled={!gate.ok || flow.busy || phase !== 'claimable'}
                         >
                           <LogOut size={16} aria-hidden />
-                          領取
-                        </button>
+                          {t("領取")}</button>
                         <button type="button" className="btn-secondary" onClick={() => execute('cancel')} disabled={!gate.ok || flow.busy}>
                           <X size={16} aria-hidden />
-                          取消 Exit
-                        </button>
+                          {t("取消 Exit")}</button>
                       </div>
                     ) : (
                       <div className="space-y-4 border-t border-line pt-5">
                         <AmountField
                           id="exit-amount"
-                          label="退出金額"
+                          label={t("退出金額")}
                           value={amountText}
                           onChange={setAmountText}
                           max={ex.available}
                           error={amountError}
-                          hint="進行中暫停簽發新憑證與出金"
+                          hint={t("進行中暫停簽發新憑證與出金")}
                           disabled={flow.busy}
                         />
                         <button
@@ -413,8 +408,7 @@ export default function ExitView() {
                           disabled={!gate.ok || flow.busy || amount === null || amountError !== null}
                         >
                           <LogOut size={16} aria-hidden />
-                          發起 Exit
-                        </button>
+                          {t("發起 Exit")}</button>
                       </div>
                     )}
                     {gate.notice}
@@ -427,24 +421,23 @@ export default function ExitView() {
             <section className="card overflow-hidden" aria-labelledby="exit-history">
               <div className="card-header">
                 <h2 id="exit-history" className="card-title">
-                  Exit 紀錄
-                </h2>
-                <span className="text-xs text-text-muted">由 Gateway 的 Indexer 鏡像</span>
+                  {t("Exit 紀錄")}</h2>
+                <span className="text-xs text-text-muted">{t("由 Gateway 的 Indexer 鏡像")}</span>
               </div>
-              {c.offline && <p className="px-5 py-6 text-sm text-text-muted">Gateway 無法使用，不顯示歷史紀錄；上方的目前狀態直接讀自鏈上。</p>}
+              {c.offline && <p className="px-5 py-6 text-sm text-text-muted">{t("Gateway 無法使用，不顯示歷史紀錄；上方的目前狀態直接讀自鏈上。")}</p>}
               {history.view.state === 'ready' && history.view.data.length === 0 && (
-                <p className="px-5 py-6 text-sm text-text-muted">還沒有 Exit 紀錄。</p>
+                <p className="px-5 py-6 text-sm text-text-muted">{t("還沒有 Exit 紀錄。")}</p>
               )}
               {history.view.state === 'ready' && history.view.data.length > 0 && (
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th scope="col">編號</th>
-                        <th scope="col">申報</th>
-                        <th scope="col">領回</th>
-                        <th scope="col">可領取時間</th>
-                        <th scope="col">狀態</th>
+                        <th scope="col">{t("編號")}</th>
+                        <th scope="col">{t("申報")}</th>
+                        <th scope="col">{t("領回")}</th>
+                        <th scope="col">{t("可領取時間")}</th>
+                        <th scope="col">{t("狀態")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -458,7 +451,7 @@ export default function ExitView() {
                           <td className="text-xs">{formatDateTime(dateFromUnixSeconds(row.claimableAt)) ?? '—'}</td>
                           <td>
                             <StatusBadge tone={row.status === 'ACTIVE' ? 'warning' : 'neutral'}>
-                              {row.status === 'ACTIVE' ? '進行中' : row.status === 'FINALIZED' ? '已領取' : row.status === 'CANCELLED' ? '已取消' : '未知'}
+                              {row.status === 'ACTIVE' ? t("進行中") : row.status === 'FINALIZED' ? t("已領取") : row.status === 'CANCELLED' ? t("已取消") : t("未知")}
                             </StatusBadge>
                           </td>
                         </tr>
@@ -475,7 +468,7 @@ export default function ExitView() {
 
           <aside className="space-y-4">
             <div className="card card-body">
-              <p className="mb-3 text-sm font-medium text-ink">進度</p>
+              <p className="mb-3 text-sm font-medium text-ink">{t("進度")}</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
             </div>
           </aside>

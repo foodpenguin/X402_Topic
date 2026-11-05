@@ -1,27 +1,44 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Sans:wght@400;500;600;700&family=Silkscreen&family=Space+Mono:wght@400;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap');
+
+/* IBM Plex Sans 的拉丁字母比中文小一號：另開一個只涵蓋拉丁字元的字面放大 110%，中文仍由 Noto Sans TC 顯示 */
+@font-face {
+  font-family: 'Plex Up';
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  size-adjust: 110%;
+  src: url(https://fonts.gstatic.com/s/ibmplexsans/v23/zYXzKVElMYYaJe8bpLHnCwDKr932-G7dytD-Dmu1syxeKYY.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ── 設計系統 ─────────────────────────────────────────────────────────────────
- * 色彩只定義在這裡（--c-* 為 RGB 三元組，tailwind.config.ts 以 rgb(var(--c-*)) 引用）。
- * 換整體視覺風格時只改這一段；元件與頁面不需要改。
- * 目前的設定：白底卡片放在淺灰頁面上、1px 細框、黑色主按鈕；品牌橘只用於焦點與目前位置；
- * 綠／黃／紅只表示狀態。 */
+/* ── 設計系統：街機帳本 v2.2 × 焙火 ─────────────────────────────────────────────
+ * 規格見 docs/STYLE_DESIGN.md。色彩只定義在這裡（--c-* 為 RGB 三元組，tailwind.config.ts 以
+ * rgb(var(--c-*)) 引用）；換風格時只改這一段。
+ * 原則：區塊用色塊與留白分開，不畫外框、不用錯位硬投影；只有浮層（選單、抽屜）有柔和投影。
+ * 橘色系只當底色、大字或非文字指示；狀態色只表示狀態。 */
 :root {
-  --c-ink: 11 18 32;
-  --c-ink-soft: 31 41 55;
-  --c-text-secondary: 75 85 99;
-  --c-text-muted: 107 114 128;
-  --c-line: 230 232 236;
-  --c-line-strong: 213 217 224;
-  --c-surface: 255 255 255;
-  --c-surface-subtle: 247 248 250;
-  --c-surface-muted: 241 243 246;
-  --c-brand: 234 88 12;
-  --c-brand-soft: 255 244 237;
-  --c-brand-line: 254 215 195;
+  --c-ink: 70 54 42; /* 可可棕 #46362A：文字、標題 */
+  --c-ink-soft: 78 34 15; /* 深烘焙棕 #4E220F：計分板、深色區塊 */
+  --c-text-secondary: 106 86 70; /* #6A5646 */
+  --c-text-muted: 122 101 83; /* #7A6553，奶油紙上 5.0:1 */
+  --c-line: 235 221 190; /* #EBDDBE */
+  --c-line-strong: 220 203 166; /* #DCCBA6 */
+  --c-surface: 255 251 242; /* 面板 #FFFBF2 */
+  --c-surface-subtle: 250 243 225; /* 奶油紙 #FAF3E1：頁面底色 */
+  --c-surface-muted: 245 231 198; /* 沙色 #F5E7C6：次要按鈕、輸入欄、表頭 */
+  --c-brand: 250 129 18; /* 烘焙橘 #FA8112：主要操作與票券 */
+  --c-brand-soft: 253 235 211; /* #FDEBD3 */
+  --c-brand-line: 244 174 82; /* 萬壽菊 #F4AE52 */
+  --c-marigold: 244 174 82;
+  --c-sage: 176 186 153; /* #B0BA99 */
+  --c-olive: 174 172 120; /* #AEAC78 */
+  --c-caramel: 157 102 56; /* #9D6638：網點與裝飾 */
+  --c-ember: 212 98 26; /* #D4621A：焦點環、游標 */
 
   /* 舊名稱（尚未改寫的地方直接使用） */
   --ink: rgb(var(--c-ink));
@@ -34,12 +51,22 @@
   --surface-muted: rgb(var(--c-surface-muted));
   --brand: rgb(var(--c-brand));
   --brand-soft: rgb(var(--c-brand-soft));
-  --focus: 0 0 0 3px rgb(var(--c-brand) / 0.25);
+  --focus: 0 0 0 3px rgb(var(--c-ember));
+
+  /* 4px 像素階梯切角 */
+  --px-corner: polygon(0 4px, 4px 4px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 4px, 100% 4px, 100% calc(100% - 4px),
+    calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 4px), 0 calc(100% - 4px));
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /* 主控台版面 */
   --sidebar-w: 240px;
   --sidebar-w-collapsed: 76px;
   --topbar-h: 56px;
+}
+
+/* 記住英文的使用者：語言換好前先隱藏（libs/i18n.ts 的 LANG_BOOT_SCRIPT） */
+html[data-lang-pending] body {
+  visibility: hidden;
 }
 
 /* 錨點連結平滑捲動；頂端固定導覽列不遮住標題。系統要求減少動態時不使用 */
@@ -62,32 +89,42 @@ body {
 body {
   background: var(--surface-subtle);
   color: var(--ink);
-  font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif;
+  font-family: 'Plex Up', 'IBM Plex Sans', 'Noto Sans TC', system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: 'cv11', 'ss01';
+}
+
+/* 標題：Archivo 窄體重磅＋思源黑體 */
+h1,
+h2,
+.font-display {
+  font-family: 'Archivo', 'Noto Sans TC', system-ui, sans-serif;
+  font-stretch: 78%;
+}
+h1 {
+  font-weight: 800;
 }
 
 /* 表單控制項（@tailwindcss/forms 預設為藍色）改用主色 */
 [type='radio'],
 [type='checkbox'] {
-  color: var(--ink);
+  color: rgb(var(--c-brand));
   border-color: var(--line-strong);
 }
 [type='radio']:focus,
 [type='checkbox']:focus {
-  --tw-ring-color: rgb(var(--c-brand) / 0.35);
+  --tw-ring-color: rgb(var(--c-ember) / 0.5);
 }
 
 ::selection {
-  background: rgb(var(--c-brand) / 0.18);
+  background: rgb(var(--c-marigold) / 0.45);
 }
 
 :focus-visible {
-  outline: none;
-  box-shadow: var(--focus);
+  outline: 3px solid rgb(var(--c-ember));
+  outline-offset: 3px;
   border-radius: 6px;
 }
 
@@ -103,12 +140,12 @@ body {
     @apply mx-auto w-full max-w-page px-4 md:px-6;
   }
 
-  /* ── 卡片 ──────────────────────────────────────────────────────────────── */
+  /* ── 卡片：純色塊、20px 圓角，不畫外框 ─────────────────────────────────── */
   .card {
-    @apply rounded-xl border border-line bg-surface shadow-card;
+    @apply rounded-[20px] bg-surface;
   }
   .card-header {
-    @apply flex items-center justify-between gap-3 border-b border-line px-5 py-4;
+    @apply flex items-center justify-between gap-3 border-b-2 border-dashed border-line px-5 py-4;
   }
   .card-title {
     @apply text-sm font-semibold text-ink;
@@ -117,26 +154,42 @@ body {
     @apply px-5 py-4;
   }
   .card-interactive {
-    @apply transition-colors hover:border-line-strong;
+    transition: transform 0.24s var(--spring);
+  }
+  .card-interactive:hover {
+    transform: translateY(-4px);
   }
 
   /* ── 文字 ──────────────────────────────────────────────────────────────── */
   .eyebrow {
-    @apply text-2xs font-semibold uppercase tracking-[0.08em] text-text-muted;
+    @apply font-pixel text-[11px] uppercase tracking-[0.06em] text-text-muted;
   }
   .label {
     @apply text-xs font-medium text-text-muted;
   }
   .link {
-    @apply font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink;
+    @apply font-medium text-ink underline decoration-brand decoration-[3px] underline-offset-4 transition-colors hover:decoration-marigold;
   }
   .address {
     @apply font-mono text-[0.8125rem] text-text-secondary;
   }
 
-  /* ── 按鈕 ──────────────────────────────────────────────────────────────── */
+  /* ── 按鈕：4px 像素切角的純色塊；滑過時以 6 格逐格填色，字色不變 ─────────────── */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 whitespace-nowrap px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-[0.45];
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    clip-path: var(--px-corner);
+    transition: transform 0.12s;
+  }
+  .btn:not(:disabled):active {
+    transform: translateY(2px);
+  }
+  /* clip-path 會切掉外側焦點環，按鈕的焦點改畫在內側 */
+  .btn:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 3px rgb(var(--c-ember));
   }
   .btn-sm {
     @apply px-3 py-1.5 text-[0.8125rem];
@@ -145,64 +198,102 @@ body {
     @apply px-5 py-2.5 text-[0.9375rem];
   }
   .btn-primary {
-    @apply btn bg-ink text-white hover:bg-ink-soft;
+    @apply btn bg-brand text-ink;
+  }
+  .btn-brand {
+    @apply btn bg-brand text-ink;
   }
   .btn-secondary {
-    @apply btn border border-line-strong bg-surface text-ink hover:bg-surface-subtle;
+    @apply btn bg-surface-muted text-ink;
   }
   .btn-ghost {
     @apply btn text-text-secondary hover:bg-surface-muted hover:text-ink;
   }
-  .btn-brand {
-    @apply btn bg-brand text-white hover:bg-[#C2410C];
+  .btn-primary::after,
+  .btn-brand::after,
+  .btn-secondary::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgb(var(--c-marigold));
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.3s steps(6);
+  }
+  .btn-secondary::after {
+    background: rgb(var(--c-sage));
+  }
+  .btn-primary:not(:disabled):hover::after,
+  .btn-brand:not(:disabled):hover::after,
+  .btn-secondary:not(:disabled):hover::after {
+    transform: scaleX(1);
+  }
+  /* 主要按鈕滑過時右上角跳出兩顆像素 */
+  .btn-primary::before,
+  .btn-brand::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    right: 8px;
+    width: 4px;
+    height: 4px;
+    background: rgb(var(--c-brand));
+    box-shadow: -6px 6px 0 rgb(var(--c-brand)), 0 12px 0 rgb(var(--c-ink));
+    opacity: 0;
+    transition: opacity 0.2s steps(2);
+  }
+  .btn-primary:not(:disabled):hover::before,
+  .btn-brand:not(:disabled):hover::before {
+    opacity: 1;
   }
 
-  /* ── 標籤 ──────────────────────────────────────────────────────────────── */
+  /* ── 標籤：膠囊形、色底深字 ───────────────────────────────────────────────── */
   .badge {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2.5 py-0.5 text-xs font-semibold;
   }
   .badge-neutral {
-    @apply badge border-line bg-surface-subtle text-text-secondary;
+    @apply badge bg-surface-muted text-text-secondary;
   }
   .badge-success {
-    @apply badge border-emerald-200 bg-emerald-50 text-emerald-800;
+    @apply badge bg-emerald-50 text-emerald-800;
   }
   .badge-warning {
-    @apply badge border-amber-200 bg-amber-50 text-amber-800;
+    @apply badge bg-amber-50 text-amber-800;
   }
   .badge-danger {
-    @apply badge border-red-200 bg-red-50 text-red-700;
+    @apply badge bg-red-50 text-red-700;
   }
   .badge-info {
-    @apply badge border-sky-200 bg-sky-50 text-sky-800;
+    @apply badge bg-sky-50 text-sky-800;
   }
   .badge-brand {
-    @apply badge border-brand-line bg-brand-soft text-[#9A3412];
+    @apply badge bg-brand-soft text-[#8A3A10];
   }
   .dot {
-    @apply inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-current;
+    @apply inline-block h-1.5 w-1.5 shrink-0 rounded-[1px] bg-current;
   }
 
-  /* ── 表單 ──────────────────────────────────────────────────────────────── */
+  /* ── 表單：沙色填色欄位＋3px 底線（焦點時轉焦點色），維持欄位邊界對比 ───────── */
   .input {
-    @apply block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-text-muted focus:border-ink focus:outline-none focus:ring-0 disabled:bg-surface-subtle disabled:text-text-muted;
+    @apply block w-full rounded-t-xl rounded-b-none border-0 border-b-[3px] border-ink bg-surface-muted px-3 py-2 text-sm text-ink placeholder:text-text-muted focus:border-ember focus:outline-none focus:ring-0 disabled:border-line-strong disabled:text-text-muted;
   }
   .segmented {
-    @apply inline-flex rounded-lg border border-line bg-surface-subtle p-0.5;
+    @apply inline-flex rounded-full bg-surface-muted p-1;
   }
   .segmented > button {
-    @apply rounded-md px-3 py-1 text-[0.8125rem] font-medium text-text-secondary transition-colors hover:text-ink;
+    @apply rounded-full px-3 py-1 text-[0.8125rem] font-medium text-text-secondary transition-colors hover:text-ink;
   }
   .segmented > button[aria-pressed='true'] {
-    @apply bg-surface text-ink shadow-card;
+    @apply bg-ink-soft text-surface-subtle;
   }
 
   /* ── 品牌圖示預留位置（正式圖示完成後由 BrandIcon 取代） ─────────────────── */
   .brand-icon-slot {
-    @apply rounded-lg border border-dashed border-line-strong bg-surface-muted;
+    @apply rounded-lg border-2 border-dashed border-text-muted bg-surface-muted;
   }
 
-  /* ── 資料表格（P02） ─────────────────────────────────────────────────────── */
+  /* ── 資料表格 ──────────────────────────────────────────────────────────── */
   .table-wrap {
     @apply overflow-x-auto;
   }
@@ -210,7 +301,7 @@ body {
     @apply w-full min-w-[44rem] border-collapse text-left text-sm;
   }
   .data-table thead th {
-    @apply sticky top-0 z-[1] border-b border-line bg-surface-subtle px-4 py-2.5 text-xs font-semibold text-text-muted;
+    @apply sticky top-0 z-[1] bg-surface-muted px-4 py-2.5 font-pixel text-[11px] font-normal uppercase text-text-muted;
   }
   .data-table tbody td {
     @apply h-12 border-b border-line px-4 align-middle text-text-secondary;
@@ -219,15 +310,16 @@ body {
     @apply cursor-pointer transition-colors hover:bg-surface-subtle;
   }
   .data-table tbody tr[aria-selected='true'] {
-    @apply bg-brand-soft/60;
+    @apply bg-brand-soft/70;
+    box-shadow: inset 4px 0 0 rgb(var(--c-ember));
   }
   .sort-button {
     @apply inline-flex items-center gap-1 rounded hover:text-ink;
   }
 
-  /* ── 步驟（P09） ──────────────────────────────────────────────────────────── */
+  /* ── 步驟（關卡地圖的節點） ─────────────────────────────────────────────── */
   .step-index {
-    @apply flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold tabular-nums;
+    @apply flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-semibold tabular-nums;
   }
 
   /* ── 其他 ──────────────────────────────────────────────────────────────── */
@@ -235,13 +327,62 @@ body {
     @apply animate-pulse rounded bg-surface-muted;
   }
   .stat-value {
-    @apply text-2xl font-semibold tracking-tight text-ink tabular-nums;
+    @apply font-mono text-2xl font-bold tracking-tight text-ink tabular-nums;
   }
   .stat-number {
-    @apply font-semibold tracking-tight text-ink tabular-nums;
+    @apply font-mono font-bold tracking-tight text-ink tabular-nums;
   }
   .divider {
-    @apply border-t border-line;
+    @apply border-t-2 border-dashed border-line;
+  }
+
+  /* ── 復古點綴：只用在票券、計分板、被選中的卡片（規格 §7.1） ───────────────── */
+  .halftone {
+    background-image: radial-gradient(rgb(var(--c-caramel) / 0.3) 1.1px, transparent 1.6px);
+    background-size: 10px 10px;
+  }
+  .frame-dash {
+    outline: 1.5px dashed rgb(var(--c-ink) / 0.45);
+    outline-offset: -7px;
+  }
+  .brackets {
+    position: relative;
+  }
+  .brackets::before,
+  .brackets::after {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    pointer-events: none;
+  }
+  .brackets::before {
+    top: 8px;
+    left: 8px;
+    border-top: 3px solid rgb(var(--c-marigold));
+    border-left: 3px solid rgb(var(--c-marigold));
+  }
+  .brackets::after {
+    bottom: 8px;
+    right: 8px;
+    border-bottom: 3px solid rgb(var(--c-marigold));
+    border-right: 3px solid rgb(var(--c-marigold));
+  }
+
+  /* 收據鋸齒邊：只用在首頁「目前狀態與限制」 */
+  .receipt {
+    position: relative;
+    margin-bottom: 12px;
+  }
+  .receipt::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -12px;
+    height: 12px;
+    background: linear-gradient(-45deg, transparent 8px, rgb(var(--c-surface)) 0) 0 0 / 16px 12px repeat-x,
+      linear-gradient(45deg, transparent 8px, rgb(var(--c-surface)) 0) 0 0 / 16px 12px repeat-x;
   }
 
   /* ── 舊類別名稱（尚未改寫的元件使用）對應到新元件 ───────────────────────── */
@@ -289,34 +430,340 @@ body {
 .text-warm-muted { color: var(--text-muted); }
 .gradient-warm-text { color: var(--brand); }
 
+/* 頂部列：離開頁首後脫離成浮動圓角列，由上方滑下（規格 §8） */
+.topbar {
+  transition: padding 0.3s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.topbar-in {
+  transition: background-color 0.2s, border-radius 0.3s, box-shadow 0.3s;
+}
+.topbar[data-stuck='true'] {
+  padding: 10px clamp(10px, 2vw, 20px) 0;
+  margin-bottom: -10px;
+}
+.topbar[data-stuck='true'] .topbar-in {
+  background: rgb(var(--c-surface));
+  border-radius: 18px;
+  box-shadow: 0 10px 28px rgb(var(--c-ink) / 0.12);
+  animation: barIn 0.45s var(--spring) both;
+}
+@keyframes barIn {
+  from { transform: translateY(-120%); }
+  to { transform: none; }
+}
+
+/* 導覽文字翻滾：滑過時向上翻一格，換成帶橘色底線的同一行（規格 §8.1） */
+.roll {
+  display: inline-block;
+  height: 1.5em;
+  line-height: 1.5em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.roll-in {
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.32s var(--spring);
+}
+.roll-in > span {
+  height: 1.5em;
+}
+.roll-in > span + span {
+  box-shadow: inset 0 -3px 0 rgb(var(--c-brand));
+}
+a:hover > .roll .roll-in,
+a:focus-visible > .roll .roll-in {
+  transform: translateY(-50%);
+}
+
+/* ── 微互動（STYLE_DESIGN §8.1）：像素類用 steps() 逐格，位移類用彈簧 ───────────── */
+.pixel-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.pixel-burst i {
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  animation: pixelBurst 0.7s steps(7) forwards;
+}
+@keyframes pixelBurst {
+  0% { transform: translate(0, 0); opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)); opacity: 0; }
+}
+.coin-flip {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  border-radius: 50%;
+  background: rgb(var(--c-ink-soft));
+  color: rgb(var(--c-marigold));
+  font: 10px/24px Silkscreen, monospace;
+  text-align: center;
+  pointer-events: none;
+  animation: coinFlip 0.9s steps(12) both;
+}
+@keyframes coinFlip {
+  0% { transform: translateY(10px) scaleX(1); opacity: 0; }
+  10% { opacity: 1; }
+  25% { transform: translateY(-34px) scaleX(0.15); }
+  40% { transform: translateY(-48px) scaleX(1); }
+  55% { transform: translateY(-44px) scaleX(0.15); }
+  70% { transform: translateY(-20px) scaleX(1); }
+  90% { transform: translateY(8px) scaleX(1); opacity: 1; }
+  100% { transform: translateY(14px); opacity: 0; }
+}
+.pixel-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 40px;
+  padding: 0 16px;
+  background: rgb(var(--c-ink-soft));
+  color: rgb(var(--c-surface-subtle));
+  font-size: 0.875rem;
+  font-weight: 600;
+  clip-path: var(--px-corner);
+  animation: progressIn 0.4s var(--spring) both;
+}
+.pixel-progress-segs {
+  display: grid;
+  grid-template-columns: repeat(10, 8px);
+  gap: 3px;
+  flex-shrink: 0;
+}
+.pixel-progress-segs > span {
+  height: 14px;
+  border-radius: 2px;
+  background: rgb(var(--c-ink));
+  animation: segRun 1s steps(1) infinite;
+}
+@keyframes segRun {
+  0%, 100% { background: rgb(var(--c-ink)); }
+  10%, 40% { background: rgb(var(--c-brand)); }
+}
+@keyframes progressIn {
+  from { transform: scaleX(0.82); opacity: 0.3; }
+  to { transform: none; opacity: 1; }
+}
+/* 一顆按鈕向右展開成幾個選項 */
+.expand-in {
+  transform-origin: left center;
+  animation: expandIn 0.42s var(--spring) both;
+}
+.expand-in > * {
+  animation: optionIn 0.36s var(--spring) both;
+}
+.expand-in > *:nth-child(2) {
+  animation-delay: 0.06s;
+}
+@keyframes expandIn {
+  from { transform: scaleX(0.55); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes optionIn {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+/* 入口頁身分卡：只有被選中的卡片做按壓回彈，其他卡片只淡出 */
+.role-card {
+  transform: translateY(var(--ty, 0px));
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.3, 1), opacity 0.25s ease, background-color 0.2s ease;
+}
+.role-card:not(:disabled):hover {
+  transform: translateY(calc(var(--ty, 0px) - 6px));
+}
+.role-card[aria-pressed='true'] {
+  --ty: -6px;
+  outline: 2px dashed rgb(var(--c-ink));
+  outline-offset: -10px;
+  animation: chosen 0.45s var(--spring);
+}
+@keyframes chosen {
+  0% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(0) scale(0.97); }
+  75% { transform: translateY(-9px) scale(1.02); }
+  100% { transform: translateY(-6px) scale(1); }
+}
+/* 關卡地圖節點：進行中閃一圈萬壽菊光環（非漸層，box-shadow 擴散）、失敗輕搖三次 */
+.node-pulse {
+  animation: nodePulse 1.4s ease-in-out infinite;
+}
+@keyframes nodePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--c-marigold) / 0.9); }
+  50% { box-shadow: 0 0 0 7px rgb(var(--c-marigold) / 0); }
+}
+.node-shake {
+  animation: nodeShake 0.5s both;
+}
+@keyframes nodeShake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
+/* 憑證明細的票券：左右半圓缺口（顏色同抽屜底色） */
+.ticket-notch {
+  position: relative;
+}
+.ticket-notch::before,
+.ticket-notch::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgb(var(--c-surface));
+  transform: translateY(-50%);
+}
+.ticket-notch::before {
+  left: -11px;
+}
+.ticket-notch::after {
+  right: -11px;
+}
+/* 狀態章：開啟明細時蓋下一次 */
+.stamp-once {
+  display: inline-block;
+  animation: stampOnce 0.45s 0.15s var(--spring) both;
+}
+@keyframes stampOnce {
+  0% { transform: scale(1.8) rotate(-18deg); opacity: 0; }
+  60% { transform: scale(0.9) rotate(-10deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-10deg); opacity: 1; }
+}
+/* 首頁憑證機：票券逐格印出、蓋章、用量條增長 */
+@keyframes ticketPrint {
+  0% { transform: translateY(-100%); }
+  18%, 100% { transform: translateY(0); }
+}
+.ticket-print {
+  animation: ticketPrint 5s var(--spring) infinite;
+}
+@keyframes stampIn {
+  0%, 40% { transform: scale(1.8) rotate(-18deg); opacity: 0; }
+  52% { transform: scale(0.9) rotate(-10deg); opacity: 1; }
+  60%, 92% { transform: scale(1) rotate(-10deg); opacity: 1; }
+  100% { opacity: 0; }
+}
+.stamp-in {
+  animation: stampIn 5s var(--spring) infinite;
+}
+@keyframes meterGrow {
+  0%, 18% { transform: scaleX(0); }
+  38%, 100% { transform: scaleX(0.958); }
+}
+.meter-grow {
+  transform-origin: left;
+  animation: meterGrow 5s steps(10) infinite;
+}
+@keyframes coinDrop {
+  0% { transform: translateY(-120px); opacity: 0; }
+  10% { opacity: 1; }
+  45% { transform: translateY(0); }
+  58% { transform: translateY(-22px); }
+  70% { transform: translateY(0); }
+  80% { transform: translateY(-7px); }
+  88% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(28px); opacity: 0; }
+}
+.coin-drop {
+  animation: coinDrop 0.95s steps(14) both;
+}
+
+/* 語言選單：從右上角彈出 */
+.lang-menu {
+  transform-origin: top right;
+  animation: menuPop 0.3s var(--spring) both;
+}
+@keyframes menuPop {
+  from { transform: scale(0.8); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
 @keyframes drawerIn {
-  from { transform: translateX(16px); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
+  0% { transform: translateX(110%); }
+  70% { transform: translateX(-10px); }
+  100% { transform: translateX(0); }
 }
 .animate-drawer {
-  animation: drawerIn 0.18s ease-out both;
+  animation: drawerIn 0.42s cubic-bezier(0.3, 0.8, 0.4, 1) both;
+}
+@keyframes drawerInLeft {
+  0% { transform: translateX(-110%); }
+  70% { transform: translateX(10px); }
+  100% { transform: translateX(0); }
+}
+.animate-drawer-left {
+  animation: drawerInLeft 0.42s cubic-bezier(0.3, 0.8, 0.4, 1) both;
 }
 @keyframes overlayIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 .animate-overlay {
-  animation: overlayIn 0.15s ease-out both;
+  animation: overlayIn 0.2s ease-out both;
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
 }
 .animate-in {
-  animation: fadeIn 0.25s ease-out both;
+  animation: fadeIn 0.45s var(--spring) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-in,
   .animate-drawer,
+  .animate-drawer-left,
   .animate-overlay,
-  .animate-pulse {
+  .animate-pulse,
+  .lang-menu,
+  .topbar[data-stuck='true'] .topbar-in,
+  .pixel-burst i,
+  .coin-flip,
+  .pixel-progress,
+  .pixel-progress-segs > span,
+  .expand-in,
+  .expand-in > *,
+  .role-card[aria-pressed='true'],
+  .ticket-print,
+  .node-pulse,
+  .node-shake,
+  .stamp-once,
+  .stamp-in,
+  .meter-grow,
+  .coin-drop {
     animation: none;
+  }
+  .pixel-burst,
+  .coin-flip {
+    display: none;
+  }
+  .role-card {
+    transition: none;
+  }
+  .btn::after,
+  .btn::before,
+  .roll-in,
+  .card-interactive,
+  .topbar,
+  .topbar-in {
+    transition: none;
   }
 }

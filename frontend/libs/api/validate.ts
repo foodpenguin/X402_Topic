@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 回應內容的執行期檢查（TASK-FE-A3「非預期回應」）。
  *
@@ -43,7 +44,7 @@ function invalid(field: string, requestId: string | null): never {
   throw new ApiError({
     kind: 'invalid_response',
     requestId,
-    message: `Gateway 回應格式不符預期（欄位 ${field}）`,
+    message: t("Gateway 回應格式不符預期（欄位 {0}）", field),
   })
 }
 

@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 「目前使用哪一個錢包」的選擇規則（TASK-FE-A2）。純函式，可直接以 node 測試。
  *
@@ -114,6 +115,6 @@ export async function confirmEoa(
   } catch {
     kind = 'unknown'
   }
-  if (kind === 'contract') throw new Error(CONTRACT_WALLET_MESSAGE)
-  if (kind !== 'eoa') throw new Error(EOA_CHECK_FAILED_MESSAGE)
+  if (kind === 'contract') throw new Error(t(CONTRACT_WALLET_MESSAGE))
+  if (kind !== 'eoa') throw new Error(t(EOA_CHECK_FAILED_MESSAGE))
 }

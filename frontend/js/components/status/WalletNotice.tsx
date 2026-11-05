@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 需要帳戶的頁面（使用者／Provider dashboard）在卡片上方顯示的錢包狀態提示（TASK-FE-A2、A4、A6）。
@@ -72,16 +73,14 @@ export default function WalletNotice({ wallet }: { wallet: ActiveWalletState }) 
             }
           >
             <p>
-              {walletText.walletOn(chainDisplayName(wallet.chainId))}；{walletText.expectedNetwork(expected)}。
-              以下顯示的仍是此地址在 {expected} 上的資料。
-            </p>
+              {walletText.walletOn(chainDisplayName(wallet.chainId))}{t("；")}{walletText.expectedNetwork(expected)}{t("。以下顯示的仍是此地址在 {0} 上的資料。", expected)}</p>
             {wallet.switchState.state === 'rejected' && <p>{walletText.switchRejected}</p>}
             {wallet.switchState.state === 'unsupported' && (
               <p>{walletText.switchUnsupported(wallet.expectedChainId)}</p>
             )}
             {wallet.switchState.state === 'error' && (
               <p>
-                {walletText.switchFailed}：{wallet.switchState.message}
+                {walletText.switchFailed}{t("：")}{wallet.switchState.message}
               </p>
             )}
           </Notice>

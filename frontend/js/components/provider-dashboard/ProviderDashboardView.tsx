@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 供應商後台（TASK-FE-A6）：收益與可提領額（指標摘要）＋ 收到的憑證（資料表＋明細抽屜）。
@@ -85,18 +86,16 @@ export default function ProviderDashboardView() {
   return (
     <>
       <PageHeader
-        title="收益總覽"
+        title={t("收益總覽")}
         actions={
           !watch && (
             <>
               <Link href="/provider-dashboard/evidence" className="btn-secondary">
                 <Archive size={16} aria-hidden />
-                備份證據
-              </Link>
+                {t("備份證據")}</Link>
               <Link href="/withdraw?role=provider" className="btn-primary">
                 <ArrowUpFromLine size={16} aria-hidden />
-                提領收益
-              </Link>
+                {t("提領收益")}</Link>
             </>
           )
         }
@@ -110,15 +109,13 @@ export default function ProviderDashboardView() {
 
         {notRegistered && (
           <div className="card">
-            <EmptyState icon={<Server size={18} />} title="此地址尚未註冊為供應商">
-              質押註冊後即可上架。
-            </EmptyState>
+            <EmptyState icon={<Server size={18} />} title={t("此地址尚未註冊為供應商")}>
+              {t("質押註冊後即可上架。")}</EmptyState>
             {!watch && (
               <div className="flex justify-center border-t border-line px-5 py-4">
                 <Link href="/provider-dashboard/settings" className="btn-primary btn-sm">
                   <BadgeCheck size={14} aria-hidden />
-                  質押並註冊
-                </Link>
+                  {t("質押並註冊")}</Link>
               </div>
             )}
           </div>
@@ -133,9 +130,9 @@ export default function ProviderDashboardView() {
         {cooldown && (
           <Notice tone="warning">
             <p>
-              {cooldown.getTime() > Date.now() ? '解質押冷卻中，至 ' : '解質押冷卻期已於 '}
-              {formatDateTime(cooldown)}
-              {cooldown.getTime() > Date.now() ? '。期間不接受新憑證。' : ' 結束。'}
+              {cooldown.getTime() > Date.now()
+                ? t("解質押冷卻中，至 {0}。期間不接受新憑證。", formatDateTime(cooldown))
+                : t("解質押冷卻期已於 {0} 結束。", formatDateTime(cooldown))}
             </p>
           </Notice>
         )}
@@ -145,63 +142,69 @@ export default function ProviderDashboardView() {
             <div className="card-header flex-wrap">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h2 id="earnings-title" className="card-title">
-                  收益與餘額
-                </h2>
+                  {t("收益與餘額")}</h2>
                 {p && (
                   <span className="text-xs text-text-muted">
-                    {hostnameFromEndpoint(p.endpointUrl) ?? '端點格式無效'} · 質押 {formatUsdc(p.stakeAmount) ?? '—'} USDC
+                    {hostnameFromEndpoint(p.endpointUrl) ?? t("端點格式無效")}  {t("· 質押")} {formatUsdc(p.stakeAmount) ?? '—'} USDC
                   </span>
                 )}
-                {p && !p.isActive && <StatusBadge tone="neutral">未接受新憑證</StatusBadge>}
+                {p && !p.isActive && <StatusBadge tone="neutral">{t("未接受新憑證")}</StatusBadge>}
               </div>
               {data?.asOf?.appliedBlock !== undefined && data?.asOf?.appliedBlock !== null && (
-                <span className="text-xs text-text-muted">反映至區塊 {formatBlock(data.asOf.appliedBlock)}</span>
+                <span className="text-xs text-text-muted">{t("反映至區塊")} {formatBlock(data.asOf.appliedBlock)}</span>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-6 px-5 py-5 lg:grid-cols-4">
-              <div className="col-span-2 lg:col-span-1">
+            <div className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2 xl:grid-cols-4">
                 <Stat
-                  label={hasWithdrawable || !data ? '可提領' : 'Vault 鏈上餘額'}
+                  tone="dark"
+                  brackets
+                  code="WITHDRAWABLE"
+                  label={hasWithdrawable || !data ? t("可提領") : t("Vault 鏈上餘額")}
                   value={
                     data
                       ? hasWithdrawable
-                        ? formatUsdc(data.withdrawableBalance) ?? '暫時無法取得'
-                        : formatUsdc(data.onChainBalance) ?? '暫時無法取得'
+                        ? formatUsdc(data.withdrawableBalance) ?? t("暫時無法取得")
+                        : formatUsdc(data.onChainBalance) ?? t("暫時無法取得")
                       : null
                   }
                   unit="USDC"
                   emphasis
                   loading={loading && !data}
                 />
-              </div>
               <Stat
-                label="待上鏈收益"
+                tone="panel"
+                code="PENDING"
+                label={t("待上鏈收益")}
                 value={data ? formatUsdc(data.pendingBalance) : null}
                 unit="USDC"
                 loading={loading && !data}
                 hint={
                   data?.nextBatchEta
-                    ? `下一輪結算約 ${relativeTime(data.nextBatchEta, nowSec) ?? formatDateTime(dateFromUnixSeconds(data.nextBatchEta))}`
-                    : '每小時逐筆上鏈'
+                    ? t("下一輪結算約 {0}", relativeTime(data.nextBatchEta, nowSec) ?? formatDateTime(dateFromUnixSeconds(data.nextBatchEta)))
+                    : t("每小時逐筆上鏈")
                 }
               />
               <Stat
-                label="累計收益"
+                tone="brand"
+                code="EARNED"
+                label={t("累計收益")}
                 value={data ? formatUsdc(data.totalEarned) : null}
                 unit="USDC"
                 loading={loading && !data}
-                hint="含待上鏈收益；爭議退款後扣減"
+                hint={t("含待上鏈收益；爭議退款後扣減")}
               />
               <Stat
-                label="進行中憑證"
+                tone="panel"
+                code="ACTIVE"
+                label={t("進行中憑證")}
                 value={data ? formatCount(data.activeMacaroons) : null}
-                unit="張"
+                unit={t("張")}
                 loading={loading && !data}
               />
             </div>
             {data && isZeroAmount(data.disputeReserved) === false && (
-              <div className="border-t border-line px-5 py-3 text-xs text-amber-800">
-                爭議保留 {formatUsdc(data.disputeReserved)} USDC
+              <div className="border-t-2 border-dashed border-line px-5 py-3 text-xs text-amber-800">
+                {t("爭議保留")} {formatUsdc(data.disputeReserved)} USDC
               </div>
             )}
             <div className="px-5 pb-3 empty:hidden">
@@ -218,9 +221,9 @@ export default function ProviderDashboardView() {
             nowSec={nowSec}
             selectedId={current?.macaroonId ?? null}
             onSelect={setSelected}
-            idleMessage={env.status === 'ready' ? '連接錢包，或唯讀檢視一個供應商地址' : '等待 Gateway 的網路與部署資訊'}
+            idleMessage={env.status === 'ready' ? t("連接錢包，或唯讀檢視一個供應商地址") : t("等待 Gateway 的網路與部署資訊")}
             waiting={loading}
-            title="收到的憑證"
+            title={t("收到的憑證")}
           />
         )}
 
@@ -229,8 +232,9 @@ export default function ProviderDashboardView() {
 
       <Drawer
         open={current !== null}
-        title="憑證明細"
-        subtitle={current ? `來自 ${shortAddress(current.userAddress)}` : undefined}
+        code="CREDENTIAL"
+        title={t("憑證明細")}
+        subtitle={current ? t("來自 {0}", shortAddress(current.userAddress)) : undefined}
         onClose={() => setSelected(null)}
       >
         {current && (

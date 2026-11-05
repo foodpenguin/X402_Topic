@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 簽名查詢（AuthQuery，規格 v3 §4）：結算證據只給憑證的使用者或供應商本人下載。
@@ -16,7 +17,7 @@ export function useAuthQuery(env: EnvironmentState) {
   const getSession = useWalletSession()
   return useCallback(
     async (scopeId: string): Promise<AuthHeaders> => {
-      if (env.status !== 'ready') throw new FlowError('尚未取得部署資訊，無法簽名。')
+      if (env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊，無法簽名。"))
       const session = await getSession(env.meta.chainId)
       // 以 /meta 的 serverTime 校正本機時鐘（F-3）：電腦時間偏差超過 300 秒時仍在 Gateway 的時間窗內
       const timestamp = signatureTimestamp(env.meta, Date.now())

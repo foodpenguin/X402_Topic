@@ -1,4 +1,5 @@
 'use client'
+import { getLang, t } from '@/libs/i18n'
 
 /**
  * 憑證資料表（版面圖鑑 P02）：狀態篩選在上、有欄名的表格在中、筆數與分頁在下。
@@ -105,7 +106,7 @@ export default function CredentialTable({
     }
   }
 
-  const counterpartyLabel = role === 'user' ? '供應商' : '付款人'
+  const counterpartyLabel = role === 'user' ? t("供應商") : t("付款人")
 
   return (
     <section className="card overflow-hidden" aria-label={title}>
@@ -116,7 +117,7 @@ export default function CredentialTable({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {onFilterChange && (
-            <div className="segmented" role="group" aria-label="依狀態篩選">
+            <div className="segmented" role="group" aria-label={t("依狀態篩選")}>
               {CREDENTIAL_FILTERS.map((option) => (
                 <button key={option.value} type="button" aria-pressed={filter === option.value} onClick={() => onFilterChange(option.value)}>
                   {option.label}
@@ -150,7 +151,7 @@ export default function CredentialTable({
       )}
 
       {list && list.data.length === 0 && (
-        <EmptyState icon={<TicketIcon size={18} />} title={filter ? '沒有符合條件的憑證' : '還沒有任何憑證'} />
+        <EmptyState icon={<TicketIcon size={18} />} title={filter ? t("沒有符合條件的憑證") : t("還沒有任何憑證")} />
       )}
 
       {list && rows.length > 0 && (
@@ -158,12 +159,12 @@ export default function CredentialTable({
           <table className="data-table">
             <thead>
               <tr>
-                <th scope="col" className="w-28">狀態</th>
+                <th scope="col" className="w-28">{t("狀態")}</th>
                 <th scope="col">{counterpartyLabel}</th>
-                <SortHeader label="上限" sortKey="cap" sort={sort} onSort={onSort} className="w-32" />
-                <th scope="col" className="w-32">用量</th>
-                <SortHeader label="時間" sortKey="time" sort={sort} onSort={onSort} className="w-40" />
-                <th scope="col" className="w-28">上鏈</th>
+                <SortHeader label={t("上限")} sortKey="cap" sort={sort} onSort={onSort} className="w-32" />
+                <th scope="col" className="w-32">{t("用量")}</th>
+                <SortHeader label={t("時間")} sortKey="time" sort={sort} onSort={onSort} className="w-40" />
+                <th scope="col" className="w-28">{t("上鏈")}</th>
               </tr>
             </thead>
             <tbody>
@@ -192,7 +193,7 @@ export default function CredentialTable({
                         <span className="truncate font-mono text-[0.8125rem] text-ink" title={counterparty}>
                           {shortAddress(counterparty)}
                         </span>
-                        {ticket.conflict && <AlertTriangle size={14} className="shrink-0 text-red-600" aria-label="金額衝突" />}
+                        {ticket.conflict && <AlertTriangle size={14} className="shrink-0 text-red-600" aria-label={t("金額衝突")} />}
                       </span>
                     </td>
                     <td className="font-medium text-ink">
@@ -225,7 +226,7 @@ export default function CredentialTable({
         />
       )}
       {list && showPagination && list.pagination.totalPages <= 1 && list.data.length > 0 && (
-        <p className="border-t border-line px-5 py-2.5 text-xs text-text-muted">共 {list.pagination.totalItems.toLocaleString('zh-TW')} 筆</p>
+        <p className="border-t border-line px-5 py-2.5 text-xs text-text-muted">{t("共 {0} 筆", list.pagination.totalItems.toLocaleString(getLang()))}</p>
       )}
       {view.state === 'ready' && view.stale && (
         <div className="border-t border-line px-5 py-2">
@@ -235,8 +236,7 @@ export default function CredentialTable({
       {onPageChange && list && list.pagination.page > 1 && list.data.length === 0 && (
         <div className="border-t border-line px-5 py-3">
           <button type="button" className="btn-secondary btn-sm" onClick={() => onPageChange(1)}>
-            回到第一頁
-          </button>
+            {t("回到第一頁")}</button>
         </div>
       )}
     </section>

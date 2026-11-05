@@ -1,3 +1,6 @@
+'use client'
+
+import { lazy, t, tn } from '@/libs/i18n'
 import DocsLayout, { Code, CodeBlock, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 import { CopyButton } from '@/js/components/ui/primitives'
 
@@ -7,88 +10,88 @@ import { CopyButton } from '@/js/components/ui/primitives'
  */
 type Endpoint = { method: 'GET' | 'POST'; path: string; desc: string; auth?: string }
 
-const GROUPS: { id: string; title: string; note?: string; endpoints: Endpoint[] }[] = [
+const GROUPS: { id: string; title: string; note?: string; endpoints: Endpoint[] }[] = lazy(() => ([
   {
     id: 'meta',
-    title: '部署與狀態',
+    title: t("部署與狀態"),
     endpoints: [
-      { method: 'GET', path: '/meta', desc: '鏈、合約位址、協議參數與 Indexer 同步狀態' },
-      { method: 'GET', path: '/health', desc: '健康檢查' },
+      { method: 'GET', path: '/meta', desc: t("鏈、合約位址、協議參數與 Indexer 同步狀態") },
+      { method: 'GET', path: '/health', desc: t("健康檢查") },
     ],
   },
   {
     id: 'credential',
-    title: '支付憑證',
+    title: t("支付憑證"),
     endpoints: [
-      { method: 'POST', path: '/auth/macaroon/prepare', desc: '取得待簽的圈存授權（Gateway 配發憑證 ID，無資金效果）' },
-      { method: 'POST', path: '/auth/macaroon', desc: '以使用者簽名簽發憑證並圈存', auth: 'LockAuthorization 簽名' },
-      { method: 'POST', path: '/provider/report', desc: '供應商回報實際用量；回應含完整結算證據', auth: 'UsageReport 簽名' },
-      { method: 'POST', path: '/provider/report/batch', desc: '批次回報（1～50 筆，逐筆獨立處理）', auth: 'UsageReport 簽名' },
-      { method: 'GET', path: '/macaroons/{id}/evidence', desc: '單張憑證的結算證據', auth: 'AuthQuery 簽名（當事人）' },
-      { method: 'GET', path: '/settlements/{id}', desc: '結算狀態、鏈上紀錄與開爭議所需參數' },
+      { method: 'POST', path: '/auth/macaroon/prepare', desc: t("取得待簽的圈存授權（Gateway 配發憑證 ID，無資金效果）") },
+      { method: 'POST', path: '/auth/macaroon', desc: t("以使用者簽名簽發憑證並圈存"), auth: t("LockAuthorization 簽名") },
+      { method: 'POST', path: '/provider/report', desc: t("供應商回報實際用量；回應含完整結算證據"), auth: t("UsageReport 簽名") },
+      { method: 'POST', path: '/provider/report/batch', desc: t("批次回報（1～50 筆，逐筆獨立處理）"), auth: t("UsageReport 簽名") },
+      { method: 'GET', path: '/macaroons/{id}/evidence', desc: t("單張憑證的結算證據"), auth: t("AuthQuery 簽名（當事人）") },
+      { method: 'GET', path: '/settlements/{id}', desc: t("結算狀態、鏈上紀錄與開爭議所需參數") },
     ],
   },
   {
     id: 'account',
-    title: '帳戶',
-    note: '讀取端點皆為公開（D18）：內容是鏈上可得或可由鏈上推導的資料。',
+    title: t("帳戶"),
+    note: t("讀取端點皆為公開（D18）：內容是鏈上可得或可由鏈上推導的資料。"),
     endpoints: [
-      { method: 'GET', path: '/user/{address}/balance', desc: '可用、圈存、待上鏈、待出金與鏈上餘額' },
-      { method: 'GET', path: '/user/{address}/macaroons', desc: '使用者的憑證（可依 status 篩選）' },
-      { method: 'GET', path: '/user/{address}/transactions', desc: '鏈上活動：入金、結算、出金、Exit' },
-      { method: 'GET', path: '/user/{address}/exit', desc: 'Exit 紀錄' },
-      { method: 'POST', path: '/user/{address}/withdraw', desc: '申請出金證明；relay=true 時由 Gateway 免費代送', auth: 'WithdrawRequest 簽名' },
+      { method: 'GET', path: '/user/{address}/balance', desc: t("可用、圈存、待上鏈、待出金與鏈上餘額") },
+      { method: 'GET', path: '/user/{address}/macaroons', desc: t("使用者的憑證（可依 status 篩選）") },
+      { method: 'GET', path: '/user/{address}/transactions', desc: t("鏈上活動：入金、結算、出金、Exit") },
+      { method: 'GET', path: '/user/{address}/exit', desc: t("Exit 紀錄") },
+      { method: 'POST', path: '/user/{address}/withdraw', desc: t("申請出金證明；relay=true 時由 Gateway 免費代送"), auth: t("WithdrawRequest 簽名") },
     ],
   },
   {
     id: 'provider',
-    title: '供應商',
+    title: t("供應商"),
     endpoints: [
-      { method: 'GET', path: '/providers', desc: '已質押註冊的供應商（依質押額排序）' },
-      { method: 'GET', path: '/providers/{address}', desc: '單一供應商；未註冊回 404（40402）' },
-      { method: 'GET', path: '/provider/{address}/balance', desc: '累計收益、待上鏈、可提領與爭議保留' },
-      { method: 'GET', path: '/provider/{address}/macaroons', desc: '供應商收到的憑證' },
-      { method: 'GET', path: '/provider/{address}/evidence', desc: '整批匯出自己的結算證據', auth: 'AuthQuery 簽名' },
-      { method: 'POST', path: '/provider/{address}/withdraw', desc: '申請出金證明', auth: 'WithdrawRequest 簽名' },
-      { method: 'GET', path: '/disputes', desc: '爭議清單（鏡像自鏈上事件）' },
-      { method: 'GET', path: '/disputes/{id}', desc: '單一爭議' },
+      { method: 'GET', path: '/providers', desc: t("已質押註冊的供應商（依質押額排序）") },
+      { method: 'GET', path: '/providers/{address}', desc: t("單一供應商；未註冊回 404（40402）") },
+      { method: 'GET', path: '/provider/{address}/balance', desc: t("累計收益、待上鏈、可提領與爭議保留") },
+      { method: 'GET', path: '/provider/{address}/macaroons', desc: t("供應商收到的憑證") },
+      { method: 'GET', path: '/provider/{address}/evidence', desc: t("整批匯出自己的結算證據"), auth: t("AuthQuery 簽名") },
+      { method: 'POST', path: '/provider/{address}/withdraw', desc: t("申請出金證明"), auth: t("WithdrawRequest 簽名") },
+      { method: 'GET', path: '/disputes', desc: t("爭議清單（鏡像自鏈上事件）") },
+      { method: 'GET', path: '/disputes/{id}', desc: t("單一爭議") },
     ],
   },
   {
     id: 'crosschain',
-    title: '跨鏈入金',
-    note: '不經手資金、不要求簽名；入帳只來自 Vault 的入金事件。',
+    title: t("跨鏈入金"),
+    note: t("不經手資金、不要求簽名；入帳只來自 Vault 的入金事件。"),
     endpoints: [
-      { method: 'GET', path: '/crosschain/config', desc: '是否啟用、來源鏈、合約位址與費率' },
-      { method: 'GET', path: '/crosschain/quote', desc: '報價與燒毀交易需要的 maxFee、minFinalityThreshold' },
-      { method: 'POST', path: '/crosschain/deposits', desc: '以來源鏈交易雜湊登記入金' },
-      { method: 'GET', path: '/crosschain/deposits/{id}', desc: '單筆進度，含 Circle 的訊息與證明' },
-      { method: 'GET', path: '/user/{address}/crosschain/deposits', desc: '帳戶的跨鏈入金' },
+      { method: 'GET', path: '/crosschain/config', desc: t("是否啟用、來源鏈、合約位址與費率") },
+      { method: 'GET', path: '/crosschain/quote', desc: t("報價與燒毀交易需要的 maxFee、minFinalityThreshold") },
+      { method: 'POST', path: '/crosschain/deposits', desc: t("以來源鏈交易雜湊登記入金") },
+      { method: 'GET', path: '/crosschain/deposits/{id}', desc: t("單筆進度，含 Circle 的訊息與證明") },
+      { method: 'GET', path: '/user/{address}/crosschain/deposits', desc: t("帳戶的跨鏈入金") },
     ],
   },
   {
     id: 'gasless',
-    title: 'Gasless 與 Zap',
+    title: t("Gasless 與 Zap"),
     endpoints: [
-      { method: 'GET', path: '/gasless/config', desc: '代送設定、Router 位址與簽名所需資料' },
-      { method: 'POST', path: '/gasless/deposit', desc: '代送入金', auth: 'EIP-3009 授權' },
-      { method: 'POST', path: '/gasless/burn', desc: '代送跨鏈燒毀', auth: 'EIP-3009 授權' },
-      { method: 'GET', path: '/gasless/requests/{id}', desc: '單筆代送進度' },
-      { method: 'GET', path: '/zap/config', desc: 'Zap 的 Router 與常用代幣' },
-      { method: 'GET', path: '/zap/quote', desc: '換成 USDC 的報價（交易由使用者送出）' },
+      { method: 'GET', path: '/gasless/config', desc: t("代送設定、Router 位址與簽名所需資料") },
+      { method: 'POST', path: '/gasless/deposit', desc: t("代送入金"), auth: t("EIP-3009 授權") },
+      { method: 'POST', path: '/gasless/burn', desc: t("代送跨鏈燒毀"), auth: t("EIP-3009 授權") },
+      { method: 'GET', path: '/gasless/requests/{id}', desc: t("單筆代送進度") },
+      { method: 'GET', path: '/zap/config', desc: t("Zap 的 Router 與常用代幣") },
+      { method: 'GET', path: '/zap/quote', desc: t("換成 USDC 的報價（交易由使用者送出）") },
     ],
   },
   {
     id: 'x402',
-    title: 'x402 介面',
-    note: '本專案是 x402 batch-settlement 的 capital-backed 綁定；不支援 exact scheme。',
+    title: t("x402 介面"),
+    note: t("本專案是 x402 batch-settlement 的 capital-backed 綁定；不支援 exact scheme。"),
     endpoints: [
-      { method: 'GET', path: '/x402/supported', desc: '支援的 scheme、network 與有效附署者' },
-      { method: 'POST', path: '/x402/verify', desc: '驗證 PaymentPayload 是否滿足供應商的付款條件' },
-      { method: 'POST', path: '/x402/settle', desc: '圈存並附署（不廣播交易；冪等）' },
+      { method: 'GET', path: '/x402/supported', desc: t("支援的 scheme、network 與有效附署者") },
+      { method: 'POST', path: '/x402/verify', desc: t("驗證 PaymentPayload 是否滿足供應商的付款條件") },
+      { method: 'POST', path: '/x402/settle', desc: t("圈存並附署（不廣播交易；冪等）") },
     ],
   },
-]
+]))
 
 /** 範例的欄位與 Backend/src/api/routes/index.js 的實際回應相同；數值僅為示意。 */
 const EXAMPLES = {
@@ -131,50 +134,50 @@ export default function ApiDocsPage() {
   return (
     <>
       <DocsLayout
-        title="API 參考"
-        description="Gateway v3 的 HTTP 介面。完整規格見 repo 中的 Backend/docs/Gateway_interface.yaml。"
+        title={t("API 參考")}
+        description={t("Gateway v3 的 HTTP 介面。完整規格見 repo 中的 Backend/docs/Gateway_interface.yaml。")}
         toc={[
-          { id: 'conventions', label: '慣例' },
-          { id: 'examples', label: '請求範例' },
+          { id: 'conventions', label: t("慣例") },
+          { id: 'examples', label: t("請求範例") },
           ...GROUPS.map((g) => ({ id: g.id, label: g.title })),
-          { id: 'errors', label: '錯誤碼' },
+          { id: 'errors', label: t("錯誤碼") },
         ]}
       >
-        <DocSection id="conventions" title="慣例">
+        <DocSection id="conventions" title={t("慣例")}>
           <ul className="list-disc space-y-2 pl-5">
+            <li>{tn("基礎路徑為 {0}，例如 {1}。", <Code>/v1</Code>, <Code>https://&lt;gateway&gt;/v1/meta</Code>)}</li>
+            <li>{t("沒有 API key、沒有帳號：寫入操作一律以 EIP-712 簽名授權。")}</li>
             <li>
-              基礎路徑為 <Code>/v1</Code>，例如 <Code>https://&lt;gateway&gt;/v1/meta</Code>。
+              {tn(
+                "金額一律是 USDC 最小單位（6 位小數）的十進位{0}，例如 {1} 是 1.5 USDC；{2} 代表未知（例如 RPC 不可用），不是 0。",
+                <span className="font-medium text-ink">{t("字串")}</span>,
+                <Code>&quot;1500000&quot;</Code>,
+                <Code>null</Code>
+              )}
             </li>
-            <li>沒有 API key、沒有帳號：寫入操作一律以 EIP-712 簽名授權。</li>
-            <li>
-              金額一律是 USDC 最小單位（6 位小數）的十進位<span className="font-medium text-ink">字串</span>，例如 <Code>&quot;1500000&quot;</Code> 是 1.5 USDC；
-              <Code>null</Code> 代表未知（例如 RPC 不可用），不是 0。
-            </li>
-            <li>
-              分頁參數 <Code>page</Code>、<Code>pageSize</Code>（上限 100）；回應含 <Code>pagination.totalItems</Code>。
-            </li>
-            <li>限流以地址與來源 IP 計算，多數讀取端點為每 60 秒 30 次；超過時回 429 並帶 <Code>Retry-After</Code>。</li>
+            <li>{tn("分頁參數 {0}、{1}（上限 100）；回應含 {2}。", <Code>page</Code>, <Code>pageSize</Code>, <Code>pagination.totalItems</Code>)}</li>
+            <li>{tn("限流以地址與來源 IP 計算，多數讀取端點為每 60 秒 30 次；超過時回 429 並帶 {0}。", <Code>Retry-After</Code>)}</li>
           </ul>
         </DocSection>
 
-        <DocSection id="examples" title="請求範例">
-          <CodeBlock label="讀取部署資訊" code={EXAMPLES.meta} />
-          <CodeBlock label="查詢帳戶餘額" code={EXAMPLES.balance} />
-          <CodeBlock label="回應（金額為 USDC 最小單位字串）" code={EXAMPLES.balanceResponse} />
-          <CodeBlock label="申請出金（signature 為帳戶對 WithdrawRequest 的 EIP-712 簽名）" code={EXAMPLES.withdraw} />
+        <DocSection id="examples" title={t("請求範例")}>
+          <CodeBlock label={t("讀取部署資訊")} code={EXAMPLES.meta} />
+          <CodeBlock label={t("查詢帳戶餘額")} code={EXAMPLES.balance} />
+          <CodeBlock label={t("回應（金額為 USDC 最小單位字串）")} code={EXAMPLES.balanceResponse} />
+          <CodeBlock label={t("申請出金（signature 為帳戶對 WithdrawRequest 的 EIP-712 簽名）")} code={EXAMPLES.withdraw} />
         </DocSection>
 
         {GROUPS.map((group) => (
           <DocSection key={group.id} id={group.id} title={group.title}>
             {group.note && <p className="text-sm">{group.note}</p>}
-            <div className="overflow-hidden rounded-xl border border-line bg-surface">
-              <ul className="divide-y divide-line">
+            <div className="overflow-hidden rounded-[16px] bg-surface">
+              <ul className="divide-y-2 divide-dashed divide-line">
                 {group.endpoints.map((endpoint) => (
                   <li key={endpoint.method + endpoint.path} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
                     <span className="flex shrink-0 items-center gap-3 sm:w-[22rem]">
                       <MethodTag method={endpoint.method} />
                       <span className="break-all font-mono text-[0.8125rem] text-ink">{endpoint.path}</span>
-                      <CopyButton value={endpoint.path} label="複製路徑" />
+                      <CopyButton value={endpoint.path} label={t("複製路徑")} />
                     </span>
                     <span className="flex-1 text-sm text-text-secondary">{endpoint.desc}</span>
                     {endpoint.auth && <span className="badge-neutral shrink-0">{endpoint.auth}</span>}
@@ -185,24 +188,23 @@ export default function ApiDocsPage() {
           </DocSection>
         ))}
 
-        <DocSection id="errors" title="錯誤碼">
+        <DocSection id="errors" title={t("錯誤碼")}>
           <p>
-            錯誤回應為 HTTP 狀態碼加 <Code>{'{ code, message, requestId }'}</Code>。常見的錯誤碼：
-          </p>
+            {t("錯誤回應為 HTTP 狀態碼加")} <Code>{'{ code, message, requestId }'}</Code>{t("。常見的錯誤碼：")}</p>
           <DocTable
-            head={['code', 'HTTP', '說明']}
+            head={['code', 'HTTP', t("說明")]}
             rows={[
-              ['40010', '400', '地址格式錯誤'],
-              ['40011', '400', '金額格式錯誤'],
-              ['40012', '402', '可動用餘額不足'],
-              ['40013 / 40014', '400', '使用者／供應商簽名無效'],
-              ['40015', '400', '回報金額超過圈存上限'],
-              ['40402', '404', '供應商未註冊'],
-              ['40905', '409', '回報期限已過'],
-              ['40907', '409', '同一張憑證回報了不同金額'],
-              ['42901', '429', '請求過於頻繁'],
-              ['50003', '501', '此部署未啟用該功能'],
-              ['50301 / 50302', '503', '鏈上狀態暫時不可用／Indexer 有缺口或停滯'],
+              ['40010', '400', t("地址格式錯誤")],
+              ['40011', '400', t("金額格式錯誤")],
+              ['40012', '402', t("可動用餘額不足")],
+              ['40013 / 40014', '400', t("使用者／供應商簽名無效")],
+              ['40015', '400', t("回報金額超過圈存上限")],
+              ['40402', '404', t("供應商未註冊")],
+              ['40905', '409', t("回報期限已過")],
+              ['40907', '409', t("同一張憑證回報了不同金額")],
+              ['42901', '429', t("請求過於頻繁")],
+              ['50003', '501', t("此部署未啟用該功能")],
+              ['50301 / 50302', '503', t("鏈上狀態暫時不可用／Indexer 有缺口或停滯")],
             ]}
           />
         </DocSection>
