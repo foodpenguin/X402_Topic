@@ -122,7 +122,7 @@ export function deriveEnvironment(config: AppConfig, snapshot: MetaSnapshot): En
 // ── 可用的功能 ──────────────────────────────────────────────────────────────
 
 /** 直接呼叫合約、不需要 Gateway 的操作：Gateway 停機時仍以釘選位址與公開 RPC 運作。 */
-export type OnChainFeature = 'exit' | 'withdraw-resume' | 'dispute'
+export type OnChainFeature = 'exit' | 'withdraw-resume' | 'dispute' | 'self-settle'
 /** 'gateway'：需要 Gateway 的 API 或簽名（簽發、出金申請、入金入帳同步、證據匯出等）。 */
 export type Feature = OnChainFeature | 'gateway'
 
@@ -180,11 +180,11 @@ export type FeatureAccess =
   | { ok: true; deployment: ChainDeployment }
   | { ok: false; reason: 'gateway-down' | 'deployment-mismatch' | 'not-ready'; message: string }
 
-const OFFLINE_FEATURES: readonly Feature[] = ['exit', 'withdraw-resume', 'dispute']
+const OFFLINE_FEATURES: readonly Feature[] = ['exit', 'withdraw-resume', 'dispute', 'self-settle']
 
-export const GATEWAY_DOWN_MESSAGE = 'Gateway 停機中，這項功能暫時無法使用。Exit、續送已保存的出金憑證與爭議的鏈上操作仍可使用。'
+export const GATEWAY_DOWN_MESSAGE = 'Gateway 停機中，這項功能暫時無法使用。Exit、續送已保存的出金憑證、自行結算與爭議的鏈上操作仍可使用。'
 export const DEPLOYMENT_MISMATCH_MESSAGE =
-  'Gateway 回報的部署資訊與建置時釘選的不符，已停止需要 Gateway 的操作。Exit、續送已保存的出金憑證與爭議的鏈上操作仍以釘選位址運作。'
+  'Gateway 回報的部署資訊與建置時釘選的不符，已停止需要 Gateway 的操作。Exit、續送已保存的出金憑證、自行結算與爭議的鏈上操作仍以釘選位址運作。'
 
 /** 某項功能此刻能否使用，以及使用哪一組合約地址。 */
 export function featureAccess(env: EnvironmentState, feature: Feature): FeatureAccess {

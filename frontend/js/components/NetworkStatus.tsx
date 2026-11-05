@@ -49,7 +49,7 @@ export default function NetworkStatus({ compact = false }: { compact?: boolean }
     case 'offline':
       tone = 'bad'
       label = t("Gateway 停機")
-      detail = t("只開放 Exit、續送出金憑證與爭議的鏈上操作（使用釘選的合約位址）")
+      detail = t("只開放 Exit、續送出金憑證、自行結算與爭議的鏈上操作（使用釘選的合約位址）")
       break
     case 'deployment-mismatch':
       tone = 'bad'

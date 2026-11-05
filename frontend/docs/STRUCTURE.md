@@ -66,6 +66,7 @@ frontend/
 │   ├── relay.ts                  # 代送請求的共用輪詢、收據等待、sameAddress／sleep
 │   ├── evidence-export.ts        # 結算證據整批匯出：組檔（settle402-evidence-export-v1）與逐頁取得
 │   ├── zap-validate.ts           # Zap 報價的本地核對、滑價上下限、候選路徑與 QuoterV2 獨立估價
+│   ├── self-settle.ts            # 以證據檔自行結算：解析證據檔、期限與階段判定、分批
 │   ├── role.ts                   # 主控台入口選的身分（只是偏好，存在 localStorage）
 │   └── __tests__/                # node:test 單元測試
 ├── plugins/、config/、docs/
