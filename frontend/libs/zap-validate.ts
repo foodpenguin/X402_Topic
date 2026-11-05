@@ -207,6 +207,33 @@ export async function independentZapQuote(reader: QuoterReader, quoter: string, 
   return BigInt(result[0])
 }
 
+/**
+ * 以釘選的 QuoterV2 估價整組候選路徑，核對報價路徑接近最佳候選、最少收到不低於獨立估價扣除滑價。
+ * 沒有釘選（只在開發環境）時只做報價內部一致性的檢查。同鏈與跨鏈 Zap 共用，reader 必須是 Zap 所在的鏈。
+ */
+export async function independentZapCheck(
+  reader: QuoterReader,
+  quoter: string | null,
+  quote: ZapQuote,
+  expected: ZapExpectation
+): Promise<{ independent: bigint | null; best: bigint | null; problems: string[] }> {
+  const minUsdcOut = BigInt(quote.minUsdcOut)
+  const amountOut = BigInt(quote.amountOut)
+  if (!quoter) {
+    return { independent: null, best: null, problems: checkIndependentQuote({ minUsdcOut, amountOut, independent: amountOut, slippageBps: expected.slippageBps }) }
+  }
+  const start = expected.tokenIn ?? expected.weth
+  const candidates = zapCandidates(start, expected.usdc, expected.weth)
+  const quotes = await quoteZapCandidates(reader, quoter, candidates, expected.amountIn)
+  const assessed = assessZapRoute(quote.swaps[0].path, candidates, quotes)
+  if (assessed.problems.length > 0 || assessed.routeQuote === null) return { independent: null, best: assessed.best, problems: assessed.problems }
+  return {
+    independent: assessed.routeQuote,
+    best: assessed.best,
+    problems: checkIndependentQuote({ minUsdcOut, amountOut, independent: assessed.routeQuote, slippageBps: expected.slippageBps, best: assessed.best }),
+  }
+}
+
 // ── 候選路徑（瀏覽器自己找最佳路徑）────────────────────────────────────────
 
 /** Uniswap v3 路徑編碼：token(20) | fee(3) | token(20) …（小寫）。 */

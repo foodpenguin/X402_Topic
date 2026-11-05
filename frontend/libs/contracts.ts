@@ -352,6 +352,44 @@ export const DEPOSIT_ROUTER_ABI = [
   },
 ] as const
 
+/** 來源鏈的 SourceRouter（規格 §13.2、§14）：唯讀函式用來在送出前核對，zapAndBurn 由使用者的錢包送出。 */
+const BURN_PARAMS_TUPLE = {
+  name: 'p',
+  type: 'tuple',
+  components: [address('beneficiary'), { name: 'salt', type: 'bytes32' }, uint('maxFee'), { name: 'minFinalityThreshold', type: 'uint32' }],
+} as const
+
+export const SOURCE_ROUTER_ABI = [
+  { type: 'function', name: 'usdc', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'weth', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'tokenMessenger', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'destinationDomain', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint32' }] },
+  { type: 'function', name: 'destinationSolver', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
+  {
+    type: 'function',
+    name: 'burnNonce',
+    stateMutability: 'view',
+    inputs: [BURN_PARAMS_TUPLE, uint('fee'), address('feeRecipient')],
+    outputs: [{ type: 'bytes32' }],
+  },
+  {
+    type: 'function',
+    name: 'zapAndBurn',
+    stateMutability: 'payable',
+    inputs: [
+      {
+        name: 'swaps',
+        type: 'tuple[]',
+        components: [address('tokenIn'), uint('amountIn'), { name: 'path', type: 'bytes' }],
+      },
+      uint('minUsdcOut'),
+      uint('deadline'),
+      BURN_PARAMS_TUPLE,
+    ],
+    outputs: [{ name: 'usdcOut', type: 'uint256' }],
+  },
+] as const
+
 /** 合約自訂錯誤（讓 viem 能解碼 revert 原因；依 foundry/src 的宣告）。 */
 export const CONTRACT_ERRORS = parseAbi([
   'error Dispute__AlreadyPunished(bytes32 macaroonId)',

@@ -5,7 +5,7 @@ import { t, lazy } from '@/libs/i18n'
  * 入金（四種方式並列為分頁）：
  *   錢包入金   Vault.deposit（同鏈，自付 gas）
  *   免 gas     EIP-3009 簽名＋代送（規格 §13.2）
- *   跨鏈       Ethereum Sepolia → Base Sepolia，Circle CCTP V2（規格 §12）
+ *   跨鏈       Ethereum Sepolia → Base Sepolia，Circle CCTP V2（規格 §12）；可錢包燒毀、免 gas 或用其他代幣（§13.2、§14）
  *   Zap        其他代幣經 Uniswap v3 換成 USDC 後入金（規格 §14）
  * 每種方式入帳都以 Vault 的 Deposit 事件為準；周邊合約對 Vault 沒有任何角色。
  */

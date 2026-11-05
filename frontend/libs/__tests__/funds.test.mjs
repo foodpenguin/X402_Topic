@@ -181,7 +181,7 @@ test('代送請求：入帳狀態與出金紀錄分開解析', () => {
   assert.equal(r.withdrawal, null)
 })
 
-test('Zap：只解析目標鏈；報價的金額與路徑必須合法', () => {
+test('Zap：未啟用的一側為 null；報價的金額與路徑必須合法', () => {
   const cfg = parseZapConfig({
     destination: {
       enabled: true,
@@ -192,12 +192,13 @@ test('Zap：只解析目標鏈；報價的金額與路徑必須合法', () => {
       weth: PROV,
       tokens: [{ address: '0x0000000000000000000000000000000000000000', symbol: 'ETH', decimals: 18, native: true }],
     },
-    source: { enabled: true },
+    source: { enabled: false },
     defaultSlippageBps: 50,
     maxSlippageBps: 300,
     deadlineSeconds: 600,
   })
   assert.equal(cfg.destination?.tokens[0].native, true)
+  assert.equal(cfg.source, null)
   const quote = {
     chainId: 84532,
     router: VAULT,

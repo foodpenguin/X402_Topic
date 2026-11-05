@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-11-06 · 跨鏈的免 gas 與 Zap（FE-REQ-04）
+
+分支 `feat/crosschain-gasless-zap`。依據：使用者 2026-11-05 要求；規格 v3 §13.2、§14。
+
+### 新增
+
+- **跨鏈入金頁加上「付款方式」**：錢包燒毀（原有）、免 gas、其他代幣。三種都是同一筆 CCTP 入金，共用進度、入金紀錄與自行入帳的退路。沒有新增頁面。
+- **免 gas**（`CrossChainGaslessForm.tsx`）：在來源鏈簽 USDC 的 `ReceiveWithAuthorization`，由代送者經 SourceRouter 燒毀（`POST /gasless/burn`）。簽名前核對 Router 釘選值與鏈上設定、Solver、`DOMAIN_SEPARATOR`，以及本機算的 nonce 與 Router 的 `burnNonce` 相同。
+- **其他代幣**（`CrossChainZapForm.tsx`）：一筆交易 `zapAndBurn`，由使用者的錢包送出。報價核對與同鏈 Zap 相同，另核對燒毀條件。
+- **燒毀條件**（`libs/crosschain/source-router.ts`）：finality 依使用者選的方式決定，不採信 Gateway；Circle 費用上限不得超過燒毀金額的 1%。
+- **重新整理後接續**：代送請求編號存入 sessionStorage，頁面自動切回免 gas 繼續追蹤，避免使用者以為沒送出而再簽一次（兩份授權都會生效）。
+- **釘選新增 `sourceQuoter`**：來源鏈的 QuoterV2，跨鏈 Zap 在瀏覽器獨立估價用。沒有時正式建置停用跨鏈 Zap。**部署環境要加上這個值**，範例見 `config/env.example`。
+
+### 重構
+
+- 同鏈與跨鏈 Zap 共用表單狀態與欄位（`ZapFields.tsx`）；獨立估價移到 `libs/zap-validate.ts` 的 `independentZapCheck`。同鏈 Zap 的行為不變。
+
+### 順帶修正
+
+- 跨鏈入金頁的格線沒有上限，英文按鈕會把手機版撐出畫面。
+
+### 驗證
+
+- `npx tsc --noEmit`：0 錯誤；`npm test`：216／216 通過（新增 `libs/__tests__/source-router.test.mjs`）；`npm run build` 通過。
+- 交叉核對：nonce 與 `zapAndBurn` 的 calldata 與 ethers 編出的相同；手寫 ABI 與合約產生的 ABI 一致。
+- 真實 Ethereum Sepolia（唯讀，沒有送交易）：本機算的 nonce 與已部署 SourceRouter 的 `burnNonce` 相同（標準與快速兩種）；Router 的 USDC、TokenMessenger、目標 domain、Solver 都符合設定；USDC 的 `DOMAIN_SEPARATOR` 可由 `USDC`／`2` 重建，版本錯誤時不符；來源鏈 QuoterV2 能回傳報價。
+- 假 Gateway＋假錢包（臨時檢查頁，已刪除；來源鏈的唯讀查詢走真實節點）：
+  - 免 gas：成功（在來源鏈簽名、內容與送件正確、接到進度）；domain 錯誤、假 Solver、假 Router、費用超過 1%、finality 被換，都在簽名前擋下（簽名 0 次）；代送失敗可重試；重新整理後自動接續且沒有再簽名。
+  - Zap：成功（calldata 解碼正確）；最少收到被改成 1、Gateway 試算與鏈上估價不符、費用異常、finality 被換、假 Router 都擋下（沒有送交易）；revert 時清掉暫存雜湊、可重新報價；改入帳方式時舊報價失效。
+  - 回歸：錢包燒毀、同鏈 Zap、同鏈免 gas 都正常；部署沒有啟用時選項停用。英文模式沒有殘留中文；375 與 800 寬沒有內容超出畫面。
+- 未驗證：**沒有用真實錢包與真實 Gateway 實際跑過這兩種入金**；Gateway 的 `/gasless/burn` 與來源鏈 `/zap/quote` 只對照過規格與後端程式。正式建置（沒有釘選 `sourceQuoter`）的停用畫面只看過程式邏輯。真實錢包要切到來源鏈才能簽名，切鏈的提示依各錢包而定。
+
+---
+
 ## 2026-11-05 · 字體與樣式一致化、小項修正
 
 分支 `feat/provider-self-settle`。

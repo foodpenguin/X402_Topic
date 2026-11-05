@@ -17,12 +17,19 @@ import { t, tn } from '@/libs/i18n'
  *   畫面另列指令列的做法。
  * - 有釘選部署位址時，Gateway 回報的 Solver 與來源鏈設定必須與釘選值一致，否則停用入金。
  * - 送出任何交易前，在要簽名的那條鏈上確認錢包是 EOA（D12、FP-10）。
+ *
+ * 付款方式有三種，都是同一筆 CCTP 入金，共用下面的進度、入金紀錄與自行入帳的退路：
+ *   錢包燒毀   使用者送出 depositForBurnWithHook，自付來源鏈的 gas（本檔）
+ *   免 gas     簽 USDC 授權，代送者經 SourceRouter 燒毀（CrossChainGaslessForm，規格 §13.2）
+ *   其他代幣   一筆交易換成 USDC 並燒毀（CrossChainZapForm，規格 §14）
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
+import CrossChainGaslessForm, { hasPendingRelay } from '@/js/components/deposit/CrossChainGaslessForm'
+import CrossChainZapForm from '@/js/components/deposit/CrossChainZapForm'
 import { StepIndex } from '@/js/components/tx/FlowSteps'
-import { createPublicClient, createWalletClient, custom, http, type Chain } from 'viem'
+import { createPublicClient, createWalletClient, custom, type Chain } from 'viem'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import SyncStatus from '@/js/components/status/SyncStatus'
 import WalletNotice from '@/js/components/status/WalletNotice'
@@ -31,11 +38,10 @@ import { registerCrossChainDeposit } from '@/libs/api/crosschain'
 import { describeApiError, toApiError } from '@/libs/api/errors'
 import { appConfig } from '@/libs/config'
 import type { CrossChainConfig, CrossChainDeposit as Deposit, CrossChainMode, CrossChainSource } from '@/libs/api/types'
-import { cctpPin, chainDisplayName, getKnownChain, isLocalChain } from '@/libs/chains'
+import { chainDisplayName, getKnownChain, isLocalChain } from '@/libs/chains'
 import {
   ERC20_ABI,
   SOLVER_SETTLE_ABI,
-  SOLVER_VIEW_ABI,
   TOKEN_MESSENGER_V2_ABI,
   addressToBytes32,
   canSelfSettle,
@@ -51,13 +57,14 @@ import {
   type StepState,
 } from '@/libs/crosschain'
 import { fetchCircleProof } from '@/libs/crosschain/proof'
+import { verifySolver, type BurnHandlers } from '@/libs/crosschain/verify'
 import { dateFromUnixSeconds, formatDateTime, formatUsdc, shortAddress } from '@/libs/format'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 import { useCrossChainConfig, useCrossChainDeposit, useCrossChainDeposits, useCrossChainQuote } from '@/libs/hooks/useCrossChain'
 import { chainDeployment } from '@/libs/environment'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
 import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
-import { sameAddress, sleep } from '@/libs/relay'
+import { sleep } from '@/libs/relay'
 import { confirmEoa, isUserRejection } from '@/libs/wallet-select'
 
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
@@ -68,6 +75,9 @@ type Flow =
   | { step: 'confirming' | 'registering'; txHash: string }
   | { step: 'register-failed'; txHash: string; message: string }
   | { step: 'error'; message: string }
+
+/** 來源鏈上的付款方式 */
+type PayMethod = 'wallet' | 'gasless' | 'zap'
 
 interface PendingRecord {
   sourceChainId: number
@@ -272,6 +282,14 @@ export default function CrossChainDeposit() {
   // ── 表單 ──
   const [amountText, setAmountText] = useState('')
   const [mode, setMode] = useState<CrossChainMode>('solver')
+  const [payMethod, setPayMethod] = useState<PayMethod>('wallet')
+  // 免 gas 或 Zap 的流程進行中：不能切換付款方式或入帳方式（表單卸載後就不再追蹤）
+  const [formBusy, setFormBusy] = useState(false)
+  const features = envResult.environment.status === 'ready' ? envResult.environment.meta.features : null
+  // 重新整理後有進行中的代送：切到免 gas 接續追蹤
+  useEffect(() => {
+    if (scope && address && hasPendingRelay(scope, address)) setPayMethod('gasless')
+  }, [scope, address])
   const amount = useMemo(() => parseUsdcInput(amountText), [amountText])
   const amountValid = amount !== null && amount > BigInt(0)
   const quoteQuery = useCrossChainQuote(scope && config ? scope : null, amountValid ? amount.toString() : null, mode)
@@ -344,31 +362,9 @@ export default function CrossChainDeposit() {
       // 以公開 RPC 讀取（此時錢包可能在別的鏈上）；讀不到就不送出。本機測試鏈沒有公開 RPC，略過。
       if (!isLocalChain(config.destination.chainId)) {
         setFlow({ step: 'verifying' })
-        if (!destChain) throw new Error(text.solverUnverified)
-        const pin = cctpPin(config.destination.chainId)
-        const solverAddress = config.destination.solver as `0x${string}`
-        let onChain: readonly [string, string, string, number]
-        try {
-          const reader = createPublicClient({ chain: destChain, transport: http() })
-          onChain = await Promise.all([
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'getVault' }),
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'getUSDC' }),
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'getTokenMessenger' }),
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'localDomain' }),
-          ])
-        } catch {
-          setFlow({ step: 'error', message: text.solverUnverified })
-          return
-        }
-        const same = sameAddress
-        const ok =
-          same(onChain[0], scope.vault) &&
-          pin !== null &&
-          same(onChain[1], pin.usdc) &&
-          same(onChain[2], pin.tokenMessenger) &&
-          onChain[3] === pin.domain
-        if (!ok) {
-          setFlow({ step: 'error', message: text.solverMismatch })
+        const solver = await verifySolver({ destinationChainId: config.destination.chainId, solver: config.destination.solver, vault: scope.vault })
+        if (solver !== 'ok') {
+          setFlow({ step: 'error', message: solver === 'mismatch' ? text.solverMismatch : text.solverUnverified })
           return
         }
       }
@@ -477,7 +473,36 @@ export default function CrossChainDeposit() {
     } finally {
       busy.current = false
     }
-  }, [config, source, sourceChain, destChain, address, quote, amountValid, amount, pendingKey, wallet, register, scope, queryClient, configProblems])
+  }, [config, source, sourceChain, address, quote, amountValid, amount, pendingKey, wallet, register, scope, queryClient, configProblems])
+
+  // 免 gas 與 Zap 的燒毀交給同一套進度追蹤
+  const burnHandlers = useMemo<BurnHandlers>(() => {
+    const remember = (txHash: string) => {
+      if (!source) return
+      const record: PendingRecord = { sourceChainId: source.chainId, txHash, depositId: null }
+      if (pendingKey) writePending(pendingKey, record)
+      setStoredPending(record)
+      setTrackedId(null)
+    }
+    return {
+      onBroadcast: remember,
+      onCancelled: () => {
+        if (pendingKey) writePending(pendingKey, null)
+        setStoredPending(null)
+      },
+      onBurned: async (txHash) => {
+        if (!source) return
+        remember(txHash)
+        busy.current = true
+        try {
+          await register(source.chainId, txHash, pendingKey)
+          if (scope && address) void queryClient.invalidateQueries({ queryKey: queryKeys.crossChainDeposits(scope, address) })
+        } finally {
+          busy.current = false
+        }
+      },
+    }
+  }, [source, pendingKey, register, scope, address, queryClient])
 
   const retryRegister = useCallback(() => {
     if (busy.current || flow.step !== 'register-failed' || !source) return
@@ -652,7 +677,7 @@ export default function CrossChainDeposit() {
       </div>
 
       <div className="space-y-6">
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className={CARD}>
           <div className="space-y-5">
             <CardTitle>{text.formTitle}</CardTitle>
@@ -672,26 +697,31 @@ export default function CrossChainDeposit() {
               </div>
             </dl>
 
-            <div>
-              <label htmlFor="deposit-amount" className="label mb-1 block">
-                {text.amount}
-              </label>
-              <input
-                id="deposit-amount"
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                value={amountText}
-                onChange={(event) => setAmountText(event.target.value)}
-                placeholder={text.amountPlaceholder}
-                disabled={!config || inFlight}
-                aria-invalid={amountText !== '' && !amountValid}
-                className="input font-mono text-base"
-              />
-              {amountText !== '' && !amountValid && <p className="text-xs text-red-700 mt-1">{text.amountInvalid}</p>}
+            <div className="space-y-1.5">
+              <p className="label">{t("付款方式")}</p>
+              <div className="segmented" role="group" aria-label={t("付款方式")}>
+                {(
+                  [
+                    ['wallet', t("錢包燒毀"), true],
+                    ['gasless', t("免 gas"), features?.gasless?.burn !== false],
+                    ['zap', t("其他代幣"), features?.zap?.source !== false],
+                  ] as const
+                ).map(([value, label, available]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={payMethod === value}
+                    onClick={() => setPayMethod(value)}
+                    disabled={!available || !config || inFlight || formBusy}
+                    title={available ? undefined : t("此部署未啟用")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <fieldset className="space-y-2" disabled={!config || inFlight}>
+            <fieldset className="space-y-2" disabled={!config || inFlight || formBusy}>
               <legend className="label mb-1">{text.mode}</legend>
               {(
                 [
@@ -714,6 +744,34 @@ export default function CrossChainDeposit() {
                 </label>
               ))}
             </fieldset>
+
+            {payMethod === 'gasless' && config && source && configProblems.length === 0 && (
+              <CrossChainGaslessForm config={config} source={source} mode={mode} handlers={burnHandlers} onBusyChange={setFormBusy} />
+            )}
+            {payMethod === 'zap' && config && source && configProblems.length === 0 && (
+              <CrossChainZapForm config={config} source={source} mode={mode} handlers={burnHandlers} onBusyChange={setFormBusy} />
+            )}
+
+            {payMethod === 'wallet' && (
+            <>
+            <div>
+              <label htmlFor="deposit-amount" className="label mb-1 block">
+                {text.amount}
+              </label>
+              <input
+                id="deposit-amount"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={amountText}
+                onChange={(event) => setAmountText(event.target.value)}
+                placeholder={text.amountPlaceholder}
+                disabled={!config || inFlight}
+                aria-invalid={amountText !== '' && !amountValid}
+                className="input font-mono text-base"
+              />
+              {amountText !== '' && !amountValid && <p className="text-xs text-red-700 mt-1">{text.amountInvalid}</p>}
+            </div>
 
             {amountValid && config && (
               <div className="rounded-[12px] bg-surface-subtle p-4 text-sm space-y-2" aria-live="polite">
@@ -758,7 +816,6 @@ export default function CrossChainDeposit() {
               </div>
             )}
 
-            <p className="text-xs text-text-muted">{text.ledgerNote}</p>
             {source && <p className="text-xs text-text-muted">{text.gasNote(source.name)}</p>}
 
             <button
@@ -771,6 +828,10 @@ export default function CrossChainDeposit() {
               {address ? text.submit : text.needWallet}
             </button>
             {wallet.accountKind === 'contract' && <p className="text-xs text-red-700">{text.contractWallet}</p>}
+            </>
+            )}
+
+            <p className="text-xs text-text-muted">{text.ledgerNote}</p>
 
             <div aria-live="polite" className="space-y-2 empty:hidden">
               {flowMessage && <p className="text-sm text-text-secondary">{flowMessage}</p>}

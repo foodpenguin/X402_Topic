@@ -463,11 +463,44 @@ export interface GaslessDepositConfig {
   nonceTag: string
 }
 
+/** 來源鏈的代送燒毀（`POST /gasless/burn`）；簽名的鏈是來源鏈，受益人在目標鏈的 Vault。 */
+export interface GaslessBurnConfig {
+  chainId: number
+  router: Address
+  usdc: Address
+  destinationChainId: number
+  destinationDomain: number
+  solver: Address
+  minFee: UsdcAmount
+  minAmount: UsdcAmount
+  maxAmount: UsdcAmount
+  minValiditySeconds: number
+  usdcDomain: UsdcDomain | null
+  feeRecipient: Address
+  /** keccak256("x402.SourceRouter.burnWithAuthorization")；nonce 的第一個欄位 */
+  nonceTag: string
+}
+
 export interface GaslessConfig {
   enabled: boolean
   deposit: GaslessDepositConfig | null
+  burn: GaslessBurnConfig | null
   withdraw: { enabled: boolean; dailyLimit: number | null }
   maxPendingPerAccount: number | null
+}
+
+function parseUsdcDomain(value: unknown, field: string, requestId: string | null): UsdcDomain | null {
+  if (!value) return null
+  const dom = check.asRecord(value, `${field}.usdcDomain`, requestId)
+  if (typeof dom.name !== 'string' || typeof dom.version !== 'string') check.invalid(`${field}.usdcDomain`, requestId)
+  const domain: UsdcDomain = {
+    name: dom.name as string,
+    version: dom.version as string,
+    chainId: Number(dom.chainId),
+    verifyingContract: reqAddress(dom, 'verifyingContract', requestId),
+  }
+  if (!Number.isSafeInteger(domain.chainId)) check.invalid(`${field}.usdcDomain.chainId`, requestId)
+  return domain
 }
 
 export function parseGaslessConfig(body: unknown, requestId: string | null = null): GaslessConfig {
@@ -477,18 +510,7 @@ export function parseGaslessConfig(body: unknown, requestId: string | null = nul
   if (d && typeof d === 'object' && d.enabled === true) {
     const nonce = check.asRecord(d.nonce, 'deposit.nonce', requestId)
     if (typeof nonce.tag !== 'string' || !BYTES32_RE.test(nonce.tag)) check.invalid('deposit.nonce.tag', requestId)
-    let usdcDomain: UsdcDomain | null = null
-    if (d.usdcDomain) {
-      const dom = check.asRecord(d.usdcDomain, 'deposit.usdcDomain', requestId)
-      if (typeof dom.name !== 'string' || typeof dom.version !== 'string') check.invalid('deposit.usdcDomain', requestId)
-      usdcDomain = {
-        name: dom.name as string,
-        version: dom.version as string,
-        chainId: Number(dom.chainId),
-        verifyingContract: reqAddress(dom, 'verifyingContract', requestId),
-      }
-      if (!Number.isSafeInteger(usdcDomain.chainId)) check.invalid('deposit.usdcDomain.chainId', requestId)
-    }
+    const usdcDomain = parseUsdcDomain(d.usdcDomain, 'deposit', requestId)
     deposit = {
       chainId: check.reqCount(d, 'chainId', requestId),
       router: reqAddress(d, 'router', requestId),
@@ -503,10 +525,32 @@ export function parseGaslessConfig(body: unknown, requestId: string | null = nul
       nonceTag: nonce.tag as string,
     }
   }
+  let burn: GaslessBurnConfig | null = null
+  const b = rec.burn as Rec | undefined
+  if (b && typeof b === 'object' && b.enabled === true) {
+    const nonce = check.asRecord(b.nonce, 'burn.nonce', requestId)
+    if (typeof nonce.tag !== 'string' || !BYTES32_RE.test(nonce.tag)) check.invalid('burn.nonce.tag', requestId)
+    burn = {
+      chainId: check.reqCount(b, 'chainId', requestId),
+      router: reqAddress(b, 'router', requestId),
+      usdc: reqAddress(b, 'usdc', requestId),
+      destinationChainId: check.reqCount(b, 'destinationChainId', requestId),
+      destinationDomain: check.reqCount(b, 'destinationDomain', requestId),
+      solver: reqAddress(b, 'solver', requestId),
+      minFee: check.reqAmount(b, 'minFee', requestId),
+      minAmount: check.reqAmount(b, 'minAmount', requestId),
+      maxAmount: check.reqAmount(b, 'maxAmount', requestId),
+      minValiditySeconds: check.reqCount(b, 'minValiditySeconds', requestId),
+      usdcDomain: parseUsdcDomain(b.usdcDomain, 'burn', requestId),
+      feeRecipient: reqAddress(b, 'feeRecipient', requestId),
+      nonceTag: nonce.tag as string,
+    }
+  }
   const w = (rec.withdraw ?? {}) as Rec
   return {
     enabled: rec.enabled === true,
     deposit,
+    burn,
     withdraw: { enabled: w.enabled === true, dailyLimit: typeof w.dailyLimit === 'number' ? w.dailyLimit : null },
     maxPendingPerAccount: typeof rec.maxPendingPerAccount === 'number' ? rec.maxPendingPerAccount : null,
   }
@@ -538,6 +582,8 @@ export interface RelayRequest {
   credit: { onChain: boolean; ledgerApplied: boolean } | null
   /** 出金代送：對應的出金紀錄 */
   withdrawal: { id: string; status: string | null; txHash: string | null } | null
+  /** 跨鏈燒毀：燒毀確認後由來源鏈監看建立跨鏈入金；crossChainDepositId 出現前為 null */
+  burn: { crossChainDepositId: string | null } | null
   replay: boolean
 }
 
@@ -546,6 +592,7 @@ export function parseRelayRequest(body: unknown, requestId: string | null = null
   if (typeof rec.id !== 'string' || rec.id === '') check.invalid('id', requestId)
   const credit = rec.credit && typeof rec.credit === 'object' ? (rec.credit as Rec) : null
   const withdrawal = rec.withdrawal && typeof rec.withdrawal === 'object' ? (rec.withdrawal as Rec) : null
+  const burn = rec.burn && typeof rec.burn === 'object' ? (rec.burn as Rec) : null
   return {
     id: rec.id as string,
     kind: check.statusString(rec.kind),
@@ -570,6 +617,7 @@ export function parseRelayRequest(body: unknown, requestId: string | null = null
           txHash: check.optTxHash(withdrawal, 'txHash'),
         }
       : null,
+    burn: burn ? { crossChainDepositId: typeof burn.crossChainDepositId === 'string' ? burn.crossChainDepositId : null } : null,
     replay: rec.replay === true,
   }
 }
@@ -593,13 +641,24 @@ export async function submitGaslessDeposit(payload: GaslessDepositSubmission, op
   return parseRelayRequest(body, requestId)
 }
 
+export interface GaslessBurnSubmission extends GaslessDepositSubmission {
+  maxFee: string
+  minFinalityThreshold: number
+}
+
+/** `POST /gasless/burn`：來源鏈的代送燒毀。同一份簽名重送時回傳同一筆請求（replay=true）。 */
+export async function submitGaslessBurn(payload: GaslessBurnSubmission, options: FetchOptions = {}): Promise<RelayRequest> {
+  const { body, requestId } = await apiPost('/gasless/burn', payload, options)
+  return parseRelayRequest(body, requestId)
+}
+
 export async function fetchRelayRequest(id: string, options: FetchOptions = {}): Promise<RelayRequest> {
   if (!/^[0-9a-fA-F-]{36}$/.test(id)) throw new ApiError({ kind: 'config', message: t("代送請求編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/gasless/requests/${id}`, options)
   return parseRelayRequest(body, requestId)
 }
 
-// ── Zap（規格 v3 §14；只用目標鏈的 zapAndDeposit）────────────────────────────
+// ── Zap（規格 v3 §14；目標鏈的 zapAndDeposit 與來源鏈的 zapAndBurn）───────────
 
 export interface ZapToken {
   address: Address
@@ -622,40 +681,43 @@ export interface ZapSide {
 
 export interface ZapConfig {
   destination: ZapSide | null
+  source: ZapSide | null
   defaultSlippageBps: number
   maxSlippageBps: number
   deadlineSeconds: number
 }
 
+function parseZapSide(value: unknown, field: string, requestId: string | null): ZapSide | null {
+  const d = value as Rec | undefined
+  if (!d || typeof d !== 'object' || d.enabled !== true) return null
+  if (!Array.isArray(d.tokens)) check.invalid(`${field}.tokens`, requestId)
+  return {
+    quotable: d.quotable === true,
+    chainId: check.reqCount(d, 'chainId', requestId),
+    router: reqAddress(d, 'router', requestId),
+    usdc: reqAddress(d, 'usdc', requestId),
+    weth: reqAddress(d, 'weth', requestId),
+    quoter: check.optAddress(d, 'quoter'),
+    tokens: (d.tokens as unknown[]).map((item) => {
+      const t = check.asRecord(item, 'token', requestId)
+      if (typeof t.symbol !== 'string' || typeof t.decimals !== 'number') check.invalid('token', requestId)
+      return {
+        address: reqAddress(t, 'address', requestId),
+        symbol: (t.symbol as string).slice(0, 12),
+        decimals: t.decimals as number,
+        native: t.native === true,
+        test: t.test === true,
+      }
+    }),
+  }
+}
+
 export function parseZapConfig(body: unknown, requestId: string | null = null): ZapConfig {
   const rec = check.asRecord(body, 'zap', requestId)
-  const d = rec.destination as Rec | undefined
-  let destination: ZapSide | null = null
-  if (d && typeof d === 'object' && d.enabled === true) {
-    if (!Array.isArray(d.tokens)) check.invalid('destination.tokens', requestId)
-    destination = {
-      quotable: d.quotable === true,
-      chainId: check.reqCount(d, 'chainId', requestId),
-      router: reqAddress(d, 'router', requestId),
-      usdc: reqAddress(d, 'usdc', requestId),
-      weth: reqAddress(d, 'weth', requestId),
-      quoter: check.optAddress(d, 'quoter'),
-      tokens: (d.tokens as unknown[]).map((item) => {
-        const t = check.asRecord(item, 'token', requestId)
-        if (typeof t.symbol !== 'string' || typeof t.decimals !== 'number') check.invalid('token', requestId)
-        return {
-          address: reqAddress(t, 'address', requestId),
-          symbol: (t.symbol as string).slice(0, 12),
-          decimals: t.decimals as number,
-          native: t.native === true,
-          test: t.test === true,
-        }
-      }),
-    }
-  }
   const num = (key: string, fallback: number) => (typeof rec[key] === 'number' ? (rec[key] as number) : fallback)
   return {
-    destination,
+    destination: parseZapSide(rec.destination, 'destination', requestId),
+    source: parseZapSide(rec.source, 'source', requestId),
     defaultSlippageBps: num('defaultSlippageBps', 50),
     maxSlippageBps: num('maxSlippageBps', 500),
     deadlineSeconds: num('deadlineSeconds', 600),
@@ -684,6 +746,8 @@ export interface ZapQuote {
   /** Gateway 的路徑說明；畫面一律顯示由 swaps[0].path 解碼的路徑，這裡只用來核對兩者一致（N-7） */
   route: { path: string; tokens: Address[]; fees: number[] }
   quotedAtBlock: number | null
+  /** 只有跨鏈 Zap：燒毀的條件（Circle 費用上限依試算估計） */
+  burn: { mode: string; minFinalityThreshold: number; maxFee: string; destinationChainId: number } | null
 }
 
 export function parseZapQuote(body: unknown, requestId: string | null = null): ZapQuote {
@@ -696,6 +760,17 @@ export function parseZapQuote(body: unknown, requestId: string | null = null): Z
   if (rec.approval) {
     const a = check.asRecord(rec.approval, 'approval', requestId)
     approval = { token: reqAddress(a, 'token', requestId), spender: reqAddress(a, 'spender', requestId), amount: check.reqAmount(a, 'amount', requestId) }
+  }
+  let burn: ZapQuote['burn'] = null
+  if (rec.burn) {
+    const b = check.asRecord(rec.burn, 'burn', requestId)
+    if (typeof b.mode !== 'string') check.invalid('burn.mode', requestId)
+    burn = {
+      mode: b.mode as string,
+      minFinalityThreshold: check.reqCount(b, 'minFinalityThreshold', requestId),
+      maxFee: check.reqAmount(b, 'maxFee', requestId),
+      destinationChainId: check.reqCount(b, 'destinationChainId', requestId),
+    }
   }
   return {
     chainId: check.reqCount(rec, 'chainId', requestId),
@@ -720,17 +795,21 @@ export function parseZapQuote(body: unknown, requestId: string | null = null): Z
       fees: (route.fees as unknown[]).filter((f): f is number => typeof f === 'number'),
     },
     quotedAtBlock: check.optCount(rec, 'quotedAtBlock', requestId),
+    burn,
   }
 }
 
-/** `GET /zap/quote`：唯讀試算（Uniswap QuoterV2）。tokenIn 為 'ETH' 或 ERC-20 地址；amountIn 為最小單位整數字串。 */
+/**
+ * `GET /zap/quote`：唯讀試算（Uniswap QuoterV2）。tokenIn 為 'ETH' 或 ERC-20 地址；amountIn 為最小單位整數字串。
+ * chainId 是目標鏈時為同鏈 Zap，是來源鏈時為跨鏈 Zap（mode 只用於跨鏈）。
+ */
 export async function fetchZapQuote(
-  args: { chainId: number; tokenIn: string; amountIn: string; slippageBps: number },
+  args: { chainId: number; tokenIn: string; amountIn: string; slippageBps: number; mode?: 'solver' | 'fast' },
   options: FetchOptions = {}
 ): Promise<ZapQuote> {
   const { body, requestId } = await apiGet('/zap/quote', {
     ...options,
-    query: { chainId: args.chainId, tokenIn: args.tokenIn, amountIn: args.amountIn, slippageBps: args.slippageBps },
+    query: { chainId: args.chainId, tokenIn: args.tokenIn, amountIn: args.amountIn, slippageBps: args.slippageBps, mode: args.mode },
   })
   return parseZapQuote(body, requestId)
 }

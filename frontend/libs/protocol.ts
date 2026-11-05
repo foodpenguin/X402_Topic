@@ -115,6 +115,52 @@ export function depositRouterNonce(args: {
   )
 }
 
+/** SourceRouter 的 nonce 標籤：前端自行計算，不採用 Gateway 回報的值（兩者不同即停止）。 */
+export const BURN_TAG: Hex = keccak256(stringToBytes('x402.SourceRouter.burnWithAuthorization'))
+
+/**
+ * 與 SourceRouter.burnNonce 相同：
+ * keccak256(abi.encode(BURN_TAG, chainId, router, beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold, salt))。
+ * 代送者更改受益人、手續費、收款人、Circle 費用上限或 finality 時，Router 算出的 nonce 就不是使用者簽過的，USDC 會拒絕。
+ */
+export function sourceRouterBurnNonce(args: {
+  chainId: number
+  router: string
+  beneficiary: string
+  fee: bigint
+  feeRecipient: string
+  maxFee: bigint
+  minFinalityThreshold: number
+  salt: string
+}): Hex {
+  return keccak256(
+    encodeAbiParameters(
+      [
+        { type: 'bytes32' },
+        { type: 'uint256' },
+        { type: 'address' },
+        { type: 'address' },
+        { type: 'uint256' },
+        { type: 'address' },
+        { type: 'uint256' },
+        { type: 'uint32' },
+        { type: 'bytes32' },
+      ],
+      [
+        BURN_TAG,
+        BigInt(args.chainId),
+        args.router as Address,
+        args.beneficiary as Address,
+        args.fee,
+        args.feeRecipient as Address,
+        args.maxFee,
+        args.minFinalityThreshold,
+        args.salt as Hex,
+      ]
+    )
+  )
+}
+
 export function receiveAuthorizationTypedData(args: {
   usdcDomain: { name: string; version: string; chainId: number; verifyingContract: string }
   from: string
