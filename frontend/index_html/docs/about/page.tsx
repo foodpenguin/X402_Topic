@@ -35,7 +35,7 @@ export default function AboutPage() {
           <li>
             <span className="font-medium text-ink">{t("純支付介面")}</span>{t("：協議只處理鏈上資金託管與結算、鏈下支付憑證與用量結算，以及支付爭議；服務內容與資料傳輸由交易雙方自行處理。")}</li>
           <li>
-            <span className="font-medium text-ink">{t("無須許可加入")}</span>{t("：供應商依規則質押即可上架，使用者依規則入金即可消費，不需要人工審批或白名單。")}</li>
+            <span className="font-medium text-ink">{t("無須許可加入")}</span>{t("：供應商依規則質押即可上架，使用者依規則入金即可消費，不需要人工審批或白名單；簽發憑證仍需 Gateway 附署，跨鏈入金的墊付走白名單 Solver。")}</li>
           <li>
             <span className="font-medium text-ink">{t("降低信任依賴")}</span>{t("：Gateway 不配合或不可用時，使用者以鏈上退出（Exit）、供應商以自存證據自行結算，仍能取回應得的資金。")}</li>
         </ul>
@@ -72,6 +72,7 @@ export default function AboutPage() {
 
       <DocSection id="status" title={t("目前階段")}>
         <p>
+          {t("目前部署的合約早於 2026-10-27 的修正，細節見「安全與審查」。")}{' '}
           {t("Base Sepolia 測試網部署，合約治理為單一管理者、沒有 timelock（已揭露的信任假設），尚未經第三方安全審計。 主網需先完成 timelock、外部審計與升級治理門檻。請勿存入有價值的資產。")}</p>
       </DocSection>
     </DocsLayout>

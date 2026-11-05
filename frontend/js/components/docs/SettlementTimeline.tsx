@@ -15,7 +15,7 @@ const STOPS = lazy(() => ([
 const LANES = lazy(() => ([
   { label: t("憑證有效"), from: 0, to: 22, tone: 'bg-sky-100 text-sky-900' },
   { label: t("回報寬限"), from: 22, to: 36, tone: 'bg-marigold text-ink' },
-  { label: t("階段一：需 Gateway 附署"), from: 22, to: 62, tone: 'bg-sage text-ink' },
+  { label: t("階段一：需 Gateway 附署"), from: 0, to: 62, tone: 'bg-sage text-ink' },
   { label: t("階段二：供應商自行結算"), from: 62, to: 86, tone: 'bg-brand text-ink' },
   { label: t("不能結算"), from: 86, to: 100, tone: 'bg-surface-muted text-text-secondary' },
 ]))

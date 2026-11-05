@@ -19,9 +19,9 @@ export const homeText = lazy(() => ({
     { value: '15 ms', label: t("取得憑證後每次呼叫"), note: t("中位數，Base Sepolia") },
     { value: t("33 秒"), label: t("跨鏈入金到 Vault"), note: t("Solver 墊付中位數，Sepolia → Base") },
     { value: '30 / 30', label: t("三方對帳無差異"), note: t("測試網連續運轉 14 小時") },
-    { value: '295', label: t("合約測試"), note: t("另有 119 項真實環境整合測試") },
+    { value: '317', label: t("合約測試"), note: t("另有 175 項真實環境整合測試") },
   ],
-  metricsSource: t("數據取自專案評估報告（2026-10）。"),
+  metricsSource: t("延遲與對帳數據取自專案評估報告（2026-10）；測試數取自 2026-11-02 的 CI。"),
   steps: {
     title: t("一筆微支付，四個關卡"),
     hint: t("往下捲動，卡片會一張張疊上來。"),
@@ -47,7 +47,7 @@ export const homeText = lazy(() => ({
     title: t("設計原則"),
     items: [
       { title: t("純支付介面"), body: t("只處理託管、憑證、結算與支付爭議。") },
-      { title: t("無須許可加入"), body: t("質押即上架，入金即可使用，不需審核。") },
+      { title: t("無須許可加入"), body: t("質押即上架，入金即可使用，不需審核；簽發憑證仍需 Gateway 附署。") },
       { title: t("不依賴 Gateway 的退路"), body: t("Gateway 停擺時仍可自行結算或 Exit 取回資金。") },
     ],
   },
@@ -64,10 +64,10 @@ export const homeText = lazy(() => ({
     body: t("研究計畫的測試網部署。"),
     verified: [
       t("核心流程、跨鏈入金、Gasless 與 Zap 已在 Base Sepolia 以腳本與 SDK 實跑"),
-      t("出金、自行結算、Exit、爭議已在測試網以腳本與 SDK 驗證"),
+      t("出金、自行結算、Exit、爭議已在測試網以腳本與 SDK 驗證（目前部署的舊版合約）"),
       t("內部審查的發現已處理或列為限制"),
     ],
-    limits: [t("單一管理者治理，測試網無 timelock"), t("尚未經第三方安全審計"), t("跨鏈入金依賴 Circle CCTP"), t("本網站的錢包操作尚未以真實錢包完整驗收")],
+    limits: [t("單一管理者治理，測試網無 timelock"), t("尚未經第三方安全審計"), t("測試網合約早於 2026-10-27 的修正，新版尚未部署"), t("跨鏈入金依賴 Circle CCTP"), t("依賴 Privy（Email 錢包）與公開 RPC"), t("本網站的錢包操作尚未以真實錢包完整驗收")],
     link: t("查看安全與審查"),
   },
   cta: {
