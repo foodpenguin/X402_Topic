@@ -75,7 +75,7 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
         <AddressAvatar address={p.address} size={40} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="truncate text-lg font-semibold text-ink">{host ?? shortAddress(p.address)}</h2>
+            <h2 className="truncate text-lg font-bold text-ink">{host ?? shortAddress(p.address)}</h2>
             {p.isActive ? (
               <StatusBadge tone="success" title={t("已質押註冊，可接受新憑證")}>
                 {t("運行中")}</StatusBadge>
@@ -93,7 +93,7 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums">
             <Usdc value={p.stakeAmount} />
           </p>
-          <p className="mt-1 text-xs text-[#D9C7A8]">{t("爭議退款不足時由質押補足")}</p>
+          <p className="mt-1 text-xs text-on-dark">{t("爭議退款不足時由質押補足")}</p>
         </div>
         <div className="rounded-[14px] bg-surface-muted p-5">
           <p className="font-pixel text-[11px] text-text-muted">{t("EARNED · 累計收益")}</p>
@@ -207,7 +207,7 @@ export default function ProvidersView() {
             </div>
 
             {loading && (
-              <ul className="divide-y divide-line" aria-busy="true">
+              <ul className="divide-y-2 divide-dashed divide-line" aria-busy="true">
                 {[0, 1, 2, 3].map((i) => (
                   <li key={i} className="flex items-center gap-3 px-4 py-3.5">
                     <span className="skeleton h-7 w-7 rounded-full" />

@@ -28,7 +28,7 @@ import { useConsole } from '@/libs/hooks/useConsole'
 import { useGaslessConfig } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession } from '@/libs/hooks/useTxFlow'
 import { FlowError, verifyDeployment } from '@/libs/onchain'
-import { DEPOSIT_TAG, depositRouterNonce, randomBytes32, receiveAuthorizationTypedData } from '@/libs/protocol'
+import { DEPOSIT_TAG, depositRouterNonce, randomBytes32, receiveAuthorizationTypedData, usdcDomainMatches } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 import { pollRelay, sameAddress as same, sleep } from '@/libs/relay'
 
@@ -86,6 +86,8 @@ export default function GaslessDeposit() {
         if (!domain || !same(domain.verifyingContract, usdc) || domain.chainId !== meta.chainId) {
           throw new FlowError(t("USDC 的簽名 domain 與 Vault 的 USDC 不符，沒有簽名。"))
         }
+        const separator = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'DOMAIN_SEPARATOR' })
+        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名 domain 與 Vault 的 USDC 不符，沒有簽名。"))
         const balance = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
         if (balance < amount) throw new FlowError(t("錢包中只有 {0} USDC。", formatUsdc(balance.toString())))
         const salt = randomBytes32()
@@ -196,7 +198,7 @@ export default function GaslessDeposit() {
                 hint={t("單筆 {0}～{1} USDC", formatUsdc(config.minAmount), formatUsdc(config.maxAmount))}
                 disabled={flow.busy}
               />
-              <dl className="space-y-1.5 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
+              <dl className="space-y-1.5 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm">
                 <div className="flex justify-between">
                   <dt className="text-text-secondary">{t("代送手續費（從金額扣除）")}</dt>
                   <dd className="tabular-nums text-ink">{formatUsdc(config.minFee)} USDC</dd>

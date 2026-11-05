@@ -53,9 +53,9 @@ export default function HomePage() {
           <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
             {text.metrics.map((metric, index) => (
               <div key={metric.label} className={`rounded-[14px] bg-ink-soft px-5 py-5 text-surface-subtle ${index === 0 ? 'brackets' : ''}`}>
-                <dt className="text-sm text-[#D9C7A8]">{metric.label}</dt>
+                <dt className="text-sm text-on-dark">{metric.label}</dt>
                 <dd className="mt-1 font-mono text-3xl font-bold tracking-tight tabular-nums">{metric.value}</dd>
-                <dd className="mt-1 text-xs text-[#D9C7A8]">{metric.note}</dd>
+                <dd className="mt-1 text-xs text-on-dark">{metric.note}</dd>
               </div>
             ))}
           </dl>
@@ -97,7 +97,7 @@ export default function HomePage() {
               <div key={pillar.title} className="border-t-2 border-dashed border-marigold pt-5">
                 <p className="font-pixel text-xs text-marigold">RULE 0{index + 1}</p>
                 <h3 className="mt-2 font-semibold">{pillar.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#D9C7A8]">{pillar.body}</p>
+                <p className="mt-2 text-sm leading-relaxed text-on-dark">{pillar.body}</p>
               </div>
             ))}
           </div>
@@ -106,7 +106,7 @@ export default function HomePage() {
 
       {/* 使用對象 */}
       <section className="page py-16 md:py-20">
-        <h2 className="text-2xl font-semibold tracking-tight text-ink">{text.audiences.title}</h2>
+        <h2 className="text-2xl font-extrabold tracking-tight text-ink">{text.audiences.title}</h2>
         <div className="mt-8 grid gap-4 md:grid-cols-3">
           {text.audiences.items.map((item) => (
             <Link key={item.title} href={item.href} className="card card-interactive group flex flex-col p-6">
@@ -124,7 +124,7 @@ export default function HomePage() {
       <section className="page pb-16 md:pb-20">
         <div className="card receipt grid gap-8 rounded-b-none p-6 md:grid-cols-[16rem_1fr_1fr] md:p-8">
           <div>
-            <h2 className="text-lg font-semibold text-ink">{text.trust.title}</h2>
+            <h2 className="text-lg font-bold text-ink">{text.trust.title}</h2>
             <p className="mt-1 text-sm text-text-secondary">{text.trust.body}</p>
             <Link href="/docs/audit" className="link mt-4 inline-block text-sm">
               {text.trust.link}
@@ -153,14 +153,14 @@ export default function HomePage() {
       <section className="page">
         <div className="flex flex-col items-start justify-between gap-6 rounded-[20px] bg-ink-soft px-6 py-10 text-surface-subtle md:flex-row md:items-center md:px-10">
           <div>
-            <h2 className="text-xl font-semibold tracking-tight">{text.cta.title}</h2>
-            <p className="mt-1 text-sm text-[#D9C7A8]">{text.cta.body}</p>
+            <h2 className="text-xl font-bold tracking-tight">{text.cta.title}</h2>
+            <p className="mt-1 text-sm text-on-dark">{text.cta.body}</p>
           </div>
           <div className="flex flex-wrap gap-3">
             <Link href="/deposit" className="btn-primary btn-lg">
               {text.cta.primary}
             </Link>
-            <Link href="/providers" className="btn btn-lg bg-white/10 text-surface-subtle hover:bg-white/20">
+            <Link href="/providers" className="btn btn-lg bg-surface-subtle/10 text-surface-subtle hover:bg-surface-subtle/20">
               {text.cta.secondary}
             </Link>
           </div>

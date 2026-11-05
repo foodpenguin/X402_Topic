@@ -18,6 +18,8 @@ const config: Config = {
     extend: {
       colors: {
         ink: { DEFAULT: v('ink'), soft: v('ink-soft') },
+        'on-dark': v('on-dark'),
+        'ember-deep': v('ember-deep'),
         brand: { DEFAULT: v('brand'), soft: v('brand-soft'), line: v('brand-line') },
         surface: { DEFAULT: v('surface'), subtle: v('surface-subtle'), muted: v('surface-muted') },
         line: { DEFAULT: v('line'), strong: v('line-strong') },
@@ -55,25 +57,8 @@ const config: Config = {
           secondary: v('text-secondary'),
           muted: v('text-muted'),
         },
-
-        // 舊名稱沿用（尚未改寫的元件仍在使用），對應到新色票
-        'canvas-base': '#FAF3E1',
-        'intent-amber': '#FA8112',
-        'solar-flare': '#F4AE52',
-        'text-warm': '#46362A',
-        'warm-base': '#46362A',
-        bg: {
-          base: '#FAF3E1',
-          alt: '#FAF3E1',
-          soft: '#F5E7C6',
-          card: '#FFFBF2',
-          surface: '#F5E7C6',
-        },
-        border: {
-          dim: '#F5E7C6',
-          light: '#EBDDBE',
-          DEFAULT: '#EBDDBE',
-        },
+        // 只寫 border 不指定顏色時的預設色
+        border: { DEFAULT: '#EBDDBE' },
       },
       fontFamily: {
         display: ['Archivo', '"Noto Sans TC"', 'system-ui', 'sans-serif'],

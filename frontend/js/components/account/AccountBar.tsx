@@ -39,7 +39,7 @@ export default function AccountBar({ account, walletNotice = true }: { account: 
       )}
 
       {account.mode === 'watch' ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-sky-50 px-4 py-3 text-sm">
           <Eye size={16} className="text-sky-700" aria-hidden />
           <span className="font-medium text-sky-900">{t("唯讀檢視")}</span>
           <span className="inline-flex items-center gap-2">

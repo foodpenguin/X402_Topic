@@ -49,7 +49,7 @@ export default function NetworkStatus({ compact = false }: { compact?: boolean }
     case 'offline':
       tone = 'bad'
       label = t("Gateway 停機")
-      detail = t("只開放 Exit、續送出金憑證與爭議的鏈上操作（使用釘選的合約位址）")
+      detail = t("只開放 Exit、續送出金憑證、自行結算與爭議的鏈上操作（使用釘選的合約位址）")
       break
     case 'deployment-mismatch':
       tone = 'bad'
@@ -76,7 +76,7 @@ export default function NetworkStatus({ compact = false }: { compact?: boolean }
 
   return (
     <span
-      className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary"
+      className="inline-flex items-center gap-2 rounded-full bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary"
       title={detail}
     >
       <span className={`dot ${toneClass[tone]}`} aria-hidden />

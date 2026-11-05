@@ -62,11 +62,11 @@ export default function Drawer({
               {code && getLang() !== 'en' && <span className="mr-2 font-pixel text-xs font-normal text-marigold">{code}</span>}
               {title}
             </h2>
-            {subtitle && <div className="mt-0.5 text-xs text-[#D9C7A8]">{subtitle}</div>}
+            {subtitle && <div className="mt-0.5 text-xs text-on-dark">{subtitle}</div>}
           </div>
           <button
             type="button"
-            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-surface-subtle transition-colors hover:bg-white/10"
+            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-surface-subtle transition-colors hover:bg-surface-subtle/10"
             onClick={onClose}
             aria-label={t("關閉明細")}
           >

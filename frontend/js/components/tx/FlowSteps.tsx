@@ -6,7 +6,8 @@ import { AlertCircle, Check, LoaderCircle, Minus, X } from 'lucide-react'
 import { TxHashLink } from '@/js/components/ui/primitives'
 import type { FlowStatus, FlowStep } from '@/libs/hooks/useTxFlow'
 
-function StepIndex({ step, index }: { step: FlowStep; index: number }) {
+/** 步驟節點（跨鏈入金的進度也用這個，全站的步驟長得一樣） */
+export function StepIndex({ step, index }: { step: Pick<FlowStep, 'state'>; index: number }) {
   switch (step.state) {
     case 'done':
       return (
@@ -22,7 +23,7 @@ function StepIndex({ step, index }: { step: FlowStep; index: number }) {
       )
     case 'failed':
       return (
-        <span className="step-index node-shake border-0 bg-red-600 text-white" aria-hidden>
+        <span className="step-index node-shake border-0 bg-red-600 text-surface" aria-hidden>
           <X size={13} strokeWidth={3} />
         </span>
       )

@@ -10,7 +10,7 @@ import { t, lazy } from '@/libs/i18n'
  */
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Check, Copy } from 'lucide-react'
 import { PixelBurst } from '@/js/components/ui/Motion'
 
@@ -164,13 +164,24 @@ export default function DocsLayout({
   const hasToc = ids.length > 0
   const chapter = NAV.findIndex((item) => item.href === pathname) + 1
 
+  // 手機上目錄是橫向捲動的列：把目前的章節捲到中央。只動這一列的橫向位置，頁面本身不跟著捲。
+  const navList = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    const list = navList.current
+    const current = list?.querySelector('[aria-current="page"]')
+    if (!list || !current) return
+    const listBox = list.getBoundingClientRect()
+    const box = current.getBoundingClientRect()
+    list.scrollLeft += box.left - listBox.left - (listBox.width - box.width) / 2
+  }, [pathname])
+
   return (
     <div className="mx-auto w-full max-w-[100rem] px-4 py-8 md:px-8 md:py-12 2xl:px-12">
       <div
-        className={`grid gap-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10 2xl:gap-14 ${hasToc ? 'xl:grid-cols-[13rem_minmax(0,1fr)_14rem]' : ''}`}
+        className={`grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10 2xl:gap-14 ${hasToc ? 'xl:grid-cols-[13rem_minmax(0,1fr)_14rem]' : ''}`}
       >
-        <nav aria-label={t("文件")} className="lg:sticky lg:top-24 lg:self-start">
-          <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
+        <nav aria-label={t("文件")} className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+          <ul ref={navList} className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
             {NAV.map((item, index) => {
               const isActive = pathname === item.href
               return (
@@ -277,7 +288,7 @@ export function DocTable({ head, rows }: { head: string[]; rows: ReactNode[][] }
         <thead className="bg-surface-muted">
           <tr>
             {head.map((cell) => (
-              <th key={cell} className="whitespace-nowrap px-5 py-3 text-[0.8125rem] font-semibold text-text-secondary">
+              <th key={cell} className="whitespace-nowrap px-5 py-3 font-pixel text-[11px] font-normal uppercase tracking-[0.06em] text-text-muted">
                 {cell}
               </th>
             ))}
@@ -318,7 +329,7 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
           <span className="h-2.5 w-2.5 rounded-[2px] bg-brand" aria-hidden />
           <span className="h-2.5 w-2.5 rounded-[2px] bg-marigold" aria-hidden />
           <span className="h-2.5 w-2.5 rounded-[2px] bg-sage" aria-hidden />
-          <span className="ml-2 font-pixel text-[11px] text-[#D9C7A8]">{label ?? ''}</span>
+          <span className="ml-2 font-pixel text-[11px] text-on-dark">{label ?? ''}</span>
         </span>
         <span className="relative inline-flex">
           {copied && <PixelBurst count={8} radius={26} />}
@@ -330,7 +341,7 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
               () => undefined
             )
           }
-          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${copied ? 'text-sage' : 'text-[#D9C7A8] hover:bg-white/10 hover:text-surface-subtle'}`}
+          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${copied ? 'text-sage' : 'text-on-dark hover:bg-surface-subtle/10 hover:text-surface-subtle'}`}
           aria-label={copied ? t("已複製") : t("複製程式碼")}
         >
           {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}

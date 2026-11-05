@@ -5,6 +5,53 @@
 
 ---
 
+## 2026-11-05 · 字體與樣式一致化、小項修正
+
+分支 `feat/provider-self-settle`。
+
+- 樣式（STYLE_DESIGN §6、§7）：文件表頭改像素字；標題字重統一（頁面與區段 800、卡片 700）；金額（`tabular-nums`）一律 Space Mono；分隔改 2px 點線；提示區塊去外框；寫死的顏色改色票（`on-dark`、`ember-deep`）。
+- 跨鏈入金頁改用與其他入金方式相同的標題、標籤與按鈕；移除舊類別與舊色彩別名（FE-FIX-08）。
+- 免 gas 入金簽名前核對 USDC 的 `DOMAIN_SEPARATOR`（A-L14）；爭議找不到時顯示「找不到這筆爭議」（A-L18 的前端部分）。
+- 網站更新紀錄、協議說明與 `DESIGN.md` 更新。
+- 中文標題字重：Noto Sans TC 補載 800，中文不再被取成 900，和英文的 800 相同。
+- 跨鏈入金的進度改用共用的步驟節點與連接線，金額與時間改 Space Mono。
+- 修正手機版文件頁的版面：文件目錄把格線撐到比畫面還寬，文章右側被切掉又不能捲動。全站的 `overflow-x: clip` 會藏住這類溢出，所以量測時要比對每個元素的右緣，只看 `scrollWidth` 量不到。
+- 手機版文件目錄會把目前的章節捲到中央，不再被切到一半；只動目錄列的橫向位置，頁面不跟著捲（375 寬實測 `/docs`、`/docs/api`、`/docs/changelog`）。
+- 已驗證（假 Gateway、假錢包）：英文模式下，22 個畫面在 375 寬、各 8 個畫面在 1280 與 800 寬，比對元素右緣都沒有超出畫面；中文模式下，20 個頁面在 1280 寬比對了字體、標題字重與 `scrollWidth`，15 個頁面在 375 寬比對了元素右緣。標題字重與各角色字體符合規範。免 gas 的 domain 核對：版本正確時簽名 1 次並走完流程，版本錯誤時停在「核對合約」、簽名 0 次。爭議找不到時顯示「找不到這筆爭議」（假 Gateway 回 40401）。跨鏈入金的表單與進度畫面已檢視。USDC 的 `DOMAIN_SEPARATOR` 比對另用 Base Sepolia 的真實值核對過。
+- 未驗證：以上都不是真實 Gateway 與真實錢包的流程；真實跨鏈入金與免 gas 入金沒有實際跑過。
+
+---
+
+## 2026-11-05 · 供應商以證據檔自行結算（FE-REQ-01）
+
+依據：使用者 2026-11-05 要求；規格 v3 §3、§11，AGENTS「停掉 Gateway 後仍須可獨立提交」。規則與 `Backend/sdk/provider/settle.js` 相同。分支 `feat/provider-self-settle`。
+
+### 新增
+
+- **「結算證據」頁加上「以證據檔自行結算」**（`js/components/provider-dashboard/SelfSettleCard.tsx`、`libs/self-settle.ts`）：
+  - 讀入證據檔（檔案只在瀏覽器讀取，不上傳），接受與 SDK 相同的五種形狀。
+  - 逐張顯示狀態：可送出（階段一／階段二）、等待階段二、已結算、已過期限、用量為 0、沒有回報、內容有誤、讀不到鏈上狀態。
+  - 送出前核對合約，以送交易的節點重新判定階段，並逐筆模擬。會被拒的不送；節點出錯時標示結果未知，不說成會被拒。
+  - 依 calldata 大小與 gas 分批，期限早的先送；讀回收據的事件，被拒的憑證顯示原因，可以再送。
+  - 交易結果不明時可重新檢查；鏈上以憑證編號去重，重送不會重複扣款。
+- **Gateway 停機時可用**：`self-settle` 列入離線功能，合約位址用建置時釘選的值；證據檔的鏈或 Vault 不同時不送出。沒有釘選又連不上 Gateway 時，提示改用 `Backend/scripts/provider-settle.js`。
+
+### 限制
+
+- 交易的加價與重送由使用者的錢包處理，不走 §17 的自動重送規則（§17 適用於無人值守的送出者）。
+- 不能處理沒有已簽名用量回報的憑證（要簽 UsageReport，請用 `provider-settle.js --from-payment`）。
+- 模擬只能知道會不會被拒，無法得知原因；上鏈後被拒才有原因代碼。
+
+### 驗證
+
+- `npx tsc --noEmit`：0 錯誤；`npm test`：204／204 通過（新增 `libs/__tests__/self-settle.test.mjs`）；`npm run build`：成功。
+- 測試涵蓋：與 SDK（ethers）編出的 calldata 相同、ABI 與 `abis.generated.json` 相同、拒絕代碼與 `Vault.sol` 相同、時間邊界與合約相同、共用 fixture 的解析。
+- 真實 Base Sepolia：目前部署的 Vault 有 `postSettlement`、`isSettled`、`SETTLEMENT_GRACE`、`SELF_SETTLE_WINDOW`；以 fixture 編出的 calldata 做 `eth_call`，合約能解開並回傳 0 筆成功、1 筆略過（簽名本來就無效）。
+- 假錢包（臨時檢查頁，已刪除）：成功、部分被拒、取消、revert、模擬不過、不同 Vault、壞檔案、標示不完整、Gateway 停機、150 張分成 94＋56 兩筆交易；中英文都檢視過。
+- 未驗證：**還沒有真正結算成功過一筆**。需要有效的三方簽名與真實錢包；假錢包的收據與事件是模擬的。
+
+---
+
 ## 2026-11-05 · 修正網站文案：測試網版本、測試數、管理者權限與外部依賴
 
 依據：審查報告（`origin/claude/lucid-thompson-gnaym6` 的 `REVIEW_DOCS_X402_2026-11.md`）A-H1、A-M1、A-L4、A-L5、A-L10、A-L11，逐項對照合約、鏈上 bytecode 與 CI 紀錄後修改。分支 `fix/site-copy`，尚未合併。

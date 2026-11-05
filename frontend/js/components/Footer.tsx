@@ -7,7 +7,7 @@ import { footerLinks, project, supportedChains } from '@/lang/zh-TW'
 
 export default function Footer() {
   return (
-    <footer className="mt-20 border-t border-line bg-surface">
+    <footer className="mt-20 border-t-2 border-dashed border-line bg-surface">
       <div className="page grid grid-cols-2 gap-8 py-12 md:grid-cols-5">
         <div className="col-span-2 space-y-4">
           <BrandMark withTagline />
@@ -39,7 +39,7 @@ export default function Footer() {
       </div>
 
       {/* 計畫完整名稱（中英文） */}
-      <div className="border-t border-line">
+      <div className="border-t-2 border-dashed border-line">
         <div className="page py-5">
           <p className="eyebrow mb-1.5">{t("研究計畫")}</p>
           <p className="text-sm font-medium text-ink">{project.primary}</p>
@@ -47,7 +47,7 @@ export default function Footer() {
         </div>
       </div>
 
-      <div className="border-t border-line">
+      <div className="border-t-2 border-dashed border-line">
         <div className="page flex flex-col gap-2 py-5 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between">
           <p>{t("© 2026 Settle402 · 研究計畫原型")}</p>
           <p>{t("目前為測試網部署，合約治理為單一管理者、尚未部署 timelock，請勿存入有價值的資產。")}</p>

@@ -130,7 +130,7 @@ export default function CredentialTable({
       </div>
 
       {(view.state === 'loading' || (view.state === 'idle' && waiting)) && (
-        <div aria-busy="true" className="divide-y divide-line">
+        <div aria-busy="true" className="divide-y-2 divide-dashed divide-line">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="flex h-12 items-center gap-4 px-5">
               <span className="skeleton h-5 w-16" />
@@ -226,15 +226,15 @@ export default function CredentialTable({
         />
       )}
       {list && showPagination && list.pagination.totalPages <= 1 && list.data.length > 0 && (
-        <p className="border-t border-line px-5 py-2.5 text-xs text-text-muted">{t("共 {0} 筆", list.pagination.totalItems.toLocaleString(getLang()))}</p>
+        <p className="border-t-2 border-dashed border-line px-5 py-2.5 text-xs text-text-muted">{t("共 {0} 筆", list.pagination.totalItems.toLocaleString(getLang()))}</p>
       )}
       {view.state === 'ready' && view.stale && (
-        <div className="border-t border-line px-5 py-2">
+        <div className="border-t-2 border-dashed border-line px-5 py-2">
           <QueryFootnote view={view} retry={query.retry} />
         </div>
       )}
       {onPageChange && list && list.pagination.page > 1 && list.data.length === 0 && (
-        <div className="border-t border-line px-5 py-3">
+        <div className="border-t-2 border-dashed border-line px-5 py-3">
           <button type="button" className="btn-secondary btn-sm" onClick={() => onPageChange(1)}>
             {t("回到第一頁")}</button>
         </div>

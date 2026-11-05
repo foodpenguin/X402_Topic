@@ -53,11 +53,11 @@ export const envText = lazy(() => ({
   deploymentMismatchTitle: t("部署不符：Gateway 回報的合約位址與建置時釘選的不同，已停止需要 Gateway 的操作"),
   deploymentMismatchDetail: t("請確認 Gateway 與網站是同一個部署（NEXT_PUBLIC_DEPLOYMENT 與 foundry/deployments）。在確認之前不要依 Gateway 提供的任何資訊操作資金。"),
   pinnedFallback:
-    t("Gateway 的資料不可採信，但鏈上退出（Exit）、續送本機已保存的出金憑證，以及爭議的鏈上查詢與操作仍以建置時釘選的合約位址與公開 RPC 運作。"),
+    t("Gateway 的資料不可採信，但鏈上退出（Exit）、續送本機已保存的出金憑證、自行結算，以及爭議的鏈上查詢與操作仍以建置時釘選的合約位址與公開 RPC 運作。"),
   fallbackLabel: (fallback: string | null) => (fallback === 'untrusted' ? t("Gateway 的資料與釘選的部署不符") : t("Gateway 停機中")),
   offlineTitle: t("Gateway 停機中：只開放不需要 Gateway 的鏈上操作"),
   offlineDetail:
-    t("鏈上退出（Exit）、續送本機已保存的出金憑證，以及爭議的鏈上查詢與操作，改用建置時釘選的合約位址與公開 RPC 繼續運作；其餘需要 Gateway 的功能暫停。"),
+    t("鏈上退出（Exit）、續送本機已保存的出金憑證、自行結算，以及爭議的鏈上查詢與操作，改用建置時釘選的合約位址與公開 RPC 繼續運作；其餘需要 Gateway 的功能暫停。"),
   unpinnedDisclosure: t("本網站建置時沒有釘選合約位址：合約位址取自 Gateway 的 /meta，送出前只能在鏈上互相核對，擋不住整組被換掉的合約。"),
   retry: t("重試"),
   retrying: t("重試中…"),
@@ -163,7 +163,6 @@ export const depositText = lazy(() => ({
   stepLedgerDone: t("已反映，可用於取得憑證"),
   stepReimburse: t("Solver 取回資金"),
   stepReimburseWaiting: t("等待 Circle 的證明（與你的餘額無關）"),
-  credited: (amount: string) => t("實收 {0} USDC", amount),
   phaseReorged: t("來源鏈交易已不在主鏈上（被重組）。若交易之後重新被納入，進度會自動恢復。"),
   phaseUnsupported: t("這筆燒毀無法經由本部署完成（例如指定了其他的 destinationCaller）。"),
   phaseAttention: t("這筆 CCTP 訊息未經 Solver 合約就被接收，款項在合約內但尚未入帳，需要營運方處理。"),

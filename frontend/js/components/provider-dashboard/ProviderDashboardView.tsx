@@ -112,7 +112,7 @@ export default function ProviderDashboardView() {
             <EmptyState icon={<Server size={18} />} title={t("此地址尚未註冊為供應商")}>
               {t("質押註冊後即可上架。")}</EmptyState>
             {!watch && (
-              <div className="flex justify-center border-t border-line px-5 py-4">
+              <div className="flex justify-center border-t-2 border-dashed border-line px-5 py-4">
                 <Link href="/provider-dashboard/settings" className="btn-primary btn-sm">
                   <BadgeCheck size={14} aria-hidden />
                   {t("質押並註冊")}</Link>

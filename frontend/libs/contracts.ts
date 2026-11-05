@@ -9,6 +9,7 @@ const address = <const N extends string>(name: N) => ({ name, type: 'address' })
 const uint = <const N extends string>(name: N) => ({ name, type: 'uint256' }) as const
 
 export const ERC20_ABI = [
+  { type: 'function', name: 'DOMAIN_SEPARATOR', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
   { type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
   {
     type: 'function',
@@ -56,6 +57,64 @@ export const VAULT_ABI = [
   },
   { type: 'function', name: 'isPaused', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] },
   { type: 'function', name: 'isSettled', stateMutability: 'view', inputs: [{ name: 'macaroonId', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
+  { type: 'function', name: 'SETTLEMENT_GRACE', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  { type: 'function', name: 'SELF_SETTLE_WINDOW', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  {
+    type: 'function',
+    name: 'postSettlement',
+    stateMutability: 'nonpayable',
+    inputs: [
+      {
+        name: 'items',
+        type: 'tuple[]',
+        components: [
+          {
+            name: 'auth',
+            type: 'tuple',
+            components: [
+              address('user'),
+              address('provider'),
+              { name: 'macaroonId', type: 'bytes32' },
+              uint('maxCap'),
+              uint('chainId'),
+              uint('expiresAt'),
+              uint('nonce'),
+            ],
+          },
+          { name: 'userSig', type: 'bytes' },
+          { name: 'lockAttestation', type: 'bytes' },
+          {
+            name: 'report',
+            type: 'tuple',
+            components: [{ name: 'macaroonId', type: 'bytes32' }, uint('actualAmount'), uint('reportedAt')],
+          },
+          { name: 'providerSig', type: 'bytes' },
+          { name: 'settlementAttestation', type: 'bytes' },
+        ],
+      },
+    ],
+    outputs: [uint('applied'), uint('skipped')],
+  },
+  {
+    type: 'event',
+    name: 'SettlementItemApplied',
+    inputs: [
+      { name: 'macaroonId', type: 'bytes32', indexed: true },
+      { name: 'user', type: 'address', indexed: true },
+      { name: 'provider', type: 'address', indexed: true },
+      uint('amount'),
+      uint('fee'),
+    ],
+  },
+  {
+    type: 'event',
+    name: 'SettlementItemRejected',
+    inputs: [
+      { name: 'macaroonId', type: 'bytes32', indexed: true },
+      { name: 'user', type: 'address', indexed: true },
+      { name: 'reason', type: 'uint8' },
+    ],
+  },
   { type: 'function', name: 'getLastSettledAt', stateMutability: 'view', inputs: [address('provider')], outputs: [{ type: 'uint256' }] },
 ] as const
 

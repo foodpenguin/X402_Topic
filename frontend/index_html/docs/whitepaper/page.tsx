@@ -1,6 +1,6 @@
 'use client'
 
-import { t } from '@/libs/i18n'
+import { t, tn } from '@/libs/i18n'
 import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 import SettlementTimeline from '@/js/components/docs/SettlementTimeline'
 
@@ -66,7 +66,7 @@ export default function WhitepaperPage() {
         <DocSection id="ledger" title={t("帳本")}>
           <p>
             {t("鏈下帳本以 PostgreSQL 為權威，每個資金效果都有唯一操作鍵，重送、重放或區塊重組都不會重複入帳。Redis 只是可重建的快取； 鏈上資產以鏈上為準。每個帳戶的鏈上餘額等於：")}</p>
-          <p className="rounded-lg bg-surface-subtle px-4 py-3 font-mono text-sm text-ink">{t("鏈上餘額 ＝ 可用 ＋ 圈存中 ＋ 已結算待上鏈 ＋ 出金處理中")}</p>
+          <p className="rounded-[12px] bg-surface-subtle px-4 py-3 font-mono text-sm text-ink">{t("鏈上餘額 ＝ 可用 ＋ 圈存中 ＋ 已結算待上鏈 ＋ 出金處理中")}</p>
           <p>
             {t("入帳只來自 Vault 的入金事件，且要等區塊達到 L2 的 safe finality。資料有缺口時，受影響帳戶的簽發與出金會暫停，而不是顯示不確定的餘額。")}</p>
         </DocSection>
@@ -119,6 +119,7 @@ export default function WhitepaperPage() {
             <li>{t("收到憑證時離線驗證：使用者簽名、Gateway 附署者是否有效（直接讀鏈上 Vault）、收款人是自己、未到期且未結算。")}</li>
             <li>{t("服務完成後簽")} <Code>UsageReport</Code>  {t("回報，並立刻保存回應中的結算證據。同一張憑證只能簽一個金額。")}</li>
             <li>{t("Gateway 每小時上鏈後，收入計入 Vault 餘額，可申請出金；Gateway 不可用時改用 Exit。")}</li>
+            <li>{tn("Gateway 不可用時，以保存的證據自行結算：在本網站的「結算證據」頁讀入證據檔，或使用 {0}。到期後 2 小時內需要結算附署，之後的 2 小時不需要；再晚就不能結算。", <Code>Backend/scripts/provider-settle.js</Code>)}</li>
           </ol>
           <p>
             {t("Gateway 對每個供應商設有曝險上限（尚未上鏈的應收不超過質押的倍數），這是風控而非鏈上保證。 期限內始終無法上鏈的款項由供應商承擔（D22）。")}</p>

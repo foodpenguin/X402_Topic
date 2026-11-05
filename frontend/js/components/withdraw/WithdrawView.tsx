@@ -299,7 +299,7 @@ export default function WithdrawView() {
             <div className="card-body space-y-5">
               {gate.notice}
 
-              <div className="grid grid-cols-2 gap-4 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
+              <div className="grid grid-cols-2 gap-4 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm">
                 <div>
                   <p className="label">{t("可出金")}</p>
                   <p className="mt-0.5 font-semibold tabular-nums text-ink">
