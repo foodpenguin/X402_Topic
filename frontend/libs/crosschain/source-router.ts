@@ -5,7 +5,7 @@ import { t } from '@/libs/i18n'
  * 燒毀的受益人、Circle 費用上限與 finality 由使用者的簽名或交易決定，送出後不能更改，所以送出前逐項核對 Gateway 提供的條件：
  *   - Router 要等於建置時釘選的值（N-11）：假 Router 一樣能回報真的 USDC 與 Solver。
  *   - Router 在鏈上回報的 USDC、TokenMessenger、目標 domain 與 Solver，要等於已通過核對的跨鏈設定。
- *   - finality 依使用者選的方式決定；Circle 費用上限不得超過燒毀金額的 1%（BURN_MAX_FEE_BPS），
+ *   - finality 依使用者選的方式決定；Circle 費用上限不得超過燒毀金額的 0.25%（BURN_MAX_FEE_BPS），
  *     Gateway 被入侵時不能把上限調高來吃掉入金。
  */
 import type { GaslessBurnConfig, ZapQuote } from '../api/funds'
@@ -16,7 +16,7 @@ import { sameAddress } from '../relay'
 import { addressToBytes32 } from './index'
 
 /** Circle 費用上限占燒毀金額的上限。Circle 目前的快速轉帳費率遠低於這個值；只用來擋下異常的報價。 */
-export const BURN_MAX_FEE_BPS = 100
+export const BURN_MAX_FEE_BPS = 25
 
 const FINALITY_FAST = 1000
 const FINALITY_STANDARD = 2000
