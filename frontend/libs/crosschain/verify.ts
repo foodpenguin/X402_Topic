@@ -54,14 +54,17 @@ export async function verifySourceRouter(reader: PublicClient, router: string, t
   if (problems.length > 0) throw new FlowError(t("SourceRouter 與目前的部署不一致，已停止：{0}。", problems.join(t("；"))))
 }
 
+/** 憑雜湊向 Gateway 登記跨鏈入金的結果；失敗時款項不會遺失，跨鏈入金頁另提供重試與自行入帳 */
+export type RegisterResult = { ok: true } | { ok: false; message: string }
+
 /** 經 SourceRouter 的燒毀（免 gas、跨鏈 Zap）交給跨鏈入金頁追蹤的介面。 */
 export interface BurnHandlers {
   /** 交易已送出：記下雜湊，之後任何一步失敗都能憑它接續 */
   onBroadcast: (txHash: string) => void
   /** 交易確定沒有生效（revert 或被取代）：清掉記下的雜湊 */
   onCancelled: () => void
-  /** 燒毀已上鏈（或結果未知）：憑雜湊向 Gateway 登記並開始追蹤 */
-  onBurned: (txHash: string) => Promise<void>
+  /** 燒毀已上鏈（或結果未知）：憑雜湊向 Gateway 登記並開始追蹤。登記失敗時回傳 ok: false（不拋出） */
+  onBurned: (txHash: string) => Promise<RegisterResult>
 }
 
 export type BurnReceipt = { status: 'mined'; txHash: string } | { status: 'reverted' } | { status: 'replaced' }

@@ -12,7 +12,7 @@ import { t } from '@/libs/i18n'
  * 預設滑價（只接受畫面上的固定選項）。最少收到另以整組候選路徑核對：瀏覽器自己估價直接路徑與經 WETH 的兩跳，
  * Gateway 選的路徑不得比最佳候選少超過 0.5%。所有期限一律以 /meta 校正過的時鐘判斷。
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Notice from '@/js/components/status/Notice'
 import { fetchZapQuote, type ZapConfig, type ZapQuote, type ZapSide, type ZapToken } from '@/libs/api/funds'
 import { describeApiError, toApiError } from '@/libs/api/errors'
@@ -114,6 +114,8 @@ export function useZapForm(args: {
   const [check, setCheck] = useState<QuoteCheck | null>(null)
   const [quoteError, setQuoteError] = useState<string | null>(null)
   const [quoting, setQuoting] = useState(false)
+  // 每次條件改變或重新報價就加一：回應回來時已不是最新的請求就丟掉，免得以舊條件核對過的報價顯示為可送出
+  const quoteSeq = useRef(0)
 
   useEffect(() => {
     if (!token && tokens.length > 0) setToken(tokens[0])
@@ -124,9 +126,11 @@ export function useZapForm(args: {
   }, [cfg, slippage, slippageChoices])
   // 條件改變時舊報價失效
   useEffect(() => {
+    quoteSeq.current++
     setQuote(null)
     setCheck(null)
     setQuoteError(null)
+    setQuoting(false)
   }, [token, amountText, slippage, mode])
 
   // 小數位以鏈上的 decimals() 為準（ETH 為 18），不採信 /zap/config
@@ -162,24 +166,30 @@ export function useZapForm(args: {
 
   const getQuote = async () => {
     if (!side || !token || amountIn === null || slippage === null || !meta) return
+    const seq = ++quoteSeq.current
+    const current = () => seq === quoteSeq.current
     setQuoting(true)
     setQuoteError(null)
     try {
       const q = await fetchZapQuote({ chainId: side.chainId, tokenIn: token.native ? 'ETH' : token.address, amountIn: amountIn.toString(), slippageBps: slippage, mode })
+      if (!current()) return
       const expected = expectation(signatureTimestamp(meta, Date.now()))
       const result = expected ? validateZapQuote(q, expected) : { ok: false as const, problems: [t("報價條件尚未就緒（Router 的 WETH／USDC 尚未讀到）")] }
       const extra = checkQuote ? checkQuote(q) : []
+      let next: QuoteCheck
       if (!result.ok || !expected) {
-        setCheck({ route: null, problems: [...(result.ok ? [] : result.problems), ...extra], independent: null, best: null })
+        next = { route: null, problems: [...(result.ok ? [] : result.problems), ...extra], independent: null, best: null }
       } else {
         const independent = await independentZapCheck(readClient(chainId as number), quoter, q, expected)
-        setCheck({ route: result.route, problems: [...independent.problems, ...extra], independent: independent.independent, best: independent.best })
+        next = { route: result.route, problems: [...independent.problems, ...extra], independent: independent.independent, best: independent.best }
       }
+      if (!current()) return
+      setCheck(next)
       setQuote(q)
     } catch (error) {
-      setQuoteError(describeApiError(toApiError(error)))
+      if (current()) setQuoteError(describeApiError(toApiError(error)))
     } finally {
-      setQuoting(false)
+      if (current()) setQuoting(false)
     }
   }
 

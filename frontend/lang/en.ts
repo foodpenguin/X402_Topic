@@ -1638,4 +1638,11 @@ export const EN: Record<string, string> = {
   "這兩項功能已在測試網以 API 與 SDK 驗證。本網站的入金頁提供同鏈與跨鏈的 Gasless 與 Zap、出金頁提供免費代送；網站的錢包流程尚未以真實錢包完整驗收。 Zap 送出前會以建置時釘選的 QuoterV2 在瀏覽器獨立估價，核對最少收到的金額；沒有釘選時正式建置停用 Zap。": "Both have been verified on testnet through the API and SDK. On this site, the deposit page offers same-chain and cross-chain Gasless and Zap, and the withdrawal page offers free relaying; the site's wallet flows have not been fully accepted with a real wallet. Before sending, Zap independently quotes in the browser with the QuoterV2 pinned at build time to check the minimum received; without a pin, production builds disable Zap.",
   "跨鏈的免 gas 與 Zap": "Cross-chain no-gas and Zap",
   "跨鏈入金頁新增付款方式：在來源鏈免 gas 簽名授權，或一筆交易把其他代幣換成 USDC 後燒毀；尚待以真實錢包實際入金": "The cross-chain deposit page adds payment methods: sign a no-gas authorization on the source chain, or swap other tokens to USDC and burn them in one transaction; an actual deposit with a real wallet is still pending",
+  "跨鏈設定尚未載入": "The cross-chain settings have not loaded yet",
+  "向 Gateway 登記入金": "Register the deposit with the Gateway",
+  "代送的燒毀交易在 finality 前被重組，Gateway 已用同一份授權重送；改追蹤新的交易 {0}…": "The relayed burn was reorged out before finality, and the Gateway resent it with the same authorization; now tracking the new transaction {0}…",
+  "代送已重送為新的交易 {0}…，但 Gateway 還沒登記：{1}。款項不會遺失，可在下方重試登記或自行入帳。": "The relay was resent as a new transaction {0}…, but the Gateway has not registered it yet: {1}. The funds are not lost; you can retry the registration below or credit it yourself.",
+  "代送的燒毀交易在 finality 前被重組，且沒有重送成功（{0}）。資金沒有變動；請先確認下方的入金紀錄，再決定是否重新入金。": "The relayed burn was reorged out before finality and was not resent successfully ({0}). No funds moved; check the deposit history below before deciding whether to deposit again.",
+  "已上鏈，等待 finality；在那之前若被重組，Gateway 會以同一份授權重送": "On chain, waiting for finality; if it is reorged out before then, the Gateway resends it with the same authorization",
+  "燒毀已上鏈，但 Gateway 還沒登記這筆入金：{0}。款項不會遺失，可在下方重試登記或自行入帳。": "The burn is on chain, but the Gateway has not registered this deposit yet: {0}. The funds are not lost; you can retry the registration below or credit it yourself.",
 }

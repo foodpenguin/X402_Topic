@@ -12,7 +12,9 @@ import { t, lazy } from '@/libs/i18n'
  * USDC 的 domain 能重建鏈上的 DOMAIN_SEPARATOR；本機算的 nonce 與 Router 相同；finality 與 Circle 費用上限符合你選的方式。
  *
  * 送件後請求編號存入 sessionStorage：重新整理後接續追蹤，避免以為沒送出而再簽一次（兩份授權都會生效）。
- * 燒毀上鏈後交給跨鏈入金頁追蹤。代送失敗或 Gateway 停機時資金沒有變動；已簽的授權逾期失效。
+ * 燒毀有 1 個確認（CONFIRMED）就交給跨鏈入金頁登記與追蹤，但請求編號保留到 finalized（§13.4）：在那之前被重組掉時，
+ * Gateway 以同一份授權重送，交易雜湊會改變，這裡改把新的雜湊交給跨鏈入金頁。
+ * 代送失敗或 Gateway 停機時資金沒有變動；已簽的授權逾期失效。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Fuel } from 'lucide-react'
@@ -40,7 +42,7 @@ import { useTxFlow, useWalletSession, type FlowContext } from '@/libs/hooks/useT
 import { FlowError } from '@/libs/onchain'
 import { randomBytes32, receiveAuthorizationTypedData, sourceRouterBurnNonce, usdcDomainMatches } from '@/libs/protocol'
 import type { DeploymentScope } from '@/libs/query-keys'
-import { pollRelay, sameAddress as same } from '@/libs/relay'
+import { pollRelay, sameAddress as same, watchRelayFinality } from '@/libs/relay'
 
 type Address = `0x${string}`
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
@@ -50,6 +52,7 @@ const STEPS = lazy(() => ([
   { key: 'sign', label: t("簽署 USDC 授權（免 gas）") },
   { key: 'submit', label: t("交給 Gateway 代送") },
   { key: 'relay', label: t("代送燒毀上鏈") },
+  { key: 'register', label: t("向 Gateway 登記入金") },
 ]))
 
 function relayKey(scope: DeploymentScope, address: string): string {
@@ -70,12 +73,20 @@ export function hasPendingRelay(scope: DeploymentScope, address: string): boolea
   return readRelayId(relayKey(scope, address)) !== null
 }
 
-function writeRelayId(key: string, id: string | null): void {
+function writeRelayId(key: string, id: string): void {
   try {
-    if (id === null) window.sessionStorage.removeItem(key)
-    else window.sessionStorage.setItem(key, id)
+    window.sessionStorage.setItem(key, id)
   } catch {
     // sessionStorage 不可用時只是重新整理後不會自動接續；入金紀錄仍可找到這筆入金。
+  }
+}
+
+/** 只清掉這一筆：等待 finality 期間使用者可能已送出下一筆，不能把它的編號一起清掉 */
+function clearRelayId(key: string, id: string): void {
+  try {
+    if (readRelayId(key) === id) window.sessionStorage.removeItem(key)
+  } catch {
+    // 同上
   }
 }
 
@@ -139,12 +150,47 @@ export default function CrossChainGaslessForm({
   const receive = quote ? (fronted ? quote.fronted.userAmount : quote.direct.userAmount) : null
 
   useEffect(() => onBusyChange(flow.busy), [flow.busy, onBusyChange])
+  // 處理途中被卸載（例如跨鏈設定重新查詢失敗）時，不能讓跨鏈入金頁一直停在「處理中」；
+  // 代送的請求編號仍在 sessionStorage，表單再次出現時會接續追蹤
+  useEffect(() => () => onBusyChange(false), [onBusyChange])
 
   const key = c.scope && c.address ? relayKey(c.scope, c.address) : null
 
+  // 已交給跨鏈入金頁、但還沒達到 finality 的代送：繼續追蹤，被重組而重送時把新的雜湊交給跨鏈入金頁
+  const [watch, setWatch] = useState<{ id: string; txHash: string; key: string | null } | null>(null)
+  const [watchNotice, setWatchNotice] = useState<{ tone: 'warning' | 'error'; text: string } | null>(null)
+  const handlersRef = useRef(handlers)
+  handlersRef.current = handlers
+  useEffect(() => {
+    if (!watch) return
+    const controller = new AbortController()
+    void (async () => {
+      const outcome = await watchRelayFinality({
+        fetch: () => fetchRelayRequest(watch.id),
+        txHash: watch.txHash,
+        onUpdate: setRequest,
+        onReplaced: async (txHash) => {
+          setWatchNotice({ tone: 'warning', text: t("代送的燒毀交易在 finality 前被重組，Gateway 已用同一份授權重送；改追蹤新的交易 {0}…", txHash.slice(0, 10)) })
+          const result = await handlersRef.current.onBurned(txHash)
+          if (!result.ok) setWatchNotice({ tone: 'warning', text: t("代送已重送為新的交易 {0}…，但 Gateway 還沒登記：{1}。款項不會遺失，可在下方重試登記或自行入帳。", txHash.slice(0, 10), result.message) })
+        },
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      if (outcome.kind === 'finalized') {
+        if (watch.key) clearRelayId(watch.key, watch.id)
+      } else if (outcome.kind === 'failed') {
+        if (watch.key) clearRelayId(watch.key, watch.id)
+        setWatchNotice({ tone: 'error', text: t("代送的燒毀交易在 finality 前被重組，且沒有重送成功（{0}）。資金沒有變動；請先確認下方的入金紀錄，再決定是否重新入金。", outcome.request.status) })
+      }
+      // 逾時：保留請求編號，重新整理後繼續追蹤
+    })()
+    return () => controller.abort()
+  }, [watch])
+
   /** 追蹤代送請求直到燒毀上鏈，再交給跨鏈入金頁（送件後與重新整理後接續共用）。 */
   const track = async (ctx: FlowContext, id: string, initial: RelayRequest | null, storageKey: string | null) => {
-    const txHash = await ctx.step('relay', async () => {
+    const confirmed = await ctx.step('relay', async () => {
       const outcome = await pollRelay({
         fetch: () => fetchRelayRequest(id),
         initial,
@@ -155,19 +201,35 @@ export default function CrossChainGaslessForm({
         },
       })
       if (outcome.kind === 'confirmed') {
-        if (!outcome.request.txHash) throw new FlowError(t("Gateway 回報代送已完成，卻沒有交易雜湊。請到下方最近的跨鏈入金查看。"))
-        return outcome.request.txHash
+        const r = outcome.request
+        if (!r.txHash) throw new FlowError(t("Gateway 回報代送已完成，卻沒有交易雜湊。請到下方最近的跨鏈入金查看。"))
+        if (!r.finalized) ctx.detail('relay', t("已上鏈，等待 finality；在那之前若被重組，Gateway 會以同一份授權重送"))
+        return { txHash: r.txHash, finalized: r.finalized }
       }
       if (outcome.kind === 'failed') {
         const r = outcome.request
-        if (storageKey) writeRelayId(storageKey, null)
+        if (storageKey) clearRelayId(storageKey, id)
         throw new FlowError(t("代送沒有完成（{0}）。資金沒有變動{1}。", r.status, r.lastError ? t("：{0}", r.lastError.slice(0, 120)) : ''))
       }
       // 結果未知：保留請求編號，重新整理後繼續追蹤；不能當成失敗而再簽一次
       throw new FlowError(t("代送等待逾時，結果還不確定。授權過期前仍可能被送出；重新整理會繼續追蹤，請先不要重新簽名。"))
     })
-    if (storageKey) writeRelayId(storageKey, null)
-    await handlers.onBurned(txHash)
+    // 燒毀已上鏈，資金已經離開錢包：清掉輸入，避免誤以為沒送出而再入金一次
+    setAmountText('')
+    try {
+      await ctx.step('register', async () => {
+        const result = await handlers.onBurned(confirmed.txHash)
+        if (!result.ok) throw new FlowError(t("燒毀已上鏈，但 Gateway 還沒登記這筆入金：{0}。款項不會遺失，可在下方重試登記或自行入帳。", result.message))
+      })
+    } finally {
+      // 登記結束後（無論成敗）才開始追蹤 finality，被重組時的重新登記才不會與這次同時進行
+      if (confirmed.finalized) {
+        if (storageKey) clearRelayId(storageKey, id)
+      } else {
+        setWatchNotice(null)
+        setWatch({ id, txHash: confirmed.txHash, key: storageKey })
+      }
+    }
   }
 
   // 重新整理後接續進行中的代送
@@ -187,7 +249,7 @@ export default function CrossChainGaslessForm({
         await track(ctx, id, current, key)
       } catch (error) {
         if (isNotFound(error)) {
-          writeRelayId(key, null)
+          clearRelayId(key, id)
           throw new FlowError(t("Gateway 找不到先前送出的代送請求。請到下方最近的跨鏈入金確認，再決定是否重新入金。"))
         }
         throw error
@@ -208,28 +270,31 @@ export default function CrossChainGaslessForm({
       const prepared = await ctx.step('check', async () => {
         if (problems.length > 0) throw new FlowError(t("{0}，沒有簽名。", problems.join(t("；"))))
         if (termsProblems.length > 0) throw new FlowError(t("{0}，沒有簽名。", termsProblems.join(t("；"))))
-        if (!isLocalChain(config.destination.chainId)) {
-          const solver = await verifySolver({ destinationChainId: config.destination.chainId, solver: config.destination.solver, vault })
-          if (solver !== 'ok') throw new FlowError(solver === 'mismatch' ? text.solverMismatch : text.solverUnverified)
-        }
-        await verifySourceRouter(session.publicClient, burn.router, target)
         const domain = burn.usdcDomain
         const usdc = source.usdc as Address
         if (!domain) throw new FlowError(t("USDC 的簽名 domain 與來源鏈的 USDC 不符，沒有簽名。"))
-        const separator = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'DOMAIN_SEPARATOR' })
-        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名 domain 與來源鏈的 USDC 不符，沒有簽名。"))
-        const balance = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
-        if (balance < amount) throw new FlowError(t("{0} 的錢包中只有 {1} USDC。", chainDisplayName(source.chainId), formatUsdc(balance.toString())))
         const salt = randomBytes32()
         const nonce = sourceRouterBurnNonce({ chainId: source.chainId, router: burn.router, beneficiary: session.account, fee, feeRecipient: burn.feeRecipient, maxFee, minFinalityThreshold, salt })
-        const onChainNonce = await session.publicClient.readContract({
-          address: burn.router as Address,
-          abi: SOURCE_ROUTER_ABI,
-          functionName: 'burnNonce',
-          args: [{ beneficiary: session.account, salt, maxFee, minFinalityThreshold }, fee, burn.feeRecipient as Address],
-        })
+        // 彼此獨立的鏈上讀取同時進行；任何一項不符都不簽名
+        const [solver, , separator, balance, onChainNonce, block] = await Promise.all([
+          isLocalChain(config.destination.chainId)
+            ? Promise.resolve('ok' as const)
+            : verifySolver({ destinationChainId: config.destination.chainId, solver: config.destination.solver, vault }),
+          verifySourceRouter(session.publicClient, burn.router, target),
+          session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'DOMAIN_SEPARATOR' }),
+          session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] }),
+          session.publicClient.readContract({
+            address: burn.router as Address,
+            abi: SOURCE_ROUTER_ABI,
+            functionName: 'burnNonce',
+            args: [{ beneficiary: session.account, salt, maxFee, minFinalityThreshold }, fee, burn.feeRecipient as Address],
+          }),
+          session.publicClient.getBlock(),
+        ])
+        if (solver !== 'ok') throw new FlowError(solver === 'mismatch' ? text.solverMismatch : text.solverUnverified)
+        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名 domain 與來源鏈的 USDC 不符，沒有簽名。"))
+        if (balance < amount) throw new FlowError(t("{0} 的錢包中只有 {1} USDC。", chainDisplayName(source.chainId), formatUsdc(balance.toString())))
         if (!same(onChainNonce, nonce)) throw new FlowError(t("本機計算的 nonce 與 Router 不同，沒有簽名。"))
-        const block = await session.publicClient.getBlock()
         const validity = Math.max(burn.minValiditySeconds + 600, 1800)
         const validBefore = block.timestamp + BigInt(validity)
         ctx.detail('check', t("授權有效到鏈上時間 +{0} 分鐘", Math.round(validity / 60)))
@@ -270,7 +335,6 @@ export default function CrossChainGaslessForm({
         return r
       })
       await track(ctx, accepted.id, accepted, key)
-      setAmountText('')
     })
 
   if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("此部署未啟用跨鏈的免 gas 入金。可改用錢包燒毀。")}</p>
@@ -348,6 +412,7 @@ export default function CrossChainGaslessForm({
           >
             {t("簽名並交給代送")}</TxActionButton>
           {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={explorerUrl(source.chainId)} />}
+          {watchNotice && <Notice tone={watchNotice.tone}>{watchNotice.text}</Notice>}
           {request && <p className="break-all text-2xs text-text-muted">{t("請求編號")} {request.id}</p>}
         </>
       )}

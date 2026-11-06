@@ -57,7 +57,8 @@ import {
   type StepState,
 } from '@/libs/crosschain'
 import { fetchCircleProof } from '@/libs/crosschain/proof'
-import { verifySolver, type BurnHandlers } from '@/libs/crosschain/verify'
+import { burnTermsProblems, finalityFor } from '@/libs/crosschain/source-router'
+import { verifySolver, waitForBurn, type BurnHandlers, type RegisterResult } from '@/libs/crosschain/verify'
 import { dateFromUnixSeconds, formatDateTime, formatUsdc, shortAddress } from '@/libs/format'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 import { useCrossChainConfig, useCrossChainDeposit, useCrossChainDeposits, useCrossChainQuote } from '@/libs/hooks/useCrossChain'
@@ -286,14 +287,22 @@ export default function CrossChainDeposit() {
   // 免 gas 或 Zap 的流程進行中：不能切換付款方式或入帳方式（表單卸載後就不再追蹤）
   const [formBusy, setFormBusy] = useState(false)
   const features = envResult.environment.status === 'ready' ? envResult.environment.meta.features : null
+  // 與表單相同的判斷：/meta 明確啟用才可選（舊版 Gateway 沒有這個旗標時視為未啟用）
+  const gaslessBurnEnabled = features?.gasless?.burn === true
+  const zapSourceEnabled = features?.zap?.source === true
   // 重新整理後有進行中的代送：切到免 gas 接續追蹤
   useEffect(() => {
-    if (scope && address && hasPendingRelay(scope, address)) setPayMethod('gasless')
-  }, [scope, address])
+    if (gaslessBurnEnabled && scope && address && hasPendingRelay(scope, address)) setPayMethod('gasless')
+  }, [scope, address, gaslessBurnEnabled])
   const amount = useMemo(() => parseUsdcInput(amountText), [amountText])
   const amountValid = amount !== null && amount > BigInt(0)
   const quoteQuery = useCrossChainQuote(scope && config ? scope : null, amountValid ? amount.toString() : null, mode)
   const quote = quoteQuery.view.state === 'ready' ? quoteQuery.view.data : null
+  // 燒毀條件寫在交易裡、送出後不能更改：與免 gas、Zap 相同，finality 依你選的方式，Circle 費用上限不得超過燒毀金額的 0.25%
+  const termsProblems = useMemo(
+    () => (quote ? burnTermsProblems({ amount: BigInt(quote.amount), maxFee: BigInt(quote.maxFee), minFinalityThreshold: quote.minFinalityThreshold, mode }) : []),
+    [quote, mode]
+  )
 
   // ── 進行中的入金（重新整理後接續）──
   const [flow, setFlow] = useState<Flow>({ step: 'idle' })
@@ -304,7 +313,7 @@ export default function CrossChainDeposit() {
   const pendingKey = chainScope && address ? storageKey(chainScope, address) : null
 
   const register = useCallback(
-    async (sourceChainId: number, txHash: string, key: string | null): Promise<void> => {
+    async (sourceChainId: number, txHash: string, key: string | null): Promise<RegisterResult> => {
       setFlow({ step: 'registering', txHash })
       let lastError: string | null = null
       for (let attempt = 0; attempt < REGISTER_ATTEMPTS; attempt++) {
@@ -316,12 +325,12 @@ export default function CrossChainDeposit() {
             setStoredPending({ sourceChainId, txHash, depositId: id })
             setTrackedId(id)
             setFlow({ step: 'idle' })
-            return
+            return { ok: true }
           }
           // found=true 但沒有入金：這筆交易不是指向本部署的燒毀
           if (result.found) {
             setFlow({ step: 'error', message: text.phaseUnsupported })
-            return
+            return { ok: false, message: text.phaseUnsupported }
           }
           lastError = null
         } catch (error) {
@@ -329,7 +338,9 @@ export default function CrossChainDeposit() {
         }
         await sleep(REGISTER_INTERVAL_MS)
       }
-      setFlow({ step: 'register-failed', txHash, message: lastError ?? text.registerPending })
+      const message = lastError ?? text.registerPending
+      setFlow({ step: 'register-failed', txHash, message })
+      return { ok: false, message }
     },
     []
   )
@@ -356,6 +367,10 @@ export default function CrossChainDeposit() {
     if (!config || !source || !sourceChain || !address || !quote || !amountValid || !pendingKey) return
     if (BigInt(quote.amount) !== amount) return // 報價與輸入不一致（輸入剛改變）：等新的報價
     if (configProblems.length > 0 || !scope) return
+    if (termsProblems.length > 0) {
+      setFlow({ step: 'error', message: termsProblems.join(t("；")) })
+      return
+    }
     busy.current = true
     try {
       // 在目標鏈上核對 Solver 合約：它必須指向目前部署的 Vault 與 Circle 的合約。
@@ -427,7 +442,7 @@ export default function CrossChainDeposit() {
           usdcAddress,
           solver32,
           BigInt(quote.maxFee),
-          quote.minFinalityThreshold,
+          finalityFor(mode),
           encodeHookData(address, randomSalt()),
         ],
       })
@@ -436,26 +451,14 @@ export default function CrossChainDeposit() {
       setStoredPending({ sourceChainId: source.chainId, txHash, depositId: null })
       setTrackedId(null)
       setFlow({ step: 'confirming', txHash })
-      // 使用者可能在錢包加速（同一筆交易換 gas 價格）或取消（換成另一筆交易）。
-      // 加速：以實際上鏈的雜湊接續。取消或被取代：這筆入金沒有發生。
-      let replacedBy: string | null = null
-      const receipt = await publicClient.waitForTransactionReceipt({
-        hash: txHash,
-        onReplaced: (replacement) => {
-          replacedBy = replacement.reason
-        },
-      })
-      if (replacedBy !== null && replacedBy !== 'repriced') {
+      // 使用者可能在錢包加速（以實際上鏈的雜湊接續）或取消（這筆入金沒有發生）
+      const burned = await waitForBurn(publicClient, txHash)
+      if (burned.status !== 'mined') {
         writePending(pendingKey, null)
-        setFlow({ step: 'error', message: text.txReplaced })
+        setFlow({ step: 'error', message: burned.status === 'replaced' ? text.txReplaced : text.txReverted })
         return
       }
-      if (receipt.status !== 'success') {
-        writePending(pendingKey, null)
-        setFlow({ step: 'error', message: text.txReverted })
-        return
-      }
-      const minedHash = receipt.transactionHash
+      const minedHash = burned.txHash
       if (minedHash !== txHash) {
         writePending(pendingKey, { sourceChainId: source.chainId, txHash: minedHash, depositId: null })
         setStoredPending({ sourceChainId: source.chainId, txHash: minedHash, depositId: null })
@@ -473,7 +476,7 @@ export default function CrossChainDeposit() {
     } finally {
       busy.current = false
     }
-  }, [config, source, sourceChain, address, quote, amountValid, amount, pendingKey, wallet, register, scope, queryClient, configProblems])
+  }, [config, source, sourceChain, address, quote, amountValid, amount, pendingKey, wallet, register, scope, queryClient, configProblems, termsProblems, mode])
 
   // 免 gas 與 Zap 的燒毀交給同一套進度追蹤
   const burnHandlers = useMemo<BurnHandlers>(() => {
@@ -491,12 +494,13 @@ export default function CrossChainDeposit() {
         setStoredPending(null)
       },
       onBurned: async (txHash) => {
-        if (!source) return
+        if (!source) return { ok: false, message: t("跨鏈設定尚未載入") }
         remember(txHash)
         busy.current = true
         try {
-          await register(source.chainId, txHash, pendingKey)
+          const result = await register(source.chainId, txHash, pendingKey)
           if (scope && address) void queryClient.invalidateQueries({ queryKey: queryKeys.crossChainDeposits(scope, address) })
+          return result
         } finally {
           busy.current = false
         }
@@ -633,6 +637,7 @@ export default function CrossChainDeposit() {
     wallet.accountKind !== 'contract' &&
     amountValid &&
     !!quote &&
+    termsProblems.length === 0 &&
     !inFlight
   const flowMessage: string | null = (() => {
     switch (flow.step) {
@@ -703,8 +708,8 @@ export default function CrossChainDeposit() {
                 {(
                   [
                     ['wallet', t("錢包燒毀"), true],
-                    ['gasless', t("免 gas"), features?.gasless?.burn !== false],
-                    ['zap', t("其他代幣"), features?.zap?.source !== false],
+                    ['gasless', t("免 gas"), gaslessBurnEnabled],
+                    ['zap', t("其他代幣"), zapSourceEnabled],
                   ] as const
                 ).map(([value, label, available]) => (
                   <button
@@ -811,6 +816,14 @@ export default function CrossChainDeposit() {
                     </div>
                     <p className="text-xs text-text-muted">{text.etaNote}</p>
                     {config.fees.cctpFeeSource === 'fallback' && <p className="text-xs text-amber-900">{text.feeFallback}</p>}
+                    {termsProblems.length > 0 && (
+                      <div className="space-y-0.5 text-xs text-red-700">
+                        <p className="font-medium">{t("報價沒有通過核對，不能送出：")}</p>
+                        {termsProblems.map((problem) => (
+                          <p key={problem}>{problem}</p>
+                        ))}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
