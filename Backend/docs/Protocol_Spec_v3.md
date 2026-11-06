@@ -341,6 +341,10 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
   - 墊付：`userAmount = amount − maxFee − platformFee − spread`；Solver 墊出 `userAmount + platformFee`，之後收到 `amount − feeExecuted`。
     因 `feeExecuted ≤ maxFee`，報銷額不低於墊出額加價差。
   - 直接入帳：`userAmount = (amount − feeExecuted) − platformFee`，不收價差。
+- `maxFee` 與 `minFinalityThreshold` 寫在燒毀交易（或使用者的簽名）裡，送出後不能更改。三種付款方式（錢包燒毀、§13.2 免 gas、§14 Zap）的前端
+  在簽名或送出前都核對：finality 依使用者選的入帳方式（1000 或 2000），不採信 Gateway 的回報；`maxFee` 不得超過燒毀金額的 0.25%
+  （前端的核對，不是合約規則；Gateway 依 Circle 費率算出的上限約 0.01%）。這是為了在 Gateway 被入侵時，限制它能從入金中吃掉的金額。
+  免 gas 的代送手續費目前沒有同樣的上限（使用者在簽名前看得到金額）。
 - 一筆燒毀只入帳一次：CCTP 以 nonce 防重放；墊付以 `intentId` 去重。墊付與 `settle` 誰先上鏈都不會雙付——
   `settle` 先到則之後的 `fulfillIntent` revert；墊付先到則 `settle` 走報銷。
 - `hookData` 不是恰好 64 bytes、或受益人為零地址／非 EVM 地址時，受益人為來源鏈的呼叫者（`messageSender`）、`salt = 0`。
@@ -536,7 +540,8 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
   總產出不得低於 `minUsdcOut`；超過 `deadline` 即失敗。
 - 輸入必須被完全用掉。池子的流動性不足時 Uniswap 只會成交一部分，而報價合約不會標示部分成交；這時 Router 讓整筆交易失敗
   （`Router__PartialFill`），不會把沒用掉的輸入留在合約裡。使用者應改用較小的金額或別的路徑。
-- 跨鏈 Zap 的燒毀金額是實際換得的 USDC，送出前無法確知；`maxFee` 依報價估計。之後的流程同 §12。
+- 跨鏈 Zap 的燒毀金額是實際換得的 USDC，送出前無法確知；`maxFee` 依報價估計：以試算產出與 Circle 回報的費率計算（快速與標準各用自己的費率，
+  與 `/crosschain/quote` 相同），再加 2% 與 1 個最小單位的餘量；費率為 0 時為 0。之後的流程同 §12。
 
 限制：報價只是試算，實際成交量以鏈上為準。測試網的池子價格是任意的、流動性也可能變動。轉帳時扣費的代幣可以使用，但產出以實收計算。
 Router 沒有 owner，也沒有取回誤轉資金的函式。
