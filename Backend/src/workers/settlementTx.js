@@ -13,10 +13,14 @@ const OPEN = ["PENDING", "SENDING"];
 
 const stateObject = (stx) => (stx.txState && typeof stx.txState === "object" && !Array.isArray(stx.txState) ? stx.txState : {});
 
-/** 第三輪審查之前寫入、還沒有 txState 的列 */
+/**
+ * 需要由項目補上結算期限的列：txState 沒有 settleBy。新列建立時一定帶 settleBy（sendBatch），所以只會是舊列：
+ * 第三輪審查之前寫入、還沒有 txState 的，或被第四輪的程式存回過、有 versions 但沒有 settleBy 的。
+ * 只看有沒有 versions 會漏掉後者，它們永遠不會被放棄，Gateway 在它結案前不送新批次（審查第五輪後的第 1 項）。
+ */
 function isLegacy(stx) {
   const st = stateObject(stx);
-  return !(Array.isArray(st.versions) && st.versions.length);
+  return st.settleBy == null && !st.legacyChecked;
 }
 
 /**
@@ -27,13 +31,16 @@ function isLegacy(stx) {
  *    （見 legacyBroadcasts）：期限之前不放棄（第四輪審查 U-2），期限過後依規則放棄；
  *   - 算不出來（null）時視為從未被接受，讓「連續被拒 N 次」的規則可以生效（第五輪審查 V-4：否則永遠不放棄，
  *     這筆在途期間 Gateway 不送新批次，所有供應商的結算都停住）。呼叫端另外發出告警。
- * 第一次保存後 txState 帶有 versions 與 settleBy，之後不再需要 legacySettleBy。
+ * 第一次保存後 txState 帶有 versions、settleBy（補不上時為 null）與 legacyChecked，之後不再需要 legacySettleBy。
  */
 function recordOf(stx, { legacySettleBy = null } = {}) {
   const st = stateObject(stx);
   const created = stx.createdAt.getTime();
   let versions = Array.isArray(st.versions) && st.versions.length ? st.versions : null;
   let settleBy = st.settleBy ?? null;
+  // 舊列只處理一次（legacyChecked 隨第一次寫回保存）：補不上期限時移除「被接受」的紀錄，若每次讀取都再移除一次，
+  // 之後真的被節點接受的紀錄也會被移除，這筆就永遠不加價、在池中也不會被放棄，結算又會停住
+  const legacy = isLegacy(stx);
   if (!versions) {
     const replacements = Array.isArray(stx.replacements) ? stx.replacements : [];
     const first = versionFromRaw(stx.rawTx, created);
@@ -42,8 +49,13 @@ function recordOf(stx, { legacySettleBy = null } = {}) {
       { ...first, broadcasts: settleBy == null ? [] : legacyBroadcasts(stx.sentAt ? stx.sentAt.getTime() : created) },
       ...replacements.map((r) => versionFromRaw(r.rawTx, Date.parse(r.signedAt) || created)),
     ];
+  } else if (legacy) {
+    // 被第四輪存回過的舊列：versions 已在，期限沒有。補得上就用；補不上時與上面相同，視為從未被接受
+    //（第四輪寫入的「被接受」紀錄可能沒有 legacy 標記，所以移除所有被接受的紀錄，而不是只移除有標記的）
+    settleBy = legacySettleBy;
+    if (settleBy == null) versions = versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !txpool.ACCEPTED_LIKE.has(b.result)) }));
   }
-  return { ...txpool.normalizeRecord({ ...st, nonce: stx.txNonce, versions, settleBy }), _rev: stx.txRev };
+  return { ...txpool.normalizeRecord({ ...st, nonce: stx.txNonce, versions, settleBy, legacyChecked: st.legacyChecked || legacy }), _rev: stx.txRev };
 }
 
 /** 項目的結算期限（Date 或 null）→ 最早的期限（Unix 秒）；沒有任何期限時為 null */

@@ -114,7 +114,7 @@ test('finality 依使用者選的方式決定，不採信 Gateway', () => {
   assert.deepEqual(burnTermsProblems({ ...ok, mode: 'fast', minFinalityThreshold: 1000 }), [])
 })
 
-test('Circle 費用上限：不得超過燒毀金額的 1%，也不得不小於燒毀金額', () => {
+test('Circle 費用上限：不得超過燒毀金額的 0.25%，也不得不小於燒毀金額', () => {
   const base = { amount: BigInt(10_000_000), minFinalityThreshold: 2000, mode: 'solver' }
   const limit = (base.amount * BigInt(BURN_MAX_FEE_BPS)) / BigInt(10_000)
   assert.deepEqual(burnTermsProblems({ ...base, maxFee: BigInt(0) }), [])
@@ -222,9 +222,9 @@ test('跨鏈 Zap 報價：來源鏈與來源鏈的 Router 才會通過，燒毀�
   assert.equal(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, destinationChainId: 1 } }, expected).length, 1)
   assert.equal(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, mode: 'fast' } }, expected).length, 1)
   assert.equal(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, minFinalityThreshold: 1000 } }, expected).length, 1)
-  // Circle 費用上限依「最少收到」核對：超過 1% 就是異常
-  assert.equal(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, maxFee: '248751' } }, expected).length, 1)
-  assert.deepEqual(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, maxFee: '248750' } }, expected), [])
+  // Circle 費用上限依「最少收到」核對：超過 0.25% 就是異常（24,875,000 × 0.25% = 62,187.5）
+  assert.equal(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, maxFee: '62188' } }, expected).length, 1)
+  assert.deepEqual(zapBurnQuoteProblems({ ...quote, burn: { ...quote.burn, maxFee: '62187' } }, expected), [])
 })
 
 test('/zap/config 的 source 與 destination 分開解析', () => {

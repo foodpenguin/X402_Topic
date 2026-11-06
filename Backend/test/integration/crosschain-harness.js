@@ -151,12 +151,17 @@ async function startAttestationService({ sourceProvider, sourceTransmitter }) {
 async function setup(opts = {}) {
   // 建立環境失敗時收掉已經啟動的來源鏈、代理與證明服務（目標鏈的部分由 harness.setup 自己收掉；第四輪審查 U-1）
   const undo = [];
+  // 建立環境途中收到 SIGINT／SIGTERM：收掉來源鏈、代理與證明服務（目標鏈的部分由 harness.setup 自己登記；審查第五輪後的第 10 項）
+  const unhook = harness.onShutdown(() => harness.undoAll(undo));
   try {
     return await _setup(opts, undo);
   } catch (e) {
     harness.trace(`crosschain setup failed: ${e.message}; stopping what was started`);
+    unhook();
     await harness.undoAll(undo);
     throw e;
+  } finally {
+    unhook();
   }
 }
 

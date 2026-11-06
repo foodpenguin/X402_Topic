@@ -152,11 +152,11 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 
 | 功能 | 說明 |
 |---|---|
-| 供應商以證據檔自行送鏈結算 | 目前可匯出證據；送出 `postSettlement` 由參考實作（`Backend/sdk/provider`）負責。介面可加「讀入證據檔 → 送出」 |
 | Exit 挑戰 | 任何人可對結算期限晚於可領取時間的圈存發起 `challenge`；正常情況不會出現，介面暫未提供 |
 | 雙簽罰沒 | `slashEquivocation` 需要兩份衝突的 UsageReport 簽名；明細抽屜已標示衝突，送出介面未做 |
-| 跨鏈 Gasless 燒毀、跨鏈 Zap | 後端已有 `/gasless/burn` 與來源鏈 Zap 報價；目前只做目標鏈的 Gasless 與 Zap |
 | 部署位址釘選 | 2026-10-27 已改為 `NEXT_PUBLIC_DEPLOYMENT`（不是只釘 Vault：DepositRouter 與 QuoterV2 也要釘，否則假 Router 回報真 Vault 照樣過關，N-11），見 §8 |
+
+原本列在這裡的「供應商以證據檔自行送鏈結算」（FE-REQ-01，PR #25）與「跨鏈 Gasless 燒毀、跨鏈 Zap」（FE-REQ-04，PR #26）已於 2026-11-05、2026-11-06 加上介面，兩者都還沒以真實錢包實測，見 [CHANGELOG.md](CHANGELOG.md) 與 [BACKLOG.md](BACKLOG.md)。
 
 ### 5.2 資訊與體驗
 

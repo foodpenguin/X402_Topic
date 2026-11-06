@@ -18,6 +18,8 @@ export const sleep = (ms: number): Promise<void> => new Promise((resolve) => set
 export const RELAY_FAILED_STATUSES: readonly string[] = ['FAILED', 'EXPIRED', 'CANCELLED']
 export const RELAY_POLL_MS = 4_000
 export const RELAY_TIMEOUT_MS = 10 * 60_000
+/** 已確認、等待 finality 的代送最多追蹤多久（來源鏈 Ethereum 約 15 分鐘達到 finality） */
+export const RELAY_FINALITY_TIMEOUT_MS = 45 * 60_000
 
 export type RelayOutcome =
   | { kind: 'confirmed'; request: RelayRequest }
@@ -36,13 +38,15 @@ export async function pollRelay(args: {
   intervalMs?: number
   sleep?: (ms: number) => Promise<void>
   now?: () => number
+  /** 中止後不再查詢，回傳 timeout（呼叫端以 signal.aborted 區分） */
+  signal?: AbortSignal
 }): Promise<RelayOutcome> {
   const now = args.now ?? Date.now
   const wait = args.sleep ?? sleep
   const isDone = args.isDone ?? ((r: RelayRequest) => r.status === 'CONFIRMED')
   const deadline = now() + (args.timeoutMs ?? RELAY_TIMEOUT_MS)
   let latest: RelayRequest | null = args.initial ?? null
-  while (now() < deadline) {
+  while (now() < deadline && !args.signal?.aborted) {
     let fresh: RelayRequest | null = null
     try {
       fresh = await args.fetch()
@@ -58,6 +62,54 @@ export async function pollRelay(args: {
     await wait(args.intervalMs ?? RELAY_POLL_MS)
   }
   return { kind: 'timeout', request: latest }
+}
+
+export type FinalityOutcome =
+  | { kind: 'finalized'; txHash: string }
+  /** 被重組掉後沒有重送成功（授權逾期或被取消）：資金沒有變動 */
+  | { kind: 'failed'; request: RelayRequest }
+  /** 逾時或被中止：結果未知 */
+  | { kind: 'timeout' }
+
+/**
+ * 代送回報 CONFIRMED（1 個確認）之後繼續追蹤到 finalized（規格 v3 §13.4）。在那之前交易若被重組掉而授權仍未使用，
+ * Gateway 會退回 QUEUED、以同一份授權重送，交易雜湊會改變：每換一次就呼叫 onReplaced，讓呼叫端改追蹤新的交易。
+ */
+export async function watchRelayFinality(args: {
+  fetch: () => Promise<RelayRequest>
+  /** 已交給呼叫端追蹤的交易雜湊 */
+  txHash: string
+  onReplaced: (txHash: string) => Promise<unknown> | void
+  onUpdate?: (request: RelayRequest) => void
+  timeoutMs?: number
+  intervalMs?: number
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+  signal?: AbortSignal
+}): Promise<FinalityOutcome> {
+  const now = args.now ?? Date.now
+  const deadline = now() + (args.timeoutMs ?? RELAY_FINALITY_TIMEOUT_MS)
+  let current = args.txHash
+  for (;;) {
+    const outcome = await pollRelay({
+      fetch: args.fetch,
+      onUpdate: args.onUpdate,
+      isDone: (r) => r.status === 'CONFIRMED' && r.txHash !== null && (r.finalized || !sameAddress(r.txHash, current)),
+      timeoutMs: Math.max(0, deadline - now()),
+      intervalMs: args.intervalMs,
+      sleep: args.sleep,
+      now,
+      signal: args.signal,
+    })
+    if (outcome.kind === 'failed') return outcome
+    if (outcome.kind === 'timeout') return { kind: 'timeout' }
+    const r = outcome.request
+    if (r.txHash && !sameAddress(r.txHash, current)) {
+      current = r.txHash
+      await args.onReplaced(current)
+    }
+    if (r.finalized) return { kind: 'finalized', txHash: current }
+  }
 }
 
 export interface ReceiptReader {

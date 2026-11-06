@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-11-06 · 跨鏈入金的審查修正
+
+分支 `FP`（PR #26 合併後的 /code-review）。依據：使用者 2026-11-06 要求逐項核對並修正；手續費上限的決定見下。
+
+### 修正
+
+- **錢包燒毀也核對燒毀條件**：原本只有免 gas 與 Zap 核對 finality 與 Circle 費用上限，錢包燒毀直接採用 Gateway 的報價。現在三種方式都經過 `burnTermsProblems`：finality 依你選的方式送出，費用上限超過燒毀金額的 0.25% 就不能送出，畫面列出原因。
+- **免 gas 代送追蹤到 finality**（規格 §13.4）：代送有 1 個確認就交給跨鏈入金頁，但請求編號保留到 `finalized`。在那之前若被重組、Gateway 以同一份授權重送，改把新的交易雜湊交給跨鏈入金頁；重送失敗時提示資金沒有變動。原本確認後就清掉編號，重組後無法接續。共用邏輯在 `libs/relay.ts` 的 `watchRelayFinality`（有單元測試）。
+- **登記失敗不再顯示為完成**：免 gas 與 Zap 多一步「向 Gateway 登記入金」。登記失敗時這一步顯示錯誤，並指向下方的重試與自行入帳；輸入在燒毀上鏈後就清空，避免再入金一次。
+- **舊報價不會覆蓋新條件**：Zap 取得報價期間改了入帳方式、代幣、數量或滑價，晚回來的回應直接丟掉（同鏈 Zap 共用同一段程式，也一併修正）。
+- **表單卸載時解除「處理中」**：免 gas 或 Zap 處理途中表單被卸載時，付款方式與入帳方式不會一直鎖住；免 gas 的請求編號仍在，表單再次出現時接續追蹤。
+- **付款方式按鈕與表單的判斷一致**：`/meta` 明確啟用（`=== true`）才可選；重新整理後自動切到免 gas 也只在已啟用時發生。
+- **錢包燒毀改用共用的 `waitForBurn`**；免 gas 與 Zap 送出前彼此獨立的鏈上讀取改為同時進行。
+- **後端**：跨鏈 Zap 標準模式的 `maxFee` 原本寫死為 0，改與 `/crosschain/quote` 相同，依 Circle 回報的費率計算（目前標準模式的費率為 0，結果不變）。
+
+### 決定
+
+- 燒毀時 Circle 費用上限由燒毀金額的 1% 調低為 0.25%（commit `62d6352`）。
+- 免 gas 的代送手續費先不設上限（使用者在簽名前看得到金額）。
+
+### 驗證
+
+- `npm test` 219／219 通過（新增 `pollRelay` 中止、`watchRelayFinality` 的重組與失敗情境）；`npx tsc --noEmit` 0 錯誤；`npm run build` 通過。
+- 後端：`x04-zap` 整合測試 9／9 通過；`npm test`（ABI、OpenAPI、單元 188 項）通過。
+- 本機跨鏈環境（`DEV_STACK_CROSSCHAIN=1` 的 dev-stack，沒有錢包）：跨鏈入金頁的錢包燒毀，Solver 墊付與快速轉帳的報價都通過核對（快速轉帳的費用上限為燒毀金額的 0.01%），沒有錯誤；這個環境沒有部署周邊合約，免 gas 與其他代幣顯示「此部署未啟用」且不可選；主控台沒有錯誤。
+- 未驗證：沒有用錢包實際送出；免 gas 與跨鏈 Zap 的流程沒有在瀏覽器跑過；重組只以替身資料驗證，沒有在真實鏈上發生過。
+
+---
+
 ## 2026-11-06 · 跨鏈的免 gas 與 Zap（FE-REQ-04）
 
 分支 `feat/crosschain-gasless-zap`。依據：使用者 2026-11-05 要求；規格 v3 §13.2、§14。
@@ -14,7 +43,7 @@
 - **跨鏈入金頁加上「付款方式」**：錢包燒毀（原有）、免 gas、其他代幣。三種都是同一筆 CCTP 入金，共用進度、入金紀錄與自行入帳的退路。沒有新增頁面。
 - **免 gas**（`CrossChainGaslessForm.tsx`）：在來源鏈簽 USDC 的 `ReceiveWithAuthorization`，由代送者經 SourceRouter 燒毀（`POST /gasless/burn`）。簽名前核對 Router 釘選值與鏈上設定、Solver、`DOMAIN_SEPARATOR`，以及本機算的 nonce 與 Router 的 `burnNonce` 相同。
 - **其他代幣**（`CrossChainZapForm.tsx`）：一筆交易 `zapAndBurn`，由使用者的錢包送出。報價核對與同鏈 Zap 相同，另核對燒毀條件。
-- **燒毀條件**（`libs/crosschain/source-router.ts`）：finality 依使用者選的方式決定，不採信 Gateway；Circle 費用上限不得超過燒毀金額的 1%。
+- **燒毀條件**（`libs/crosschain/source-router.ts`）：finality 依使用者選的方式決定，不採信 Gateway；Circle 費用上限不得超過燒毀金額的 0.25%（PR #26 合併時為 1%，合併後依使用者決定調低；Gateway 依 Circle 費率算出的上限約 0.01%）。
 - **重新整理後接續**：代送請求編號存入 sessionStorage，頁面自動切回免 gas 繼續追蹤，避免使用者以為沒送出而再簽一次（兩份授權都會生效）。
 - **釘選新增 `sourceQuoter`**：來源鏈的 QuoterV2，跨鏈 Zap 在瀏覽器獨立估價用。沒有時正式建置停用跨鏈 Zap。**部署環境要加上這個值**，範例見 `config/env.example`。
 
@@ -32,7 +61,7 @@
 - 交叉核對：nonce 與 `zapAndBurn` 的 calldata 與 ethers 編出的相同；手寫 ABI 與合約產生的 ABI 一致。
 - 真實 Ethereum Sepolia（唯讀，沒有送交易）：本機算的 nonce 與已部署 SourceRouter 的 `burnNonce` 相同（標準與快速兩種）；Router 的 USDC、TokenMessenger、目標 domain、Solver 都符合設定；USDC 的 `DOMAIN_SEPARATOR` 可由 `USDC`／`2` 重建，版本錯誤時不符；來源鏈 QuoterV2 能回傳報價。
 - 假 Gateway＋假錢包（臨時檢查頁，已刪除；來源鏈的唯讀查詢走真實節點）：
-  - 免 gas：成功（在來源鏈簽名、內容與送件正確、接到進度）；domain 錯誤、假 Solver、假 Router、費用超過 1%、finality 被換，都在簽名前擋下（簽名 0 次）；代送失敗可重試；重新整理後自動接續且沒有再簽名。
+  - 免 gas：成功（在來源鏈簽名、內容與送件正確、接到進度）；domain 錯誤、假 Solver、假 Router、費用超過上限（當時為 1%）、finality 被換，都在簽名前擋下（簽名 0 次）；代送失敗可重試；重新整理後自動接續且沒有再簽名。
   - Zap：成功（calldata 解碼正確）；最少收到被改成 1、Gateway 試算與鏈上估價不符、費用異常、finality 被換、假 Router 都擋下（沒有送交易）；revert 時清掉暫存雜湊、可重新報價；改入帳方式時舊報價失效。
   - 回歸：錢包燒毀、同鏈 Zap、同鏈免 gas 都正常；部署沒有啟用時選項停用。英文模式沒有殘留中文；375 與 800 寬沒有內容超出畫面。
 - 未驗證：**沒有用真實錢包與真實 Gateway 實際跑過這兩種入金**；Gateway 的 `/gasless/burn` 與來源鏈 `/zap/quote` 只對照過規格與後端程式。正式建置（沒有釘選 `sourceQuoter`）的停用畫面只看過程式邏輯。真實錢包要切到來源鏈才能簽名，切鏈的提示依各錢包而定。

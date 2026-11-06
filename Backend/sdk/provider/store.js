@@ -146,13 +146,49 @@ class FileStore {
     beat.unref?.();
     return () => clearInterval(beat);
   }
+  /**
+   * 讀鎖檔的內容；不存在時為 null。Windows 上檔案正被刪除或改名的瞬間會得到 EPERM／EBUSY：稍等重試，
+   * 不立刻當成「沒有鎖」（否則「寫入前確認仍持有鎖」會誤判為不是自己的，產生假的 StoreConflict）。
+   * 重試後仍是 EPERM／EBUSY 才回傳 null（與不存在相同的保守結論：不是自己的鎖）。
+   */
   async _readText(file) {
+    for (let i = 0; ; i++) {
+      try {
+        return await fs.promises.readFile(file, "utf8");
+      } catch (e) {
+        if (e.code === "ENOENT") return null;
+        if (e.code === "EPERM" || e.code === "EBUSY") {
+          if (i >= 5) return null;
+          await new Promise((r) => setTimeout(r, 10 * (i + 1)));
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+  /**
+   * 移除過期的檔案：先改名（原子的，只有一個行程會成功），再核對搬走的內容是不是判定過期的那一份。
+   * 不是（在判定與改名之間被換成別人新建立的）時原樣放回，不刪除別人的檔案。
+   * @returns {Promise<boolean>} 有沒有移除
+   */
+  async _removeIfUnchanged(file, observed) {
+    const moved = `${file}.stale-${crypto.randomBytes(6).toString("hex")}`;
     try {
-      return await fs.promises.readFile(file, "utf8");
+      await fs.promises.rename(file, moved);
     } catch (e) {
-      if (e.code === "ENOENT" || e.code === "EPERM" || e.code === "EBUSY") return null;
+      if (e.code === "ENOENT" || e.code === "EPERM" || e.code === "EBUSY") return false; // 已被別人移除，或正在被處理
       throw e;
     }
+    const movedText = await this._readText(moved);
+    if (movedText === observed) {
+      await fs.promises.unlink(moved).catch(() => {});
+      return true;
+    }
+    // 殘餘的競態：放回之前若又有人建立了 file，link 失敗（EEXIST），搬走的那一份的持有者與新的持有者會同時以為自己持有。
+    // 這需要三個等待者在兩個連續的檔案操作之間交錯；主鎖的清除另有「內容必須是判定過期的那一份」的核對。
+    await fs.promises.link(moved, file).catch(() => {});
+    await fs.promises.unlink(moved).catch(() => {});
+    return false;
   }
   /**
    * 判定為過期時清除：先取得破鎖鎖，在鎖內重新確認同一把鎖仍然過期，再搬走並核對內容。
@@ -162,9 +198,12 @@ class FileStore {
     const breaker = `${lock}.break`;
     const me = `${os.hostname()}:${process.pid}:${crypto.randomBytes(8).toString("hex")}`;
     if ((await this._tryCreate(breaker, me)) !== null) {
-      // 別人正在清除；破鎖鎖本身過期（清除者崩潰）時移除它，下一輪重試
+      // 別人正在清除；破鎖鎖本身過期（清除者崩潰）時移除它，下一輪重試。
+      // 以改名並核對內容移除，不直接刪除：兩個等待者同時判定過期時，直接刪除會讓後一個刪掉前一個剛重新建立的破鎖鎖，
+      // 變成兩個清除者並行（審查第五輪後的第 8 項）
+      const text = await this._readText(breaker);
       const st = await fs.promises.stat(breaker).catch(() => null);
-      if (st && Date.now() - st.mtimeMs > this.staleLockMs) await fs.promises.unlink(breaker).catch(() => {});
+      if (text !== null && st && Date.now() - st.mtimeMs > this.staleLockMs) await this._removeIfUnchanged(breaker, text);
       return false;
     }
     const stopBeat = this._heartbeat(breaker);
@@ -172,23 +211,10 @@ class FileStore {
       const st = await fs.promises.stat(lock).catch(() => null);
       const text = await this._readText(lock);
       if (!st || text !== observed || Date.now() - st.mtimeMs <= this.staleLockMs) return false; // 已被釋放、換人或又在更新
-      const moved = `${lock}.stale-${crypto.randomBytes(6).toString("hex")}`;
-      try {
-        await fs.promises.rename(lock, moved);
-      } catch (e) {
-        if (e.code === "ENOENT") return false;
-        throw e;
-      }
-      const movedText = await this._readText(moved);
-      if (movedText === observed) {
-        await fs.promises.unlink(moved).catch(() => {});
-        this.log("warn", "removed a stale session lock (its holder stopped without releasing it)", { lock: path.basename(lock) });
-        return true;
-      }
-      // 搬走的不是判定過期的那一把（在確認與搬走之間被換掉了）：原樣放回
-      await fs.promises.link(moved, lock).catch(() => {});
-      await fs.promises.unlink(moved).catch(() => {});
-      return false;
+      // 搬走的不是判定過期的那一把（在確認與搬走之間被換掉了）時原樣放回
+      if (!(await this._removeIfUnchanged(lock, observed))) return false;
+      this.log("warn", "removed a stale session lock (its holder stopped without releasing it)", { lock: path.basename(lock) });
+      return true;
     } finally {
       stopBeat();
       await this._unlinkIfMine(breaker, me);

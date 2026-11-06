@@ -82,6 +82,54 @@ test("V-4 earliestDeadline：項目中最早的結算期限（秒）；沒有期
   assert.equal(earliestDeadline([]), null);
 });
 
+test("後續第 1 項：被第四輪存回過的舊列（有 versions、沒有 settleBy）也當舊列處理：由項目補上期限，期限過後放棄（原本永遠不放棄）", async () => {
+  const row = await legacyRow();
+  // 第四輪的程式讀到舊列後存回：txState 有 versions 與「被接受」的紀錄（沒有 legacy 標記），沒有 settleBy
+  const v1 = { ...recordOf(row, { legacySettleBy: 1 }).versions[0] };
+  v1.broadcasts = v1.broadcasts.map(({ legacy, ...b }) => b);
+  const round4 = { ...row, txState: { nonce: 7, versions: [v1], rejections: 0, absentSince: null } };
+  assert.equal(isLegacy(round4), true, "no settleBy means the deadline must come from the items");
+
+  const rec = { ...recordOf(round4, { legacySettleBy: 1_999_999_000 }), absentSince: 1_000 };
+  assert.equal(rec.settleBy, 1_999_999_000);
+  const out = txpool.step(rec, legacyObs(rec), { absentRecheckMs: 1 });
+  assert.equal(out.action.type, "abandon", JSON.stringify(out.action));
+  assert.match(out.action.reason, /deadline has passed/);
+});
+
+test("後續第 1 項：被第四輪存回過的舊列、期限算不出來時，所有「被接受」的紀錄都不採用（沒有 legacy 標記也一樣），連續被拒後放棄", async () => {
+  const row = await legacyRow();
+  const v1 = { ...recordOf(row, { legacySettleBy: 1 }).versions[0] };
+  v1.broadcasts = v1.broadcasts.map(({ legacy, ...b }) => b);
+  const round4 = { ...row, txState: { nonce: 7, versions: [v1], rejections: 5, absentSince: 1_000 } };
+
+  const rec = recordOf(round4, { legacySettleBy: null });
+  assert.equal(txpool.firstAcceptedAt(rec), null, "not treated as possibly accepted");
+  const out = txpool.step(rec, legacyObs(rec, { chainNow: undefined }), { absentRecheckMs: 1, maxRejections: 5 });
+  assert.equal(out.action.type, "abandon", JSON.stringify(out.action));
+});
+
+test("後續第 1 項：新列（有 settleBy）不是舊列，recordOf 不改動它的廣播紀錄", async () => {
+  const row = await legacyRow();
+  const state = { ...txpool.newRecord({ nonce: 7, hash: row.txHash, raw: row.rawTx, fees: { type: 2, maxFeePerGas: G, maxPriorityFeePerGas: G / 10n }, signedAt: 1, settleBy: 2_000_000_000 }) };
+  state.versions[0].broadcasts = [{ result: txpool.CLASS.ACCEPTED, count: 1, first: 5, last: 5, error: null }];
+  const fresh = { ...row, txState: state };
+  assert.equal(isLegacy(fresh), false);
+  assert.equal(txpool.firstAcceptedAt(recordOf(fresh, { legacySettleBy: null })), 5);
+});
+
+test("審查後：期限補不上的舊列只處理一次；寫回後再讀取時，之後記錄的「被接受」照常採用（原本每次讀取都移除，永遠不加價也不放棄）", async () => {
+  const row = await legacyRow();
+  const first = recordOf(row, { legacySettleBy: null });
+  assert.equal(first.legacyChecked, true);
+  assert.equal(txpool.firstAcceptedAt(first), null);
+  // 之後這一版被節點接受並寫回
+  first.versions[0].broadcasts = [{ result: txpool.CLASS.ACCEPTED, count: 1, first: 5_000, last: 5_000, error: null }];
+  const saved = { ...row, txState: stateOf(first) };
+  assert.equal(isLegacy(saved), false, "already handled: no deadline lookup and no alert on every poll");
+  assert.equal(txpool.firstAcceptedAt(recordOf(saved, { legacySettleBy: null })), 5_000, "the later acceptance is kept");
+});
+
 test("recordOf：有 txState 時照它組出（不看 txHash／replacements）", async () => {
   const row = await legacyRow();
   const state = { ...txpool.newRecord({ nonce: 7, hash: row.txHash, raw: row.rawTx, fees: { type: 2, maxFeePerGas: G, maxPriorityFeePerGas: G / 10n }, signedAt: 1, settleBy: 2_000_000_000 }), rejections: 2, absentSince: 5 };

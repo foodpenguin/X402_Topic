@@ -196,15 +196,13 @@ async function getQuote({ chainId, tokenIn, amountIn, slippageBps, mode = "solve
   if (s.which === "source") {
     // 燒毀金額是實際換得的 USDC，送出前無法確知；Circle 的費用上限依試算值估計並留一點餘量。
     // 實際成交量高於試算而費用上限不足時，Circle 可能改以標準 finality 處理（較慢，不會損失款項）。
+    // 費率與 /crosschain/quote 相同：快速與標準各用 Circle 回報的費率（標準目前為 0，此時上限為 0）
     const x = config.crosschain;
     const fast = mode === "fast";
-    let maxFee = 0n;
-    if (fast) {
-      const rates = await cctp.getFeeRates();
-      const base = cctp.feeFor(amountOut, rates.fastFeeBps);
-      maxFee = base + base / 50n + 1n;
-      if (maxFee >= minUsdcOut) throw new ApiError("INVALID_AMOUNT", "amountIn is too small to cover the CCTP fee");
-    }
+    const rates = await cctp.getFeeRates();
+    const base = cctp.feeFor(amountOut, fast ? rates.fastFeeBps : rates.standardFeeBps);
+    const maxFee = base === 0n ? 0n : base + base / 50n + 1n;
+    if (maxFee > 0n && maxFee >= minUsdcOut) throw new ApiError("INVALID_AMOUNT", "amountIn is too small to cover the CCTP fee");
     out.burn = {
       mode,
       minFinalityThreshold: fast ? x.fastFinalityThreshold : x.standardFinalityThreshold,

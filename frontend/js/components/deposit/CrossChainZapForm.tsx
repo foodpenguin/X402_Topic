@@ -45,6 +45,7 @@ const STEPS = lazy(() => ([
   { key: 'check', label: t("核對合約與報價") },
   { key: 'approve', label: t("授權代幣") },
   { key: 'send', label: t("送出換幣與燒毀交易") },
+  { key: 'register', label: t("向 Gateway 登記入金") },
 ]))
 
 const PINNED_QUOTER = appConfig.deployment?.crosschain?.sourceQuoter ?? null
@@ -108,6 +109,8 @@ export default function CrossChainZapForm({
   const receive = floor ? (fronted ? floor.fronted.userAmount : floor.direct.userAmount) : null
 
   useEffect(() => onBusyChange(flow.busy), [flow.busy, onBusyChange])
+  // 處理途中被卸載時，不能讓跨鏈入金頁一直停在「處理中」（交易送出後雜湊已交給跨鏈入金頁保存）
+  useEffect(() => () => onBusyChange(false), [onBusyChange])
 
   const submit = () =>
     flow.run(async (ctx) => {
@@ -118,12 +121,15 @@ export default function CrossChainZapForm({
       await ctx.step('check', async () => {
         if (pinProblems.length > 0) throw new FlowError(t("{0}，沒有送出交易。", pinProblems.join(t("；"))))
         if (!same(side.router, router)) throw new FlowError(t("Zap 設定的 Router 與應使用的 Router 不同，沒有送出交易。"))
-        if (!isLocalChain(config.destination.chainId)) {
-          const solver = await verifySolver({ destinationChainId: config.destination.chainId, solver: config.destination.solver, vault: meta.deployment.contracts.vault })
-          if (solver !== 'ok') throw new FlowError(solver === 'mismatch' ? text.solverMismatch : text.solverUnverified)
-        }
-        await verifySourceRouter(session.publicClient, router, target)
-        const checked = await zap.recheck(signatureTimestamp(meta, Date.now()))
+        // 彼此獨立的鏈上讀取同時進行；任何一項不符都不送出
+        const [solver, , checked] = await Promise.all([
+          isLocalChain(config.destination.chainId)
+            ? Promise.resolve('ok' as const)
+            : verifySolver({ destinationChainId: config.destination.chainId, solver: config.destination.solver, vault: meta.deployment.contracts.vault }),
+          verifySourceRouter(session.publicClient, router, target),
+          zap.recheck(signatureTimestamp(meta, Date.now())),
+        ])
+        if (solver !== 'ok') throw new FlowError(solver === 'mismatch' ? text.solverMismatch : text.solverUnverified)
         ctx.detail(
           'check',
           checked.independent !== null
@@ -188,8 +194,12 @@ export default function CrossChainZapForm({
         if (receipt.txHash !== hash) ctx.tx('send', receipt.txHash)
         return receipt.txHash
       })
-      await handlers.onBurned(minedHash)
+      // 交易已送出，資金已經離開錢包：清掉輸入，避免誤以為沒送出而再入金一次
       zap.setAmountText('')
+      await ctx.step('register', async () => {
+        const result = await handlers.onBurned(minedHash)
+        if (!result.ok) throw new FlowError(t("燒毀已上鏈，但 Gateway 還沒登記這筆入金：{0}。款項不會遺失，可在下方重試登記或自行入帳。", result.message))
+      })
     })
 
   if (ZAP_LOCKED) {

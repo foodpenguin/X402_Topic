@@ -51,6 +51,10 @@ async function main() {
     },
   });
 
+  // 建立示範資料期間就要能清理：setup 完成後它自己的清理已取消登記，這裡先登記一個簡單的（刪除資料庫、關閉 Redis），
+  // 之後換成完整的（審查第五輪後的第 10 項：原本要等示範資料與控制端點都好了才登記，這段時間按 Ctrl-C 會留下資料庫）
+  let unhookEarly = harness.onShutdown(() => teardown(env).catch((e) => console.error("[dev-stack] teardown:", e.message)));
+
   // ── 示範資料（全部經由真實交易與 API）──
   await env.registerProvider("provider", 500_000000n, "https://api.alpha-llm.example/v1");
   await env.registerProvider("provider2", 150_000000n, "https://inference.beta.example");
@@ -222,6 +226,8 @@ async function main() {
 
   // 結束時的清理登記在 harness：收到 SIGINT／SIGTERM 時 harness 先依序執行完清理（停止 workers、刪除本次的資料庫、關閉 Redis），
   // 才結束子行程與這個行程（第五輪審查 V-8：原本 harness 的訊號處理先呼叫 process.exit，這裡的清理來不及執行）
+  unhookEarly();
+  unhookEarly = () => {};
   harness.onShutdown(async () => {
     clearInterval(loop);
     clearInterval(slow);

@@ -206,6 +206,10 @@ const config = {
     // 50 筆約 4.4M～6.9M gas、50 KB。啟動時檢查不超過單筆交易的 gas 與大小上限（見 validate）。
     batchSize: int("SETTLEMENT_BATCH_SIZE", 50),
     maxBatchesPerRun: int("SETTLEMENT_MAX_BATCHES_PER_RUN", 40),
+    // 上鏈後執行失敗的批次（src/workers/revertTracker.js）：同一張憑證在這段時間內第二次出現在失敗的批次中就視為可疑，
+    // 之後與其他憑證分開、以一半的大小送出；單獨送出仍失敗時暫停自動重送（每次加倍，最多 8 倍）並告警
+    revertWindowMs: int("SETTLEMENT_REVERT_WINDOW_MS", 3 * 60 * 60 * 1000),
+    revertHoldMs: int("SETTLEMENT_REVERT_HOLD_MS", 2 * 60 * 60 * 1000),
     txTimeoutMs: int("SETTLEMENT_TX_TIMEOUT_MS", 120000),
     // 在途交易的重送、加價、放棄與「被取代」的判定（規格 v3 §17；與供應商 SDK、Gasless 代送共用 sdk/common/txpool.js）
     // 最後一個版本建立後這麼久仍未上鏈：以同一個 nonce、以簽過的最高版本為基準提高手續費（每次至少 +feeBumpPercent%，不超過第一版的 maxFeeMultiplier 倍）

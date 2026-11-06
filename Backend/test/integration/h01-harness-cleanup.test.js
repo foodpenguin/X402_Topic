@@ -6,6 +6,7 @@
 //     （舊程式：留下 anvil；Windows 上沒有看守，強制結束的情境原本被略過）
 //   - 外部命令有上限，逾時的錯誤說明是哪一步；逾時時結束整個行程樹（Windows 上原本只結束 cmd.exe，execFileSync 不會返回）
 //   - 參數原樣傳給子行程、不經過 shell（Windows 上原本經過 cmd.exe，> 被當成重新導向，在 repo 內產生空檔 Backend/{}）
+//   - 建立環境途中結束（Ctrl-C）：已建立的資料庫被刪除（審查第五輪後的第 10 項；以觸發檔代替訊號，Windows 也能執行）
 // 測試對象在 test/integration/fixtures/（不符合 test:int 的檔名樣式，不會被單獨執行）。
 
 "use strict";
@@ -49,11 +50,11 @@ async function assertAllStopped(ports, ms = 5_000) {
 }
 
 /** 執行一個子行程直到結束（有上限），回傳結束碼、輸出與耗時 */
-function run(args, { timeoutMs = 120_000, onOutput = null } = {}) {
+function run(args, { timeoutMs = 120_000, onOutput = null, env: extraEnv = {} } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     // 外層的測試執行器設定的 NODE_TEST_CONTEXT 會讓裡面的 node --test 拒絕執行檔案：子行程不帶它
-    const env = { ...process.env };
+    const env = { ...process.env, ...extraEnv };
     delete env.NODE_TEST_CONTEXT;
     const p = spawn(process.execPath, args, { cwd: path.join(__dirname, "..", ".."), env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
@@ -136,4 +137,29 @@ test("H01 參數含 > & | ^ \" 時原樣傳給子行程（不經過 shell），�
     fs.rmSync(cwd, { recursive: true, force: true });
   }
   assert.deepEqual(listing(path.join(__dirname, "..", "..")), before, "no file was created in Backend/");
+});
+
+test("H01（後續第 10 項）：建立環境途中結束（與收到 Ctrl-C 相同的路徑）：已建立的資料庫被刪除、anvil 結束", { timeout: 300_000 }, async () => {
+  const databases = () => harness.withAdmin(async (c) => (await c.query("SELECT datname FROM pg_database WHERE datname LIKE 'x402_it\\_%' AND datname NOT LIKE 'x402_it_tpl_%'")).rows.map((r) => r.datname));
+  const before = new Set(await databases());
+  // 資料庫建立之後、環境還沒建立完成時結束
+  const r = await run([path.join(FIXTURES, "harness-shutdown-during-setup.js")], { timeoutMs: 240_000, env: { HARNESS_SHUTDOWN_AFTER_STEP: "create test database" } });
+  assert.match(r.out, /create test database done/, r.out.slice(-2000));
+  assert.doesNotMatch(r.out, /setup finished before the trigger/, "the shutdown happened during setup");
+  assert.equal(r.code, 130, r.out.slice(-2000));
+  const left = (await databases()).filter((d) => !before.has(d));
+  assert.deepEqual(left, [], "the database created during setup was dropped");
+  await assertAllStopped(anvilPorts(r.out));
+});
+
+test("H01（審查後）：建立資料庫的那一步還在進行時就結束：清理先等這一步完成、再刪除資料庫，不留下資料庫（防護；這個觸發點在舊程式上碰不到資料庫已建立、清理已跑完的時間窗）", { timeout: 300_000 }, async () => {
+  const databases = () => harness.withAdmin(async (c) => (await c.query("SELECT datname FROM pg_database WHERE datname LIKE 'x402_it\\_%' AND datname NOT LIKE 'x402_it_tpl_%'")).rows.map((r) => r.datname));
+  const before = new Set(await databases());
+  const r = await run([path.join(FIXTURES, "harness-shutdown-during-setup.js")], { timeoutMs: 240_000, env: { HARNESS_SHUTDOWN_DURING_STEP: "create test database" } });
+  assert.match(r.out, /create test database/, r.out.slice(-2000));
+  assert.doesNotMatch(r.out, /setup finished before the trigger/, "the shutdown happened during setup");
+  assert.equal(r.code, 130, r.out.slice(-2000));
+  const left = (await databases()).filter((d) => !before.has(d));
+  assert.deepEqual(left, [], "the database being created was dropped after the step finished");
+  await assertAllStopped(anvilPorts(r.out));
 });

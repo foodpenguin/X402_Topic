@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseRelayRequest } from '../api/funds.ts'
-import { RELAY_FAILED_STATUSES, pollRelay, sameAddress, waitForRelayedReceipt } from '../relay.ts'
+import { RELAY_FAILED_STATUSES, pollRelay, sameAddress, waitForRelayedReceipt, watchRelayFinality } from '../relay.ts'
 
 const USER = '0x1111111111111111111111111111111111111111'
 const TX = '0x' + '22'.repeat(32)
@@ -75,6 +75,67 @@ test('pollRelay：自訂完成條件（出金要等到有交易雜湊）', async
   })
   assert.equal(outcome.kind, 'confirmed')
   assert.equal(outcome.request.txHash, TX)
+})
+
+test('pollRelay：中止後不再查詢，回傳 timeout', async () => {
+  const c = clock()
+  const controller = new AbortController()
+  let calls = 0
+  const outcome = await pollRelay({
+    fetch: async () => {
+      calls++
+      if (calls === 2) controller.abort()
+      return relay('SENT', { txHash: TX })
+    },
+    sleep: c.sleep,
+    now: c.now,
+    signal: controller.signal,
+  })
+  assert.equal(outcome.kind, 'timeout')
+  assert.equal(calls, 2)
+})
+
+const TX2 = '0x' + '33'.repeat(32)
+
+test('watchRelayFinality：finality 前被重組、以同一份授權重送時，改追蹤新的交易雜湊；finalized 才結束（§13.4）', async () => {
+  const c = clock()
+  const answers = [
+    relay('CONFIRMED', { txHash: TX }),
+    relay('QUEUED'),
+    relay('SENT', { txHash: TX2 }),
+    relay('CONFIRMED', { txHash: TX2 }),
+    relay('CONFIRMED', { txHash: TX2 }),
+    relay('CONFIRMED', { txHash: TX2, finalized: true }),
+  ]
+  const replaced = []
+  const outcome = await watchRelayFinality({
+    fetch: async () => answers.shift(),
+    txHash: TX,
+    onReplaced: (hash) => replaced.push(hash),
+    sleep: c.sleep,
+    now: c.now,
+  })
+  assert.deepEqual(outcome, { kind: 'finalized', txHash: TX2 })
+  assert.deepEqual(replaced, [TX2], 'each new hash is handed over once')
+  assert.equal(answers.length, 0)
+})
+
+test('watchRelayFinality：沒有被重組就直接 finalized；重組後授權逾期是 failed；查不到是 timeout', async () => {
+  let c = clock()
+  const replaced = []
+  const ok = await watchRelayFinality({ fetch: async () => relay('CONFIRMED', { txHash: TX.toUpperCase().replace('0X', '0x'), finalized: true }), txHash: TX, onReplaced: (h) => replaced.push(h), sleep: c.sleep, now: c.now })
+  assert.equal(ok.kind, 'finalized')
+  assert.deepEqual(replaced, [], 'hash comparison ignores case')
+
+  c = clock()
+  const answers = [relay('QUEUED'), relay('EXPIRED')]
+  const failed = await watchRelayFinality({ fetch: async () => answers.shift(), txHash: TX, onReplaced: () => {}, sleep: c.sleep, now: c.now })
+  assert.equal(failed.kind, 'failed')
+  assert.equal(failed.request.status, 'EXPIRED')
+
+  c = clock()
+  const timeout = await watchRelayFinality({ fetch: async () => { throw new Error('down') }, txHash: TX, onReplaced: () => {}, timeoutMs: 20_000, sleep: c.sleep, now: c.now })
+  assert.deepEqual(timeout, { kind: 'timeout' })
 })
 
 test('waitForRelayedReceipt：替身 RPC 前兩次查不到收據，第三次取得（F-5）', async () => {

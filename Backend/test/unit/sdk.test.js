@@ -813,6 +813,89 @@ test("FileStore：持有者崩潰留下的過期鎖，多個等待者同時清�
   assert.equal(violations, 0, `${violations} of 300 trials had two holders inside at once`);
 });
 
+test("FileStore（後續第 8 項）：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）", async () => {
+  const dir = tmpStore();
+  const STALE = 40;
+  const stores = Array.from({ length: 8 }, () => new FileStore(dir, { staleLockMs: STALE, lockTimeoutMs: 5000, logger: () => {} }));
+  let violations = 0;
+  for (let trial = 0; trial < 300; trial++) {
+    const id = ethers.id("stale-breaker-" + trial);
+    const lock = path.join(dir, `${id}.lock`);
+    const old = new Date(Date.now() - 10 * STALE);
+    // 崩潰的持有者留下過期的鎖，崩潰的清除者留下過期的破鎖鎖
+    fs.writeFileSync(lock, "dead-holder");
+    fs.utimesSync(lock, old, old);
+    fs.writeFileSync(`${lock}.break`, "dead-breaker");
+    fs.utimesSync(`${lock}.break`, old, old);
+    let inside = 0;
+    let maxInside = 0;
+    await Promise.all(
+      stores.map((s) =>
+        s._withLock(id, async () => {
+          inside++;
+          maxInside = Math.max(maxInside, inside);
+          await new Promise((r) => setTimeout(r, 2));
+          inside--;
+        })
+      )
+    );
+    if (maxInside !== 1) violations++;
+  }
+  const left = fs.readdirSync(dir).filter((n) => /\.(lock|break)$|\.stale-/.test(n));
+  assert.equal(violations, 0, `${violations} of 300 trials had two holders inside at once`);
+  assert.deepEqual(left, [], "no lock, breaker or moved file is left behind");
+});
+
+test("FileStore（後續第 8 項）：判定破鎖鎖過期之後、移除之前，另一個等待者剛好清除並重新建立了它：不會刪掉別人新的破鎖鎖", async () => {
+  const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
+  const id = ethers.id("breaker-swap");
+  const lock = store._file(id, ".lock");
+  const breaker = `${lock}.break`;
+  const old = new Date(Date.now() - 1000);
+  fs.writeFileSync(lock, "dead-holder");
+  fs.utimesSync(lock, old, old);
+  fs.writeFileSync(breaker, "dead-breaker");
+  fs.utimesSync(breaker, old, old);
+  // 這個等待者看到過期的破鎖鎖之後，另一個等待者先把它清除並重新建立（新的、活著的清除者）
+  const origStat = fs.promises.stat;
+  let swapped = false;
+  fs.promises.stat = async (p, ...rest) => {
+    const st = await origStat.call(fs.promises, p, ...rest);
+    if (!swapped && String(p) === breaker) {
+      swapped = true;
+      fs.unlinkSync(breaker);
+      fs.writeFileSync(breaker, "live-breaker");
+    }
+    return st;
+  };
+  try {
+    assert.equal(await store._breakStale(lock, "dead-holder"), false);
+  } finally {
+    fs.promises.stat = origStat;
+  }
+  assert.ok(swapped);
+  assert.equal(fs.readFileSync(breaker, "utf8"), "live-breaker", "the other waiter's breaker is still there");
+  assert.equal(fs.readFileSync(lock, "utf8"), "dead-holder", "only the live breaker may clear the stale lock");
+});
+
+test("FileStore（後續第 8 項）：讀鎖檔時暫時遇到 EPERM（Windows 上檔案正被刪除）會重試，不當成「不是自己的鎖」", async () => {
+  const store = new FileStore(tmpStore(), { logger: () => {} });
+  const file = path.join(store.dir, "probe.lock");
+  fs.writeFileSync(file, "token-1");
+  const orig = fs.promises.readFile;
+  let calls = 0;
+  fs.promises.readFile = async (...args) => {
+    if (String(args[0]) === file && calls++ < 2) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+    return orig.apply(fs.promises, args);
+  };
+  try {
+    assert.equal(await store._readText(file), "token-1");
+    assert.equal(calls, 3);
+  } finally {
+    fs.promises.readFile = orig;
+  }
+});
+
 test("FileStore：同一個基準版本的 put 只有一個成功（比較後寫入在搶鎖時仍成立）", async () => {
   const dir = tmpStore();
   const stores = Array.from({ length: 8 }, () => new FileStore(dir, { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} }));
