@@ -19,7 +19,7 @@
 
 | 版面 | 路由群組 | 外層 | 頁面 |
 |---|---|---|---|
-| 官網（N02 頂部導覽） | `app/(site)/` | `index_html/site-layout.tsx` → `PageShell`（Navbar＋Footer） | `/`、`/providers`、`/docs/*`（含關於本計畫、更新紀錄）、`/login` |
+| 官網（N02 頂部導覽） | `app/(site)/` | `index_html/site-layout.tsx` → `PageShell`（Navbar＋Footer） | `/`、`/console`（主控台入口）、`/providers`、`/docs/*`（含關於本計畫、更新紀錄）、`/login` |
 | 主控台（N01 左側導覽，手機為 N07 抽屜） | `app/(console)/` | `index_html/console-layout.tsx` → `js/components/console/ConsoleShell.tsx` | 帳戶、資金與供應商功能 |
 
 路由群組的括號不會出現在網址上；兩組各自有 `layout.tsx`，換頁時外層不會重新掛載。
@@ -30,7 +30,7 @@
 frontend/
 ├── app/                          # Next.js 路由（re-export index_html）
 │   ├── layout.tsx                # 根版面（字型、AppProviders）
-│   ├── (site)/                   # 官網：layout.tsx、page.tsx、providers、docs、blog、about、login
+│   ├── (site)/                   # 官網：layout.tsx、page.tsx、console（主控台入口）、providers、docs、blog、about、login
 │   └── (console)/                # 主控台：layout.tsx、dashboard、credentials、activity、deposit、withdraw、
 │                                 #         exit、disputes、provider-dashboard（＋ evidence、settings）
 ├── index_html/                   # 頁面實作（依路由分資料夾）；site-layout.tsx、console-layout.tsx
@@ -39,8 +39,10 @@ frontend/
 │   ├── brand/                    # BrandIcon（圖示預留位置）、BrandMark
 │   ├── console/                  # ConsoleShell（側欄、頂列、手機抽屜）
 │   ├── Navbar, Footer, PageShell, PageHeader, NetworkStatus, WalletControl
-│   ├── ui/                       # StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar…
-│   ├── tx/                       # FlowSteps（步驟進度）、ActionGate（能否簽名）、AmountField
+│   ├── LocaleProvider, LanguageSwitcher  # 介面語言狀態與切換（libs/i18n.ts）
+│   ├── ui/                       # StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar、Motion（像素迸發、投幣、進度條）…
+│   ├── tx/                       # FlowSteps（步驟進度）、ActionGate（能否簽名）、AmountField、TxActionButton（送出按鈕與完成動畫）
+│   ├── home/                     # CredentialMachine（首頁示意的憑證機）
 │   ├── account/                  # 帳戶列（錢包／唯讀檢視）
 │   ├── dashboard/                # 總覽、餘額、鏈上活動時間軸
 │   ├── credentials/              # 憑證資料表、明細抽屜、憑證頁
@@ -50,8 +52,9 @@ frontend/
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
 │   ├── docs/、login/、status/
-├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts）
+├── lang/                         # 文案（zh-TW.ts：品牌、計畫名稱、導覽；app.ts；home.ts；entry.ts：主控台入口；en.ts：英文翻譯，以中文原文為鍵）
 ├── libs/
+│   ├── i18n.ts                   # t()、tc()、tn()、lazy()、目前語言（繁體中文／English）
 │   ├── api/                      # client、errors、types、validate、endpoints、funds（資金與爭議端點）、crosschain
 │   ├── hooks/                    # 查詢 hooks、useTxFlow（交易流程）、useAuthQuery、useChainRead、useConsole…
 │   ├── protocol.ts               # EIP-712 型別資料、Gasless nonce、爭議保證金、Exit 時程（純函式）
@@ -63,6 +66,8 @@ frontend/
 │   ├── relay.ts                  # 代送請求的共用輪詢、收據等待、sameAddress／sleep
 │   ├── evidence-export.ts        # 結算證據整批匯出：組檔（settle402-evidence-export-v1）與逐頁取得
 │   ├── zap-validate.ts           # Zap 報價的本地核對、滑價上下限、候選路徑與 QuoterV2 獨立估價
+│   ├── self-settle.ts            # 以證據檔自行結算：解析證據檔、期限與階段判定、分批
+│   ├── role.ts                   # 主控台入口選的身分（只是偏好，存在 localStorage）
 │   └── __tests__/                # node:test 單元測試
 ├── plugins/、config/、docs/
 └── public/
@@ -72,7 +77,8 @@ frontend/
 
 | URL | 頁面 | 主要元件 |
 |-----|------|----------|
-| `/` | `index_html/home/page.tsx` | 首頁（主標下方顯示計畫完整名稱） |
+| `/` | `index_html/home/page.tsx` | 首頁（主標下方顯示計畫完整名稱；右側 `home/CredentialMachine.tsx` 為示意動畫） |
+| `/console` | `index_html/console-entry/page.tsx` | 主控台入口：選身分 → 連接錢包 → 進入 `/dashboard` 或 `/provider-dashboard` |
 | `/docs/about` | `index_html/docs/about/page.tsx` | 關於本計畫（完整名稱、目標、系統組成、預期與實測）；舊網址 `/about` 轉址至此 |
 | `/providers` | `index_html/providers/page.tsx` | `providers/ProvidersView.tsx` |
 | `/docs`、`/docs/*`、`/docs/changelog` | `index_html/docs/**` | `docs/DocsLayout.tsx`；更新紀錄的舊網址 `/blog` 轉址至 `/docs/changelog`（`next.config.mjs` 的 `redirects`） |
@@ -91,8 +97,10 @@ frontend/
 ## 新增頁面
 
 1. 在 `index_html/<路由>/page.tsx` 建立頁面（讀網址參數的元件要包在 `Suspense` 內）
-2. 在 `app/(site)/<路由>/page.tsx` 或 `app/(console)/<路由>/page.tsx` 加入 `export { default } from '@/index_html/<路由>/page'`
+2. 在 `app/(site)/<路由>/page.tsx` 或 `app/(console)/<路由>/page.tsx` 加入 `export { default } from '@/index_html/<路由>/page'`。
+   若頁面本身是 client component（開頭 `'use client'`），改成 `import Page from …` 再 `export default function Route() { return <Page /> }`；直接 re-export 會讓 Next.js 把路由當成動態頁面
 3. 主控台頁面另在 `lang/zh-TW.ts` 的 `consoleNav` 加入導覽項目
+4. 介面文字寫中文並以 `t('中文')` 包住（`libs/i18n.ts`），英文加到 `lang/en.ts`（漏加時 `npm test` 會失敗）；寫在模組最上層的文案物件用 `lazy(() => …)` 包住。句子裡有變數時整句翻譯，用 `{0}` 標位置，夾元件時用 `tn()`。直接顯示文字的頁面要是 client component，切換語言時才會重繪
 
 ## 資金操作的共用流程
 
@@ -111,9 +119,14 @@ frontend/
 |------|------|
 | `libs/crosschain/index.ts` | 純函式：金額解析、hookData 編碼、intentId、進度步驟、合約 ABI |
 | `libs/crosschain/proof.ts` | 直接向 Circle 的證明服務取得訊息與證明（Gateway 停機時的退路） |
+| `libs/crosschain/source-router.ts` | 純函式：經 SourceRouter 的燒毀條件、設定與報價核對 |
+| `libs/crosschain/verify.ts` | 送出前在鏈上核對 Solver 與 SourceRouter、等待燒毀交易的收據 |
 | `libs/api/crosschain.ts` | `/crosschain/*` 端點與回應檢查 |
 | `libs/hooks/useCrossChain.ts` | 設定、報價、單筆進度、清單的查詢 hooks |
 | `js/components/deposit/CrossChainDeposit.tsx` | 入金頁「跨鏈入金」分頁的表單、進度與自行入帳（Gateway 停機時用 sessionStorage 或手動輸入的雜湊，設定用釘選值） |
+| `js/components/deposit/CrossChainGaslessForm.tsx` | 跨鏈的免 gas 入金（簽 USDC 授權，代送者經 SourceRouter 燒毀；重新整理後接續追蹤） |
+| `js/components/deposit/CrossChainZapForm.tsx` | 跨鏈 Zap（一筆交易換成 USDC 並燒毀） |
+| `js/components/deposit/ZapFields.tsx` | 同鏈與跨鏈 Zap 共用的表單狀態、報價核對與欄位 |
 
 規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。
 

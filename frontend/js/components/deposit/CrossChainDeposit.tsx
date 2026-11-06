@@ -1,4 +1,5 @@
 'use client'
+import { t, tn } from '@/libs/i18n'
 
 /**
  * 跨鏈入金（規格 v3 §12）：在來源鏈燒毀 USDC，由 Solver 墊付或在 Circle 證明後入帳到目標鏈的 Vault。
@@ -16,11 +17,19 @@
  *   畫面另列指令列的做法。
  * - 有釘選部署位址時，Gateway 回報的 Solver 與來源鏈設定必須與釘選值一致，否則停用入金。
  * - 送出任何交易前，在要簽名的那條鏈上確認錢包是 EOA（D12、FP-10）。
+ *
+ * 付款方式有三種，都是同一筆 CCTP 入金，共用下面的進度、入金紀錄與自行入帳的退路：
+ *   錢包燒毀   使用者送出 depositForBurnWithHook，自付來源鏈的 gas（本檔）
+ *   免 gas     簽 USDC 授權，代送者經 SourceRouter 燒毀（CrossChainGaslessForm，規格 §13.2）
+ *   其他代幣   一筆交易換成 USDC 並燒毀（CrossChainZapForm，規格 §14）
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowDownToLine, Check, CircleDashed, Loader2, XCircle } from 'lucide-react'
-import { createPublicClient, createWalletClient, custom, http, type Chain } from 'viem'
+import { Loader2 } from 'lucide-react'
+import CrossChainGaslessForm, { hasPendingRelay } from '@/js/components/deposit/CrossChainGaslessForm'
+import CrossChainZapForm from '@/js/components/deposit/CrossChainZapForm'
+import { StepIndex } from '@/js/components/tx/FlowSteps'
+import { createPublicClient, createWalletClient, custom, type Chain } from 'viem'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import SyncStatus from '@/js/components/status/SyncStatus'
 import WalletNotice from '@/js/components/status/WalletNotice'
@@ -29,11 +38,10 @@ import { registerCrossChainDeposit } from '@/libs/api/crosschain'
 import { describeApiError, toApiError } from '@/libs/api/errors'
 import { appConfig } from '@/libs/config'
 import type { CrossChainConfig, CrossChainDeposit as Deposit, CrossChainMode, CrossChainSource } from '@/libs/api/types'
-import { cctpPin, chainDisplayName, getKnownChain, isLocalChain } from '@/libs/chains'
+import { chainDisplayName, getKnownChain, isLocalChain } from '@/libs/chains'
 import {
   ERC20_ABI,
   SOLVER_SETTLE_ABI,
-  SOLVER_VIEW_ABI,
   TOKEN_MESSENGER_V2_ABI,
   addressToBytes32,
   canSelfSettle,
@@ -49,13 +57,14 @@ import {
   type StepState,
 } from '@/libs/crosschain'
 import { fetchCircleProof } from '@/libs/crosschain/proof'
+import { verifySolver, type BurnHandlers } from '@/libs/crosschain/verify'
 import { dateFromUnixSeconds, formatDateTime, formatUsdc, shortAddress } from '@/libs/format'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 import { useCrossChainConfig, useCrossChainDeposit, useCrossChainDeposits, useCrossChainQuote } from '@/libs/hooks/useCrossChain'
 import { chainDeployment } from '@/libs/environment'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
 import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
-import { sameAddress, sleep } from '@/libs/relay'
+import { sleep } from '@/libs/relay'
 import { confirmEoa, isUserRejection } from '@/libs/wallet-select'
 
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
@@ -67,6 +76,9 @@ type Flow =
   | { step: 'register-failed'; txHash: string; message: string }
   | { step: 'error'; message: string }
 
+/** 來源鏈上的付款方式 */
+type PayMethod = 'wallet' | 'gasless' | 'zap'
+
 interface PendingRecord {
   sourceChainId: number
   txHash: string
@@ -74,11 +86,19 @@ interface PendingRecord {
 }
 
 // 粗框卡片（css/globals.css）
-const CARD = 'card p-6'
+const CARD = 'card card-body'
+
+/** 卡片標題列：與其他入金方式的 card-header 相同（抵銷 card-body 的留白，讓分隔線貼齊卡片） */
+function CardTitle({ children }: { children: ReactNode }) {
+  return (
+    <div className="card-header -mx-5 -mt-4 mb-4">
+      <h2 className="card-title">{children}</h2>
+    </div>
+  )
+}
 
 const REGISTER_ATTEMPTS = 20
 const REGISTER_INTERVAL_MS = 3_000
-const DEFAULT_IRIS = '<Circle 證明服務網址>'
 
 function storageKey(scope: DeploymentScope, address: string): string {
   return `x402:crosschain-pending:${scope.chainId}:${scope.vault.toLowerCase()}:${address.toLowerCase()}`
@@ -115,13 +135,6 @@ function errorText(error: unknown): string {
 
 const usdc = (value: string | null | undefined): string => formatUsdc(value) ?? dataText.placeholder
 const reason = (code: string | null): string => (code ? text.reasonLabel[code] ?? code : dataText.unknown)
-
-function StepIcon({ state }: { state: StepState }) {
-  if (state === 'done') return <Check size={16} className="text-emerald-600" aria-hidden />
-  if (state === 'active') return <Loader2 size={16} className="text-brand animate-spin" aria-hidden />
-  if (state === 'failed') return <XCircle size={16} className="text-red-600" aria-hidden />
-  return <CircleDashed size={16} className="text-text-muted" aria-hidden />
-}
 
 function explorerTx(chain: Chain | null, hash: string | null): string | null {
   const base = chain?.blockExplorers?.default?.url
@@ -184,23 +197,24 @@ function Progress({
   return (
     <div className="space-y-4">
       <p className="text-sm text-text-secondary">
-        {usdc(deposit.amount)} USDC · {text.phaseLabel[deposit.phase] ?? deposit.phase}
-        {deposit.credit.userAmount !== null && ` · ${text.credited(usdc(deposit.credit.userAmount))}`}
+        <span className="tabular-nums">{usdc(deposit.amount)}</span> USDC · {text.phaseLabel[deposit.phase] ?? deposit.phase}
+        {deposit.credit.userAmount !== null && <> · {tn("實收 {0} USDC", <span className="tabular-nums">{usdc(deposit.credit.userAmount)}</span>)}</>}
       </p>
-      <ol className="space-y-3">
-        {steps.map((step) => {
+      <ol className="space-y-0">
+        {steps.map((step, index) => {
           const tx = txOf(step.key)
           const note = detail(step.key, step.state)
           return (
-            <li key={step.key} className="flex items-start gap-3">
-              <span className="mt-0.5">
-                <StepIcon state={step.state} />
-              </span>
-              <div className="min-w-0 text-sm">
-                <p className={step.state === 'pending' ? 'text-text-muted' : 'text-text-primary'}>{title[step.key]}</p>
-                {note && <p className="text-xs text-text-secondary">{note}</p>}
+            <li key={step.key} className="relative flex gap-3 pb-5 last:pb-0">
+              {index < steps.length - 1 && (
+                <span className={`absolute left-[11px] top-7 h-[calc(100%-1.5rem)] border-l-[3px] ${step.state === 'done' ? 'border-ink' : 'border-dotted border-line-strong'}`} aria-hidden />
+              )}
+              <StepIndex step={step} index={index} />
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className={`text-sm ${step.state === 'pending' ? 'text-text-muted' : 'font-medium text-ink'}`}>{title[step.key]}</p>
+                {note && <p className="mt-0.5 text-xs text-text-muted">{note}</p>}
                 {tx.hash && (
-                  <p className="text-xs text-text-muted">
+                  <p className="mt-1 text-xs text-text-muted">
                     <TxLink chain={tx.chain} hash={tx.hash} />
                   </p>
                 )}
@@ -219,7 +233,7 @@ function Progress({
       )}
 
       {canSelfSettle(deposit) && (
-        <div className="pt-3 border-t border-line space-y-2">
+        <div className="pt-3 border-t-2 border-dashed border-line space-y-2">
           <p className="text-xs text-text-secondary">{text.selfSettleHint}</p>
           <TextButton onClick={onSelfSettle} disabled={selfSettle.state === 'pending'}>
             {selfSettle.state === 'pending' ? text.selfSettleSending : text.selfSettle}
@@ -268,6 +282,14 @@ export default function CrossChainDeposit() {
   // ── 表單 ──
   const [amountText, setAmountText] = useState('')
   const [mode, setMode] = useState<CrossChainMode>('solver')
+  const [payMethod, setPayMethod] = useState<PayMethod>('wallet')
+  // 免 gas 或 Zap 的流程進行中：不能切換付款方式或入帳方式（表單卸載後就不再追蹤）
+  const [formBusy, setFormBusy] = useState(false)
+  const features = envResult.environment.status === 'ready' ? envResult.environment.meta.features : null
+  // 重新整理後有進行中的代送：切到免 gas 接續追蹤
+  useEffect(() => {
+    if (scope && address && hasPendingRelay(scope, address)) setPayMethod('gasless')
+  }, [scope, address])
   const amount = useMemo(() => parseUsdcInput(amountText), [amountText])
   const amountValid = amount !== null && amount > BigInt(0)
   const quoteQuery = useCrossChainQuote(scope && config ? scope : null, amountValid ? amount.toString() : null, mode)
@@ -340,31 +362,9 @@ export default function CrossChainDeposit() {
       // 以公開 RPC 讀取（此時錢包可能在別的鏈上）；讀不到就不送出。本機測試鏈沒有公開 RPC，略過。
       if (!isLocalChain(config.destination.chainId)) {
         setFlow({ step: 'verifying' })
-        if (!destChain) throw new Error(text.solverUnverified)
-        const pin = cctpPin(config.destination.chainId)
-        const solverAddress = config.destination.solver as `0x${string}`
-        let onChain: readonly [string, string, string, number]
-        try {
-          const reader = createPublicClient({ chain: destChain, transport: http() })
-          onChain = await Promise.all([
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'getVault' }),
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'getUSDC' }),
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'getTokenMessenger' }),
-            reader.readContract({ address: solverAddress, abi: SOLVER_VIEW_ABI, functionName: 'localDomain' }),
-          ])
-        } catch {
-          setFlow({ step: 'error', message: text.solverUnverified })
-          return
-        }
-        const same = sameAddress
-        const ok =
-          same(onChain[0], scope.vault) &&
-          pin !== null &&
-          same(onChain[1], pin.usdc) &&
-          same(onChain[2], pin.tokenMessenger) &&
-          onChain[3] === pin.domain
-        if (!ok) {
-          setFlow({ step: 'error', message: text.solverMismatch })
+        const solver = await verifySolver({ destinationChainId: config.destination.chainId, solver: config.destination.solver, vault: scope.vault })
+        if (solver !== 'ok') {
+          setFlow({ step: 'error', message: solver === 'mismatch' ? text.solverMismatch : text.solverUnverified })
           return
         }
       }
@@ -473,7 +473,36 @@ export default function CrossChainDeposit() {
     } finally {
       busy.current = false
     }
-  }, [config, source, sourceChain, destChain, address, quote, amountValid, amount, pendingKey, wallet, register, scope, queryClient, configProblems])
+  }, [config, source, sourceChain, address, quote, amountValid, amount, pendingKey, wallet, register, scope, queryClient, configProblems])
+
+  // 免 gas 與 Zap 的燒毀交給同一套進度追蹤
+  const burnHandlers = useMemo<BurnHandlers>(() => {
+    const remember = (txHash: string) => {
+      if (!source) return
+      const record: PendingRecord = { sourceChainId: source.chainId, txHash, depositId: null }
+      if (pendingKey) writePending(pendingKey, record)
+      setStoredPending(record)
+      setTrackedId(null)
+    }
+    return {
+      onBroadcast: remember,
+      onCancelled: () => {
+        if (pendingKey) writePending(pendingKey, null)
+        setStoredPending(null)
+      },
+      onBurned: async (txHash) => {
+        if (!source) return
+        remember(txHash)
+        busy.current = true
+        try {
+          await register(source.chainId, txHash, pendingKey)
+          if (scope && address) void queryClient.invalidateQueries({ queryKey: queryKeys.crossChainDeposits(scope, address) })
+        } finally {
+          busy.current = false
+        }
+      },
+    }
+  }, [source, pendingKey, register, scope, address, queryClient])
 
   const retryRegister = useCallback(() => {
     if (busy.current || flow.step !== 'register-failed' || !source) return
@@ -507,11 +536,11 @@ export default function CrossChainDeposit() {
   const runSelfSettle = useCallback(async () => {
     if (busy.current || !settleSource || !address) return
     if (!txChoice || !txChoice.ok) {
-      setSelfSettle({ state: 'error', message: txChoice && !txChoice.ok ? txChoice.error : '請輸入來源鏈的交易雜湊。' })
+      setSelfSettle({ state: 'error', message: txChoice && !txChoice.ok ? txChoice.error : t("請輸入來源鏈的交易雜湊。") })
       return
     }
     if (!settleChain) {
-      setSelfSettle({ state: 'error', message: `前端沒有 ${chainDisplayName(settleSource.destinationChainId)} 的鏈設定，無法送出入帳交易。` })
+      setSelfSettle({ state: 'error', message: t("前端沒有 {0} 的鏈設定，無法送出入帳交易。", chainDisplayName(settleSource.destinationChainId)) })
       return
     }
     const assembled = selfSettleRequest(settleSource, txChoice.txHash)
@@ -580,8 +609,8 @@ export default function CrossChainDeposit() {
   /** 指令列的替代做法（Circle 的證明服務無法從瀏覽器存取，或沒有證明服務的網址時） */
   const cliCommands = settleSource
     ? [
-        `curl -s "${settleSource.attestationApi ?? DEFAULT_IRIS}/v2/messages/${settleSource.sourceDomain}?transactionHash=${txChoice && txChoice.ok ? txChoice.txHash : '<來源鏈交易雜湊>'}"`,
-        `# 取回應中 status 為 complete 的 message 與 attestation，再在 ${chainDisplayName(settleSource.destinationChainId)} 送出：`,
+        `curl -s "${settleSource.attestationApi ?? t("<Circle 證明服務網址>")}/v2/messages/${settleSource.sourceDomain}?transactionHash=${txChoice && txChoice.ok ? txChoice.txHash : t("<來源鏈交易雜湊>")}"`,
+        t("# 取回應中 status 為 complete 的 message 與 attestation，再在 {0} 送出：", chainDisplayName(settleSource.destinationChainId)),
         `cast send ${settleSource.solver} "settle(bytes,bytes)" <message> <attestation> --rpc-url <${chainDisplayName(settleSource.destinationChainId)} RPC> --interactive`,
       ].join('\n')
     : null
@@ -633,7 +662,7 @@ export default function CrossChainDeposit() {
         <WalletNotice wallet={wallet} />
         {disabled && <Notice tone="info">{text.disabled}</Notice>}
         {configQuery.view.state === 'error' && (
-          <Notice tone="error" action={<TextButton onClick={configQuery.retry}>{'重試'}</TextButton>}>
+          <Notice tone="error" action={<TextButton onClick={configQuery.retry}>{t("重試")}</TextButton>}>
             {describeApiError(configQuery.view.error)}
           </Notice>
         )}
@@ -648,22 +677,19 @@ export default function CrossChainDeposit() {
       </div>
 
       <div className="space-y-6">
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className={CARD}>
           <div className="space-y-5">
-            <div className="flex items-center gap-3">
-              <ArrowDownToLine size={20} className="text-ink" aria-hidden />
-              <h2 className="font-display text-xl text-text-primary">{text.formTitle}</h2>
-            </div>
+            <CardTitle>{text.formTitle}</CardTitle>
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div>
-                <dt className="text-micro text-text-muted mb-1">{text.from}</dt>
-                <dd className="text-text-primary">{source ? source.name : dataText.placeholder}</dd>
+                <dt className="label mb-1">{text.from}</dt>
+                <dd className="text-ink">{source ? source.name : dataText.placeholder}</dd>
               </div>
               <div>
-                <dt className="text-micro text-text-muted mb-1">{text.to}</dt>
-                <dd className="text-text-primary">
+                <dt className="label mb-1">{text.to}</dt>
+                <dd className="text-ink">
                   {config && address
                     ? text.toVault(chainDisplayName(config.destination.chainId), shortAddress(address) ?? address)
                     : dataText.placeholder}
@@ -671,8 +697,65 @@ export default function CrossChainDeposit() {
               </div>
             </dl>
 
+            <div className="space-y-1.5">
+              <p className="label">{t("付款方式")}</p>
+              <div className="segmented" role="group" aria-label={t("付款方式")}>
+                {(
+                  [
+                    ['wallet', t("錢包燒毀"), true],
+                    ['gasless', t("免 gas"), features?.gasless?.burn !== false],
+                    ['zap', t("其他代幣"), features?.zap?.source !== false],
+                  ] as const
+                ).map(([value, label, available]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={payMethod === value}
+                    onClick={() => setPayMethod(value)}
+                    disabled={!available || !config || inFlight || formBusy}
+                    title={available ? undefined : t("此部署未啟用")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <fieldset className="space-y-2" disabled={!config || inFlight || formBusy}>
+              <legend className="label mb-1">{text.mode}</legend>
+              {(
+                [
+                  ['solver', text.modeSolver, text.modeSolverHint],
+                  ['fast', text.modeFast, text.modeFastHint],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label key={value} className="flex items-start gap-3 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="deposit-mode"
+                    className="mt-1"
+                    checked={mode === value}
+                    onChange={() => setMode(value)}
+                  />
+                  <span>
+                    <span className="text-ink">{label}</span>
+                    <span className="block text-xs text-text-secondary">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+
+            {payMethod === 'gasless' && config && source && configProblems.length === 0 && (
+              <CrossChainGaslessForm config={config} source={source} mode={mode} handlers={burnHandlers} onBusyChange={setFormBusy} />
+            )}
+            {payMethod === 'zap' && config && source && configProblems.length === 0 && (
+              <CrossChainZapForm config={config} source={source} mode={mode} handlers={burnHandlers} onBusyChange={setFormBusy} />
+            )}
+
+            {payMethod === 'wallet' && (
+            <>
             <div>
-              <label htmlFor="deposit-amount" className="block text-micro text-text-muted mb-1">
+              <label htmlFor="deposit-amount" className="label mb-1 block">
                 {text.amount}
               </label>
               <input
@@ -690,37 +773,13 @@ export default function CrossChainDeposit() {
               {amountText !== '' && !amountValid && <p className="text-xs text-red-700 mt-1">{text.amountInvalid}</p>}
             </div>
 
-            <fieldset className="space-y-2" disabled={!config || inFlight}>
-              <legend className="text-micro text-text-muted mb-1">{text.mode}</legend>
-              {(
-                [
-                  ['solver', text.modeSolver, text.modeSolverHint],
-                  ['fast', text.modeFast, text.modeFastHint],
-                ] as const
-              ).map(([value, label, hint]) => (
-                <label key={value} className="flex items-start gap-3 text-sm cursor-pointer">
-                  <input
-                    type="radio"
-                    name="deposit-mode"
-                    className="mt-1"
-                    checked={mode === value}
-                    onChange={() => setMode(value)}
-                  />
-                  <span>
-                    <span className="text-text-primary">{label}</span>
-                    <span className="block text-xs text-text-secondary">{hint}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-
             {amountValid && config && (
-              <div className="rounded-lg border border-line bg-surface-subtle p-4 text-sm space-y-2" aria-live="polite">
-                <p className="text-micro text-text-muted">{text.quoteTitle}</p>
+              <div className="rounded-[12px] bg-surface-subtle p-4 text-sm space-y-2" aria-live="polite">
+                <p className="label">{text.quoteTitle}</p>
                 {quoteQuery.view.state === 'loading' && <p className="text-text-secondary">{text.quoteLoading}</p>}
                 {quoteQuery.view.state === 'error' && (
                   <p className="text-red-700">
-                    {describeApiError(quoteQuery.view.error)} <TextButton onClick={quoteQuery.retry}>{'重試'}</TextButton>
+                    {describeApiError(quoteQuery.view.error)} <TextButton onClick={quoteQuery.retry}>{t("重試")}</TextButton>
                   </p>
                 )}
                 {quote && (
@@ -728,13 +787,13 @@ export default function CrossChainDeposit() {
                     {quote.fronted.available ? (
                       <div>
                         <p className="text-text-secondary">{text.frontedRow}</p>
-                        <p className="text-text-primary">
+                        <p className="text-ink">
                           {text.receive} <span className="stat-number">{usdc(quote.fronted.userAmount)}</span> USDC
                           {quote.fronted.estimatedSeconds !== null && ` · ${text.eta(quote.fronted.estimatedSeconds)}`}
                         </p>
                         <p className="text-xs text-text-muted">
-                          {text.platformFee} {usdc(quote.fronted.platformFee)} ／ {text.solverSpread} {usdc(quote.fronted.solverSpread)} ／{' '}
-                          {text.cctpFee} {usdc(quote.maxFee)}
+                          {text.platformFee} <span className="tabular-nums">{usdc(quote.fronted.platformFee)}</span>  {t("／")} {text.solverSpread} <span className="tabular-nums">{usdc(quote.fronted.solverSpread)}</span>  {t("／")}{' '}
+                          {text.cctpFee} <span className="tabular-nums">{usdc(quote.maxFee)}</span>
                         </p>
                       </div>
                     ) : (
@@ -742,12 +801,12 @@ export default function CrossChainDeposit() {
                     )}
                     <div>
                       <p className="text-text-secondary">{text.directRow}</p>
-                      <p className="text-text-primary">
+                      <p className="text-ink">
                         {text.receive} <span className="stat-number">{usdc(quote.direct.userAmount)}</span> USDC
                         {quote.direct.estimatedSeconds !== null && ` · ${text.eta(quote.direct.estimatedSeconds)}`}
                       </p>
                       <p className="text-xs text-text-muted">
-                        {text.platformFee} {usdc(quote.direct.platformFee)} ／ {text.cctpFee} {usdc(quote.direct.cctpMaxFee)}
+                        {text.platformFee} <span className="tabular-nums">{usdc(quote.direct.platformFee)}</span>  {t("／")} {text.cctpFee} <span className="tabular-nums">{usdc(quote.direct.cctpMaxFee)}</span>
                       </p>
                     </div>
                     <p className="text-xs text-text-muted">{text.etaNote}</p>
@@ -757,12 +816,11 @@ export default function CrossChainDeposit() {
               </div>
             )}
 
-            <p className="text-xs text-text-muted">{text.ledgerNote}</p>
             {source && <p className="text-xs text-text-muted">{text.gasNote(source.name)}</p>}
 
             <button
               type="button"
-              className="btn-warm-primary w-full flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+              className="btn-primary w-full"
               onClick={() => void start()}
               disabled={!canSubmit}
             >
@@ -770,6 +828,10 @@ export default function CrossChainDeposit() {
               {address ? text.submit : text.needWallet}
             </button>
             {wallet.accountKind === 'contract' && <p className="text-xs text-red-700">{text.contractWallet}</p>}
+            </>
+            )}
+
+            <p className="text-xs text-text-muted">{text.ledgerNote}</p>
 
             <div aria-live="polite" className="space-y-2 empty:hidden">
               {flowMessage && <p className="text-sm text-text-secondary">{flowMessage}</p>}
@@ -805,12 +867,12 @@ export default function CrossChainDeposit() {
 
         <div className="space-y-6">
         <div className={`${CARD} space-y-4`}>
-          <h2 className="font-display text-lg text-text-primary">{text.progressTitle}</h2>
+          <CardTitle>{text.progressTitle}</CardTitle>
           {!trackedId && <p className="text-sm text-text-secondary">{text.progressEmpty}</p>}
           {trackedId && depositQuery.view.state === 'loading' && <p className="text-sm text-text-secondary">{dataText.placeholder}</p>}
           {trackedId && depositQuery.view.state === 'error' && (
             <p className="text-sm text-red-700">
-              {describeApiError(depositQuery.view.error)} <TextButton onClick={depositQuery.retry}>{'重試'}</TextButton>
+              {describeApiError(depositQuery.view.error)} <TextButton onClick={depositQuery.retry}>{t("重試")}</TextButton>
             </p>
           )}
           {deposit && (
@@ -831,10 +893,10 @@ export default function CrossChainDeposit() {
 
         {showManual && settleSource && (
           <div className={`${CARD} space-y-3`}>
-            <h2 className="font-display text-lg text-text-primary">{text.manualTitle}</h2>
+            <CardTitle>{text.manualTitle}</CardTitle>
             <p className="text-xs text-text-secondary">{text.manualHint}</p>
             <div>
-              <label htmlFor="selfsettle-tx" className="block text-micro text-text-muted mb-1">
+              <label htmlFor="selfsettle-tx" className="label mb-1 block">
                 {text.manualTxHash}
               </label>
               <input
@@ -866,7 +928,7 @@ export default function CrossChainDeposit() {
               <details className="text-xs text-text-secondary">
                 <summary className="cursor-pointer">{text.cliTitle}</summary>
                 <p className="mt-2">{text.cliHint}</p>
-                <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-subtle p-3 font-mono text-2xs">{cliCommands}</pre>
+                <pre className="mt-2 overflow-x-auto rounded-[12px] bg-surface-subtle p-3 font-mono text-2xs">{cliCommands}</pre>
               </details>
             )}
           </div>
@@ -877,25 +939,25 @@ export default function CrossChainDeposit() {
 
         {address && config && (
           <div className={`${CARD} space-y-4`}>
-            <h2 className="font-display text-lg text-text-primary">{text.historyTitle}</h2>
+            <CardTitle>{text.historyTitle}</CardTitle>
             {listQuery.view.state === 'loading' && <p className="text-sm text-text-secondary">{dataText.placeholder}</p>}
             {listQuery.view.state === 'error' && (
               <p className="text-sm text-red-700">
-                {describeApiError(listQuery.view.error)} <TextButton onClick={listQuery.retry}>{'重試'}</TextButton>
+                {describeApiError(listQuery.view.error)} <TextButton onClick={listQuery.retry}>{t("重試")}</TextButton>
               </p>
             )}
             {listQuery.view.state === 'ready' && listQuery.view.data.data.length === 0 && (
               <p className="text-sm text-text-secondary">{text.historyEmpty}</p>
             )}
             {listQuery.view.state === 'ready' && listQuery.view.data.data.length > 0 && (
-              <ul className="divide-y divide-line text-sm">
+              <ul className="divide-y-2 divide-dashed divide-line text-sm">
                 {listQuery.view.data.data.map((item) => (
                   <li key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-text-primary">
-                      {usdc(item.amount)} USDC
+                    <span className="text-ink">
+                      <span className="tabular-nums">{usdc(item.amount)}</span> USDC
                       <span className="text-text-muted">
                         {' · '}
-                        {formatDateTime(dateFromUnixSeconds(item.createdAt)) ?? dataText.placeholder}
+                        <span className="tabular-nums">{formatDateTime(dateFromUnixSeconds(item.createdAt)) ?? dataText.placeholder}</span>
                       </span>
                     </span>
                     <span className="flex items-center gap-3">

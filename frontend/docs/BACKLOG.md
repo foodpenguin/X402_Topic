@@ -1,6 +1,6 @@
 # 前端待修改與需求清單
 
-> 更新日期：2026-10-27（FIX_PLAN_2026-10-27 前端部分之後；之前為 2026-10-22 介面調整）。
+> 更新日期：2026-11-05（網站文案修正之後）。
 > 這份清單只列「還沒做完」的事：驗收、待補功能、待使用者決定的設計，以及已知的限制與技術債。
 > 已完成的內容見 [CHANGELOG.md](CHANGELOG.md)；設計規則見 [DESIGN.md](DESIGN.md)；全系統任務見根目錄 [TODO.md](../../TODO.md)。
 > 依 AGENTS.md：項目只有在變更、相依與驗收證據齊備後才能標為完成；build 或 mock 測試通過不能代替真實串接驗收。
@@ -32,18 +32,19 @@
 
 | 編號 | 優先 | 項目 | 說明 | 依據 | 狀態 |
 |---|---|---|---|---|---|
-| FE-REQ-01 | P1 | 供應商以證據檔自行送鏈結算 | 目前可匯出證據；送出 `postSettlement` 只由參考實作（`Backend/sdk/provider`）負責。介面加「讀入證據檔 → 檢查期限與階段 → 送出」，讓 Gateway 停機時不必寫程式 | 規格 §3、§11；AGENTS「離線結算證據須能獨立提交」 | 可開始 |
+| FE-REQ-01 | P1 | 供應商以證據檔自行送鏈結算 | 已實作（2026-11-05）：「結算證據」頁可讀入證據檔、檢查期限與階段後送出，Gateway 停機時也能用（需釘選合約位址）。尚待：以有效的三方簽名與真實錢包實際結算一筆；沒有用量回報的憑證仍需 `provider-settle.js --from-payment` | 規格 §3、§11；AGENTS「離線結算證據須能獨立提交」 | 待實測 |
 | FE-REQ-02 | P2 | Exit 挑戰 | 任何人可對結算期限晚於可領取時間的圈存發起 `challenge`；正常情況不會出現 | 規格 §3 | 可開始 |
 | FE-REQ-03 | P2 | 雙簽罰沒 | 明細已標示金額衝突；加入以兩份 UsageReport 簽名送出 `slashEquivocation` | 規格 §6.4、D14 | 可開始：`GET /macaroons/{id}/evidence` 的 `reports` 已包含被拒絕的衝突回報與簽名 |
-| FE-REQ-04 | P1 | 跨鏈免 gas 燒毀、跨鏈 Zap | 後端已有 `/gasless/burn` 與來源鏈 Zap 報價；目前只做目標鏈 | 規格 §13.2、§14 | 可開始 |
+| FE-REQ-04 | P1 | 跨鏈免 gas 燒毀、跨鏈 Zap | 已實作（2026-11-06）：跨鏈入金頁可選錢包燒毀、免 gas 或其他代幣。尚待：部署環境的 `NEXT_PUBLIC_DEPLOYMENT` 加上 `sourceQuoter`（沒有時正式建置停用跨鏈 Zap）；以真實錢包與真實 Gateway 實際入金 | 規格 §13.2、§14 | 待實測 |
 | FE-REQ-05 | P1 | 前端釘選部署位址（縮小為驗收與後續） | 2026-10-27 已實作 `NEXT_PUBLIC_DEPLOYMENT`（Vault、ExitManager、Registry、Dispute，加上 DepositRouter 與 QuoterV2——N-11：只釘 Vault 時假 Router 回報真 Vault 照樣過關——以及跨鏈的 Solver 與來源鏈欄位）：`/meta` 不符時「部署不符」停止寫入；`/meta` 取不到時 Exit、續送出金憑證、爭議鏈上操作改用釘選值。剩下：部署流程（`setup-env.js` 或 CI）自動由 `foundry/deployments/*.json` 產生這個值；未釘選時「信任 `/meta`」只做揭露 | FIX_PLAN FP-2、F-2、N-11 | 程式已完成；待真實錢包驗收（FE-ACC-02）與部署流程接上 |
 | FE-REQ-06 | P2 | 代送請求的歷史與接續 | 免 gas 入金的進度只在當次流程追蹤；加入 `/user/{addr}/gasless/requests` 清單，離開頁面後可回來查看 | 規格 §13.4 | 可開始 |
 | FE-REQ-07 | P2 | 代送出金的剩餘次數 | 顯示每日代送上限與已用次數，用完時預先改為自行送出 | 規格 §13.3 | 需要後端提供已用次數 |
 | FE-REQ-08 | P2 | 時間區間統計（B5） | 「本月支出／收益」等數字 | INTEGRATION_PLAN §4 | 受阻：需要 `since=` 或摘要端點 |
 | FE-REQ-09 | P2 | 供應商 metadata（B6） | 名稱、類別、定價；註冊表單目前只登記 `openapiURI` | INTEGRATION_PLAN §4 | 待決定：`openapiURI` 慣例與安全抓取規則 |
 | FE-REQ-10 | P2 | 隱私說明頁 | 說明讀取端點公開、哪些資訊可由鏈上推得 | D18 | 可開始 |
-| FE-REQ-11 | P2 | 英文版 | 文案已集中在 `lang/` | — | 待決定是否需要 |
+| FE-REQ-11 | P1 | 英文版 | 已實作（2026-11-04）：所有頁面頂部列都有語言切換（繁體中文／English），規則見 STYLE_DESIGN §10、做法見 `libs/i18n.ts`。尚待：英文文案請母語者或熟悉協議的人審閱（已由開發者逐條校對）；錢包連線後的畫面與簽名流程，等有 Privy App ID 時以英文實測 | STYLE_DESIGN §10 | 待校稿 |
 | FE-REQ-12 | P2 | 外部連結 | GitHub、社群帳號 | — | 待 repo 公開與帳號確定 |
+| FE-REQ-13 | P2 | 領取雙簽補償 | 合約原始碼已有 `claimEquivocationCompensation`，前端沒有入口；目前測試網合約也沒有這個函式 | 規格 §6.4 | 受阻：需要重新部署 |
 
 ### 2.1 介面與體驗（2026-10-22 新增的建議）
 
@@ -51,19 +52,19 @@
 |---|---|---|---|---|
 | FE-UX-01 | P1 | 主控台的「說明」連結 | 頁面上的原理說明已移到文件；在出金、Exit、爭議、註冊等頁的標題旁加小的說明圖示，連到文件對應段落 | 可開始 |
 | FE-UX-02 | P2 | 跨鏈入金頁的文字精簡 | 跨鏈入金的文案（`lang/app.ts`）尚未套用「文字精簡」原則 | 可開始 |
-| FE-UX-03 | P2 | 時間軸圖補充重點 | 協議說明的時間線改成圖後，原表格的細節（例如「階段一任何人都能代送」「回報被接受後回傳證據」）不在圖上；可在圖下補一行重點 | 待決定 |
+| FE-UX-03 | P2 | 時間軸圖補充重點 | 已在圖下補一行重點（2026-11-03） | 完成 |
 | FE-UX-04 | P2 | 文件站內搜尋 | 文件頁數增加後，提供關鍵字搜尋（例如 ⌘K） | 可開始 |
-| FE-UX-05 | P2 | 深色模式 | 色彩已集中為 CSS 變數，可加一組深色值；需與視覺風格一起決定 | 待決定（FE-DES-01） |
+| FE-UX-05 | P2 | 深色模式 | 焙火色票已定義深色值（STYLE_DESIGN §5），尚未實作切換與深色畫面 | 可開始 |
 
 ## 3. 待使用者決定的設計
 
 | 編號 | 項目 | 目前狀態 | 決定後要改的地方 |
 |---|---|---|---|
-| FE-DES-01 | 整體視覺風格 | 暫定的白卡片、細框、黑色主按鈕；使用者認為仍有「AI 感」，風格尚未定案 | 只改 `css/globals.css` 開頭的 `--c-*` 變數（色彩）；字體在 `tailwind.config.ts` |
+| FE-DES-01 | 整體視覺風格 | 已定案並實作：街機帳本 v2.2 × 焙火（2026-11-03，見 STYLE_DESIGN.md）；主控台各頁版面（計分板、票券明細、收據流水、關卡地圖）已照設計稿調整（2026-11-04） | 色彩在 `css/globals.css` 的 `--c-*`；字體在 `tailwind.config.ts` |
 | FE-DES-02 | 品牌圖示 | 虛線方框預留位置 | `js/components/brand/BrandIcon.tsx` |
-| FE-DES-03 | 中文副標 | 「AI 微支付結算協定」 | `lang/zh-TW.ts` 的 `brand.tagline` |
-| FE-DES-05 | 本機鏈的顯示名稱 | 目前顯示「Anvil」；對外展示時看的人可能不知道是本機測試鏈 | `libs/chains.ts`（例如改為「Anvil 測試鏈」） |
-| FE-DES-04 | 主控台的預設首頁 | 「進入主控台」導向 `/dashboard` | `Navbar.tsx`、`lang/home.ts` |
+| FE-DES-03 | 中文副標 | 已採用「AI 微支付結算協定」，可結案 | `lang/zh-TW.ts` 的 `brand.tagline` |
+| FE-DES-05 | 本機鏈的顯示名稱 | 使用者決定維持「Anvil」，可結案 | `libs/chains.ts` |
+| FE-DES-04 | 主控台的預設首頁 | 已完成：「進入主控台」先到 `/console` 選身分（2026-11-03）。營運管理入口待後端提供錢包簽名的管理者驗證 | `index_html/console-entry/page.tsx` |
 
 ## 4. 已知限制與技術債（待修改）
 
@@ -76,7 +77,6 @@
 | FE-FIX-05 | P2 | 未釘選時仍擋不住「整組一致的假合約」 | 有設定 `NEXT_PUBLIC_DEPLOYMENT` 時已解決（地址必須等於釘選值，Router 與 Quoter 也釘選）。沒有設定時 `verifyDeployment` 仍只核對合約彼此一致與 Circle 的 USDC，畫面揭露「合約位址信任 /meta」 | 正式建置改為必須設定釘選（目前為選填；沒有 quoter 時正式建置已停用 Zap） |
 | FE-FIX-06 | P2 | 出金前沒有預先檢查鏈上已結算餘額 | 供應商收入尚未上鏈時，Gateway 回 `EXCEEDS_ONCHAIN_BALANCE`，畫面已有中文說明但要送出後才知道 | 顯示「待上鏈收益」並提示等下一批結算 |
 | FE-FIX-07 | P2 | 倒數與相對時間每 30 秒更新 | Zap 報價倒數已改為每秒；Exit 倒數以分鐘為單位，影響不大 | 需要時個別改用 1 秒時鐘 |
-| FE-FIX-08 | P2 | 舊類別名稱仍保留 | `globals.css` 末段的 `porcelain-card`、`btn-warm-primary` 等對應 | 確認沒有使用後移除 |
 | FE-FIX-09 | P2 | 簽名交叉核對測試需要後端套件 | 沒有在 `Backend/` 執行 `npm ci` 時，這 4 項標為略過 | CI 中先安裝後端套件 |
 | FE-FIX-11 | P2 | Gateway 停機時不能開新的爭議 | 2026-10-27 起停機時可用爭議編號或憑證 bytes32 直接讀鏈並提交證據、autoResolve、resolveByTimeout；開新爭議仍需要 Gateway 的結算資訊（`disputeParams`） | 鏈上讀 Vault 的結算紀錄後組出 `openDispute` 參數 |
 | FE-FIX-12 | P2 | Circle 證明服務（Iris）是否允許瀏覽器跨來源讀取未在本次驗證 | 先前紀錄（INTEGRATION_STATUS §跨鏈）寫允許，但 2026-10-27 的修正沒有網路可驗證；自行入帳頁同時列出指令列做法（curl＋cast） | 以真實瀏覽器確認 CORS 標頭；不允許時改為只提供指令列 |

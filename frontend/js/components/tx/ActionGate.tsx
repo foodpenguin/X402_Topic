@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 需要錢包簽名的操作是否可以進行，以及不能進行時要告訴使用者什麼。
@@ -23,7 +24,7 @@ export interface GateResult {
 
 function Box({ icon, title, children, action }: { icon: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start gap-3 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-sm">
+    <div className="flex flex-wrap items-start gap-3 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm">
       <span className="mt-0.5 text-text-muted">{icon}</span>
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium text-ink">{title}</p>
@@ -39,10 +40,10 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
   const access = featureAccess(env, feature)
   if (!access.ok) {
     if (access.reason === 'gateway-down') {
-      return { ok: false, notice: <Box icon={<CloudOff size={16} />} title="Gateway 停機中">{access.message}</Box> }
+      return { ok: false, notice: <Box icon={<CloudOff size={16} />} title={t("Gateway 停機中")}>{access.message}</Box> }
     }
     if (access.reason === 'deployment-mismatch') {
-      return { ok: false, notice: <Box icon={<ShieldAlert size={16} />} title="部署不符，已停止寫入操作">{access.message}</Box> }
+      return { ok: false, notice: <Box icon={<ShieldAlert size={16} />} title={t("部署不符，已停止寫入操作")}>{access.message}</Box> }
     }
     return { ok: false, notice: <Box icon={<Wallet size={16} />} title={access.message} /> }
   }
@@ -53,11 +54,10 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
       notice: (
         <Box
           icon={<Eye size={16} />}
-          title="唯讀檢視中，不能簽名"
+          title={t("唯讀檢視中，不能簽名")}
           action={
             <button type="button" className="btn-secondary btn-sm" onClick={() => account.setWatch(null)}>
-              結束唯讀檢視
-            </button>
+              {t("結束唯讀檢視")}</button>
           }
         >
         </Box>
@@ -65,7 +65,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
     }
   }
   if (wallet.status === 'loading') {
-    return { ok: false, notice: <Box icon={<Wallet size={16} />} title="正在確認錢包狀態" /> }
+    return { ok: false, notice: <Box icon={<Wallet size={16} />} title={t("正在確認錢包狀態")} /> }
   }
   if (wallet.status === 'unavailable') {
     return { ok: false, notice: <Box icon={<Wallet size={16} />} title={walletText.unavailable}>{wallet.unavailableReason}</Box> }
@@ -76,7 +76,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
       notice: (
         <Box
           icon={<Wallet size={16} />}
-          title="需要連接錢包"
+          title={t("需要連接錢包")}
           action={
             <button
               type="button"
@@ -93,14 +93,14 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
     }
   }
   if (wallet.accountKind === 'contract') {
-    return { ok: false, notice: <Box icon={<Wallet size={16} />} title="不支援合約錢包">{walletText.contractWallet}</Box> }
+    return { ok: false, notice: <Box icon={<Wallet size={16} />} title={t("不支援合約錢包")}>{walletText.contractWallet}</Box> }
   }
   if (wallet.chainId !== chainId) {
     return {
       ok: true,
       notice: (
         <p className="text-xs text-text-muted">
-          錢包目前在 {chainDisplayName(wallet.chainId)}；送出時會請錢包切換到 {chainDisplayName(chainId)}，並確認是 EOA 後才簽名。
+          {t("錢包目前在 {0}；送出時會請錢包切換到 {1}，並確認是 EOA 後才簽名。", chainDisplayName(wallet.chainId), chainDisplayName(chainId))}
         </p>
       ),
     }
@@ -111,15 +111,13 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
       notice: (
         <Box
           icon={<Wallet size={16} />}
-          title="正在確認錢包型別"
+          title={t("正在確認錢包型別")}
           action={
             <button type="button" className="btn-secondary btn-sm" onClick={wallet.recheckAccountKind}>
-              重新確認
-            </button>
+              {t("重新確認")}</button>
           }
         >
-          本階段只支援 EOA；確認不是合約錢包之後才能簽名。若一直停在這裡，請按「重新確認」，或檢查錢包的網路連線。
-        </Box>
+          {t("本階段只支援 EOA；確認不是合約錢包之後才能簽名。若一直停在這裡，請按「重新確認」，或檢查錢包的網路連線。")}</Box>
       ),
     }
   }

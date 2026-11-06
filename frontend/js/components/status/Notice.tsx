@@ -3,12 +3,12 @@ import type { ReactNode } from 'react'
 type Tone = 'info' | 'warning' | 'error'
 
 const toneClass: Record<Tone, string> = {
-  info: 'border-line bg-surface text-text-secondary',
-  warning: 'border-amber-200 bg-amber-50 text-amber-900',
-  error: 'border-red-200 bg-red-50 text-red-800',
+  info: 'bg-surface-subtle text-text-secondary',
+  warning: 'bg-amber-50 text-amber-900',
+  error: 'bg-red-50 text-red-800',
 }
 
-/** 串接所需的最小狀態提示：一個帶邊框的文字區塊，不引入新的設計元件。 */
+/** 串接所需的最小狀態提示：一個純色底的文字區塊，不引入新的設計元件。 */
 export default function Notice({
   tone,
   title,
@@ -23,7 +23,7 @@ export default function Notice({
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
-      className={`rounded-xl border px-4 py-3 text-sm flex flex-wrap items-start justify-between gap-3 ${toneClass[tone]}`}
+      className={`rounded-[12px] px-4 py-3 text-sm flex flex-wrap items-start justify-between gap-3 ${toneClass[tone]}`}
     >
       <div className="min-w-0 space-y-1">
         {title && <p className="font-medium">{title}</p>}

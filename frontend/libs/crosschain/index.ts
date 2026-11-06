@@ -1,3 +1,4 @@
+import { t } from '@/libs/i18n'
 /**
  * 跨鏈入金的純函式（規格 v3 §12）：金額解析、hookData 編碼、intentId、進度步驟。
  * 不含任何 React 或網路請求，可直接以 node 測試。金額一律以 BigInt（USDC 最小單位）計算。
@@ -31,7 +32,7 @@ export function parseUsdcInput(text: string): bigint | null {
 
 /** 地址 → 左側補零的 bytes32（CCTP 的 mintRecipient／destinationCaller 格式）。 */
 export function addressToBytes32(address: string): `0x${string}` {
-  if (!ADDRESS_RE.test(address)) throw new Error('地址格式錯誤')
+  if (!ADDRESS_RE.test(address)) throw new Error(t("地址格式錯誤"))
   return `0x${'0'.repeat(24)}${address.slice(2).toLowerCase()}`
 }
 
@@ -44,9 +45,9 @@ export function randomSalt(): `0x${string}` {
 
 /** hookData = abi.encode(address beneficiary, bytes32 salt)，固定 64 bytes。 */
 export function encodeHookData(beneficiary: string, salt: string): `0x${string}` {
-  if (!ADDRESS_RE.test(beneficiary)) throw new Error('受益人地址格式錯誤')
-  if (/^0x0{40}$/.test(beneficiary)) throw new Error('受益人不可為零地址')
-  if (!BYTES32_RE.test(salt)) throw new Error('salt 必須是 32 bytes')
+  if (!ADDRESS_RE.test(beneficiary)) throw new Error(t("受益人地址格式錯誤"))
+  if (/^0x0{40}$/.test(beneficiary)) throw new Error(t("受益人不可為零地址"))
+  if (!BYTES32_RE.test(salt)) throw new Error(t("salt 必須是 32 bytes"))
   return `${addressToBytes32(beneficiary)}${salt.slice(2).toLowerCase()}`
 }
 
@@ -164,26 +165,26 @@ export function crossChainConfigProblems(
   scope: { chainId: number; vault: string }
 ): string[] {
   const problems: string[] = []
-  if (config.destination.chainId !== scope.chainId) problems.push('跨鏈設定的目標鏈與目前的部署不同')
-  if (!sameAddress(config.destination.vault, scope.vault)) problems.push('跨鏈設定的 Vault 與目前的部署不同')
+  if (config.destination.chainId !== scope.chainId) problems.push(t("跨鏈設定的目標鏈與目前的部署不同"))
+  if (!sameAddress(config.destination.vault, scope.vault)) problems.push(t("跨鏈設定的 Vault 與目前的部署不同"))
   const destPin = cctpPin(config.destination.chainId)
   if (destPin) {
-    if (destPin.domain !== config.destination.domain) problems.push('目標鏈的 CCTP domain 與 Circle 公布的不同')
-    if (!sameAddress(destPin.usdc, config.destination.usdc)) problems.push('目標鏈的 USDC 位址與 Circle 公布的不同')
+    if (destPin.domain !== config.destination.domain) problems.push(t("目標鏈的 CCTP domain 與 Circle 公布的不同"))
+    if (!sameAddress(destPin.usdc, config.destination.usdc)) problems.push(t("目標鏈的 USDC 位址與 Circle 公布的不同"))
   } else if (!isLocalChain(config.destination.chainId)) {
-    problems.push('前端沒有目標鏈的 Circle 合約位址可供核對')
+    problems.push(t("前端沒有目標鏈的 Circle 合約位址可供核對"))
   }
   for (const source of config.sources) {
     const pin = cctpPin(source.chainId)
     if (!pin) {
-      if (!isLocalChain(source.chainId)) problems.push(`前端沒有來源鏈 ${source.chainId} 的 Circle 合約位址可供核對`)
+      if (!isLocalChain(source.chainId)) problems.push(t("前端沒有來源鏈 {0} 的 Circle 合約位址可供核對", source.chainId))
       continue
     }
-    if (pin.domain !== source.domain) problems.push(`來源鏈 ${source.chainId} 的 CCTP domain 與 Circle 公布的不同`)
+    if (pin.domain !== source.domain) problems.push(t("來源鏈 {0} 的 CCTP domain 與 Circle 公布的不同", source.chainId))
     if (!sameAddress(pin.tokenMessenger, source.tokenMessenger)) {
-      problems.push(`來源鏈 ${source.chainId} 的 TokenMessenger 位址與 Circle 公布的不同`)
+      problems.push(t("來源鏈 {0} 的 TokenMessenger 位址與 Circle 公布的不同", source.chainId))
     }
-    if (!sameAddress(pin.usdc, source.usdc)) problems.push(`來源鏈 ${source.chainId} 的 USDC 位址與 Circle 公布的不同`)
+    if (!sameAddress(pin.usdc, source.usdc)) problems.push(t("來源鏈 {0} 的 USDC 位址與 Circle 公布的不同", source.chainId))
   }
   return problems
 }
@@ -196,16 +197,16 @@ export function crossChainConfigProblems(
 export function pinnedCrossChainProblems(config: Extract<CrossChainConfig, { enabled: true }>, pin: PinnedDeployment | null): string[] {
   if (!pin) return []
   const x = pin.crosschain
-  if (!x) return ['建置時沒有釘選跨鏈設定（Solver 位址），無法核對 Gateway 回報的 Solver']
+  if (!x) return [t("建置時沒有釘選跨鏈設定（Solver 位址），無法核對 Gateway 回報的 Solver")]
   const problems: string[] = []
-  if (config.destination.chainId !== pin.chainId) problems.push('跨鏈設定的目標鏈與釘選的不同')
-  if (!sameAddress(config.destination.solver, x.solver)) problems.push('Gateway 回報的 Solver 與建置時釘選的不同')
+  if (config.destination.chainId !== pin.chainId) problems.push(t("跨鏈設定的目標鏈與釘選的不同"))
+  if (!sameAddress(config.destination.solver, x.solver)) problems.push(t("Gateway 回報的 Solver 與建置時釘選的不同"))
   const source = config.sources[0]
-  if (!source) problems.push('Gateway 沒有回報來源鏈')
+  if (!source) problems.push(t("Gateway 沒有回報來源鏈"))
   else {
-    if (source.chainId !== x.sourceChainId) problems.push('來源鏈與建置時釘選的不同')
-    if (source.domain !== x.sourceDomain) problems.push('來源鏈的 CCTP domain 與建置時釘選的不同')
-    if (!sameAddress(source.tokenMessenger, x.sourceTokenMessenger)) problems.push('來源鏈的 TokenMessenger 與建置時釘選的不同')
+    if (source.chainId !== x.sourceChainId) problems.push(t("來源鏈與建置時釘選的不同"))
+    if (source.domain !== x.sourceDomain) problems.push(t("來源鏈的 CCTP domain 與建置時釘選的不同"))
+    if (!sameAddress(source.tokenMessenger, x.sourceTokenMessenger)) problems.push(t("來源鏈的 TokenMessenger 與建置時釘選的不同"))
   }
   return problems
 }
@@ -277,7 +278,7 @@ export type SelfSettleTxHash =
 export function selfSettleTxHash(args: { manual: string; deposit: string | null; flow: string | null; session: string | null }): SelfSettleTxHash {
   if (args.manual.trim() !== '') {
     const manual = parseTxHashInput(args.manual)
-    return manual ? { ok: true, txHash: manual, origin: 'manual' } : { ok: false, error: '交易雜湊必須是 0x 開頭的 64 個十六進位字元' }
+    return manual ? { ok: true, txHash: manual, origin: 'manual' } : { ok: false, error: t("交易雜湊必須是 0x 開頭的 64 個十六進位字元") }
   }
   const candidates: [string | null, 'gateway' | 'flow' | 'session'][] = [
     [args.deposit, 'gateway'],
@@ -303,7 +304,7 @@ export interface SelfSettleRequest {
 
 /** 組出向 Circle 取證明並送出 Solver.settle 的參數；缺少證明服務網址時回傳錯誤（改用指令列）。 */
 export function selfSettleRequest(config: SelfSettleConfig, txHash: `0x${string}`): { ok: true; request: SelfSettleRequest } | { ok: false; error: string } {
-  if (!config.attestationApi) return { ok: false, error: '沒有 Circle 證明服務（Iris）的網址，無法在網頁取得證明；請改用下方的指令列方式。' }
+  if (!config.attestationApi) return { ok: false, error: t("沒有 Circle 證明服務（Iris）的網址，無法在網頁取得證明；請改用下方的指令列方式。") }
   return {
     ok: true,
     request: {

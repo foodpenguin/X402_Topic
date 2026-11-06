@@ -248,7 +248,7 @@ V1 的模擬元件（PaymentSimulator、ChannelMonitor、ConsoleLogger、Archite
 
 | 項目 | 內容 |
 |---|---|
-| 設定 | 公開環境變數 `NEXT_PUBLIC_DEPLOYMENT`（JSON）：`chainId`、`vault`、`exitManager`、`registry`、`dispute`、選填 `depositRouter`、`quoter`、`weth`，以及跨鏈的 `solver`、`sourceChainId`、`sourceDomain`、`sourceTokenMessenger`、`sourceRouter`、`irisUrl`。格式與來源見 `config/env.example`；格式錯誤是阻擋性的設定錯誤 |
+| 設定 | 公開環境變數 `NEXT_PUBLIC_DEPLOYMENT`（JSON）：`chainId`、`vault`、`exitManager`、`registry`、`dispute`、選填 `depositRouter`、`quoter`、`weth`，以及跨鏈的 `solver`、`sourceChainId`、`sourceDomain`、`sourceTokenMessenger`、`sourceRouter`、`sourceQuoter`、`irisUrl`。格式與來源見 `config/env.example`；格式錯誤是阻擋性的設定錯誤 |
 | 有釘選、`/meta` 一致 | 照常運作；頁尾標示「合約位址已與建置時的釘選值核對」 |
 | 有釘選、`/meta` 不符（或鏈不一致、內容無效） | 環境狀態「部署不符」等：停止業務資料與需要 Gateway 的操作，列出不同的位址；Exit、續送出金憑證與爭議的鏈上操作仍以釘選位址運作 |
 | 有釘選、`/meta` 取不到 | 環境狀態「Gateway 停機」：Exit（查看／發起／領取／取消）、續送本機保存的出金憑證、爭議的鏈上查詢與操作（以爭議或憑證的 bytes32 編號直接讀鏈）改用釘選位址與公開 RPC；其餘需要 Gateway 的功能顯示停機 |

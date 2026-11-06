@@ -1,4 +1,5 @@
 'use client'
+import { t, lazy } from '@/libs/i18n'
 
 /**
  * 結算證據備份（規格 v3 §3、§11「Gateway 失聯」）。
@@ -15,6 +16,7 @@ import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
+import SelfSettleCard from '@/js/components/provider-dashboard/SelfSettleCard'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import Notice from '@/js/components/status/Notice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
@@ -39,11 +41,11 @@ import { signatureTimestamp } from '@/libs/protocol'
 import { sleep } from '@/libs/relay'
 import { isUserRejection } from '@/libs/wallet-select'
 
-const STEPS = [
-  { key: 'sign', label: '簽署查詢授權' },
-  { key: 'fetch', label: '取得全部證據' },
-  { key: 'save', label: '存成檔案' },
-]
+const STEPS = lazy(() => ([
+  { key: 'sign', label: t("簽署查詢授權") },
+  { key: 'fetch', label: t("取得全部證據") },
+  { key: 'save', label: t("存成檔案") },
+]))
 
 const LAST_EXPORT_KEY = 'settle402:evidence-last-export'
 
@@ -75,18 +77,18 @@ function readLast(account: string | null): LastExport | null {
 }
 
 function stopMessage(collection: EvidenceCollection): string {
-  const fetched = `已取得 ${collection.items.length}${collection.totalItems !== null ? ` / ${collection.totalItems}` : ''} 筆`
+  const fetched = t("已取得 {0}{1} 筆", collection.items.length, collection.totalItems !== null ? ` / ${collection.totalItems}` : '')
   switch (collection.stopReason) {
     case 'sign-rejected':
-      return `${fetched}。匯出途中需要再確認一次簽名，但${isUserRejection(collection.error) ? '你在錢包中取消了' : '錢包沒有完成簽名'}；已取得的資料保留在下方。`
+      return t("{0}。匯出途中需要再確認一次簽名，但{1}；已取得的資料保留在下方。", fetched, isUserRejection(collection.error) ? t("你在錢包中取消了") : t("錢包沒有完成簽名"))
     case 'account-changed':
-      return `${fetched}。再次簽名時錢包換成了另一個帳戶，為了不把兩個供應商的證據混在同一個檔案而停止；已取得的資料屬於第一次簽名的帳戶。`
+      return t("{0}。再次簽名時錢包換成了另一個帳戶，為了不把兩個供應商的證據混在同一個檔案而停止；已取得的資料屬於第一次簽名的帳戶。", fetched)
     case 'page-cap':
-      return `${fetched}。已達單次匯出的安全上限，檔案不完整；請改用篩選分批匯出，或以 Provider 參考實作自動保存。`
+      return t("{0}。已達單次匯出的安全上限，檔案不完整；請改用篩選分批匯出，或以 Provider 參考實作自動保存。", fetched)
     case 'error':
-      return `${fetched}。匯出中斷（${describeApiError(toApiError(collection.error))}）；已取得的資料保留在下方，可稍後重新匯出。`
+      return t("{0}。匯出中斷（{1}）；已取得的資料保留在下方，可稍後重新匯出。", fetched, describeApiError(toApiError(collection.error)))
     case 'done':
-      return `${fetched}。匯出期間資料有變動，無法確認是否完整（舊版 Gateway 只支援頁碼分頁）；請再匯出一次核對筆數。`
+      return t("{0}。匯出期間資料有變動，無法確認是否完整（舊版 Gateway 只支援頁碼分頁）；請再匯出一次核對筆數。", fetched)
   }
 }
 
@@ -129,7 +131,7 @@ export default function EvidenceExportView() {
   const exportAll = () => {
     setPartial(null)
     void flow.run(async (ctx) => {
-      if (c.env.status !== 'ready') throw new FlowError('尚未取得部署資訊。')
+      if (c.env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊。"))
       const meta = c.env.meta
       const auth = await ctx.step('sign', () => signQuery('*'))
       const collection = await ctx.step('fetch', async () => {
@@ -143,13 +145,13 @@ export default function EvidenceExportView() {
           // 簽名的年齡以簽名內的 timestamp 對校正後的伺服器時間計算（N-9）
           serverNowSec: () => signatureTimestamp(meta, Date.now()),
           onProgress: (p) => {
-            const count = `已取得 ${p.fetched}${p.totalItems !== null ? ` / ${p.totalItems}` : ''} 筆`
+            const count = t("已取得 {0}{1} 筆", p.fetched, p.totalItems !== null ? ` / ${p.totalItems}` : '')
             ctx.detail(
               'fetch',
               p.resigning
-                ? `${count}；簽名快到期，請在錢包中再確認一次`
+                ? t("{0}；簽名快到期，請在錢包中再確認一次", count)
                 : p.waitingSec !== undefined
-                  ? `${count}；請求過於頻繁，${p.waitingSec} 秒後繼續`
+                  ? t("{0}；請求過於頻繁，{1} 秒後繼續", count, p.waitingSec)
                   : count
             )
           },
@@ -157,20 +159,23 @@ export default function EvidenceExportView() {
         if (!result.complete) {
           // 不完整：不自動存檔、不顯示「備份完成」，保留已取得的資料讓使用者自行決定是否下載
           setPartial({ provider: auth.account, chainId: meta.chainId, vault: meta.deployment.contracts.vault, filter, collection: result })
-          throw new FlowError('匯出沒有完成，檔案尚未儲存；可下載已取得的部分（見左側說明）。')
+          throw new FlowError(t("匯出沒有完成，檔案尚未儲存；可下載已取得的部分（見左側說明）。"))
         }
         return result
       })
       await ctx.step('save', async () => {
         const file = save({ provider: auth.account, chainId: meta.chainId, vault: meta.deployment.contracts.vault, filter, collection }, true)
-        ctx.detail('save', `備份完成：${file.count} 筆證據`)
+        ctx.detail('save', t("備份完成：{0} 筆證據", file.count))
       })
     })
   }
 
   return (
     <>
-      <PageHeader title="結算證據" description="Gateway 失聯時，可憑證據自行結算。" />
+      <PageHeader
+        title={t("結算證據")}
+        description={t("Gateway 失聯時，可憑證據自行結算。")}
+      />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
@@ -181,20 +186,19 @@ export default function EvidenceExportView() {
           <section className="card" aria-labelledby="export">
             <div className="card-header">
               <h2 id="export" className="card-title">
-                匯出證據
-              </h2>
+                {t("匯出證據")}</h2>
               {last && (
                 <span className="text-xs text-text-muted">
-                  上次匯出 {formatDateTime(new Date(last.at))} · {last.count} 筆{last.complete === false ? '（不完整）' : ''}
+                  {t("上次匯出 {0} · {1} 筆", formatDateTime(new Date(last.at)), last.count)}{last.complete === false ? t("（不完整）") : ''}
                 </span>
               )}
             </div>
             <div className="card-body space-y-5">
               {gate.notice}
               <fieldset className="space-y-2">
-                <legend className="label mb-1.5">範圍</legend>
+                <legend className="label mb-1.5">{t("範圍")}</legend>
                 {EVIDENCE_FILTERS.map((f) => (
-                  <label key={f.value} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm ${filter === f.value ? 'border-ink' : 'border-line'}`}>
+                  <label key={f.value} className={`flex cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2.5 text-sm transition-colors ${filter === f.value ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}>
                     <input type="radio" name="filter" checked={filter === f.value} onChange={() => setFilter(f.value)} disabled={flow.busy} />
                     {f.label}
                   </label>
@@ -202,19 +206,17 @@ export default function EvidenceExportView() {
               </fieldset>
               {filter !== 'ALL' && (
                 <p className="text-xs text-amber-800">
-                  篩選匯出時，憑證在它所在的那一頁讀過之後才變成符合條件的狀態，就不會出現在檔案中。要完整備份請選「全部」。
-                </p>
+                  {t("篩選匯出時，憑證在它所在的那一頁讀過之後才變成符合條件的狀態，就不會出現在檔案中。要完整備份請選「全部」。")}</p>
               )}
               <p className="text-xs text-text-muted">
-                簽名的有效時間是 5 分鐘；資料多、匯出超過 4 分鐘時，會請你在錢包中再確認一次簽名。拒絕時已取得的資料會保留，可下載已取得的部分。
-              </p>
-              <p className="text-xs text-text-muted">檔案只存在你的電腦，請妥善保管；可直接交給 Backend/scripts/provider-settle.js 自行結算。</p>
+                {t("簽名的有效時間是 5 分鐘；資料多、匯出超過 4 分鐘時，會請你在錢包中再確認一次簽名。拒絕時已取得的資料會保留，可下載已取得的部分。")}</p>
+              <p className="text-xs text-text-muted">{t("檔案只存在你的電腦，請妥善保管；可直接交給 Backend/scripts/provider-settle.js 自行結算。")}</p>
               <button type="button" className="btn-primary" onClick={exportAll} disabled={!gate.ok || flow.busy}>
                 <Download size={16} aria-hidden />
-                {flow.busy ? '處理中…' : '簽名並匯出'}
+                {flow.busy ? t("處理中…") : t("簽名並匯出")}
               </button>
               {partial && !flow.busy && (
-                <Notice tone="warning" title="匯出沒有完成，檔案尚未儲存">
+                <Notice tone="warning" title={t("匯出沒有完成，檔案尚未儲存")}>
                   <p>{stopMessage(partial.collection)}</p>
                   <button
                     type="button"
@@ -223,7 +225,7 @@ export default function EvidenceExportView() {
                     disabled={partial.collection.items.length === 0}
                   >
                     <Download size={14} aria-hidden />
-                    下載已取得的部分（{partial.collection.items.length} 筆，標示為不完整）
+                    {t("下載已取得的部分（{0} 筆，標示為不完整）", partial.collection.items.length)}
                   </button>
                 </Notice>
               )}
@@ -232,11 +234,13 @@ export default function EvidenceExportView() {
 
           <aside className="space-y-4">
             <div className="card card-body">
-              <p className="mb-3 text-sm font-medium text-ink">進度</p>
+              <p className="mb-3 text-sm font-medium text-ink">{t("進度")}</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} />
             </div>
           </aside>
         </div>
+
+        <SelfSettleCard />
       </div>
     </>
   )

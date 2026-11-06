@@ -1,10 +1,11 @@
 'use client'
+import { t, lazy } from '@/libs/i18n'
 
 /**
  * 入金（四種方式並列為分頁）：
  *   錢包入金   Vault.deposit（同鏈，自付 gas）
  *   免 gas     EIP-3009 簽名＋代送（規格 §13.2）
- *   跨鏈       Ethereum Sepolia → Base Sepolia，Circle CCTP V2（規格 §12）
+ *   跨鏈       Ethereum Sepolia → Base Sepolia，Circle CCTP V2（規格 §12）；可錢包燒毀、免 gas 或用其他代幣（§13.2、§14）
  *   Zap        其他代幣經 Uniswap v3 換成 USDC 後入金（規格 §14）
  * 每種方式入帳都以 Vault 的 Deposit 事件為準；周邊合約對 Vault 沒有任何角色。
  */
@@ -17,12 +18,12 @@ import PageHeader from '@/js/components/PageHeader'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import { useConsole } from '@/libs/hooks/useConsole'
 
-const METHODS = [
-  { key: 'wallet', label: '錢包入金', note: '同鏈 · 自付 gas' },
-  { key: 'gasless', label: '免 gas 入金', note: '簽名授權 · 代送' },
-  { key: 'crosschain', label: '跨鏈入金', note: 'Ethereum Sepolia → Base' },
-  { key: 'zap', label: '其他代幣', note: '換成 USDC 後入金' },
-] as const
+const METHODS = lazy(() => ([
+  { key: 'wallet', label: t("錢包入金"), note: t("同鏈 · 自付 gas") },
+  { key: 'gasless', label: t("免 gas 入金"), note: t("簽名授權 · 代送") },
+  { key: 'crosschain', label: t("跨鏈入金"), note: 'Ethereum Sepolia → Base' },
+  { key: 'zap', label: t("其他代幣"), note: t("換成 USDC 後入金") },
+] as const))
 
 type Method = (typeof METHODS)[number]['key']
 
@@ -43,12 +44,12 @@ export default function DepositView() {
 
   return (
     <>
-      <PageHeader title="入金" />
+      <PageHeader title={t("入金")} />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
         </div>
-        <div role="tablist" aria-label="入金方式" className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <div role="tablist" aria-label={t("入金方式")} className="grid grid-cols-2 gap-2 md:grid-cols-4">
           {METHODS.map((m) => {
             const active = method === m.key
             const off = available[m.key] === false
@@ -59,13 +60,13 @@ export default function DepositView() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => select(m.key)}
-                className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                  active ? 'border-ink bg-surface shadow-card' : 'border-line bg-surface-subtle hover:border-line-strong hover:bg-surface'
+                className={`rounded-[14px] px-4 py-3 text-left transition-colors ${
+                  active ? 'bg-brand-soft shadow-[inset_4px_0_0_rgb(var(--c-brand))]' : 'bg-surface-subtle hover:bg-surface-muted'
                 }`}
               >
                 <span className="flex items-center justify-between gap-2">
                   <span className={`text-sm font-medium ${active ? 'text-ink' : 'text-text-secondary'}`}>{m.label}</span>
-                  {off && <span className="badge-neutral">未啟用</span>}
+                  {off && <span className="badge-neutral">{t("未啟用")}</span>}
                 </span>
                 <span className="mt-0.5 block text-xs text-text-muted">{m.note}</span>
               </button>

@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 頁面上方的帳戶列：顯示正在檢視哪個地址（錢包或唯讀），並可切換為唯讀檢視其他地址。
@@ -33,22 +34,21 @@ export default function AccountBar({ account, walletNotice = true }: { account: 
     <div className="space-y-3">
       {account.invalidWatch && (
         <Notice tone="warning">
-          <p>網址中的地址格式不正確（{account.invalidWatch.slice(0, 48)}），已改為顯示錢包的資料。</p>
+          <p>{t("網址中的地址格式不正確（{0}），已改為顯示錢包的資料。", account.invalidWatch.slice(0, 48))}</p>
         </Notice>
       )}
 
       {account.mode === 'watch' ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm">
+        <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-sky-50 px-4 py-3 text-sm">
           <Eye size={16} className="text-sky-700" aria-hidden />
-          <span className="font-medium text-sky-900">唯讀檢視</span>
+          <span className="font-medium text-sky-900">{t("唯讀檢視")}</span>
           <span className="inline-flex items-center gap-2">
             <AddressAvatar address={account.address as string} size={18} />
             <AddressText address={account.address} />
           </span>
           <button type="button" className="btn-ghost btn-sm ml-auto" onClick={() => account.setWatch(null)}>
             <X size={14} aria-hidden />
-            結束唯讀檢視
-          </button>
+            {t("結束唯讀檢視")}</button>
         </div>
       ) : (
         walletNotice && <WalletNotice wallet={account.wallet} />
@@ -59,12 +59,11 @@ export default function AccountBar({ account, walletNotice = true }: { account: 
           {open ? (
             <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <label htmlFor="watch-address" className="sr-only">
-                要檢視的地址
-              </label>
+                {t("要檢視的地址")}</label>
               <input
                 id="watch-address"
                 className="input font-mono sm:max-w-md"
-                placeholder="0x… 輸入要唯讀檢視的地址（例如 AI 代理的錢包）"
+                placeholder={t("0x… 輸入要唯讀檢視的地址（例如 AI 代理的錢包）")}
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
                 autoFocus
@@ -73,18 +72,15 @@ export default function AccountBar({ account, walletNotice = true }: { account: 
               />
               <div className="flex gap-2">
                 <button type="submit" className="btn-primary btn-sm" disabled={!valid}>
-                  檢視
-                </button>
+                  {t("檢視")}</button>
                 <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen(false)}>
-                  取消
-                </button>
+                  {t("取消")}</button>
               </div>
             </form>
           ) : (
             <button type="button" className="btn-ghost btn-sm !px-0 hover:!bg-transparent" onClick={() => setOpen(true)}>
               <Search size={14} aria-hidden />
-              唯讀檢視其他地址
-            </button>
+              {t("唯讀檢視其他地址")}</button>
           )}
         </div>
       )}

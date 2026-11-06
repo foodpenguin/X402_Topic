@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 主控台總覽（P01 指標儀表板）：Vault 餘額 → 常用操作 → 最近的憑證（點選看明細）＋ 最近的鏈上活動。
@@ -51,18 +52,16 @@ export default function DashboardView() {
   return (
     <>
       <PageHeader
-        title="總覽"
+        title={t("總覽")}
         actions={
           !watch && (
             <>
               <Link href="/withdraw" className="btn-secondary">
                 <ArrowUpFromLine size={16} aria-hidden />
-                出金
-              </Link>
+                {t("出金")}</Link>
               <Link href="/deposit" className="btn-primary">
                 <ArrowDownToLine size={16} aria-hidden />
-                入金
-              </Link>
+                {t("入金")}</Link>
             </>
           )
         }
@@ -75,12 +74,11 @@ export default function DashboardView() {
         <AccountBar account={c.account} />
 
         {activeExit && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <LogOut size={16} aria-hidden />
-            <span className="flex-1">有進行中的 Exit，暫停簽發與出金。</span>
+            <span className="flex-1">{t("有進行中的 Exit，暫停簽發與出金。")}</span>
             <Link href={withWatch('/exit', c.address, watch)} className="font-medium underline underline-offset-2">
-              查看 Exit
-            </Link>
+              {t("查看 Exit")}</Link>
           </div>
         )}
 
@@ -95,12 +93,11 @@ export default function DashboardView() {
             onSelect={setSelected}
             idleMessage={c.idleMessage}
             waiting={c.waiting}
-            title="最近的支付憑證"
+            title={t("最近的支付憑證")}
             showPagination={false}
             headerAction={
               <Link href={withWatch('/credentials', c.address, watch)} className="btn-ghost btn-sm">
-                全部
-                <ArrowRight size={14} aria-hidden />
+                {t("全部")}<ArrowRight size={14} aria-hidden />
               </Link>
             }
           />
@@ -123,8 +120,9 @@ export default function DashboardView() {
 
       <Drawer
         open={current !== null}
-        title="憑證明細"
-        subtitle={current ? `付給 ${shortAddress(current.providerAddress)}` : undefined}
+        code="CREDENTIAL"
+        title={t("憑證明細")}
+        subtitle={current ? t("付給 {0}", shortAddress(current.providerAddress)) : undefined}
         onClose={() => setSelected(null)}
       >
         {current && (

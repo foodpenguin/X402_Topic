@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /** 鏈上活動（P06 事件時間軸）：Indexer 鏡像的入金、逐筆結算、出金與 Exit。 */
 import { useEffect, useState } from 'react'
@@ -21,7 +22,7 @@ export default function ActivityView() {
   return (
     <>
       <PageHeader
-        title="鏈上活動"
+        title={t("鏈上活動")}
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">

@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * USDC 金額輸入：只接受十進位、最多 6 位小數，不經過浮點數（parseUsdcInput）。
@@ -12,7 +13,7 @@ export default function AmountField({
   value,
   onChange,
   max,
-  maxLabel = '全部',
+  maxLabel = t("全部"),
   hint,
   error,
   disabled,
@@ -35,7 +36,7 @@ export default function AmountField({
       <label htmlFor={id} className="label">
         {label}
       </label>
-      <div className={`flex items-center rounded-lg border bg-surface focus-within:border-ink ${error ? 'border-red-300' : 'border-line-strong'}`}>
+      <div className={`flex items-center rounded-t-xl border-b-[3px] bg-surface-muted focus-within:border-ember ${error ? 'border-red-600' : 'border-ink'}`}>
         <input
           id={id}
           inputMode="decimal"

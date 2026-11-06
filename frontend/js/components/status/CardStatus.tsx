@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 卡片內的數值與狀態小字（TASK-FE-A4、A6、A7）。
@@ -46,8 +47,8 @@ export function StatValue({ display, className }: { display: StatDisplay; classN
     case 'loading':
       return (
         <p className={className} aria-busy="true">
-          <span className="inline-block h-8 w-28 rounded bg-gray-200/80 animate-pulse align-middle" />
-          <span className="sr-only">載入中</span>
+          <span className="inline-block h-8 w-28 rounded bg-surface-muted animate-pulse align-middle" />
+          <span className="sr-only">{t("載入中")}</span>
         </p>
       )
     case 'unknown':
@@ -84,7 +85,7 @@ export function QueryFootnote<T>({ view, retry }: { view: DataView<T>; retry: ()
       <div className="mt-3 text-xs text-amber-700 space-y-1" role="status">
         <p>
           {dataText.staleSince(formatTime(new Date(view.updatedAt)) ?? '—')}
-          {view.error ? `（${describeApiError(view.error)}）` : ''}{' '}
+          {view.error ? t("（{0}）", describeApiError(view.error)) : ''}{' '}
           <TextButton onClick={retry} disabled={view.refreshing}>
             {view.refreshing ? envText.retrying : envText.retry}
           </TextButton>

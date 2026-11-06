@@ -1,4 +1,5 @@
 'use client'
+import { t, tc, tn, lazy } from '@/libs/i18n'
 
 /**
  * 出金（規格 v3 §4、§7、§13.3）。
@@ -26,6 +27,7 @@ import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
 import FlowSteps from '@/js/components/tx/FlowSteps'
+import TxActionButton from '@/js/components/tx/TxActionButton'
 import { Usdc } from '@/js/components/ui/primitives'
 import { fetchRelayRequest, requestWithdraw, type AccountRole, type WithdrawProof } from '@/libs/api/funds'
 import { featureAccess } from '@/libs/environment'
@@ -46,22 +48,22 @@ type Delivery = 'self' | 'relay'
 
 function steps(delivery: Delivery) {
   return [
-    { key: 'sign', label: '簽署出金申請' },
-    { key: 'proof', label: 'Gateway 簽出出金憑證' },
-    { key: 'send', label: delivery === 'relay' ? 'Gateway 代送出金交易' : '送出出金交易' },
-    { key: 'sync', label: 'Gateway 同步' },
+    { key: 'sign', label: t("簽署出金申請") },
+    { key: 'proof', label: t("Gateway 簽出出金憑證") },
+    { key: 'send', label: delivery === 'relay' ? t("Gateway 代送出金交易") : t("送出出金交易") },
+    { key: 'sync', label: t("Gateway 同步") },
   ]
 }
 
 /** 核對 Gateway 回傳的 proof 就是這次申請的內容，不符就不送出。 */
 function checkProof(proof: WithdrawProof, expect: { account: string; amount: bigint; vault: string; chainId: number; role: AccountRole }) {
   const problems: string[] = []
-  if (proof.account.toLowerCase() !== expect.account.toLowerCase()) problems.push('帳戶')
-  if (parseAmount(proof.amount) !== expect.amount) problems.push('金額')
+  if (proof.account.toLowerCase() !== expect.account.toLowerCase()) problems.push(t("帳戶"))
+  if (parseAmount(proof.amount) !== expect.amount) problems.push(t("金額"))
   if (proof.vault.toLowerCase() !== expect.vault.toLowerCase()) problems.push('Vault')
-  if (proof.chainId !== expect.chainId) problems.push('鏈')
-  if (proof.method !== (expect.role === 'provider' ? 'providerWithdraw' : 'userWithdraw')) problems.push('出金函式')
-  if (problems.length > 0) throw new FlowError(`Gateway 回傳的出金憑證與申請內容不符（${problems.join('、')}），沒有送出交易。`)
+  if (proof.chainId !== expect.chainId) problems.push(t("鏈"))
+  if (proof.method !== (expect.role === 'provider' ? 'providerWithdraw' : 'userWithdraw')) problems.push(t("出金函式"))
+  if (problems.length > 0) throw new FlowError(t("Gateway 回傳的出金憑證與申請內容不符（{0}），沒有送出交易。", problems.join(t("、"))))
 }
 
 async function sendProof(ctx: FlowContext, session: WalletSession, proof: WithdrawProof): Promise<bigint> {
@@ -75,9 +77,9 @@ async function sendProof(ctx: FlowContext, session: WalletSession, proof: Withdr
       args: [BigInt(proof.amount), BigInt(proof.deadline), BigInt(proof.nonce), proof.signature as Address],
     })
     ctx.tx('send', hash)
-    ctx.detail('send', '交易已送出，等待區塊確認…')
+    ctx.detail('send', t("交易已送出，等待區塊確認…"))
     const { blockNumber } = await waitForSuccess(session.publicClient, hash)
-    ctx.detail('send', `已在區塊 ${blockNumber.toString()} 確認`)
+    ctx.detail('send', t("已在區塊 {0} 確認", blockNumber.toString()))
     return blockNumber
   })
 }
@@ -102,13 +104,13 @@ async function nonceUsed(chainId: number, proof: WithdrawProof): Promise<boolean
  */
 async function waitRelay(ctx: FlowContext, proof: WithdrawProof, chainId: number): Promise<bigint | null> {
   return ctx.step('send', async () => {
-    if (!proof.relay) throw new FlowError('Gateway 沒有建立代送請求。出金憑證仍有效，可改為自行送出。')
+    if (!proof.relay) throw new FlowError(t("Gateway 沒有建立代送請求。出金憑證仍有效，可改為自行送出。"))
     const requestId = proof.relay.requestId
     const outcome = await pollRelay({
       fetch: () => fetchRelayRequest(requestId),
       isDone: (r) => r.status === 'CONFIRMED' && (r.withdrawal?.txHash ?? r.txHash) !== null,
       onUpdate: (r) => {
-        ctx.detail('send', `代送狀態：${r.status}`)
+        ctx.detail('send', t("代送狀態：{0}", r.status))
         const txHash = r.withdrawal?.txHash ?? r.txHash
         if (txHash) ctx.tx('send', txHash)
       },
@@ -117,27 +119,27 @@ async function waitRelay(ctx: FlowContext, proof: WithdrawProof, chainId: number
       const txHash = (outcome.request.withdrawal?.txHash ?? outcome.request.txHash) as string
       const receipt = await waitForRelayedReceipt(readClient(chainId), txHash)
       if (receipt === null) {
-        ctx.detail('send', '代送已確認，等待節點同步收據（公開節點還沒看到這筆交易）')
+        ctx.detail('send', t("代送已確認，等待節點同步收據（公開節點還沒看到這筆交易）"))
         return null
       }
-      if (receipt.status !== 'success') throw new FlowError('代送交易執行失敗。出金憑證在期限內仍可自行送出。')
+      if (receipt.status !== 'success') throw new FlowError(t("代送交易執行失敗。出金憑證在期限內仍可自行送出。"))
       return receipt.blockNumber
     }
     const used = await nonceUsed(chainId, proof)
     if (used === true) {
-      ctx.detail('send', '這張憑證已在鏈上使用（代送已完成），等待節點與 Gateway 同步')
+      ctx.detail('send', t("這張憑證已在鏈上使用（代送已完成），等待節點與 Gateway 同步"))
       return null
     }
     if (outcome.kind === 'failed') {
       const r = outcome.request
-      throw new FlowError(`代送沒有完成（${r.status}${r.lastError ? `：${r.lastError.slice(0, 120)}` : ''}）。出金憑證在期限內仍可自行送出。`)
+      throw new FlowError(t("代送沒有完成（{0}{1}）。出金憑證在期限內仍可自行送出。", r.status, r.lastError ? t("：{0}", r.lastError.slice(0, 120)) : ''))
     }
-    if (used === false) throw new FlowError('代送等待逾時；這張憑證尚未在鏈上使用，期限內可改為自行送出。')
-    throw new FlowError('代送等待逾時，且暫時無法在鏈上確認是否已送出。請稍後再回來查看；送出前頁面會先在鏈上確認。')
+    if (used === false) throw new FlowError(t("代送等待逾時；這張憑證尚未在鏈上使用，期限內可改為自行送出。"))
+    throw new FlowError(t("代送等待逾時，且暫時無法在鏈上確認是否已送出。請稍後再回來查看；送出前頁面會先在鏈上確認。"))
   })
 }
 
-const ROLE_LABEL: Record<AccountRole, string> = { user: '使用者', provider: '供應商' }
+const ROLE_LABEL: Record<AccountRole, string> = lazy(() => ({ user: t("使用者"), provider: t("供應商") }))
 
 export default function WithdrawView() {
   const c = useConsole()
@@ -165,10 +167,10 @@ export default function WithdrawView() {
   const amount = parseUsdcInput(amountText)
   const amountError = useMemo(() => {
     if (amountText.trim() === '') return null
-    if (amount === null) return '請輸入正數，小數最多 6 位。'
-    if (amount <= BigInt(0)) return '金額必須大於 0。'
-    if (minAmount !== null && amount < minAmount) return `最低出金金額為 ${formatUsdc(minAmount.toString())} USDC。`
-    if (spendable !== null && amount > spendable) return '超過可出金的餘額。'
+    if (amount === null) return t("請輸入正數，小數最多 6 位。")
+    if (amount <= BigInt(0)) return t("金額必須大於 0。")
+    if (minAmount !== null && amount < minAmount) return t("最低出金金額為 {0} USDC。", formatUsdc(minAmount.toString()))
+    if (spendable !== null && amount > spendable) return t("超過可出金的餘額。")
     return null
   }, [amountText, amount, minAmount, spendable])
 
@@ -199,13 +201,13 @@ export default function WithdrawView() {
 
   const submit = () =>
     flow.run(async (ctx) => {
-      if (c.env.status !== 'ready') throw new FlowError('尚未取得部署資訊。')
-      if (amount === null || amountError) throw new FlowError(amountError ?? '請輸入金額。')
+      if (c.env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊。"))
+      if (amount === null || amountError) throw new FlowError(amountError ?? t("請輸入金額。"))
       const meta = c.env.meta
       const session = await getSession(meta.chainId)
       await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts)
       const paused = await session.publicClient.readContract({ address: meta.deployment.contracts.vault as Address, abi: VAULT_ABI, functionName: 'isPaused' })
-      if (paused) throw new FlowError('Vault 目前暫停出入金，出金暫時無法進行。逐筆結算與 Exit 不受影響，可改用鏈上退出。')
+      if (paused) throw new FlowError(t("Vault 目前暫停出入金，出金暫時無法進行。逐筆結算與 Exit 不受影響，可改用鏈上退出。"))
 
       // 以 /meta 的 serverTime 校正本機時鐘（F-3）
       const timestamp = signatureTimestamp(meta, Date.now())
@@ -219,7 +221,7 @@ export default function WithdrawView() {
         const p = await requestWithdraw(role, session.account, { amount: amount.toString(), timestamp, signature, relay: delivery === 'relay' })
         checkProof(p, { account: session.account, amount, vault: meta.deployment.contracts.vault, chainId: meta.chainId, role })
         writePendingProof(p)
-        ctx.detail('proof', `nonce ${p.nonce}，期限 ${formatDateTime(dateFromUnixSeconds(p.deadline)) ?? '—'}${p.replay ? '（沿用先前的同一張憑證）' : ''}`)
+        ctx.detail('proof', t("nonce {0}，期限 {1}{2}", p.nonce, formatDateTime(dateFromUnixSeconds(p.deadline)) ?? '—', p.replay ? t("（沿用先前的同一張憑證）") : ''))
         return p
       })
       refresh()
@@ -227,13 +229,13 @@ export default function WithdrawView() {
       clearPendingProof(proof)
       setAmountText('')
       if (block === null) {
-        ctx.mark('sync', 'pending', '已確認，等待節點同步；餘額稍後會自動更新。')
+        ctx.mark('sync', 'pending', t("已確認，等待節點同步；餘額稍後會自動更新。"))
         refresh()
         return
       }
       ctx.mark('sync', 'active')
       const synced = await waitForIndexer(block)
-      ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : '交易已生效，Gateway 尚未同步；稍後會自動更新。')
+      ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : t("交易已生效，Gateway 尚未同步；稍後會自動更新。"))
       refresh()
     })
 
@@ -244,38 +246,38 @@ export default function WithdrawView() {
       const deployment = access.deployment
       // 本機保存的 proof 必須屬於目前的部署（有釘選時即釘選的 Vault），否則不送出
       if (proof.chainId !== deployment.chainId || !sameAddress(proof.vault, deployment.contracts.vault)) {
-        throw new FlowError('這張出金憑證屬於另一個部署，沒有送出。')
+        throw new FlowError(t("這張出金憑證屬於另一個部署，沒有送出。"))
       }
       const session = await getSession(deployment.chainId)
-      if (!sameAddress(session.account, proof.account)) throw new FlowError('這張出金憑證屬於另一個帳戶。')
+      if (!sameAddress(session.account, proof.account)) throw new FlowError(t("這張出金憑證屬於另一個帳戶。"))
       const used = await session.publicClient.readContract({
         address: proof.vault as Address,
         abi: VAULT_ABI,
         functionName: 'isNonceUsed',
         args: [proof.account as Address, BigInt(proof.nonce)],
       })
-      ctx.skip('sign', '先前已簽署')
-      ctx.skip('proof', '沿用先前取得的出金憑證')
+      ctx.skip('sign', t("先前已簽署"))
+      ctx.skip('proof', t("沿用先前取得的出金憑證"))
       if (used) {
         clearPendingProof(proof)
-        ctx.skip('send', '這張憑證已在鏈上使用過（可能已由代送完成）')
+        ctx.skip('send', t("這張憑證已在鏈上使用過（可能已由代送完成）"))
         return
       }
       const block = await sendProof(ctx, session, proof)
       clearPendingProof(proof)
       if (deployment.offline) {
-        ctx.skip('sync', 'Gateway 無法使用，略過同步；Gateway 恢復後帳本會依鏈上事件銷帳')
+        ctx.skip('sync', t("Gateway 無法使用，略過同步；Gateway 恢復後帳本會依鏈上事件銷帳"))
         return
       }
       ctx.mark('sync', 'active')
       const synced = await waitForIndexer(block)
-      ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : '交易已生效，Gateway 尚未同步；稍後會自動更新。')
+      ctx.mark('sync', synced ? 'done' : 'pending', synced ? null : t("交易已生效，Gateway 尚未同步；稍後會自動更新。"))
       refresh()
     })
 
   return (
     <>
-      <PageHeader title="出金" />
+      <PageHeader title={t("出金")} />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
@@ -286,29 +288,26 @@ export default function WithdrawView() {
           <section className="card" aria-labelledby="withdraw-form">
             <div className="card-header">
               <h2 id="withdraw-form" className="card-title">
-                出金申請
-              </h2>
-              <div className="segmented" role="group" aria-label="出金身分">
+                {t("出金申請")}</h2>
+              <div className="segmented" role="group" aria-label={t("出金身分")}>
                 <button type="button" aria-pressed={role === 'user'} onClick={() => setRole('user')} disabled={flow.busy}>
-                  使用者
-                </button>
+                  {t("使用者")}</button>
                 <button type="button" aria-pressed={role === 'provider'} onClick={() => setRole('provider')} disabled={flow.busy}>
-                  供應商
-                </button>
+                  {t("供應商")}</button>
               </div>
             </div>
             <div className="card-body space-y-5">
               {gate.notice}
 
-              <div className="grid grid-cols-2 gap-4 rounded-lg bg-surface-subtle px-4 py-3 text-sm">
+              <div className="grid grid-cols-2 gap-4 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm">
                 <div>
-                  <p className="label">可出金</p>
+                  <p className="label">{t("可出金")}</p>
                   <p className="mt-0.5 font-semibold tabular-nums text-ink">
                     {spendable === null ? <span className="text-text-muted">—</span> : <Usdc value={spendable.toString()} />}
                   </p>
                 </div>
                 <div>
-                  <p className="label">爭議保留</p>
+                  <p className="label">{t("爭議保留")}</p>
                   <p className="mt-0.5 tabular-nums text-text-secondary">
                     <Usdc value={data?.disputeReserved ?? null} />
                   </p>
@@ -317,26 +316,26 @@ export default function WithdrawView() {
 
               <AmountField
                 id="withdraw-amount"
-                label="金額"
+                label={t("金額")}
                 value={amountText}
                 onChange={setAmountText}
                 max={spendable}
                 error={amountError}
-                hint={minAmount !== null ? `最低 ${formatUsdc(minAmount.toString())} USDC` : null}
+                hint={minAmount !== null ? t("最低 {0} USDC", formatUsdc(minAmount.toString())) : null}
                 disabled={flow.busy}
               />
 
               <fieldset className="space-y-2">
-                <legend className="label mb-1.5">送出方式</legend>
-                <label className={`flex cursor-pointer gap-3 rounded-lg border px-3 py-2.5 ${delivery === 'self' ? 'border-ink' : 'border-line'}`}>
+                <legend className="label mb-1.5">{t("送出方式")}</legend>
+                <label className={`flex cursor-pointer gap-3 rounded-[12px] px-3 py-2.5 transition-colors ${delivery === 'self' ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}>
                   <input type="radio" name="delivery" className="mt-1" checked={delivery === 'self'} onChange={() => setDelivery('self')} disabled={flow.busy} />
                   <span className="text-sm">
-                    <span className="font-medium text-ink">以錢包自行送出</span>
-                    <span className="block text-xs text-text-muted">需要少量 ETH 付 gas</span>
+                    <span className="font-medium text-ink">{t("以錢包自行送出")}</span>
+                    <span className="block text-xs text-text-muted">{t("需要少量 ETH 付 gas")}</span>
                   </span>
                 </label>
                 <label
-                  className={`flex gap-3 rounded-lg border px-3 py-2.5 ${relayEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${delivery === 'relay' ? 'border-ink' : 'border-line'}`}
+                  className={`flex gap-3 rounded-[12px] px-3 py-2.5 transition-colors ${relayEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'} ${delivery === 'relay' ? 'bg-brand-soft' : 'bg-surface-subtle hover:bg-surface-muted'}`}
                 >
                   <input
                     type="radio"
@@ -347,25 +346,25 @@ export default function WithdrawView() {
                     disabled={!relayEnabled || flow.busy}
                   />
                   <span className="text-sm">
-                    <span className="font-medium text-ink">Gateway 免費代送（Gasless）</span>
+                    <span className="font-medium text-ink">{t("Gateway 免費代送（Gasless）")}</span>
                     <span className="block text-xs text-text-muted">
                       {relayEnabled
-                        ? '免費，每日有次數上限'
-                        : '此部署未啟用'}
+                        ? t("免費，每日有次數上限")
+                        : t("此部署未啟用")}
                     </span>
                   </span>
                 </label>
               </fieldset>
 
-              <button
-                type="button"
-                className="btn-primary w-full"
+              <TxActionButton
+                status={flow.status}
+                steps={flow.steps}
+                wide
                 onClick={submit}
                 disabled={!gate.ok || flow.busy || amount === null || amountError !== null || amountText === ''}
               >
                 <ArrowUpFromLine size={16} aria-hidden />
-                {flow.busy ? '處理中…' : '簽名並出金'}
-              </button>
+                {t("簽名並出金")}</TxActionButton>
             </div>
           </section>
 
@@ -374,18 +373,22 @@ export default function WithdrawView() {
               <div className="card card-body space-y-3">
                 <p className="flex items-center gap-2 text-sm font-medium text-ink">
                   <Clock size={15} aria-hidden />
-                  {pending.length === 1 ? '有一張尚未送出的出金憑證' : `有 ${pending.length} 張尚未送出的出金憑證`}
+                  {pending.length === 1 ? t("有一張尚未送出的出金憑證") : t("有 {0} 張尚未送出的出金憑證", pending.length)}
                 </p>
-                <p className="text-xs text-text-secondary">逾期未用時，Gateway 會在鏈上確認後把金額退回可用餘額。送出前會先在鏈上確認這張憑證還沒被使用。</p>
+                <p className="text-xs text-text-secondary">{t("逾期未用時，Gateway 會在鏈上確認後把金額退回可用餘額。送出前會先在鏈上確認這張憑證還沒被使用。")}</p>
                 <ul className="space-y-3">
                   {pending.map((proof) => (
-                    <li key={`${proof.role}:${proof.withdrawalId}`} className="space-y-1.5 border-t border-line pt-3 first:border-t-0 first:pt-0">
+                    <li key={`${proof.role}:${proof.withdrawalId}`} className="space-y-1.5 border-t-2 border-dashed border-line pt-3 first:border-t-0 first:pt-0">
                       <p className="text-xs text-text-secondary">
-                        {ROLE_LABEL[proof.role]} · <span className="font-medium tabular-nums text-ink">{formatUsdc(proof.amount)} USDC</span>，期限{' '}
-                        {formatDateTime(dateFromUnixSeconds(proof.deadline)) ?? '—'}
+                        {tn(
+                          "{0} · {1}，期限 {2}",
+                          ROLE_LABEL[proof.role],
+                          <span className="font-medium tabular-nums text-ink">{formatUsdc(proof.amount)} USDC</span>,
+                          formatDateTime(dateFromUnixSeconds(proof.deadline)) ?? '—'
+                        )}
                       </p>
                       <button type="button" className="btn-secondary btn-sm w-full" onClick={() => resume(proof)} disabled={!resumeGate.ok}>
-                        以錢包送出這張憑證
+                        {t("以錢包送出這張憑證")}
                       </button>
                     </li>
                   ))}
@@ -394,15 +397,16 @@ export default function WithdrawView() {
               </div>
             )}
             <div className="card card-body">
-              <p className="mb-3 text-sm font-medium text-ink">進度</p>
+              <p className="mb-3 text-sm font-medium text-ink">{t("進度")}</p>
               <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={c.explorer} />
             </div>
             <p className="px-1 text-xs text-text-muted">
-              Gateway 無法使用時，可改用{' '}
-              <Link href="/exit" className="link">
-                鏈上退出
-              </Link>
-              。
+              {tn(
+                "Gateway 無法使用時，可改用{0}。",
+                <Link href="/exit" className="link">
+                  {tc('inline', "鏈上退出")}
+                </Link>
+              )}
             </p>
           </aside>
         </div>

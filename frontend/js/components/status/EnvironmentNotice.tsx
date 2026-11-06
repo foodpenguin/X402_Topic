@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 環境狀態提示（TASK-FE-A1）：設定錯誤、meta 無法取得、鏈不一致、部署不符時說明原因並提供重試。
@@ -53,7 +54,7 @@ export default function EnvironmentNotice({ result }: { result: EnvironmentResul
             <p>{envText.offlineDetail}</p>
             <p className="text-xs opacity-80">
               {describeApiError(environment.error)}
-              {appConfig.apiBaseUrl ? `（${appConfig.apiBaseUrl}）` : ''}
+              {appConfig.apiBaseUrl ? t("（{0}）", appConfig.apiBaseUrl) : ''}
             </p>
           </Notice>
         </>
@@ -98,7 +99,7 @@ export default function EnvironmentNotice({ result }: { result: EnvironmentResul
           <Notice tone="error" title={envText.unavailableTitle} action={retryButton}>
             <p>
               {describeApiError(environment.error)}
-              {appConfig.apiBaseUrl ? `（${appConfig.apiBaseUrl}）` : ''}
+              {appConfig.apiBaseUrl ? t("（{0}）", appConfig.apiBaseUrl) : ''}
             </p>
             {environment.error.requestId && (
               <p className="text-xs opacity-80">{envText.requestId(environment.error.requestId)}</p>

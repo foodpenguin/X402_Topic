@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 帳戶餘額（GET /user/{addr}/balance；TASK-FE-A4）。
@@ -30,55 +31,63 @@ export default function BalanceOverview({
   const total = credentialTotal.view.state === 'ready' ? credentialTotal.view.data : null
 
   const extra: { label: string; value: string }[] = []
-  if (data && isZeroAmount(data.withdrawPending) === false) extra.push({ label: '出金處理中', value: formatUsdc(data.withdrawPending) ?? '' })
-  if (data && isZeroAmount(data.disputeReserved) === false) extra.push({ label: '爭議保留', value: formatUsdc(data.disputeReserved) ?? '' })
-  if (data && isZeroAmount(data.bondHeld) === false) extra.push({ label: '爭議保證金', value: formatUsdc(data.bondHeld) ?? '' })
+  if (data && isZeroAmount(data.withdrawPending) === false) extra.push({ label: t("出金處理中"), value: formatUsdc(data.withdrawPending) ?? '' })
+  if (data && isZeroAmount(data.disputeReserved) === false) extra.push({ label: t("爭議保留"), value: formatUsdc(data.disputeReserved) ?? '' })
+  if (data && isZeroAmount(data.bondHeld) === false) extra.push({ label: t("爭議保證金"), value: formatUsdc(data.bondHeld) ?? '' })
 
   return (
     <section className="card" aria-labelledby="balance-title">
       <div className="card-header">
         <h2 id="balance-title" className="card-title">
-          Vault 餘額
-        </h2>
+          {t("Vault 餘額")}</h2>
         {data?.asOf?.appliedBlock !== undefined && data?.asOf?.appliedBlock !== null && (
-          <span className="text-xs text-text-muted">反映至區塊 {formatBlock(data.asOf.appliedBlock)}</span>
+          <span className="text-xs text-text-muted">{t("反映至區塊")} {formatBlock(data.asOf.appliedBlock)}</span>
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-x-6 gap-y-6 px-5 py-5 lg:grid-cols-4">
-        <div className="col-span-2 lg:col-span-1">
-          <Stat
-            label="可用餘額"
-            value={data ? formatUsdc(data.availableBalance) : null}
-            unit="USDC"
-            loading={loading}
-            emphasis
-          />
-        </div>
+      <div className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2 xl:grid-cols-4">
         <Stat
-          label="圈存中"
+          tone="dark"
+          brackets
+          code="AVAILABLE"
+          label={t("可用餘額")}
+          value={data ? formatUsdc(data.availableBalance) : null}
+          unit="USDC"
+          loading={loading}
+          emphasis
+          hint={t("可取得憑證與出金")}
+        />
+        <Stat
+          tone="panel"
+          code="LOCKED"
+          label={t("圈存中")}
           value={data ? formatUsdc(data.lockedBalance) : null}
           unit="USDC"
           loading={loading}
-          hint={data ? `${formatCount(data.activeMacaroons) ?? '—'} 張憑證進行中` : undefined}
+          hint={data ? t("{0} 張憑證進行中", formatCount(data.activeMacaroons) ?? '—') : undefined}
         />
         <Stat
-          label="已結算、待上鏈"
+          tone="panel"
+          code="UNPOSTED"
+          label={t("已結算、待上鏈")}
           value={data ? formatUsdc(data.spentUnposted) : null}
           unit="USDC"
           loading={loading}
+          hint={t("每小時逐筆上鏈")}
         />
         <Stat
-          label="Vault 鏈上餘額"
-          value={data ? formatUsdc(data.onChainBalance) ?? '暫時無法取得' : null}
+          tone="brand"
+          code="ON-CHAIN"
+          label={t("Vault 鏈上餘額")}
+          value={data ? formatUsdc(data.onChainBalance) ?? t("暫時無法取得") : null}
           unit={data && data.onChainBalance !== null ? 'USDC' : undefined}
           loading={loading}
-          hint={total !== null ? `累計 ${formatCount(total)} 張憑證` : undefined}
+          hint={total !== null ? t("累計 {0} 張憑證", formatCount(total)) : undefined}
         />
       </div>
 
       {(extra.length > 0 || data?.deficit) && (
-        <div className="space-y-2 border-t border-line px-5 py-3">
+        <div className="space-y-2 border-t-2 border-dashed border-line px-5 py-3">
           {extra.length > 0 && (
             <p className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-text-secondary">
               {extra.map((item) => (
@@ -91,8 +100,7 @@ export default function BalanceOverview({
           {data?.deficit && (
             <p className="flex items-start gap-2 text-xs text-red-700">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
-              帳本與鏈上有差額（deficit），此帳戶的簽發與出金已暫停，請勿依目前數字操作資金。
-            </p>
+              {t("帳本與鏈上有差額（deficit），此帳戶的簽發與出金已暫停，請勿依目前數字操作資金。")}</p>
           )}
         </div>
       )}

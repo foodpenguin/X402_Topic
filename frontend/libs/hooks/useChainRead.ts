@@ -1,4 +1,5 @@
 'use client'
+import { t } from '@/libs/i18n'
 
 /**
  * 直接從鏈讀取的狀態（Exit、供應商註冊、錢包 USDC 餘額等）。
@@ -16,7 +17,7 @@ export function useChainRead<T>(queryKey: QueryKey | null, read: () => Promise<T
       try {
         return await read()
       } catch {
-        throw new ApiError({ kind: 'network', message: '無法讀取鏈上狀態（RPC 暫時無法連線）' })
+        throw new ApiError({ kind: 'network', message: t("無法讀取鏈上狀態（RPC 暫時無法連線）") })
       }
     },
     intervalMs,
