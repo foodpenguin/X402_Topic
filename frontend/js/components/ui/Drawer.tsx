@@ -3,10 +3,11 @@ import { getLang, t } from '@/libs/i18n'
 
 /**
  * 右側明細抽屜（版面圖鑑 P02 的「點一列從右側抽屜看明細」）。
- * Esc 或點遮罩關閉；開啟時焦點移到抽屜，關閉後回到原本的元素；桌面寬 420px，手機全寬。
+ * Esc 或點遮罩關閉；開啟時焦點移到抽屜、Tab 只在抽屜內循環，關閉後回到原本的元素；桌面寬 420px，手機全寬。
  */
 import { useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
+import { useFocusTrap } from '@/libs/hooks/useFocusTrap'
 
 export default function Drawer({
   open,
@@ -31,6 +32,7 @@ export default function Drawer({
   // 父元件每秒重繪（倒數計時）時 onClose 會是新的函式；以 ref 保存，避免焦點被反覆搶走
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  useFocusTrap(panel, open)
 
   useEffect(() => {
     if (!open) return

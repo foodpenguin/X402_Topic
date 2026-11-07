@@ -5,14 +5,15 @@ import { t } from '@/libs/i18n'
  * 主控台外層（版面圖鑑 N01 左側固定導覽＋N07 響應式抽屜）。
  *
  *   桌面（≥1024px）：左側固定 240px 側欄，可收合為 64px 圖示軌道（記在 localStorage，只是個人偏好）。
- *   手機與平板：側欄改為抽屜，從左側滑出；換頁、按 Esc 或點遮罩即關閉。
+ *   手機與平板：側欄改為抽屜，從左側滑出；開啟時 Tab 只在抽屜內循環，換頁、按 Esc 或點遮罩即關閉，關閉後焦點回到選單按鈕。
  *
  * 外層只負責導覽與全域工具（網路狀態、錢包）；各頁的標題與操作在內容區的 PageHeader。
  * 唯讀檢視（?address=）在主控台內換頁時保留，避免切到別頁就變回錢包的資料。
  */
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
-import { Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useFocusTrap } from '@/libs/hooks/useFocusTrap'
 import {
   Activity,
   Archive,
@@ -145,12 +146,16 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/'
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const drawerPanel = useRef<HTMLDivElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  useFocusTrap(drawerPanel, drawerOpen)
 
   useEffect(() => setCollapsed(readCollapsed()), [])
   useEffect(() => setDrawerOpen(false), [pathname])
 
   useEffect(() => {
     if (!drawerOpen) return
+    drawerPanel.current?.focus()
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setDrawerOpen(false)
     }
@@ -160,6 +165,9 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = previous
+      // 關閉後（Esc、遮罩、關閉鈕、點選單換頁）焦點回到選單按鈕；焦點已被移到別處時不搶
+      const active = document.activeElement
+      if (!active || active === document.body || drawerPanel.current?.contains(active)) menuButton.current?.focus()
     }
   }, [drawerOpen])
 
@@ -208,7 +216,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
       {drawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label={t("主控台選單")}>
           <div className="animate-overlay absolute inset-0 bg-ink/30" onClick={() => setDrawerOpen(false)} aria-hidden />
-          <div className="animate-drawer-left absolute inset-y-0 left-0 flex w-[min(80vw,var(--sidebar-w))] flex-col rounded-r-[20px] bg-surface shadow-pop">
+          <div ref={drawerPanel} tabIndex={-1} className="animate-drawer-left absolute inset-y-0 left-0 flex w-[min(80vw,var(--sidebar-w))] flex-col rounded-r-[20px] bg-surface shadow-pop outline-none">
             <div className="flex h-[var(--topbar-h)] items-center justify-between px-4">
               <Link href="/" aria-label={t("Settle402 首頁")}>
                 <BrandMark withTagline />
@@ -231,7 +239,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
       <div className={`transition-[padding] duration-[240ms] ease-out ${collapsed ? 'lg:pl-[var(--sidebar-w-collapsed)]' : 'lg:pl-[var(--sidebar-w)]'}`}>
         <header className="topbar sticky top-0 z-20" data-stuck={stuck}>
           <div className="topbar-in flex h-[var(--topbar-h)] items-center gap-3 bg-surface-subtle px-4 md:px-6">
-          <button type="button" className="btn-ghost -ml-2 !p-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label={t("開啟選單")} aria-expanded={drawerOpen}>
+          <button ref={menuButton} type="button" className="btn-ghost -ml-2 !p-2 lg:hidden" onClick={() => setDrawerOpen(true)} aria-label={t("開啟選單")} aria-expanded={drawerOpen}>
             <Menu size={20} />
           </button>
           <Link href="/" className="lg:hidden" aria-label={t("Settle402 首頁")}>
