@@ -51,13 +51,13 @@ export default function Drawer({
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="animate-overlay absolute inset-0 bg-ink/20" onClick={onClose} aria-hidden />
+      <div className="animate-overlay absolute inset-0 bg-scrim/20" onClick={onClose} aria-hidden />
       <div
         ref={panel}
         tabIndex={-1}
         className="animate-drawer absolute inset-y-0 right-0 flex w-full flex-col overflow-hidden bg-surface shadow-pop outline-none sm:w-[440px] sm:rounded-l-[20px]"
       >
-        <div className="flex items-start justify-between gap-3 bg-ink-soft px-5 py-3.5 text-surface-subtle">
+        <div className="flex items-start justify-between gap-3 bg-ink-soft px-5 py-3.5 text-cream">
           <div className="min-w-0">
             <h2 className="truncate text-base font-bold">
               {/* 英文介面的標題本身就是英文，不再重複像素代碼 */}
@@ -68,7 +68,7 @@ export default function Drawer({
           </div>
           <button
             type="button"
-            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-surface-subtle transition-colors hover:bg-surface-subtle/10"
+            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-cream transition-colors hover:bg-cream/10"
             onClick={onClose}
             aria-label={t("關閉明細")}
           >

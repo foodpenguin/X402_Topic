@@ -6,6 +6,8 @@ import type { Config } from 'tailwindcss'
  * 元件類別定義在 css/globals.css 的 components layer。
  */
 const v = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`
+const scale = (name: string) =>
+  Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900].map((shade) => [shade, v(`${name}-${shade}`)]))
 
 const config: Config = {
   content: [
@@ -28,27 +30,19 @@ const config: Config = {
         olive: v('olive'),
         caramel: v('caramel'),
         ember: v('ember'),
-        white: '#FFFBF2',
+        scrim: v('scrim'),
+        cocoa: v('cocoa'),
+        cream: v('cream'),
+        white: v('surface'),
 
-        // 狀態色：頁面裡直接寫的 emerald／amber／red／sky 一律換成焙火色調的暖色版本（對比皆 ≥ 4.5:1）
-        emerald: {
-          50: '#E9EBD9', 100: '#DEE2C8', 200: '#CDD3B4', 300: '#B5BE94', 400: '#8F9A5F',
-          500: '#6E7A3A', 600: '#5E6B2A', 700: '#4F5B22', 800: '#4F5B22', 900: '#3D4719',
-        },
-        amber: {
-          50: '#FCEBC2', 100: '#F9E0A6', 200: '#F0D58F', 300: '#E8C06A', 400: '#DDA545',
-          500: '#C98A1E', 600: '#A86E12', 700: '#85540A', 800: '#85540A', 900: '#6B4308',
-        },
-        red: {
-          50: '#F9DECF', 100: '#F4CDB8', 200: '#EDB79C', 300: '#E39A78', 400: '#D2744B',
-          500: '#B8471F', 600: '#A33A16', 700: '#A33A16', 800: '#8A3012', 900: '#6E260E',
-        },
-        sky: {
-          50: '#E2E9EC', 100: '#D3DEE3', 200: '#C3D1D9', 300: '#A3B8C4', 400: '#7C98AA',
-          500: '#5A7A8F', 600: '#4A6A80', 700: '#3D5A73', 800: '#3D5A73', 900: '#2F4759',
-        },
+        // 狀態色：頁面裡直接寫的 emerald／amber／red／sky 一律換成焙火色調的暖色版本（對比皆 ≥ 4.5:1）。
+        // 數值定義在 css/globals.css（--c-emerald-50 …），深色模式另有一組
+        emerald: scale('emerald'),
+        amber: scale('amber'),
+        red: scale('red'),
+        sky: scale('sky'),
         gray: {
-          300: '#DCCBA6', 400: '#B39E84',
+          300: v('line-strong'), 400: v('text-muted'),
         },
 
         // 文字層級
@@ -58,7 +52,7 @@ const config: Config = {
           muted: v('text-muted'),
         },
         // 只寫 border 不指定顏色時的預設色
-        border: { DEFAULT: '#EBDDBE' },
+        border: { DEFAULT: v('line') },
       },
       fontFamily: {
         display: ['Archivo', '"Noto Sans TC"', 'system-ui', 'sans-serif'],
@@ -72,14 +66,14 @@ const config: Config = {
       boxShadow: {
         // 不使用卡片投影；只有浮層（選單、抽屜、對話框）有柔和投影
         card: 'none',
-        pop: '0 12px 32px rgba(70, 54, 42, 0.16)',
-        focus: '0 0 0 3px rgb(212, 98, 26)',
+        pop: '0 12px 32px rgb(var(--c-shadow) / var(--shadow-alpha))',
+        focus: '0 0 0 3px rgb(var(--c-ember))',
         // 舊名稱沿用
         soft: 'none',
-        glow: '0 0 0 3px rgba(212, 98, 26, 0.35)',
+        glow: '0 0 0 3px rgb(var(--c-ember) / 0.35)',
         'glow-amber': 'none',
         porcelain: 'none',
-        'porcelain-md': '0 12px 32px rgba(70, 54, 42, 0.16)',
+        'porcelain-md': '0 12px 32px rgb(var(--c-shadow) / var(--shadow-alpha))',
       },
       maxWidth: {
         page: '80rem',

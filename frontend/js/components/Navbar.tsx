@@ -11,6 +11,7 @@ import BrandMark from '@/js/components/brand/BrandMark'
 import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 import LanguageSwitcher from '@/js/components/LanguageSwitcher'
+import ThemeToggle from '@/js/components/ThemeToggle'
 import { useStuck } from '@/libs/hooks/useStuck'
 
 function isActive(pathname: string, href: string): boolean {
@@ -110,8 +111,9 @@ export default function Navbar() {
         </nav>
 
         {/* 語言切換：永遠在第一列、主導覽的右邊（STYLE_DESIGN §10） */}
-        <div className="hidden md:block">
+        <div className="hidden items-center gap-2 md:flex">
           <LanguageSwitcher />
+          <ThemeToggle />
         </div>
 
         {/* 寬螢幕與導覽同一列；768～1099px 時換到第二列靠右（語言切換會留在第一列） */}
@@ -125,6 +127,9 @@ export default function Navbar() {
           <WalletControl />
           <span className="md:hidden">
             <LanguageSwitcher compact />
+          </span>
+          <span className="md:hidden">
+            <ThemeToggle />
           </span>
           <button
             ref={toggle}

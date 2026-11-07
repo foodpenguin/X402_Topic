@@ -14,7 +14,7 @@ export default function CredentialMachine() {
   return (
     <figure className="m-0 w-full max-w-[440px]">
       <div className="brackets flex flex-col gap-3.5 rounded-[18px] bg-ink-soft p-[18px]">
-        <div className="flex items-center justify-between text-surface-subtle">
+        <div className="flex items-center justify-between text-cream">
           <span className="font-pixel text-xs">{text.title}</span>
           <span className="flex items-center gap-2">
             <span className="font-pixel text-[10px] text-marigold">{text.demo}</span>

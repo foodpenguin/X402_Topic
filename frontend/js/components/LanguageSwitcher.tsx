@@ -49,7 +49,7 @@ export default function LanguageSwitcher({ compact = false }: { compact?: boolea
       </button>
       {open && (
         <div className="lang-menu absolute right-0 top-[calc(100%+8px)] z-50 min-w-[11.5rem] overflow-hidden rounded-[14px] bg-surface shadow-pop" role="listbox" aria-label="Language">
-          <div className="bg-ink-soft px-3.5 py-2 font-pixel text-[10px] text-surface-subtle">LANGUAGE · 語言</div>
+          <div className="bg-ink-soft px-3.5 py-2 font-pixel text-[10px] text-cream">LANGUAGE · 語言</div>
           {LANGS.map((item) => {
             const active = item.code === lang
             return (

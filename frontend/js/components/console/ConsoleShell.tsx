@@ -14,6 +14,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFocusTrap } from '@/libs/hooks/useFocusTrap'
+import ThemeToggle from '@/js/components/ThemeToggle'
 import {
   Activity,
   Archive,
@@ -136,7 +137,7 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="border-t-2 border-dashed border-line px-5 py-4">
       <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.primary}>
-        {t("研究計畫原型 · 測試網")}<span className="mt-0.5 block line-clamp-2 text-text-muted/80">{project.primary}</span>
+        {t("研究計畫原型 · 測試網")}<span className="mt-0.5 block line-clamp-2 text-text-muted">{project.primary}</span>
       </Link>
     </div>
   )
@@ -215,7 +216,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
       {/* 手機抽屜 */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label={t("主控台選單")}>
-          <div className="animate-overlay absolute inset-0 bg-ink/30" onClick={() => setDrawerOpen(false)} aria-hidden />
+          <div className="animate-overlay absolute inset-0 bg-scrim/30" onClick={() => setDrawerOpen(false)} aria-hidden />
           <div ref={drawerPanel} tabIndex={-1} className="animate-drawer-left absolute inset-y-0 left-0 flex w-[min(80vw,var(--sidebar-w))] flex-col rounded-r-[20px] bg-surface shadow-pop outline-none">
             <div className="flex h-[var(--topbar-h)] items-center justify-between px-4">
               <Link href="/" aria-label={t("Settle402 首頁")}>
@@ -248,7 +249,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
           <p className="hidden min-w-0 truncate text-sm text-text-muted sm:block">
             {t("主控台")}{current && (
               <>
-                <span className="mx-2 text-line-strong">/</span>
+                <span className="mx-2 text-line-strong" aria-hidden>/</span>
                 <span className="font-medium text-ink">{current.label}</span>
               </>
             )}
@@ -264,6 +265,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
             <span className="sm:hidden">
               <LanguageSwitcher compact />
             </span>
+            <ThemeToggle />
           </div>
           </div>
         </header>

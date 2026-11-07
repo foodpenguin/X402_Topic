@@ -88,7 +88,7 @@ function ProviderDetail({ address, scope }: { address: string; scope: Parameters
       </div>
 
       <div className="grid grid-cols-2 gap-3 px-6">
-        <div className="brackets rounded-[14px] bg-ink-soft p-5 text-surface-subtle">
+        <div className="brackets rounded-[14px] bg-ink-soft p-5 text-cream">
           <p className="font-pixel text-[11px] text-marigold">{t("STAKE · 質押")}</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums">
             <Usdc value={p.stakeAmount} />

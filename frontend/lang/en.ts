@@ -3,6 +3,8 @@
  * 由抽取工具產生後人工翻譯；修改中文原文時要一併更新這裡，否則英文版會顯示中文。
  */
 export const EN: Record<string, string> = {
+  "切換為深色模式": "Switch to dark mode",
+  "切換為淺色模式": "Switch to light mode",
   "{0}（{1}）是這個研究計畫的產品原型；支付協議沿用 x402。": "{0} ({1}) is the product prototype of this research project; the payment protocol builds on x402.",
   "計畫名稱": "Project title",
   "研究目標": "Research goals",

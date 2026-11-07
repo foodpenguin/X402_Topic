@@ -23,7 +23,7 @@ export default function HomePage() {
             <h1 className="text-5xl font-extrabold leading-[1.06] tracking-tight text-ink md:text-6xl xl:text-7xl">
               {text.hero.titleLead}
               <br />
-              <span className="mt-2 inline-block rounded-[10px] bg-brand px-2.5">{text.hero.titleMark}</span>
+              <span className="mt-2 inline-block rounded-[10px] bg-brand px-2.5 text-ink">{text.hero.titleMark}</span>
             </h1>
             {/* 計畫完整名稱（中英文） */}
             <div className="border-l-4 border-ink pl-3.5">
@@ -52,7 +52,7 @@ export default function HomePage() {
         <div className="page py-8">
           <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
             {text.metrics.map((metric, index) => (
-              <div key={metric.label} className={`rounded-[14px] bg-ink-soft px-5 py-5 text-surface-subtle ${index === 0 ? 'brackets' : ''}`}>
+              <div key={metric.label} className={`rounded-[14px] bg-ink-soft px-5 py-5 text-cream ${index === 0 ? 'brackets' : ''}`}>
                 <dt className="text-sm text-on-dark">{metric.label}</dt>
                 <dd className="mt-1 font-mono text-3xl font-bold tracking-tight tabular-nums">{metric.value}</dd>
                 <dd className="mt-1 text-xs text-on-dark">{metric.note}</dd>
@@ -77,7 +77,7 @@ export default function HomePage() {
               <div className="space-y-3">
                 <p className="font-pixel text-sm text-ink">LEVEL 0{index + 1}</p>
                 <h3 className="font-display text-4xl font-extrabold text-ink">{step.title}</h3>
-                <p className="max-w-md text-base leading-relaxed text-ink/80">{step.body}</p>
+                <p className="max-w-md text-base leading-relaxed text-ink">{step.body}</p>
               </div>
               <div className="min-w-[240px] space-y-2 rounded-[14px] bg-surface px-5 py-4">
                 <p className="font-pixel text-[11px] text-text-muted">{step.tag}</p>
@@ -89,7 +89,7 @@ export default function HomePage() {
       </section>
 
       {/* 設計原則 */}
-      <section className="bg-ink-soft text-surface-subtle">
+      <section className="bg-ink-soft text-cream">
         <div className="page py-16 md:py-20">
           <h2 className="text-3xl font-extrabold tracking-tight">{text.pillars.title}</h2>
           <div className="mt-8 grid gap-10 md:grid-cols-3">
@@ -151,7 +151,7 @@ export default function HomePage() {
 
       {/* 行動呼籲 */}
       <section className="page">
-        <div className="flex flex-col items-start justify-between gap-6 rounded-[20px] bg-ink-soft px-6 py-10 text-surface-subtle md:flex-row md:items-center md:px-10">
+        <div className="flex flex-col items-start justify-between gap-6 rounded-[20px] bg-ink-soft px-6 py-10 text-cream md:flex-row md:items-center md:px-10">
           <div>
             <h2 className="text-xl font-bold tracking-tight">{text.cta.title}</h2>
             <p className="mt-1 text-sm text-on-dark">{text.cta.body}</p>
@@ -160,7 +160,7 @@ export default function HomePage() {
             <Link href="/deposit" className="btn-primary btn-lg">
               {text.cta.primary}
             </Link>
-            <Link href="/providers" className="btn btn-lg bg-surface-subtle/10 text-surface-subtle hover:bg-surface-subtle/20">
+            <Link href="/providers" className="btn btn-lg bg-cream/10 text-cream hover:bg-cream/20">
               {text.cta.secondary}
             </Link>
           </div>

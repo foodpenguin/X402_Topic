@@ -30,7 +30,7 @@
 
 | 用途 | 類別 | 字體 |
 |---|---|---|
-| 頁面、區段、卡片標題（h1、h2） | 預設 | Archivo 窄體＋Noto Sans TC |
+| 頁面、區段、卡片標題（h1、h2） | 預設 | Archivo（標準寬度）＋Noto Sans TC |
 | 內文 | 預設 | IBM Plex Sans（拉丁字母放大 110%）＋Noto Sans TC |
 | 小標、表頭、狀態代碼 | `eyebrow`、`font-pixel` | Silkscreen＋Noto Sans TC |
 | 金額、序號、區塊高度、地址 | `tabular-nums`、`font-mono` | Space Mono＋Noto Sans TC |

@@ -20,8 +20,11 @@
  * 規格見 docs/STYLE_DESIGN.md。色彩只定義在這裡（--c-* 為 RGB 三元組，tailwind.config.ts 以
  * rgb(var(--c-*)) 引用）；換風格時只改這一段。
  * 原則：區塊用色塊與留白分開，不畫外框、不用錯位硬投影；只有浮層（選單、抽屜）有柔和投影。
- * 橘色系只當底色、大字或非文字指示；狀態色只表示狀態。 */
+ * 橘色系只當底色、大字或非文字指示；狀態色只表示狀態。
+ * 深色模式（FE-UX-05）：同一組變數在下方 [data-theme='dark'] 與 prefers-color-scheme 重新定義，元件不用改；
+ * 切換與記住選擇見 libs/theme.ts。 */
 :root {
+  color-scheme: light;
   --c-ink: 70 54 42; /* 可可棕 #46362A：文字、標題 */
   --c-ink-soft: 78 34 15; /* 深烘焙棕 #4E220F：計分板、深色區塊 */
   --c-text-secondary: 106 86 70; /* #6A5646 */
@@ -41,6 +44,25 @@
   --c-olive: 174 172 120; /* #AEAC78 */
   --c-caramel: 157 102 56; /* #9D6638：網點與裝飾 */
   --c-ember: 212 98 26; /* #D4621A：焦點環、游標 */
+  --c-btn2-fill: 176 186 153; /* 次要按鈕滑過的填色（鼠尾草） */
+  --c-scrim: 70 54 42; /* 抽屜與選單後方的遮罩 */
+  --c-shadow: 70 54 42; /* 浮層投影 */
+  --shadow-alpha: 0.16;
+
+  /* 不隨模式改變：亮色塊（烘焙橘、萬壽菊、鼠尾草）上的可可棕字，與深烘焙棕上的奶油字 */
+  --c-cocoa: 70 54 42;
+  --c-cream: 250 243 225;
+  --c-on-accent-secondary: 106 86 70; /* 亮色塊上的次要字 */
+  /* 目前模式的文字色（亮色塊裡的面板用來還原） */
+  --t-ink: 70 54 42;
+  --t-text-secondary: 106 86 70;
+  --t-text-muted: 122 101 83;
+
+  /* 狀態色（成功 emerald／等待 amber／失敗 red／資訊 sky；tailwind.config.ts 以 rgb(var(--c-*-N)) 引用） */
+  --c-emerald-50: 233 235 217; --c-emerald-100: 222 226 200; --c-emerald-200: 205 211 180; --c-emerald-300: 181 190 148; --c-emerald-400: 143 154 95; --c-emerald-500: 110 122 58; --c-emerald-600: 94 107 42; --c-emerald-700: 79 91 34; --c-emerald-800: 79 91 34; --c-emerald-900: 61 71 25;
+  --c-amber-50: 252 235 194; --c-amber-100: 249 224 166; --c-amber-200: 240 213 143; --c-amber-300: 232 192 106; --c-amber-400: 221 165 69; --c-amber-500: 201 138 30; --c-amber-600: 168 110 18; --c-amber-700: 133 84 10; --c-amber-800: 133 84 10; --c-amber-900: 107 67 8;
+  --c-red-50: 249 222 207; --c-red-100: 244 205 184; --c-red-200: 237 183 156; --c-red-300: 227 154 120; --c-red-400: 210 116 75; --c-red-500: 184 71 31; --c-red-600: 163 58 22; --c-red-700: 163 58 22; --c-red-800: 138 48 18; --c-red-900: 110 38 14;
+  --c-sky-50: 226 233 236; --c-sky-100: 211 222 227; --c-sky-200: 195 209 217; --c-sky-300: 163 184 196; --c-sky-400: 124 152 170; --c-sky-500: 90 122 143; --c-sky-600: 74 106 128; --c-sky-700: 61 90 115; --c-sky-800: 61 90 115; --c-sky-900: 47 71 89;
 
   /* 舊名稱（尚未改寫的地方直接使用） */
   --ink: rgb(var(--c-ink));
@@ -64,6 +86,102 @@
   --sidebar-w: 240px;
   --sidebar-w-collapsed: 76px;
   --topbar-h: 56px;
+}
+
+/* 深色模式：明確選了深色，或沒有選過且系統為深色 */
+:root[data-theme='dark'] {
+  /* 深色模式（2026-11-07 修訂）：參考 GitHub、Linear、Material 的做法——底色用中性偏暖的深灰而非深棕，
+   * 文字分三層（主 ≥ 13:1、次 ≥ 8.8:1、說明 ≥ 6.4:1，以面板與沙色計），強調色降低飽和度避免刺眼。 */
+  color-scheme: dark;
+  --c-ink: 244 239 230; /* #F4EFE6 文字：紙底上 15.2:1 */
+  --c-ink-soft: 58 42 32; /* #3A2A20 深烘焙：計分板、抽屜標題列（深色模式調柔） */
+  --c-text-secondary: 214 207 195; /* #D6CFC3 次要字：紙底 11.2:1、沙色 8.9:1 */
+  --c-text-muted: 186 178 164; /* #BAB2A4 說明字：紙底 8.1:1、沙色 6.4:1 */
+  --c-line: 58 55 51; /* #3A3733 */
+  --c-line-strong: 77 73 67; /* #4D4943 */
+  --c-surface: 37 35 32; /* 面板 #252320 */
+  --c-surface-subtle: 28 26 23; /* 頁面底 #1C1A17：中性偏暖的深灰（不用深棕） */
+  --c-surface-muted: 48 45 41; /* 沙色 #302D29：次要按鈕、輸入欄、表頭 */
+  --c-brand: 238 154 88; /* #EE9A58 降低飽和度的烘焙橘：深字 7.1:1 */
+  --c-brand-soft: 61 42 28; /* #3D2A1C 選取底 */
+  --c-brand-line: 227 185 124;
+  --c-marigold: 227 185 124; /* #E3B97C */
+  --c-on-dark: 214 207 195; /* 深烘焙上的次要字 8.9:1 */
+  --c-ember-deep: 243 181 133; /* #F3B585：選取底上 7.6:1 */
+  --c-sage: 180 190 159; /* #B4BE9F */
+  --c-olive: 189 187 142;
+  --c-caramel: 181 138 98;
+  --c-ember: 240 160 102; /* #F0A066 焦點環 */
+  --c-btn2-fill: 66 74 51; /* #424A33：次要按鈕滑過 */
+  --c-scrim: 0 0 0;
+  --c-shadow: 0 0 0;
+  --shadow-alpha: 0.5;
+  --c-cocoa: 42 32 24; /* #2A2018 亮色塊上的深字（深色模式的色塊較柔，字也加深） */
+  --c-on-accent-secondary: 61 49 39;
+  --t-ink: 244 239 230;
+  --t-text-secondary: 214 207 195;
+  --t-text-muted: 186 178 164;
+  --c-emerald-50: 43 46 32; --c-emerald-100: 53 58 40; --c-emerald-200: 69 76 51; --c-emerald-300: 102 113 74; --c-emerald-400: 143 154 110; --c-emerald-500: 169 180 138; --c-emerald-600: 183 193 152; --c-emerald-700: 195 204 163; --c-emerald-800: 195 204 163; --c-emerald-900: 216 223 192;
+  --c-amber-50: 58 47 28; --c-amber-100: 70 56 34; --c-amber-200: 90 71 42; --c-amber-300: 134 105 58; --c-amber-400: 191 149 88; --c-amber-500: 219 174 108; --c-amber-600: 229 184 117; --c-amber-700: 237 192 126; --c-amber-800: 237 192 126; --c-amber-900: 244 214 166;
+  --c-red-50: 61 34 25; --c-red-100: 74 42 31; --c-red-200: 98 56 42; --c-red-300: 140 79 58; --c-red-400: 194 111 82; --c-red-500: 221 133 100; --c-red-600: 232 144 108; --c-red-700: 240 154 114; --c-red-800: 243 174 142; --c-red-900: 247 196 172;
+  --c-sky-50: 31 40 48; --c-sky-100: 39 50 60; --c-sky-200: 52 66 78; --c-sky-300: 80 101 117; --c-sky-400: 120 145 163; --c-sky-500: 147 170 187; --c-sky-600: 162 184 201; --c-sky-700: 175 198 214; --c-sky-800: 175 198 214; --c-sky-900: 201 217 229;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --c-ink: 244 239 230; /* #F4EFE6 文字：紙底上 15.2:1 */
+    --c-ink-soft: 58 42 32; /* #3A2A20 深烘焙：計分板、抽屜標題列（深色模式調柔） */
+    --c-text-secondary: 214 207 195; /* #D6CFC3 次要字：紙底 11.2:1、沙色 8.9:1 */
+    --c-text-muted: 186 178 164; /* #BAB2A4 說明字：紙底 8.1:1、沙色 6.4:1 */
+    --c-line: 58 55 51; /* #3A3733 */
+    --c-line-strong: 77 73 67; /* #4D4943 */
+    --c-surface: 37 35 32; /* 面板 #252320 */
+    --c-surface-subtle: 28 26 23; /* 頁面底 #1C1A17：中性偏暖的深灰（不用深棕） */
+    --c-surface-muted: 48 45 41; /* 沙色 #302D29：次要按鈕、輸入欄、表頭 */
+    --c-brand: 238 154 88; /* #EE9A58 降低飽和度的烘焙橘：深字 7.1:1 */
+    --c-brand-soft: 61 42 28; /* #3D2A1C 選取底 */
+    --c-brand-line: 227 185 124;
+    --c-marigold: 227 185 124; /* #E3B97C */
+    --c-on-dark: 214 207 195; /* 深烘焙上的次要字 8.9:1 */
+    --c-ember-deep: 243 181 133; /* #F3B585：選取底上 7.6:1 */
+    --c-sage: 180 190 159; /* #B4BE9F */
+    --c-olive: 189 187 142;
+    --c-caramel: 181 138 98;
+    --c-ember: 240 160 102; /* #F0A066 焦點環 */
+    --c-btn2-fill: 66 74 51; /* #424A33：次要按鈕滑過 */
+    --c-scrim: 0 0 0;
+    --c-shadow: 0 0 0;
+    --shadow-alpha: 0.5;
+    --c-cocoa: 42 32 24; /* #2A2018 亮色塊上的深字（深色模式的色塊較柔，字也加深） */
+    --c-on-accent-secondary: 61 49 39;
+    --t-ink: 244 239 230;
+    --t-text-secondary: 214 207 195;
+    --t-text-muted: 186 178 164;
+    --c-emerald-50: 43 46 32; --c-emerald-100: 53 58 40; --c-emerald-200: 69 76 51; --c-emerald-300: 102 113 74; --c-emerald-400: 143 154 110; --c-emerald-500: 169 180 138; --c-emerald-600: 183 193 152; --c-emerald-700: 195 204 163; --c-emerald-800: 195 204 163; --c-emerald-900: 216 223 192;
+    --c-amber-50: 58 47 28; --c-amber-100: 70 56 34; --c-amber-200: 90 71 42; --c-amber-300: 134 105 58; --c-amber-400: 191 149 88; --c-amber-500: 219 174 108; --c-amber-600: 229 184 117; --c-amber-700: 237 192 126; --c-amber-800: 237 192 126; --c-amber-900: 244 214 166;
+    --c-red-50: 61 34 25; --c-red-100: 74 42 31; --c-red-200: 98 56 42; --c-red-300: 140 79 58; --c-red-400: 194 111 82; --c-red-500: 221 133 100; --c-red-600: 232 144 108; --c-red-700: 240 154 114; --c-red-800: 243 174 142; --c-red-900: 247 196 172;
+    --c-sky-50: 31 40 48; --c-sky-100: 39 50 60; --c-sky-200: 52 66 78; --c-sky-300: 80 101 117; --c-sky-400: 120 145 163; --c-sky-500: 147 170 187; --c-sky-600: 162 184 201; --c-sky-700: 175 198 214; --c-sky-800: 175 198 214; --c-sky-900: 201 217 229;
+  }
+}
+
+/* 亮色塊（烘焙橘、萬壽菊、鼠尾草）上的字固定為可可棕；深烘焙棕塊上的字固定為奶油色。
+ * 亮色塊裡照常寫 text-ink 即可；深烘焙棕塊（bg-ink-soft）上的字用固定的 text-cream、text-on-dark。 */
+.bg-brand,
+.bg-marigold,
+.bg-sage,
+.btn-primary,
+.btn-brand,
+.role-card[aria-pressed='true'] {
+  --c-ink: var(--c-cocoa);
+  --c-text-secondary: var(--c-on-accent-secondary);
+  --c-text-muted: var(--c-on-accent-secondary);
+}
+/* 亮色塊裡的面板（例如首頁關卡卡片右側的程式碼框）回到目前模式的字色 */
+:is(.bg-brand, .bg-marigold, .bg-sage, .btn-primary, .btn-brand, .role-card[aria-pressed='true'])
+  :is(.bg-surface, .bg-surface-subtle, .bg-surface-muted, .card) {
+  --c-ink: var(--t-ink);
+  --c-text-secondary: var(--t-text-secondary);
+  --c-text-muted: var(--t-text-muted);
 }
 
 /* 記住英文的使用者：語言換好前先隱藏（libs/i18n.ts 的 LANG_BOOT_SCRIPT） */
@@ -98,12 +216,14 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* 標題：Archivo 窄體重磅＋思源黑體 */
+/* 標題：Archivo 重磅＋思源黑體。
+ * 用標準字寬（2026-11-07 由 78% 窄體改回）：中文字是方形，窄體的英文夾在中文標題裡（例如「USDC 微支付」）
+ * 看起來像兩套字體；標準字寬時中英文的字寬與筆畫粗細一致。 */
 h1,
 h2,
 .font-display {
   font-family: 'Archivo', 'Noto Sans TC', system-ui, sans-serif;
-  font-stretch: 78%;
+  font-stretch: 100%;
 }
 h1 {
   font-weight: 800;
@@ -224,7 +344,7 @@ h1 {
     transition: transform 0.3s steps(6);
   }
   .btn-secondary::after {
-    background: rgb(var(--c-sage));
+    background: rgb(var(--c-btn2-fill));
   }
   .btn-primary:not(:disabled):hover::after,
   .btn-brand:not(:disabled):hover::after,
@@ -241,13 +361,19 @@ h1 {
     width: 4px;
     height: 4px;
     background: rgb(var(--c-brand));
-    box-shadow: -6px 6px 0 rgb(var(--c-brand)), 0 12px 0 rgb(var(--c-ink));
+    box-shadow: -6px 6px 0 rgb(var(--c-brand)), 0 12px 0 rgb(var(--c-cocoa));
     opacity: 0;
     transition: opacity 0.2s steps(2);
   }
   .btn-primary:not(:disabled):hover::before,
   .btn-brand:not(:disabled):hover::before {
     opacity: 1;
+  }
+  /* 停用的主要按鈕：改成沙色底＋說明字色，不用半透明的橘色（深色底上會變成看不清的泥棕色） */
+  .btn-primary:disabled,
+  .btn-brand:disabled {
+    @apply bg-surface-muted opacity-100;
+    color: rgb(var(--t-text-muted));
   }
 
   /* ── 標籤：膠囊形、色底深字 ───────────────────────────────────────────────── */
@@ -270,7 +396,7 @@ h1 {
     @apply badge bg-sky-50 text-sky-800;
   }
   .badge-brand {
-    @apply badge bg-brand-soft text-[#8A3A10];
+    @apply badge bg-brand-soft text-ember-deep;
   }
   .dot {
     @apply inline-block h-1.5 w-1.5 shrink-0 rounded-[1px] bg-current;
@@ -287,7 +413,7 @@ h1 {
     @apply rounded-full px-3 py-1 text-[0.8125rem] font-medium text-text-secondary transition-colors hover:text-ink;
   }
   .segmented > button[aria-pressed='true'] {
-    @apply bg-ink-soft text-surface-subtle;
+    @apply bg-ink-soft text-cream;
   }
 
   /* ── 品牌圖示預留位置（正式圖示完成後由 BrandIcon 取代） ─────────────────── */
@@ -407,7 +533,7 @@ h1 {
 .topbar[data-stuck='true'] .topbar-in {
   background: rgb(var(--c-surface));
   border-radius: 18px;
-  box-shadow: 0 10px 28px rgb(var(--c-ink) / 0.12);
+  box-shadow: 0 10px 28px rgb(var(--c-shadow) / calc(var(--shadow-alpha) * 0.75));
   animation: barIn 0.45s var(--spring) both;
 }
 @keyframes barIn {
@@ -496,7 +622,7 @@ a:focus-visible > .roll .roll-in {
   min-height: 40px;
   padding: 0 16px;
   background: rgb(var(--c-ink-soft));
-  color: rgb(var(--c-surface-subtle));
+  color: rgb(var(--c-cream));
   font-size: 0.875rem;
   font-weight: 600;
   clip-path: var(--px-corner);
@@ -511,11 +637,11 @@ a:focus-visible > .roll .roll-in {
 .pixel-progress-segs > span {
   height: 14px;
   border-radius: 2px;
-  background: rgb(var(--c-ink));
+  background: rgb(var(--c-cocoa));
   animation: segRun 1s steps(1) infinite;
 }
 @keyframes segRun {
-  0%, 100% { background: rgb(var(--c-ink)); }
+  0%, 100% { background: rgb(var(--c-cocoa)); }
   10%, 40% { background: rgb(var(--c-brand)); }
 }
 @keyframes progressIn {
