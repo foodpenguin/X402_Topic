@@ -4,13 +4,14 @@ import { t } from '@/libs/i18n'
 /** 官網頁首（N02 頂部導覽）：標誌、主要導覽、網路狀態、進入主控台與錢包。捲動時固定在頂端。 */
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Menu, X } from 'lucide-react'
 import { navLinks } from '@/lang/zh-TW'
 import BrandMark from '@/js/components/brand/BrandMark'
 import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 import LanguageSwitcher from '@/js/components/LanguageSwitcher'
+import ThemeToggle from '@/js/components/ThemeToggle'
 import { useStuck } from '@/libs/hooks/useStuck'
 
 function isActive(pathname: string, href: string): boolean {
@@ -58,8 +59,22 @@ export default function Navbar() {
   const isDocs = pathname.startsWith('/docs')
   const progress = useReadingProgress(isDocs)
 
+  const toggle = useRef<HTMLButtonElement>(null)
+
   // 換頁後收起行動版選單
   useEffect(() => setOpen(false), [pathname])
+
+  // 行動版選單是頁首下方展開的導覽（不是蓋住頁面的對話框），不鎖焦點；按 Esc 收起並回到選單按鈕（FE-FIX-01）
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      toggle.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   return (
     <header className="topbar sticky top-0 z-40" data-stuck={stuck}>
@@ -96,8 +111,9 @@ export default function Navbar() {
         </nav>
 
         {/* 語言切換：永遠在第一列、主導覽的右邊（STYLE_DESIGN §10） */}
-        <div className="hidden md:block">
+        <div className="hidden items-center gap-2 md:flex">
           <LanguageSwitcher />
+          <ThemeToggle />
         </div>
 
         {/* 寬螢幕與導覽同一列；768～1099px 時換到第二列靠右（語言切換會留在第一列） */}
@@ -112,7 +128,11 @@ export default function Navbar() {
           <span className="md:hidden">
             <LanguageSwitcher compact />
           </span>
+          <span className="md:hidden">
+            <ThemeToggle />
+          </span>
           <button
+            ref={toggle}
             type="button"
             className="btn-ghost !p-2 md:hidden"
             onClick={() => setOpen((value) => !value)}

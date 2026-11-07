@@ -341,7 +341,7 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
               () => undefined
             )
           }
-          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${copied ? 'text-sage' : 'text-on-dark hover:bg-surface-subtle/10 hover:text-surface-subtle'}`}
+          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${copied ? 'text-sage' : 'text-on-dark hover:bg-cream/10 hover:text-cream'}`}
           aria-label={copied ? t("已複製") : t("複製程式碼")}
         >
           {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
@@ -349,7 +349,7 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
           </button>
         </span>
       </div>
-      <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[0.8125rem] leading-relaxed text-surface-subtle">
+      <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[0.8125rem] leading-relaxed text-cream">
         <code>{code}</code>
       </pre>
     </div>

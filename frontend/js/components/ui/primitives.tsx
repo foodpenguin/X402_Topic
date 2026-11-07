@@ -29,9 +29,9 @@ export function StatusBadge({ tone, children, title }: { tone: Tone; children: R
 const STAT_TONE = {
   plain: { box: '', label: 'label', value: '', muted: 'text-text-muted' },
   // 深色計分板（每頁最多一個加角框，見 STYLE_DESIGN §7.1）
-  dark: { box: 'rounded-[14px] bg-ink-soft p-5', label: 'font-pixel text-[11px] uppercase text-marigold', value: '!text-surface-subtle', muted: 'text-on-dark' },
+  dark: { box: 'rounded-[14px] bg-ink-soft p-5', label: 'font-pixel text-[11px] uppercase text-marigold', value: '!text-cream', muted: 'text-on-dark' },
   panel: { box: 'rounded-[14px] bg-surface-subtle p-5', label: 'font-pixel text-[11px] uppercase text-text-muted', value: '', muted: 'text-text-muted' },
-  brand: { box: 'rounded-[14px] bg-brand p-5', label: 'font-pixel text-[11px] uppercase text-ink', value: '', muted: 'text-ink/75' },
+  brand: { box: 'rounded-[14px] bg-brand p-5', label: 'font-pixel text-[11px] uppercase text-ink', value: '', muted: 'text-ink' },
 } as const
 
 /** 指標卡片的內容：標籤、主數字、補充說明。value 為 null 表示資料未知或尚未取得。tone 不是 plain 時畫成計分板色塊。 */
