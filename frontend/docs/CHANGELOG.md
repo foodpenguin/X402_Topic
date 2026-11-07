@@ -7,7 +7,7 @@
 
 ## 2026-11-07 · 深色模式（FE-UX-05）
 
-分支 `feat/fe-dark-mode`。依據：BACKLOG FE-UX-05；色票見 STYLE_DESIGN §5（焙火的深色值）。
+分支 `feat/fe-dark-mode`（PR #28）。依據：BACKLOG FE-UX-05；色票見 STYLE_DESIGN §5（焙火的深色值）。
 
 ### 新增
 
@@ -39,7 +39,7 @@
 
 ## 2026-11-07 · 抽屜與手機選單的焦點鎖定（FE-FIX-01）
 
-分支 `feat/fe-dark-mode`。依據：BACKLOG FE-FIX-01（P1）；STYLE_DESIGN §10「開啟時鎖定焦點」。
+分支 `feat/fe-dark-mode`（PR #28）。依據：BACKLOG FE-FIX-01（P1）；STYLE_DESIGN §10「開啟時鎖定焦點」。
 
 ### 修正
 
