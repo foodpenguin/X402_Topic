@@ -5,7 +5,8 @@
     "valid-allowlist.json",
     "valid-gasless.json",
     "valid-zap.json",
-    "valid-limits.json"
+    "valid-limits.json",
+    "valid-allowlist-uppercase.json"
   ],
   "invalid": {
     "invalid-root-array.json": [
@@ -396,6 +397,48 @@
         "ethAmount": "1000000000000000",
         "minUsdcOut": "1900000",
         "slippageBps": 50
+      },
+      "response": {
+        "maxBytes": 65536
+      },
+      "rate": {
+        "maxPaidCallsPerMinute": 30
+      }
+    },
+    "valid-allowlist-uppercase.json": {
+      "version": 1,
+      "deployment": {
+        "chainId": 84532,
+        "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+      },
+      "perCall": {
+        "maxPrice": "1000000"
+      },
+      "session": {
+        "callsPerSession": 10,
+        "maxCap": "5000000",
+        "ttlSeconds": 600
+      },
+      "daily": {
+        "maxSpend": "20000000",
+        "maxTopUp": "10000000",
+        "maxPaidCalls": 500
+      },
+      "providers": {
+        "minStake": "0",
+        "allow": [
+          "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+        ]
+      },
+      "topUp": {
+        "mode": "none",
+        "amount": "0",
+        "maxAmount": "10000000",
+        "maxFee": "100000",
+        "ethAmount": "0",
+        "minUsdcOut": "0",
+        "slippageBps": 100
       },
       "response": {
         "maxBytes": 65536
