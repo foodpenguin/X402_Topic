@@ -1234,3 +1234,43 @@ PostgreSQL 是映像內建的 17（Linux 工作是 docker-compose.test.yml 的�
 | harness 建立途中的清理在進行中的那一步完成前就跑完，之後才建好的資料庫留下 | 清理先等進行中的那一步結束（最多 10 秒） | H01「審查後」1 項（防護：這個觸發點在舊程式上碰不到該時間窗，修正前後都通過） | 通過 |
 | dev-stack 在 setup 完成後、示範資料建好之前沒有任何清理 | setup 完成後立刻登記簡單的清理，之後換成完整的 | 無（Windows 無法送 SIGINT；Linux CI 的 `dev-stack-shutdown.check.js`） | — |
 | FileStore 放回搬走的檔案時若又有人建立了同名檔案，仍可能兩個持有者 | 不改；註解寫明殘餘的競態（需三個等待者在兩個連續檔案操作之間交錯） | — | — |
+
+## 17. 交付紀錄：代理錢包（2026-11-08）
+
+範圍：[AGENT_WALLET_PLAN_2026-11.md](AGENT_WALLET_PLAN_2026-11.md)（規格與驗收標準）。分支 `feat/agent-wallet`，基準 `FP` 的 `1253dff`。
+階段 A（MCP server）在這一節；階段 B（主控台「代理錢包」頁）完成後補在 §17.2。
+
+```text
+任務 ID／負責人：AGENT-A（本節新增）／opencode
+狀態：階段 A 完成（本機驗證）；沒有部署、沒有送任何測試網或主網交易
+基準 commit、既有未提交變更與執行環境：FP 1253dff；工作區乾淨（只有被 .git/info/exclude 排除的 .claude/）；本機 Docker 測試容器（x402-mvp-test）、anvil 1.7.1、Node 22.12
+相依任務完成證據：SDK-02（sdk/agent）、X05（無頭代理的整合測試）
+API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、Backend/prisma/、Gateway_interface.yaml、EIP-712 型別；Backend/package.json 的相依沒有變。
+  sdk/agent 只新增 quote()、ledger()、receiptsOf() 三個方法（既有行為不變；_probe 拆成 _readRequirements 加價格檢查，錯誤訊息不變）
+歷史資料與未完成義務處理：不適用（新增的參考實作；不碰資料庫與合約）
+遷移／恢復演練結果：不適用。狀態目錄（spend.jsonl 等）可由備份還原；當日額度由 spend.jsonl 重新計算
+```
+
+### 17.1 階段 A：MCP server（`Backend/examples/agent-mcp/`）
+
+| 項目 | 內容 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|--------------|
+| A-SDK | `sdk/agent`：`quote()`（價格超過政策不拋錯）、`ledger()`、`receiptsOf()` | 完成（本機驗證） | `Backend/test/unit/agent-quote.test.js` 7 項（真實 HTTP 伺服器；init 的鏈上部分以預先填好的結果代替）；`x05-agent-loop` 12／12 | 會話被取代後 `receiptsOf` 找不到（票根由 MCP server 每次呼叫後存進狀態目錄） |
+| A-MCP | 八個工具、政策檔驗證、上限由程式強制、全域佇列、狀態目錄、命令列（init、profile、serve、status、withdraw、sweep） | 完成（本機驗證） | `Backend/examples/agent-mcp`：`npm test` 62 項通過、1 項在 Windows 跳過（檔案權限）；`npm run test:int` 11／11（真實 anvil、合約、Gateway、示範供應商；MCP client 經 stdio 啟動 `cli.js serve`） | 見下方限制 |
+| A-POLICY | 政策檔範例（`fixtures/policy/`，6 合法、39 不合法，含預期錯誤的 path 與順序）供前端測試共用 | 完成 | `policy.unit.test.js` | 前端尚未讀這組範例（階段 B） |
+| A-CI | `.github/workflows/ci.yml` 的 Linux 整合工作加一個步驟 | 完成（未在 CI 執行） | — | 這次只在本機驗證，沒有推送，CI 尚未實際跑過 |
+
+與計畫的差異：
+
+- 單元測試檔名是 `test/*.unit.test.js`（不是 `test/*.test.js`）：計畫指定整合測試為 `test/integration.test.js`，若單元測試也叫 `*.test.js`，`npm test` 會一併跑到它。
+- `withdraw` 簽名與 Gateway 一致的交叉比對放在 `Backend/test/unit/agent-mcp-withdraw.test.js`：`Backend/test/unit/sdk.test.js` 規定 `examples/` 不得引用 `src/`。
+- `zod` 用 4.6.7 而不是 3.x：3.25.76 有 `npm audit` 的高風險通報。`package.json` 加了 `overrides` 把七個近兩週才發布的間接相依釘在較舊的版本（見 README）。
+- 補充餘額的當日額度檢查採保守規則（今天已補的 + `topUp.maxAmount` ≤ `daily.maxTopUp`），因為單次補充的實際金額由 SDK 與 Gateway 的設定決定（SDK 只保證不超過 `maxAmount`）。政策驗證相應加一條「補充開啟時 `topUp.maxAmount ≤ daily.maxTopUp`」。
+- 每次 `paid_call` 先做一次不帶憑證的探測（`quote`）取得價格，所以每次付費呼叫對供應商有兩個請求。
+
+限制與殘餘風險（詳見 README「威脅模型」）：
+
+- `daily.maxSpend` 只比對已付金額加上單張新憑證的圈存額度，不累計當日已開出、尚未到期的其他憑證；不誠實的供應商可以對每張憑證回報到 `maxCap`，當日最大損失可超過 `daily.maxSpend`（上限是 `憑證數 × session.maxCap`，最終是 Vault 餘額）。這是計畫第 3.4 節的規則，沒有自行加嚴。
+- 上限只擋得住經由 MCP 工具的操作；LLM 若同時有 shell 或檔案存取，可以讀 keystore 與密碼、改政策檔。
+- 沒有驗證到：`top_up` 與自動補充在真實鏈與 Gateway 上的流程（MCP 的整合測試沒有涵蓋；單元測試以替身驗證記帳與上限，SDK 的補充流程由 x05 驗證）；`gasless-burn`；Windows 上的檔案權限；`.github/workflows/ci.yml` 的新步驟。
+- `Backend/test/unit/sdk.test.js` 會走訪 `examples/` 底下所有 `.js`，包含 `agent-mcp/node_modules`；目前通過，但相依更新後可能因為相依套件內的 `require('…/src/…')` 失敗。
