@@ -28,7 +28,7 @@
   --c-ink: 70 54 42; /* 可可棕 #46362A：文字、標題 */
   --c-ink-soft: 78 34 15; /* 深烘焙棕 #4E220F：計分板、深色區塊 */
   --c-text-secondary: 106 86 70; /* #6A5646 */
-  --c-text-muted: 122 101 83; /* #7A6553，奶油紙上 5.0:1 */
+  --c-text-muted: 114 93 75; /* #725D4B，奶油紙上 5.6:1、沙色上 5.1:1（2026-11-08 由 #7A6553 調深，原本在沙色上 4.49:1） */
   --c-line: 235 221 190; /* #EBDDBE */
   --c-line-strong: 220 203 166; /* #DCCBA6 */
   --c-surface: 255 251 242; /* 面板 #FFFBF2 */
@@ -56,7 +56,7 @@
   /* 目前模式的文字色（亮色塊裡的面板用來還原） */
   --t-ink: 70 54 42;
   --t-text-secondary: 106 86 70;
-  --t-text-muted: 122 101 83;
+  --t-text-muted: 114 93 75;
 
   /* 狀態色（成功 emerald／等待 amber／失敗 red／資訊 sky；tailwind.config.ts 以 rgb(var(--c-*-N)) 引用） */
   --c-emerald-50: 233 235 217; --c-emerald-100: 222 226 200; --c-emerald-200: 205 211 180; --c-emerald-300: 181 190 148; --c-emerald-400: 143 154 95; --c-emerald-500: 110 122 58; --c-emerald-600: 94 107 42; --c-emerald-700: 79 91 34; --c-emerald-800: 79 91 34; --c-emerald-900: 61 71 25;
