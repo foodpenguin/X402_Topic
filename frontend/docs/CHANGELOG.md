@@ -5,9 +5,30 @@
 
 ---
 
+## 2026-11-08 · 隱私說明頁（FE-REQ-10）
+
+分支 `feat/fe-privacy-page`。依據：BACKLOG FE-REQ-10；D18（既有公開讀取端點維持公開並記錄隱私影響）；`Backend/docs/Gateway_interface.yaml` 各端點的認證方式；`foundry/src/interface` 的事件定義。
+
+### 新增
+
+- **文件新增「隱私說明」**（`/docs/privacy`），排在「安全與審查」之後；文件導覽、頁尾「開發者」與文件概覽的指南卡片都加上連結。內容：
+  - 公開的讀取端點：知道地址就能讀到的餘額、憑證、鏈上活動、Exit、爭議、跨鏈入金與代送紀錄（逐一列出端點）。
+  - 需要本人簽名的資料：單張與整批的結算證據要先以錢包簽 `AuthQuery`，簽名 5 分鐘後失效、不授權資金操作。
+  - 鏈上公開的資訊：入金、逐筆結算（事件與交易內容中的完整授權與用量回報）、出金、Exit、爭議、供應商註冊與跨鏈入金。
+  - 不經手的資料：服務內容、私鑰；以 Email 登入時 Email 由 Privy 處理，本網站與 Gateway 只拿到錢包地址。
+  - 存在瀏覽器的資料：依前端實際寫入 localStorage／sessionStorage 的項目列出用途與保存期間。
+  - 為什麼不加認證（D18）與降低曝露的作法。
+- `docs/STRUCTURE.md` 加上這個路由。
+- 順帶：CHANGELOG 的 2026-11-08「代送紀錄」補上 PR #30。
+
+### 驗證
+
+- `npm test` 240／240（含英文翻譯完整性）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器：導覽順序與章節編號正確；375px 寬沒有水平溢出；英文版主文沒有殘留中文。
+
 ## 2026-11-08 · 代送紀錄（FE-REQ-06）
 
-分支 `feat/fe-relay-history`。依據：BACKLOG FE-REQ-06；規格 v3 §13.4；`GET /user/{address}/gasless/requests`。
+分支 `feat/fe-relay-history`（PR #30）。依據：BACKLOG FE-REQ-06；規格 v3 §13.4；`GET /user/{address}/gasless/requests`。
 
 ### 新增
 

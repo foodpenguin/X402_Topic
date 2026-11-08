@@ -103,6 +103,7 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
     { label: t("API 參考"), href: '/docs/api' },
     { label: t("協議說明"), href: '/docs/whitepaper' },
     { label: t("安全與審查"), href: '/docs/audit' },
+    { label: t("隱私說明"), href: '/docs/privacy' },
   ],
   計畫: [
     { label: t("關於本計畫"), href: '/docs/about' },
