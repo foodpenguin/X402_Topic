@@ -41,7 +41,6 @@
 | FE-REQ-07 | P2 | 代送出金的剩餘次數 | 顯示每日代送上限與已用次數，用完時預先改為自行送出 | 規格 §13.3 | 需要後端提供已用次數 |
 | FE-REQ-08 | P2 | 時間區間統計（B5） | 「本月支出／收益」等數字 | INTEGRATION_PLAN §4 | 受阻：需要 `since=` 或摘要端點 |
 | FE-REQ-09 | P2 | 供應商 metadata（B6） | 名稱、類別、定價；註冊表單目前只登記 `openapiURI` | INTEGRATION_PLAN §4 | 待決定：`openapiURI` 慣例與安全抓取規則 |
-| FE-REQ-10 | P2 | 隱私說明頁 | 說明讀取端點公開、哪些資訊可由鏈上推得 | D18 | 可開始 |
 | FE-REQ-11 | P1 | 英文版 | 已實作（2026-11-04）：所有頁面頂部列都有語言切換（繁體中文／English），規則見 STYLE_DESIGN §10、做法見 `libs/i18n.ts`。尚待：英文文案請母語者或熟悉協議的人審閱（已由開發者逐條校對）；錢包連線後的畫面與簽名流程，等有 Privy App ID 時以英文實測 | STYLE_DESIGN §10 | 待校稿 |
 | FE-REQ-12 | P2 | 外部連結 | GitHub、社群帳號 | — | 待 repo 公開與帳號確定 |
 | FE-REQ-13 | P2 | 領取雙簽補償 | 合約原始碼已有 `claimEquivocationCompensation`，前端沒有入口；目前測試網合約也沒有這個函式 | 規格 §6.4 | 受阻：需要重新部署 |
