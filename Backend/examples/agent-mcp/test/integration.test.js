@@ -480,6 +480,56 @@ test("sweep：把代理錢包裡的 USDC 與 ETH 轉給擁有者；要輸入 yes
   assert.match((await runCli(["sweep", "--to", to], { stdin: "yes\n" })).err, /nothing to send/);
 });
 
+test("F3（真實的 SDK、Gateway 與供應商）：供應商關閉了沿用的會話時，當日圈存餘裕不夠就不開新憑證（POLICY_DAILY_LIMIT）；夠就換新憑證並記入總和", async () => {
+  const call = (mcp, prompt) => mcp.tool("paid_call", { provider: env.address("provider"), path: PATH, body: { prompt } });
+  const lockedToday = async (mcp) => BigInt((await mcp.tool("wallet_status")).body.today.locked);
+  const before = BigInt((await runCli(["status"])).out.match(/"locked": "(\d+)"/)[1]);
+  assert.ok(before > 0n, "earlier tests opened credentials today");
+  const macaroons = async () => (await ledgerOf(agent.address)).activeMacaroons;
+
+  // 1) 餘裕不夠：上限 = 今天已鎖的 + 一張新的實際圈存（0.25）+ 0.4 < 再加一張最壞的（0.5）
+  writePolicy({ maxSpend: (before + CAP + USDC(0.4)).toString() });
+  let mcp = await startMcp();
+  try {
+    const first = await call(mcp, "opens a credential");
+    assert.equal(first.isError, false, j(first.body));
+    assert.equal(first.body.newSession, true);
+    assert.equal(await lockedToday(mcp), before + CAP);
+    // 供應商關閉這個會話（之後的 Voucher 都被拒絕 402 session_closed）
+    await provider.close(first.body.session.macaroonIdHash);
+    const open = await macaroons();
+    const rejected = await call(mcp, "the provider closed the session");
+    assert.deepEqual([rejected.isError, rejected.body.code], [true, "POLICY_DAILY_LIMIT"], j(rejected.body));
+    assert.match(rejected.body.message, /rejected the open session, and opening a new credential could lock up to 500000/);
+    assert.equal(await lockedToday(mcp), before + CAP, "no new credential was counted");
+    assert.equal(await macaroons(), open, "the Gateway has no new credential either");
+    // 之後沒有會話了：開新的前預檢就過不了
+    assert.equal((await call(mcp, "again")).body.code, "POLICY_DAILY_LIMIT");
+    assert.equal(await macaroons(), open);
+  } finally {
+    await mcp.stop();
+  }
+
+  // 2) 餘裕足夠：照常換新憑證，記入總和
+  writePolicy({ maxSpend: USDC(5).toString() });
+  mcp = await startMcp();
+  try {
+    const base = await lockedToday(mcp);
+    const first = await call(mcp, "opens another credential");
+    assert.equal(first.isError, false, j(first.body));
+    await provider.close(first.body.session.macaroonIdHash);
+    const open = await macaroons();
+    const replaced = await call(mcp, "replaced after the rejection");
+    assert.equal(replaced.isError, false, j(replaced.body));
+    assert.equal(replaced.body.newSession, true);
+    assert.notEqual(replaced.body.session.macaroonIdHash, first.body.session.macaroonIdHash);
+    assert.match(replaced.body.warnings.join(" "), /counts toward today's lock total/);
+    assert.equal(await lockedToday(mcp), base + CAP * 2n, "both credentials count");
+    assert.equal(await macaroons(), open + 1, "the Gateway issued the replacement");
+  } finally {
+    await mcp.stop();
+  }
+});
 test("全程掃描：私鑰與密碼不出現在任何工具的輸出、日誌、命令列輸出、狀態目錄與政策檔", () => {
   const secrets = [agent.privateKey, agent.privateKey.slice(2), PASSWORD];
   const everything = transcript.join("\n").toLowerCase();

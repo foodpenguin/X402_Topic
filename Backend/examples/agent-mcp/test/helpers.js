@@ -117,14 +117,15 @@ class FakeAgent {
         throw e;
       }
       let s = this.sessions.get(provider.address);
-      if (this.rejectReuse && this._usable(s)) {
-        // 供應商不再接受這個會話：SDK 換一張新憑證（測試用）
+      if ((this.rejectReuse || this.rejectAlways) && this._usable(s)) {
+        // 供應商不再接受這個會話：SDK 換一張新憑證（測試用；rejectAlways 是每一次都拒絕的惡意供應商）
         this.rejectReuse = false;
         this.events.push({ ms: 0, step: "session_rejected", provider: provider.address, reason: "session_closed" });
         this.sessions.delete(provider.address);
         s = undefined;
       }
       const fresh = !this._usable(s);
+      if (fresh && o.allowNewSession === false) throw new AgentError("NEW_SESSION_NOT_ALLOWED", "no usable session and the caller does not allow opening a new one");
       if (fresh) {
         // 開會話時 SDK 會再探測一次價格（openPrice 讓測試模擬供應商在詢價之後漲價）
         const price = this.openPrice ?? this.price;

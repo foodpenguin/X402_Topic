@@ -600,3 +600,54 @@ test("F1 防禦：新會話實際的圈存額度超過預檢的最壞值時記�
   assert.equal(t.state.loadSessions().length, 1, "the session was kept, evidence stays available");
   assert.equal(t.state.totals().paidCalls, 1);
 });
+
+test("F3：供應商每次都拒絕沿用的會話：當日圈存總和不超過 daily.maxSpend，超過的那一次被拒（POLICY_DAILY_LIMIT），沒有開出新憑證", async () => {
+  // 每張憑證最壞圈存 50000 × 10 = 500000；上限 1000000：今天最多兩張
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "1000000" } } });
+  t.agent.rejectAlways = true;
+  const outcomes = [];
+  const messages = [];
+  for (let i = 0; i < 8; i++) {
+    const e = await errorOf(t.call("paid_call", args()));
+    outcomes.push(e ? e.code : "ok");
+    messages.push(e ? e.message : null);
+    assert.ok(t.state.totals().locked <= 1_000_000n, `locked ${t.state.totals().locked} after call ${i + 1}`);
+  }
+  // 1：開第一張（鎖 500000）；2：沿用的被拒，餘裕夠（500000 + 500000 ≤ 1000000），SDK 換第二張（鎖到 1000000）；
+  // 3：沿用的被拒，餘裕不夠，不許開新的 → 被拒；4 以後：沒有會話，開新的前預檢就過不了
+  assert.deepEqual(outcomes, ["ok", "ok", ...Array(6).fill("POLICY_DAILY_LIMIT")]);
+  assert.match(messages[2], /the provider rejected the open session, and opening a new credential could lock up to 500000, which would exceed daily\.maxSpend 1000000/);
+  assert.match(messages[2], /Nothing was charged and no new credential was opened/);
+  assert.match(messages[3], /credentials opened today lock 1000000 in total; a new one could lock up to 500000/);
+  assert.deepEqual(t.agent.calls.map((c) => c.allowNewSession), [true, true, false], "the third call was told not to open a new credential");
+  assert.equal(t.agent.events.filter((e) => e.step === "credential").length, 2, "only two credentials were ever opened");
+  assert.equal(t.agent.sessions.size, 0, "the rejected session was dropped, nothing replaced it");
+  assert.equal(t.state.totals().locked, 1_000_000n);
+  assert.equal(t.state.history({ limit: 50 }).filter((x) => x.kind === "lock").length, 2);
+});
+
+test("F3：餘裕足夠時，沿用的會話被拒後換新憑證照常成功，並記入圈存總和（附警告）", async () => {
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "1000000" } } });
+  await t.call("paid_call", args());
+  t.agent.rejectReuse = true;
+  const r = await t.call("paid_call", args());
+  assert.equal(r.newSession, true);
+  assert.equal(t.agent.calls[1].allowNewSession, true, "headroom was enough, so the SDK may replace the credential");
+  assert.equal(t.state.totals().locked, 1_000_000n);
+  assert.match(r.warnings.join(" "), /counts toward today's lock total/);
+});
+
+test("F3 防禦：今天的圈存總和已經超過 daily.maxSpend（政策調低）時，拒絕所有付費呼叫，包括沿用既有會話的", async () => {
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "1000000" } } });
+  await t.call("paid_call", args()); // 會話開出，鎖 500000
+  t.policy.daily.maxSpend = "400000"; // 調到比今天已鎖的還低
+  const calls = t.agent.calls.length;
+  const e = await errorOf(t.call("paid_call", args()));
+  assert.equal(e.code, "POLICY_DAILY_LIMIT");
+  assert.match(e.message, /already lock 500000 in total, above daily\.maxSpend 400000/);
+  assert.equal(t.agent.calls.length, calls, "the SDK was not asked to pay");
+  // 剛好等於上限不算超過：沿用既有會話照常可以（餘裕不夠開新的，所以 allowNewSession 是 false）
+  t.policy.daily.maxSpend = "500000";
+  assert.equal((await t.call("paid_call", args())).newSession, false);
+  assert.equal(t.agent.calls[t.agent.calls.length - 1].allowNewSession, false);
+});
