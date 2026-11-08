@@ -484,6 +484,7 @@ class Agent {
    * @param {boolean} [o.e2ee] 以供應商在鏈上登記的公鑰加密請求，回應也會是加密的
    * @param {string} [o.via]   經由轉送者（例如 API 聚合器）時的位址；路徑不變
    * @param {bigint|string|number} [o.maxPrice]  這一次呼叫願意付的價格上限（選填）。開新會話時，探測到的價格超過它就拋 PRICE_ABOVE_POLICY；沿用既有會話時不檢查（價格是開會話時定的）
+   * @param {boolean} [o.allowNewSession=true]  false 時不開新會話：需要開新會話的情況（一開始沒有可用的會話，或沿用的會話被供應商拒絕後要換新的）都改拋 NEW_SESSION_NOT_ALLOWED；被拒的會話照舊刪除並發出 session_rejected
    */
   async call(provider, path, o = {}) {
     await this.init();
@@ -497,6 +498,10 @@ class Agent {
     for (let attempt = 0; ; attempt++) {
       let s = this.sessions.get(provider.address);
       const fresh = !this._usable(s);
+      if (fresh && o.allowNewSession === false) {
+        // 呼叫端不許再開新憑證（例如當日圈存額度已滿）：沒有可用的會話，或沿用的會話剛被供應商拒絕（上面已刪除並發出 session_rejected）
+        throw new AgentError("NEW_SESSION_NOT_ALLOWED", "no usable session with this provider and the caller does not allow opening a new one");
+      }
       if (fresh) s = await this._openSession(provider, url, method, o.maxPrice);
 
       const seq = s.seq + 1n;

@@ -238,3 +238,30 @@ test("call({ maxPrice })：沿用既有會話時不檢查（價格是開會話�
   await assert.rejects(agent.call(provider(), "/x", { body: { a: 1 }, maxPrice: 1n }), (e) => e.code === "PRICE_ABOVE_POLICY");
   assert.ok(seen.length >= 2, "the existing session was tried first, then the new session's probe was refused");
 });
+
+test("call({ allowNewSession: false })：沒有可用的會話時不開新的，改拋 NEW_SESSION_NOT_ALLOWED，完全不連線", async () => {
+  behavior = { ledger: { availableBalance: "100000000" }, requirements: () => requirements({ price: "50000" }) };
+  seen.length = 0;
+  const agent = mkAgent();
+  await assert.rejects(agent.call(provider(), "/x", { body: { a: 1 }, allowNewSession: false }), (e) => e instanceof AgentError && e.code === "NEW_SESSION_NOT_ALLOWED");
+  assert.deepEqual(seen, [], "no probe, no balance read, no prepare");
+  assert.equal(agent.sessions.size, 0);
+  assert.deepEqual(agent.events, []);
+  // 預設（沒給或 true）照舊：往下開新會話（這個測試的 Gateway 對 prepare 回 402，所以是 GATEWAY_ERROR）
+  for (const allowNewSession of [undefined, true]) {
+    const other = mkAgent();
+    await assert.rejects(other.call(provider(), "/x", { body: { a: 1 }, allowNewSession }), (e) => e.code === "GATEWAY_ERROR", String(allowNewSession));
+  }
+});
+
+test("call({ allowNewSession: false })：沿用的會話被供應商拒絕時，會話照舊刪除並發出 session_rejected，但不換新的（不探測、不查餘額、不 prepare）", async () => {
+  behavior = { ledger: { availableBalance: "100000000" }, requirements: () => requirements({ price: "50000" }) };
+  const agent = mkAgent();
+  agent.sessions.set(providerWallet.address, { provider: provider(), uuid: "u", macaroonId: ethers.id("m"), sessionWallet: ethers.Wallet.createRandom(), receipts: [], seq: 0n, cumulative: 0n, maxCap: 500000n, price: 50000n, expiresAt: Math.floor(Date.now() / 1000) + 3600, broken: null, payment: {}, grant: {} });
+  seen.length = 0;
+  await assert.rejects(agent.call(provider(), "/x", { body: { a: 1 }, allowNewSession: false }), (e) => e.code === "NEW_SESSION_NOT_ALLOWED");
+  assert.deepEqual(seen, ["POST /x"], "only the request on the existing session was sent (the provider answered 402)");
+  assert.equal(agent.sessions.size, 0, "the rejected session was deleted");
+  assert.ok(agent.events.some((e) => e.step === "session_rejected" && e.provider === providerWallet.address));
+  assert.ok(!agent.events.some((e) => e.step === "quote" || e.step === "credential"), "no new credential");
+});
