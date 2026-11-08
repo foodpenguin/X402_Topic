@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-11-08 · 以證據檔挑戰付款人的 Exit（FE-REQ-02）
+
+分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-02；規格 v3 §3「Exit 與結算」；合約 `ExitManager.challenge`／`_validateChallenge`。
+
+### 新增
+
+- **「結算證據」頁新增「挑戰付款人的 Exit」**（`ExitChallengeCard.tsx`）：讀入與自行結算相同的證據檔，依付款人讀 `getExit`，列出有進行中 Exit 的付款人、申報額、可領取時間與可挑戰的憑證；逐筆模擬後依付款人分批送出 `challenge`，回報記錄的筆數與保留金額。正常情況由 Gateway 自動挑戰，這裡是 Gateway 失聯時的退路，與 Exit、自行結算一樣在 Gateway 停機時可用。
+- **判定與合約相同**（`libs/exit-challenge.ts`，純函式）：Exit 進行中且鏈上時間早於可領取時間；結算期限（到期 + 2 小時寬限 + 2 小時自行結算）不早於可領取時間；未結算、未挑戰過、上限不為 0、同一條鏈。合約只要一筆不合格就整批 revert，所以每一筆先單獨模擬；只有合約 revert 才標為「被拒」，節點錯誤標為「結果未知」。
+- 證據檔解析新增 `lock`（授權＋使用者簽名＋Gateway 圈存附署）：沒有用量回報的憑證也能拿來挑戰。
+- 合約 ABI 補上 `challenge`、`isChallenged` 與 `ExitChallenged` 事件；新增六個挑戰相關 revert 的中文說明。
+
+### 驗證
+
+- 單元測試新增 9 項（`exit-challenge.test.mjs`，以 `Backend/test/fixtures/evidence-export-v1.json`）：期限等於可領取時間仍可挑戰、晚 1 秒的可領取時間就不行；挑戰期在 now ≥ claimableAt 時結束；uint64 上限；讀不到時為「未知」；分組去重與排序；`challenge` 參數以 ABI 編碼後可原樣解回。`npm test` 229／229、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器（假 Gateway＋真實 Base Sepolia 合約，唯讀）：讀入證據檔後實際讀取鏈上 `getExit`，付款人沒有進行中的 Exit 時顯示「不需要挑戰」。
+- 未驗證：沒有在測試網建立進行中的 Exit，挑戰交易沒有實際送出過（需要真實錢包與 Privy App ID）。
+
 ## 2026-11-08 · 主控台各頁的說明連結（FE-UX-01）
 
 分支 `feat/fe-help-links`。依據：BACKLOG FE-UX-01（P1）：頁面上的原理說明已移到文件，在標題旁加說明圖示連到文件對應段落。

@@ -169,6 +169,49 @@ export const EXIT_MANAGER_ABI = [
     outputs: [{ type: 'tuple', components: [uint('cap'), { name: 'settleDeadline', type: 'uint64' }] }],
   },
   { type: 'function', name: 'MAX_RELEASE_ITEMS', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+  // ── FE-REQ-02：出示尚未結清的圈存授權，挑戰別人的 Exit（任何人可呼叫） ──
+  {
+    type: 'function',
+    name: 'challenge',
+    stateMutability: 'nonpayable',
+    inputs: [
+      address('account'),
+      {
+        name: 'auths',
+        type: 'tuple[]',
+        components: [
+          address('user'),
+          address('provider'),
+          { name: 'macaroonId', type: 'bytes32' },
+          uint('maxCap'),
+          uint('chainId'),
+          uint('expiresAt'),
+          uint('nonce'),
+        ],
+      },
+      { name: 'userSigs', type: 'bytes[]' },
+      { name: 'gatewaySigs', type: 'bytes[]' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'isChallenged',
+    stateMutability: 'view',
+    inputs: [uint('exitId'), { name: 'macaroonId', type: 'bytes32' }],
+    outputs: [{ type: 'bool' }],
+  },
+  {
+    type: 'event',
+    name: 'ExitChallenged',
+    inputs: [
+      { name: 'account', type: 'address', indexed: true },
+      { name: 'exitId', type: 'uint256', indexed: true },
+      { name: 'challengedAmount', type: 'uint256', indexed: false },
+      { name: 'remainingClaimable', type: 'uint256', indexed: false },
+      { name: 'challenger', type: 'address', indexed: true },
+    ],
+  },
   {
     type: 'event',
     name: 'ExitChallengeRecorded',

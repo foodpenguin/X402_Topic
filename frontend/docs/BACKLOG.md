@@ -33,7 +33,7 @@
 | 編號 | 優先 | 項目 | 說明 | 依據 | 狀態 |
 |---|---|---|---|---|---|
 | FE-REQ-01 | P1 | 供應商以證據檔自行送鏈結算 | 已實作（2026-11-05）：「結算證據」頁可讀入證據檔、檢查期限與階段後送出，Gateway 停機時也能用（需釘選合約位址）。尚待：以有效的三方簽名與真實錢包實際結算一筆；沒有用量回報的憑證仍需 `provider-settle.js --from-payment` | 規格 §3、§11；AGENTS「離線結算證據須能獨立提交」 | 待實測 |
-| FE-REQ-02 | P2 | Exit 挑戰 | 任何人可對結算期限晚於可領取時間的圈存發起 `challenge`；正常情況不會出現 | 規格 §3 | 可開始 |
+| FE-REQ-02 | P2 | Exit 挑戰 | 已實作（2026-11-08）：「結算證據」頁的「挑戰付款人的 Exit」讀入證據檔，依付款人讀鏈上 Exit，逐筆模擬後送出 `challenge`；Gateway 停機時也能用（需釘選合約位址）。尚待：在測試網建立一筆進行中的 Exit，以真實錢包實際挑戰並確認領取時保留上限 | 規格 §3 | 待實測 |
 | FE-REQ-03 | P2 | 雙簽罰沒 | 明細已標示金額衝突；加入以兩份 UsageReport 簽名送出 `slashEquivocation` | 規格 §6.4、D14 | 可開始：`GET /macaroons/{id}/evidence` 的 `reports` 已包含被拒絕的衝突回報與簽名 |
 | FE-REQ-04 | P1 | 跨鏈免 gas 燒毀、跨鏈 Zap | 已實作（2026-11-06）：跨鏈入金頁可選錢包燒毀、免 gas 或其他代幣。尚待：部署環境的 `NEXT_PUBLIC_DEPLOYMENT` 加上 `sourceQuoter`（沒有時正式建置停用跨鏈 Zap）；以真實錢包與真實 Gateway 實際入金 | 規格 §13.2、§14 | 待實測 |
 | FE-REQ-05 | P1 | 前端釘選部署位址（縮小為驗收與後續） | 2026-10-27 已實作 `NEXT_PUBLIC_DEPLOYMENT`（Vault、ExitManager、Registry、Dispute，加上 DepositRouter 與 QuoterV2——N-11：只釘 Vault 時假 Router 回報真 Vault 照樣過關——以及跨鏈的 Solver 與來源鏈欄位）：`/meta` 不符時「部署不符」停止寫入；`/meta` 取不到時 Exit、續送出金憑證、爭議鏈上操作改用釘選值。剩下：部署流程（`setup-env.js` 或 CI）自動由 `foundry/deployments/*.json` 產生這個值；未釘選時「信任 `/meta`」只做揭露 | FIX_PLAN FP-2、F-2、N-11 | 程式已完成；待真實錢包驗收（FE-ACC-02）與部署流程接上 |
