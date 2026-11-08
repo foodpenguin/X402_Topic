@@ -202,3 +202,39 @@ test("預設政策的數值沒有被改動", () => {
     timeoutMs: 180000,
   });
 });
+
+test("call({ maxPrice })：開新會話時，探測到的價格超過這一次的上限就拋 PRICE_ABOVE_POLICY，之後不會用到 Gateway；沒給或不超過時照舊往下走", async () => {
+  behavior = { ledger: { availableBalance: "100000000" }, requirements: () => requirements({ price: "50000" }) };
+  // 價格 50000：maxPrice 低於它被拒絕（只探測一次，沒有查餘額、沒有 prepare）
+  for (const maxPrice of [49999n, "49999", 49999, 0n]) {
+    seen.length = 0;
+    const agent = mkAgent();
+    await assert.rejects(
+      agent.call(provider(), "/x", { body: { a: 1 }, maxPrice }),
+      (e) => e.code === "PRICE_ABOVE_POLICY" && e.message === "price 50000 exceeds the limit for this call " + maxPrice,
+      String(maxPrice)
+    );
+    assert.deepEqual(seen, ["POST /x"], "only the probe was sent: no balance read, no authorization prepared");
+    assert.equal(agent.sessions.size, 0);
+  }
+  // 等於價格、高於價格、沒給：通過價格檢查，往下走到 Gateway（這個測試的 Gateway 對 prepare 回 402，所以是 GATEWAY_ERROR）
+  for (const maxPrice of [50000n, "50000", 1_000000n, undefined, null]) {
+    seen.length = 0;
+    const agent = mkAgent();
+    await assert.rejects(agent.call(provider(), "/x", { body: { a: 1 }, maxPrice }), (e) => e.code === "GATEWAY_ERROR" && /auth\/macaroon\/prepare/.test(e.message), String(maxPrice));
+    assert.ok(seen.some((s) => s.includes("/balance")) && seen.some((s) => s.includes("/auth/macaroon/prepare")), "went past the price check: " + String(maxPrice));
+  }
+  // 政策的上限照舊先檢查（兩者取嚴的那個）
+  const strict = mkAgent({ maxPricePerCall: 40000n });
+  await assert.rejects(strict.call(provider(), "/x", { maxPrice: 1_000000n }), (e) => e.code === "PRICE_ABOVE_POLICY" && /policy limit 40000/.test(e.message));
+});
+
+test("call({ maxPrice })：沿用既有會話時不檢查（價格是開會話時定的，由呼叫端自己核對 session 的價格）", async () => {
+  behavior = { requirements: () => requirements({ price: "50000" }) };
+  const agent = mkAgent();
+  agent.sessions.set(providerWallet.address, { provider: provider(), uuid: "u", macaroonId: ethers.id("m"), sessionWallet: ethers.Wallet.createRandom(), receipts: [], seq: 0n, cumulative: 0n, maxCap: 500000n, price: 50000n, expiresAt: Math.floor(Date.now() / 1000) + 3600, broken: null, payment: {}, grant: {} });
+  seen.length = 0;
+  // 會走到實際送出請求：供應商（這個測試的 402 伺服器）回 402 → 換新會話 → 新會話的探測價格 50000 > maxPrice 1，被拒絕
+  await assert.rejects(agent.call(provider(), "/x", { body: { a: 1 }, maxPrice: 1n }), (e) => e.code === "PRICE_ABOVE_POLICY");
+  assert.ok(seen.length >= 2, "the existing session was tried first, then the new session's probe was refused");
+});

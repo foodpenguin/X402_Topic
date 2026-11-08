@@ -411,13 +411,17 @@ class Agent {
     return { price, accepted, withinPolicy: this._priceWithinPolicy(price) };
   }
 
-  async _openSession(provider, url, method) {
+  async _openSession(provider, url, method, maxPrice) {
     // 開新會話會圈存一筆額度（可能還會補充餘額）：限制頻率，轉送者反覆回 402 也不會一直開下去
     const recent = (this._opens.get(provider.address) || []).filter((t0) => Date.now() - t0 < 60000);
     if (recent.length >= this.policy.maxSessionsPerMinute) throw new AgentError("SESSION_RATE_LIMIT", "too many new sessions with this provider in the last minute");
     recent.push(Date.now());
     this._opens.set(provider.address, recent);
     const { price } = await this._probe(provider, url, method);
+    // 呼叫端這一次願意付的上限（選填）：價格以這次探測的為準，所以要在這裡核對，不能只信呼叫前的詢價
+    if (maxPrice !== undefined && maxPrice !== null && price > BigInt(maxPrice)) {
+      throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the limit for this call ${maxPrice}`);
+    }
     this._emit("quote", { provider: provider.address, pricePerCall: price.toString() });
     let cap = price * BigInt(this.policy.callsPerSession);
     if (cap > BigInt(this.policy.maxCapPerSession)) cap = BigInt(this.policy.maxCapPerSession);
@@ -479,6 +483,7 @@ class Agent {
    * @param {any} [o.body]     會以 JSON 送出
    * @param {boolean} [o.e2ee] 以供應商在鏈上登記的公鑰加密請求，回應也會是加密的
    * @param {string} [o.via]   經由轉送者（例如 API 聚合器）時的位址；路徑不變
+   * @param {bigint|string|number} [o.maxPrice]  這一次呼叫願意付的價格上限（選填）。開新會話時，探測到的價格超過它就拋 PRICE_ABOVE_POLICY；沿用既有會話時不檢查（價格是開會話時定的）
    */
   async call(provider, path, o = {}) {
     await this.init();
@@ -492,7 +497,7 @@ class Agent {
     for (let attempt = 0; ; attempt++) {
       let s = this.sessions.get(provider.address);
       const fresh = !this._usable(s);
-      if (fresh) s = await this._openSession(provider, url, method);
+      if (fresh) s = await this._openSession(provider, url, method, o.maxPrice);
 
       const seq = s.seq + 1n;
       const cumulative = s.cumulative + s.price;
