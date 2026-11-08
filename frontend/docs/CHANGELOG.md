@@ -7,7 +7,7 @@
 
 ## 2026-11-08 · 隱私說明頁（FE-REQ-10）
 
-分支 `feat/fe-privacy-page`。依據：BACKLOG FE-REQ-10；D18（既有公開讀取端點維持公開並記錄隱私影響）；`Backend/docs/Gateway_interface.yaml` 各端點的認證方式；`foundry/src/interface` 的事件定義。
+分支 `feat/fe-privacy-page`（PR #31）。依據：BACKLOG FE-REQ-10；D18（既有公開讀取端點維持公開並記錄隱私影響）；`Backend/docs/Gateway_interface.yaml` 各端點的認證方式；`foundry/src/interface` 的事件定義。
 
 ### 新增
 
