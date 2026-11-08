@@ -27,6 +27,7 @@ import {
   fetchGaslessConfig,
   fetchRelayRequest,
   fetchSettlement,
+  fetchUserRelayRequests,
   fetchUserExits,
   fetchZapConfig,
   type DisputeDetail,
@@ -34,6 +35,7 @@ import {
   type ExitRow,
   type GaslessConfig,
   type RelayRequest,
+  type RelayRequestList,
   type SettlementView,
   type ZapConfig,
 } from '@/libs/api/funds'
@@ -245,5 +247,23 @@ export function useRelayRequest(scope: DeploymentScope | null, id: string | null
     queryKey: scope && id ? queryKeys.relayRequest(scope, id) : null,
     fetcher: (signal) => fetchRelayRequest(id as string, { signal }),
     intervalMs: POLL_INTERVAL_MS.relayRequest,
+  })
+}
+
+/**
+ * 帳戶的代送紀錄（FE-REQ-06）。有未完成的請求時 active 為 true，輪詢較密；
+ * 離開入金或出金頁之後，仍能在這裡看到請求走到哪一步。
+ */
+export function useUserRelayRequests(
+  scope: DeploymentScope | null,
+  address: string | null,
+  page: number,
+  pageSize: number,
+  active: boolean
+): GatewayQuery<RelayRequestList> {
+  return useGatewayQuery({
+    queryKey: scope && address ? queryKeys.userRelayRequests(scope, address, page, pageSize) : null,
+    fetcher: (signal) => fetchUserRelayRequests(address as string, { page, pageSize }, { signal }),
+    intervalMs: active ? POLL_INTERVAL_MS.relayListActive : POLL_INTERVAL_MS.relayListIdle,
   })
 }

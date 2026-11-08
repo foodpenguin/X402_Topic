@@ -33,6 +33,9 @@ export const POLL_INTERVAL_MS = {
   featureConfig: 120_000,
   // 代送請求在進行中才需要較密的更新；完成後由呼叫端停止
   relayRequest: 4_000,
+  // 代送紀錄：有未完成的請求時每 10 秒，否則每 60 秒（FE-REQ-06）
+  relayListActive: 10_000,
+  relayListIdle: 60_000,
   chainRead: 30_000,
 } as const
 

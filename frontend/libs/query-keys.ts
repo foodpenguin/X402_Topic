@@ -76,6 +76,9 @@ export const queryKeys = {
   zapConfig: (scope: DeploymentScope) => [ROOT, 'public', ...scopeParts(scope), 'zap-config'] as const,
   zapQuote: (scope: DeploymentScope, tokenIn: string, amountIn: string, slippageBps: number) =>
     [ROOT, 'public', ...scopeParts(scope), 'zap-quote', tokenIn.toLowerCase(), amountIn, slippageBps] as const,
+  userRelayRequests: (scope: DeploymentScope, address: string, page: number, pageSize: number) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'relay-requests', page, pageSize] as const,
+
   relayRequest: (scope: DeploymentScope, id: string) => [ROOT, 'public', ...scopeParts(scope), 'relay-request', id] as const,
   chainPublic: (scope: DeploymentScope, what: string) => [ROOT, 'public', ...scopeParts(scope), 'chain', what] as const,
 
