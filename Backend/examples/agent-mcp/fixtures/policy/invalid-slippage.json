@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "deployment": {
+    "chainId": 84532,
+    "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+  },
+  "perCall": {
+    "maxPrice": "1000000"
+  },
+  "session": {
+    "callsPerSession": 10,
+    "maxCap": "5000000",
+    "ttlSeconds": 600
+  },
+  "daily": {
+    "maxSpend": "20000000",
+    "maxTopUp": "10000000",
+    "maxPaidCalls": 500
+  },
+  "providers": {
+    "minStake": "0",
+    "allow": []
+  },
+  "topUp": {
+    "mode": "none",
+    "amount": "0",
+    "maxAmount": "10000000",
+    "maxFee": "100000",
+    "ethAmount": "0",
+    "minUsdcOut": "0",
+    "slippageBps": 10001
+  },
+  "response": {
+    "maxBytes": 65536
+  },
+  "rate": {
+    "maxPaidCallsPerMinute": 30
+  }
+}
