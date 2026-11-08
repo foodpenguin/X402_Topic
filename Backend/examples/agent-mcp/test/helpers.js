@@ -119,11 +119,18 @@ class FakeAgent {
       let s = this.sessions.get(provider.address);
       const fresh = !this._usable(s);
       if (fresh) {
-        let cap = this.price * BigInt(this.callsPerSession);
+        // 開會話時 SDK 會再探測一次價格（openPrice 讓測試模擬供應商在詢價之後漲價）
+        const price = this.openPrice ?? this.price;
+        const limit = BigInt(this.policyMaxPrice);
+        if (price <= 0n || price > limit) throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the policy limit ${limit}`);
+        if (o.maxPrice !== undefined && o.maxPrice !== null && price > BigInt(o.maxPrice)) throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the limit for this call ${o.maxPrice}`);
+        let cap = price * BigInt(this.callsPerSession);
         if (cap > this.maxCap) cap = this.maxCap;
+        if (this.openCap !== undefined) cap = this.openCap; // 測試用：開出比預期更大的圈存
         await this.ensureBalance(cap);
         this.available -= cap;
-        s = this._session(provider, true, cap);
+        s = this._session(provider, true, cap, price);
+        this.events.push({ ms: 0, step: "credential", provider: provider.address, macaroonId: s.uuid, maxCap: cap.toString(), expiresAt: s.expiresAt });
       }
       s.seq += 1n;
       s.cumulative += s.price;
@@ -142,11 +149,11 @@ class FakeAgent {
     }
   }
 
-  _session(provider, create = false, cap = 0n) {
+  _session(provider, create = false, cap = 0n, price = this.price) {
     if (!create) return this.sessions.get(provider.address);
     const n = ++this.counter;
     const uuid = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-    const s = { provider, uuid, macaroonId: ethers.keccak256(ethers.toUtf8Bytes(uuid)), maxCap: cap, expiresAt: this.now() + 600, price: this.price, seq: 0n, cumulative: 0n, receipts: [], broken: null, sessionWallet: ethers.Wallet.createRandom() };
+    const s = { provider, uuid, macaroonId: ethers.keccak256(ethers.toUtf8Bytes(uuid)), maxCap: cap, expiresAt: this.now() + 600, price, seq: 0n, cumulative: 0n, receipts: [], broken: null, sessionWallet: ethers.Wallet.createRandom() };
     this.sessions.set(provider.address, s);
     return s;
   }

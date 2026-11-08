@@ -351,32 +351,42 @@ function createTools({ agent, policy, state, now = () => Date.now(), fetchMeta, 
     const q = await agent.quote(provider, path, { method });
     let limit = big(P.perCall.maxPrice);
     if (asked !== null && asked < limit) limit = asked;
-    if (q.price <= 0n || q.price > limit) throw new ToolError("PRICE_ABOVE_POLICY", `price ${q.price} exceeds the limit ${limit} (policy ${P.perCall.maxPrice}${asked !== null ? `, maxPrice ${asked}` : ""})`);
+    const limitText = `${limit} (policy ${P.perCall.maxPrice}${asked !== null ? `, maxPrice ${asked}` : ""})`;
+    if (q.price <= 0n || q.price > limit) throw new ToolError("PRICE_ABOVE_POLICY", `price ${q.price} exceeds the limit ${limitText}`);
 
+    // 實際付款的價格：沿用既有會話時 SDK 以開會話當時的價格（s.price）收費，不是這次的報價；開新會話時是 SDK 開會話時探測到的價格
+    // （下面把 limit 傳給 call()，SDK 會核對那一次的價格）
     const fresh = !sessionIsReusable(addr);
+    const held = agent.sessions.get(addr);
+    const payPrice = fresh ? q.price : BigInt(held.price);
+    if (payPrice <= 0n || payPrice > limit) {
+      throw new ToolError("PRICE_ABOVE_POLICY", `the open session with this provider charges ${payPrice} per call, which exceeds the limit ${limitText}; the price was fixed when the session was opened`);
+    }
+    // 開新會話前的預檢用最壞情況：這一次的價格上限 × 每張憑證的呼叫次數，受 session.maxCap 約束
+    const worstCap = newSessionCap(limit);
     let topUpReservation = null;
     if (fresh) {
-      const cap = newSessionCap(q.price);
-      checkDaily({ price: q.price, newCap: cap });
+      checkDaily({ price: payPrice, newCap: worstCap });
       if (P.topUp.mode !== "none") {
         const ledger = await agent.ledger();
-        if (big(ledger.availableBalance) < cap) {
+        // 要不要補充看預期的圈存額度（以這次的報價算）；最壞值只用來檢查當日上限。開會話時價格若又漲了，SDK 的補充金額仍受 topUp.maxAmount 約束
+        if (big(ledger.availableBalance) < newSessionCap(q.price)) {
           checkTopUpHeadroom();
           topUpReservation = true;
         }
       }
-    } else checkDaily({ price: q.price });
+    } else checkDaily({ price: payPrice });
 
     const warnings = [];
     const before = new Map(liveSessions().filter((s) => s.provider === addr).map((s) => [s.macaroonIdHash, BigInt(s.cumulativeAmount)]));
     // 先預留：行程在呼叫途中被結束時，這一筆仍計入當日額度
-    const spendId = state.begin({ kind: "paid_call", provider: addr, path, amount: str(q.price), method });
+    const spendId = state.begin({ kind: "paid_call", provider: addr, path, amount: str(payPrice), method });
     const topUpId = topUpReservation ? state.begin({ kind: "top_up", amount: P.topUp.maxAmount, method: P.topUp.mode }) : null;
     const mark = agent.events.length;
     let result = null;
     let failure = null;
     try {
-      result = await agent.call(provider, path, { method, body, e2ee });
+      result = await agent.call(provider, path, { method, body, e2ee, maxPrice: limit });
     } catch (e) {
       failure = e;
     }
@@ -396,9 +406,21 @@ function createTools({ agent, policy, state, now = () => Date.now(), fetchMeta, 
     }
     // 傳輸層的失敗（連線中斷、逾時）無法確定供應商有沒有計入這次呼叫：保守地照預留的價格計入當日額度
     const uncertain = !!failure && !(failure instanceof AgentError);
-    const recorded = uncertain && charged < q.price ? q.price : charged;
+    const recorded = uncertain && charged < payPrice ? payPrice : charged;
     finishSpend(spendId, { amount: str(recorded), ok: !failure && !!result && result.ok, macaroonId: current ? current.macaroonIdHash : null, seq: current ? current.calls : null, ...(uncertain ? { note: "outcome unknown: counted at the full price" } : {}) }, warnings);
     persistSessions(addr, warnings);
+
+    // 防禦：這次呼叫開出的新會話，圈存額度與價格不得超過預檢用的最壞值（SDK 已核對價格；這裡再核對實際的結果）
+    const credentials = events.filter((e) => e.step === "credential");
+    const heldNow = agent.sessions.get(addr);
+    const openedPrice = heldNow && !before.has(heldNow.macaroonId) ? BigInt(heldNow.price) : null;
+    let violation = null;
+    if (credentials.some((e) => BigInt(e.maxCap) > worstCap)) violation = `a new credential locked ${credentials.map((e) => e.maxCap).join(", ")}, above the pre-checked worst case ${worstCap}`;
+    else if (openedPrice !== null && openedPrice > limit) violation = `the new session charges ${openedPrice} per call, above the limit ${limit}`;
+    if (violation) {
+      log("error", "new session exceeds the pre-checked limits", { provider: addr, detail: violation });
+      throw new ToolError("PRICE_ABOVE_POLICY", `${violation}. The session is kept in the state directory and its credential counts toward today's limits; stop using this provider and check the policy.`);
+    }
 
     if (failure) {
       if (failure.code === "INVALID_RECEIPT" && current) {

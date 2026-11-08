@@ -57,7 +57,7 @@ test("paid_call：成功時回傳費用、會話、票根狀態與外部內容�
 });
 
 test("當日金額上限：已付金額加上這次的價格超過 daily.maxSpend 時拒絕，agent.call 不會被呼叫", async () => {
-  const t = makeTools({ patch: { daily: { maxSpend: "100000" }, session: { callsPerSession: 2 } }, agentOptions: { callsPerSession: 2 } });
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000" }, session: { callsPerSession: 2 } }, agentOptions: { callsPerSession: 2 } });
   await t.call("paid_call", args());
   await t.call("paid_call", args());
   const calls = t.agent.calls.length;
@@ -67,7 +67,7 @@ test("當日金額上限：已付金額加上這次的價格超過 daily.maxSpen
   assert.equal(t.agent.calls.length, calls, "the SDK was not asked to pay");
   assert.equal(t.state.totals().spent, 100000n);
   // 剩下的額度剛好夠一次也可以（邊界）
-  const t2 = makeTools({ patch: { daily: { maxSpend: "150000" }, session: { callsPerSession: 3 } }, agentOptions: { callsPerSession: 3 } });
+  const t2 = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "150000" }, session: { callsPerSession: 3 } }, agentOptions: { callsPerSession: 3 } });
   await t2.call("paid_call", args());
   await t2.call("paid_call", args());
   await t2.call("paid_call", args());
@@ -77,7 +77,7 @@ test("當日金額上限：已付金額加上這次的價格超過 daily.maxSpen
 
 test("新開會話前的圈存額度預檢：已付金額加上這張憑證的圈存額度超過 daily.maxSpend 時拒絕（即使這次價格付得起）", async () => {
   // 價格 0.05、每張憑證 10 次 = 圈存 0.5；當日上限 0.4：付得起一次呼叫，但憑證的圈存額度超過上限
-  const t = makeTools({ patch: { daily: { maxSpend: "400000" } } });
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "400000" } } });
   const e = await errorOf(t.call("paid_call", args()));
   assert.equal(e.code, "POLICY_DAILY_LIMIT");
   assert.match(e.message, /new credential's lock 500000/);
@@ -85,10 +85,10 @@ test("新開會話前的圈存額度預檢：已付金額加上這張憑證的�
   assert.equal(t.agent.sessions.size, 0, "no credential was opened");
   assert.equal(t.state.entries().length, 0, "nothing was reserved");
   // 圈存額度受 session.callsPerSession 與 session.maxCap 約束：改成 5 次（0.25）就能開
-  const ok = makeTools({ patch: { daily: { maxSpend: "400000" }, session: { callsPerSession: 5 } }, agentOptions: { callsPerSession: 5 } });
+  const ok = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "400000" }, session: { callsPerSession: 5 } }, agentOptions: { callsPerSession: 5 } });
   assert.equal((await ok.call("paid_call", args())).charged, "50000");
   // 已經有一張可重用的會話時，不再做圈存額度的預檢（錢在開憑證時已經算過）
-  const reuse = makeTools({ patch: { daily: { maxSpend: "600000" } } });
+  const reuse = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "600000" } } });
   await reuse.call("paid_call", args());
   reuse.policy.daily.maxSpend = "150000";
   assert.equal((await reuse.call("paid_call", args())).newSession, false);
@@ -129,7 +129,7 @@ test("每分鐘次數上限：rate.maxPaidCallsPerMinute；一分鐘後恢復", 
 });
 
 test("跨日與重啟：換日後額度恢復；重啟後（新的工具、同一個狀態目錄）當日額度與次數不歸零", async () => {
-  const policyPatch = { daily: { maxSpend: "100000", maxPaidCalls: 10 }, session: { callsPerSession: 2 } };
+  const policyPatch = { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000", maxPaidCalls: 10 }, session: { callsPerSession: 2 } };
   const t = makeTools({ patch: policyPatch, agentOptions: { callsPerSession: 2 } });
   await t.call("paid_call", args());
   await t.call("paid_call", args());
@@ -194,7 +194,7 @@ test("價格上限：maxPrice 參數只能把限制收緊，不能放寬", async
 test("佇列：兩個同時的 paid_call 依序執行，不會各自通過額度檢查而合計超額", async () => {
   // 額度只夠一次呼叫（圈存 0.05 × 1 次）：兩個同時進來的呼叫最多只有一個成功
   const t = makeTools({
-    patch: { daily: { maxSpend: "50000" }, session: { callsPerSession: 1 } },
+    patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "50000" }, session: { callsPerSession: 1 } },
     agentOptions: { delay: 60, callsPerSession: 1 },
   });
   const results = await Promise.allSettled([t.call("paid_call", args()), t.call("paid_call", args()), t.call("paid_call", args())]);
@@ -319,7 +319,7 @@ test("wallet_status：帳本、錢包、Gateway 同步狀態、政策與當日�
   assert.equal(d.ledger.availableBalance, undefined);
 
   // 政策調低後已超過上限：如實顯示，不把負數截成 0 來掩蓋
-  const over = makeTools({ patch: { daily: { maxSpend: "100000" } } });
+  const over = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000" } } });
   await over.call("paid_call", args({ maxPrice: "50000" })).catch(() => {});
   over.state.finish(over.state.begin({ kind: "paid_call", provider: PROVIDER, path: "/x", amount: "999999" }), { amount: "999999" });
   const o = await over.call("wallet_status", {});
@@ -483,10 +483,79 @@ test("錯誤的形狀：{ code, message }；不認得的例外是 INTERNAL，訊
 });
 
 test("paid_call 的政策預設：沒有任何工具參數可以放寬政策（多餘的參數被忽略）", async () => {
-  const t = makeTools({ patch: { daily: { maxSpend: "100000" }, session: { callsPerSession: 2 } }, agentOptions: { callsPerSession: 2 } });
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000" }, session: { callsPerSession: 2 } }, agentOptions: { callsPerSession: 2 } });
   await t.call("paid_call", args({ maxSpend: "99999999", daily: { maxSpend: "99999999" }, via: "http://evil.example", policy: { daily: { maxSpend: "99999999" } } }));
   await t.call("paid_call", args());
   assert.equal((await errorOf(t.call("paid_call", args({ maxSpend: "99999999" })))).code, "POLICY_DAILY_LIMIT");
   assert.ok(t.agent.calls.every((c) => c.via === undefined), "via is never passed to the SDK");
   assert.ok(policyWith().topUp.mode === "none");
+});
+
+test("F1：開新會話時，預檢用最壞情況（這一次的價格上限 × 每張憑證的呼叫次數，受 session.maxCap 約束），不是這次報價的 cap", async () => {
+  // 政策的單次上限 1 USDC、每張憑證 10 次：最壞的圈存是 5 USDC（= session.maxCap），即使實際報價只有 0.05
+  const t = makeTools({ patch: { daily: { maxSpend: "3000000" } } });
+  const e = await errorOf(t.call("paid_call", args()));
+  assert.equal(e.code, "POLICY_DAILY_LIMIT");
+  assert.match(e.message, /lock 5000000/);
+  assert.equal(t.agent.calls.length, 0);
+  // maxPrice 參數把上限收緊到 0.1：最壞值是 1 USDC，開得成；實際的圈存是 0.5
+  const ok = await t.call("paid_call", args({ maxPrice: "100000" }));
+  assert.deepEqual([ok.newSession, ok.session.maxCap], [true, "500000"]);
+  assert.equal(t.agent.calls[0].maxPrice, 100000n, "the limit is handed to the SDK so it checks the price probed when the session is opened");
+});
+
+test("F1：開會話時供應商在詢價之後漲價：新會話被拒絕（SDK 核對 maxPrice），沒有圈存、沒有收費", async () => {
+  const t = makeTools({ patch: { perCall: { maxPrice: "100000" } }, agentOptions: { policyMaxPrice: 100000n } });
+  t.agent.openPrice = 90000n; // 詢價時 50000，開會話時的探測是 90000
+  const balance = t.agent.available;
+  const e = await errorOf(t.call("paid_call", args({ maxPrice: "60000" })));
+  assert.equal(e.code, "PRICE_ABOVE_POLICY");
+  assert.match(e.message, /limit for this call 60000/);
+  assert.equal(t.agent.sessions.size, 0, "no session was opened");
+  assert.equal(t.agent.available, balance, "nothing was locked");
+  assert.equal(t.agent.events.filter((x) => x.step === "credential").length, 0);
+  assert.equal(t.state.totals().spent, 0n);
+  // 不給 maxPrice 時，新價格仍在政策內：開得成，圈存額度依新價格算，沒有超過預檢的最壞值
+  const ok = await t.call("paid_call", args());
+  assert.deepEqual([ok.newSession, ok.charged, ok.session.maxCap], [true, "90000", "900000"]);
+});
+
+test("F1：沿用既有會話時以會話的價格檢查：價格高於這次給的 maxPrice（或政策）就拒絕，不呼叫 SDK、不收費", async () => {
+  const t = makeTools();
+  await t.call("paid_call", args()); // 會話以 50000 開出
+  t.agent.price = 10000n; // 新的報價便宜很多，但會話收的還是 50000
+  const calls = t.agent.calls.length;
+  const e = await errorOf(t.call("paid_call", args({ maxPrice: "40000" })));
+  assert.equal(e.code, "PRICE_ABOVE_POLICY");
+  assert.match(e.message, /open session with this provider charges 50000/);
+  assert.equal(t.agent.calls.length, calls, "the SDK was not asked to pay");
+  assert.equal(t.state.totals().spent, 50000n, "nothing more was charged");
+  // 政策的上限也一樣
+  t.policy.perCall.maxPrice = "40000";
+  assert.equal((await errorOf(t.call("paid_call", args()))).code, "PRICE_ABOVE_POLICY");
+  t.policy.perCall.maxPrice = "1000000";
+  // 給的上限不低於會話的價格就照常沿用
+  const ok = await t.call("paid_call", args({ maxPrice: "50000" }));
+  assert.deepEqual([ok.newSession, ok.charged], [false, "50000"]);
+});
+
+test("F1：沿用既有會話時，當日金額與次數以會話的價格計算（不是這次的報價）", async () => {
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000" }, session: { callsPerSession: 2 } }, agentOptions: { callsPerSession: 2 } });
+  await t.call("paid_call", args()); // 會話價格 50000，已付 50000
+  t.agent.price = 1000n; // 報價 1000，若用報價算只剩 51000 < 100000
+  await t.call("paid_call", args()); // 已付 100000
+  assert.equal((await errorOf(t.call("paid_call", args()))).code, "POLICY_DAILY_LIMIT");
+  assert.equal(t.state.totals().spent, 100000n);
+});
+
+test("F1 防禦：新會話實際的圈存額度超過預檢的最壞值時記錄並回報錯誤（圈存仍計入當日）", async () => {
+  const logs = [];
+  const t = makeTools({ log: (level, msg, extra) => logs.push({ level, msg, ...extra }) });
+  t.agent.openCap = 9_000000n; // 預檢的最壞值是 5 USDC（session.maxCap）；這個替身開出 9
+  const e = await errorOf(t.call("paid_call", args()));
+  assert.equal(e.code, "PRICE_ABOVE_POLICY");
+  assert.match(e.message, /locked 9000000, above the pre-checked worst case 5000000/);
+  assert.ok(logs.some((l) => l.level === "error" && /exceeds the pre-checked limits/.test(l.msg)));
+  assert.equal(t.state.loadSessions().length, 1, "the session was kept, evidence stays available");
+  assert.equal(t.state.totals().paidCalls, 1);
 });
