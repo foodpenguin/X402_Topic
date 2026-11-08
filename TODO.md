@@ -1246,7 +1246,7 @@ PostgreSQL 是映像內建的 17（Linux 工作是 docker-compose.test.yml 的�
 基準 commit、既有未提交變更與執行環境：FP 1253dff；工作區乾淨（只有被 .git/info/exclude 排除的 .claude/）；本機 Docker 測試容器（x402-mvp-test）、anvil 1.7.1、Node 22.12
 相依任務完成證據：SDK-02（sdk/agent）、X05（無頭代理的整合測試）
 API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、Backend/prisma/、Gateway_interface.yaml、EIP-712 型別；Backend/package.json 的相依沒有變。
-  sdk/agent 只新增 quote()、ledger()、receiptsOf() 三個方法與 call() 的選填參數 maxPrice（審查後新增，§17.3；既有行為不變；_probe 拆成 _readRequirements 加價格檢查，錯誤訊息不變）
+  sdk/agent 只新增 quote()、ledger()、receiptsOf() 三個方法與 call() 的選填參數 maxPrice、allowNewSession（審查後新增，§17.3；既有行為不變；_probe 拆成 _readRequirements 加價格檢查，錯誤訊息不變）
 歷史資料與未完成義務處理：不適用（新增的參考實作；不碰資料庫與合約）
 遷移／恢復演練結果：不適用。狀態目錄（spend.jsonl 等）可由備份還原；當日額度由 spend.jsonl 重新計算
 ```
@@ -1312,8 +1312,20 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 文件：README（政策檔、上限怎麼算、威脅模型第 2 點）、`AGENT_WALLET_PLAN_2026-11.md` §3.3、§3.4、§3.5、§3.6、§6（標明 2026-11-08 審查後修訂）、前端 `PolicyCard` 對 `daily.maxSpend` 的說明與欄位名稱（「每日圈存總額上限」）。
 
 殘餘（詳見 README）：
-- 沿用的會話被供應商拒絕、SDK 內部換新憑證時，新憑證事先沒有檢查，事後記入今天的總和並回報警告；
+- ~~沿用的會話被供應商拒絕、SDK 內部換新憑證時，新憑證事先沒有檢查~~ **已處理（§17.4 F3）**：餘裕不夠時不許換新；餘裕夠時才換，事後照實記帳並附警告；
 - 昨天開的憑證若在今天結算，它的圈存不計入今天（憑證最長 3600 秒，只影響午夜前後）；
 - 要不要補充餘額以這次報價算出的預期圈存額度判斷（最壞值只用於 `daily.maxSpend`）；開會話時價格又漲而讓 SDK 補得更多時，金額仍受 `topUp.maxAmount` 約束，但那一次沒有事先檢查 `daily.maxTopUp`。
 
-重跑的結果（本機）：Backend `npm test` 199／199；`x05-agent-loop` 12／12；`agent-mcp` `npm test` 68 通過、1 跳過（Windows 檔案權限）、`npm run test:int` 11／11；frontend `npm test` 258／258、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+重跑的結果（本機）：Backend `npm test` 199／199；`x05-agent-loop` 12／12；`agent-mcp` `npm test` 68 通過、1 跳過（Windows 檔案權限）、`npm run test:int` 11／11；frontend `npm test` 258／258、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過（第一輪修正後；F3 之後的結果見 §17.4）。
+
+### 17.4 第二輪審查後修正（2026-11-08）
+
+| 項目 | 問題 | 修正 | 回歸測試 |
+|------|------|------|----------|
+| F3 | 沿用的會話收到 402 時，SDK 刪掉會話並自動 `_openSession` 開新憑證；`paidCall` 對沿用的會話只做 `checkDaily({})`，新憑證是事後才記進圈存總和。惡意供應商每次都拒絕時，每次 `paid_call` 都多開一張憑證，上限只剩 `maxSessionsPerMinute` 與 `daily.maxPaidCalls`，遠超過 `daily.maxSpend`（被拒的舊憑證仍可被回報到 `maxCap`） | SDK 第五項最小改動（本次授權）：`call(…, { allowNewSession })`，預設 `true`；`false` 時需要開新會話的情況（一開始沒有可用的會話、沿用的會話被拒後要換新）都改拋 `NEW_SESSION_NOT_ALLOWED`，被拒的會話照舊刪除並發出 `session_rejected`。`paidCall` 每次呼叫前算 `今天已開的總和 + 最壞的新憑證 ≤ daily.maxSpend`：沿用的會話且不滿足時傳 `allowNewSession: false`，被拒就回 `POLICY_DAILY_LIMIT`（訊息說明供應商拒絕了既有會話、開新憑證會超過當日上限）；滿足時維持現狀（可換新，事後記帳並附警告）。今天的圈存總和已經大於 `daily.maxSpend` 時拒絕所有付費呼叫 | `agent-quote.test.js` 2 項（沒有可用會話時不連線就拋；沿用的會話被拒時刪除會話、發出事件、不探測不 prepare；預設照舊）；`tools.unit.test.js` 3 項（惡意供應商每次都拒絕：連續 8 次後圈存總和不超過上限、超過的那次被拒且只開過兩張憑證；餘裕夠時換新成功並記入總和；總和已超過上限時拒絕沿用的呼叫，等於上限時不算超過）；`integration.test.js` 1 項（真實的 SDK、Gateway 與供應商：供應商關閉會話後，餘裕不夠 → `POLICY_DAILY_LIMIT`，Gateway 沒有新憑證；餘裕夠 → 換新並記入）。把 `allowNewSession` 的傳遞拿掉時 3 項單元測試失敗 |
+
+文件：README（上限怎麼算、威脅模型第 2 點）、`AGENT_WALLET_PLAN_2026-11.md` §3.3 第 5 項、§3.4、TODO §17.1 與 §17.3 的殘餘。
+
+後端單元測試偶發失敗的調查（只回報，沒有改任何測試）：在 `Backend/` 連跑 10 次 `node --test "test/unit/*.test.js"`（Windows），8 次 199／199，2 次（第 2、7 次）各有 1 項失敗，都是同一項：`sdk.test.js` 的「FileStore（後續第 8 項）：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）」，錯誤是最後一個斷言 `no lock, breaker or moved file is left behind`：留下 `<憑證雜湊>.lock.break` 一個檔案（「同時只有一個進入臨界區」的斷言通過了）。兩次留下的是不同的雜湊，也就是 300 次迭代中不同的一次。這是 FileStore 的鎖壓力測試，與這次的改動無關（之前在這個分支也看到過一次 sdk.test.js 失敗 1 項，當時沒看是哪一項，很可能就是它）。原因沒有查，也沒有修。
+
+重跑的結果（本機，F3 之後）：Backend `npm test` 201／201；`x05-agent-loop` 12／12；`agent-mcp` `npm test` 71 通過、1 跳過（Windows 檔案權限）、`npm run test:int` 12／12；frontend `npm test` 258／258。

@@ -88,6 +88,7 @@
 2. **帳本餘額的完整欄位**：新增 `async ledger()`，回傳 `/user/{address}/balance` 的完整內容（可用、圈存、待出金等，欄位以 OpenAPI 的 `UserBalance` 為準）。既有的 `balance()` 不變。
 3. **票根的取得**：如果 `summary()` 只給最後一張票根不夠用，可以新增 `receiptsOf(macaroonId)` 回傳該會話全部票根的複本（不含會話私鑰）。
 4. **這一次呼叫的價格上限**（2026-11-08 審查後新增）：`call(provider, path, o)` 接受選填的 `o.maxPrice`。開新會話時，`_probe` 探測到的價格除了政策上限，也不得超過 `o.maxPrice`，超過就拋 `PRICE_ABOVE_POLICY`；沒給時行為不變，沿用既有會話時不檢查（價格是開會話時定的，由 MCP server 以會話的價格檢查）。
+5. **不許開新會話**（2026-11-08 第二輪審查後新增）：`call(provider, path, o)` 接受選填的 `o.allowNewSession`（預設 `true`，行為不變）。為 `false` 時，需要開新會話的情況都不開，改拋 `AgentError("NEW_SESSION_NOT_ALLOWED")`：包括一開始就沒有可用的會話，以及沿用的會話被供應商拒絕（402）後要換新的；被拒的會話照舊刪除並發出 `session_rejected` 事件。MCP server 用它防止 SDK 在沿用的會話被拒時自動開新憑證而繞過 `daily.maxSpend`。
 
 不得改動：圈存授權的組裝與逐欄核對、票根核對、補充餘額的邏輯、預設政策的數值。
 
@@ -119,6 +120,7 @@
     開新會話前檢查：今天已開憑證的圈存總和 + 這張新憑證**最壞**的圈存額度 ≤ `daily.maxSpend`。最壞值 = `min(這次的價格上限 × callsPerSession, session.maxCap)`，價格上限 = `min(perCall.maxPrice, 工具參數 maxPrice)`（不是這次的報價）。沿用既有會話的呼叫不增加這個總和。
     開新會話時在花費紀錄寫一筆 `kind: "lock"`：先記預檢的最壞值，完成後改記實際的 `maxCap`（沒有開成記 0）。實際已付金額仍照常記錄與顯示，但不再用來檢查 `daily.maxSpend`。
     （修訂前的規則是「已付金額加上這一次的價格／這張憑證的圈存額度」，沒有計入今天開過的其他憑證。）
+  - 沿用的會話被供應商拒絕時，SDK 會自動換新憑證，所以**每次呼叫前**都檢查「今天已開的圈存總和 + 一張最壞的新憑證 ≤ `daily.maxSpend`」：沿用既有會話且不滿足時，對 SDK 傳 `allowNewSession: false`（第 3.3 節第 5 項），被拒就回 `POLICY_DAILY_LIMIT`（說明供應商拒絕了既有會話、開新憑證會超過當日圈存上限），不開新憑證；滿足時才允許換新，事後照實記帳並附警告。今天的圈存總和已經大於 `daily.maxSpend` 時，拒絕所有付費呼叫。（2026-11-08 第二輪審查後修訂）
   - 實際付款的價格：沿用既有會話時，SDK 以開會話當時的價格收費，檢查與記帳都用會話的價格；開新會話時，把上限傳給 SDK 的 `call({ maxPrice })`，SDK 在開會話時探測到的價格超過它就拒絕（上面第 3.3 節第 4 項）。
   - `daily.maxTopUp`：當日自動補充的總額上限；`daily.maxPaidCalls`、`rate.maxPaidCallsPerMinute`：次數上限。
 - 驗證：未知欄位、負數、非整數字串、`version` 不是 1 都拒絕。驗證邏輯寫成一個純函式模組（`policy.js`），前端（第 4.4 節）依同一份規則實作並以相同的測試案例驗證。把合法與不合法的範例放在 `Backend/examples/agent-mcp/fixtures/policy/`，前端測試直接讀這些檔案。
