@@ -7,7 +7,7 @@
 
 ## 2026-11-08 · 代送紀錄（FE-REQ-06）
 
-分支 `feat/fe-relay-history`。依據：BACKLOG FE-REQ-06；規格 v3 §13.4；`GET /user/{address}/gasless/requests`。
+分支 `feat/fe-relay-history`（PR #30）。依據：BACKLOG FE-REQ-06；規格 v3 §13.4；`GET /user/{address}/gasless/requests`。
 
 ### 新增
 
