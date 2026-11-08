@@ -135,7 +135,7 @@ async function waitRelay(ctx: FlowContext, proof: WithdrawProof, chainId: number
       throw new FlowError(t("代送沒有完成（{0}{1}）。出金憑證在期限內仍可自行送出。", r.status, r.lastError ? t("：{0}", r.lastError.slice(0, 120)) : ''))
     }
     if (used === false) throw new FlowError(t("代送等待逾時；這張憑證尚未在鏈上使用，期限內可改為自行送出。"))
-    throw new FlowError(t("代送等待逾時，且暫時無法在鏈上確認是否已送出。請稍後再回來查看；送出前頁面會先在鏈上確認。"))
+    throw new FlowError(t("代送等待逾時，且暫時無法在鏈上確認是否已送出。進度可在「鏈上活動」的代送紀錄查看；改為自行送出前頁面會先在鏈上確認。"))
   })
 }
 

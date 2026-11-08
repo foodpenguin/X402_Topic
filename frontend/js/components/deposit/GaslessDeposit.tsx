@@ -155,7 +155,7 @@ export default function GaslessDeposit() {
           const r = outcome.request
           throw new FlowError(t("代送沒有完成（{0}）。資金沒有變動{1}。", r.status, r.lastError ? t("：{0}", r.lastError.slice(0, 120)) : ''))
         }
-        throw new FlowError(t("代送等待逾時。授權過期前仍可能被送出，請稍後到總覽確認餘額。"))
+        throw new FlowError(t("代送等待逾時。授權過期前仍可能被送出；進度可在「鏈上活動」的代送紀錄查看，請先不要重新簽名。"))
       })
       ctx.mark('sync', 'active', t("等待區塊達到 safe finality…"))
       const syncDeadline = Date.now() + 5 * 60_000
