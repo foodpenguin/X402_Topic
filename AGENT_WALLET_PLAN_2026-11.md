@@ -87,6 +87,7 @@
 1. **公開的報價**：把 `_probe` 拆成「讀 402 的付款條件」與「政策檢查」兩步，新增 `async quote(provider, path, { method })`，回傳 `{ price, accepted, withinPolicy }`；價格超過政策時**不拋錯**，以 `withinPolicy: false` 表示。`_openSession` 仍沿用原本會拋 `PRICE_ABOVE_POLICY` 的路徑。
 2. **帳本餘額的完整欄位**：新增 `async ledger()`，回傳 `/user/{address}/balance` 的完整內容（可用、圈存、待出金等，欄位以 OpenAPI 的 `UserBalance` 為準）。既有的 `balance()` 不變。
 3. **票根的取得**：如果 `summary()` 只給最後一張票根不夠用，可以新增 `receiptsOf(macaroonId)` 回傳該會話全部票根的複本（不含會話私鑰）。
+4. **這一次呼叫的價格上限**（2026-11-08 審查後新增）：`call(provider, path, o)` 接受選填的 `o.maxPrice`。開新會話時，`_probe` 探測到的價格除了政策上限，也不得超過 `o.maxPrice`，超過就拋 `PRICE_ABOVE_POLICY`；沒給時行為不變，沿用既有會話時不檢查（價格是開會話時定的，由 MCP server 以會話的價格檢查）。
 
 不得改動：圈存授權的組裝與逐欄核對、票根核對、補充餘額的邏輯、預設政策的數值。
 
@@ -114,8 +115,11 @@
 - `providers.allow` 為空陣列時不限制；有值時只允許這些地址（比對前一律 checksum）。
 - 對應到 SDK `policy` 的欄位：`perCall.maxPrice → maxPricePerCall`、`session.* → callsPerSession／maxCapPerSession／ttlSeconds`、`providers.minStake → minProviderStake`、`topUp.* → topUp.*`。
 - `daily.*` 與 `rate.*` 是 MCP server 自己的上限（SDK 沒有）：
-  - `daily.maxSpend`：當日（UTC）**已付金額**加上這一次呼叫的價格，不得超過。已付金額以第 3.6 節的花費紀錄計算。
-  - 另外，新開會話前檢查：當日已付金額加上「這張憑證的圈存額度」不得超過 `daily.maxSpend`。圈存額度是這張憑證最多會被扣的金額，這樣一張憑證就不會讓當日花費超過上限。
+  - `daily.maxSpend`（**2026-11-08 審查後修訂**）：限制**今天（UTC）開出的所有憑證的圈存額度總和**。鏈上結算不驗證 Voucher（見協議規格 §15），供應商可以對每張憑證回報到它的圈存上限（`maxCap`），所以當日最壞的損失是圈存額度，不是已付金額。
+    開新會話前檢查：今天已開憑證的圈存總和 + 這張新憑證**最壞**的圈存額度 ≤ `daily.maxSpend`。最壞值 = `min(這次的價格上限 × callsPerSession, session.maxCap)`，價格上限 = `min(perCall.maxPrice, 工具參數 maxPrice)`（不是這次的報價）。沿用既有會話的呼叫不增加這個總和。
+    開新會話時在花費紀錄寫一筆 `kind: "lock"`：先記預檢的最壞值，完成後改記實際的 `maxCap`（沒有開成記 0）。實際已付金額仍照常記錄與顯示，但不再用來檢查 `daily.maxSpend`。
+    （修訂前的規則是「已付金額加上這一次的價格／這張憑證的圈存額度」，沒有計入今天開過的其他憑證。）
+  - 實際付款的價格：沿用既有會話時，SDK 以開會話當時的價格收費，檢查與記帳都用會話的價格；開新會話時，把上限傳給 SDK 的 `call({ maxPrice })`，SDK 在開會話時探測到的價格超過它就拒絕（上面第 3.3 節第 4 項）。
   - `daily.maxTopUp`：當日自動補充的總額上限；`daily.maxPaidCalls`、`rate.maxPaidCallsPerMinute`：次數上限。
 - 驗證：未知欄位、負數、非整數字串、`version` 不是 1 都拒絕。驗證邏輯寫成一個純函式模組（`policy.js`），前端（第 4.4 節）依同一份規則實作並以相同的測試案例驗證。把合法與不合法的範例放在 `Backend/examples/agent-mcp/fixtures/policy/`，前端測試直接讀這些檔案。
 
@@ -125,7 +129,7 @@
 
 | 工具 | 會花錢 | 輸入 | 行為與輸出 |
 |---|---|---|---|
-| `wallet_status` | 否 | 無 | 代理地址、chainId、Vault 帳本餘額（可用、圈存、待出金）、錢包的 USDC 與 ETH、Gateway 同步狀態（`/meta` 的 Indexer 狀態）、政策摘要、當日已付／剩餘額度、當日已補充／剩餘補充額度 |
+| `wallet_status` | 否 | 無 | 代理地址、chainId、Vault 帳本餘額（可用、圈存、待出金）、錢包的 USDC 與 ETH、Gateway 同步狀態（`/meta` 的 Indexer 狀態）、政策摘要、當日的圈存總和與剩餘額度（`daily.maxSpend` 限制的）、當日實際已付、當日已補充／剩餘補充額度 |
 | `list_providers` | 否 | `limit`（1～50，預設 20） | 由鏈上 Registry 找（SDK `discover()`），套用 `minStake` 與 `allow`；回傳地址、端點、質押、是否登記了加密公鑰、`openapiURI` |
 | `quote_call` | 否 | `provider`、`path`、`method`（預設 POST） | 不帶內容探測端點，回傳每次呼叫的價格、是否在政策內、目前會話是否可重用（不用再圈存） |
 | `paid_call` | **是** | `provider`、`path`、`method`、`body`（JSON，選填）、`e2ee`（預設 false）、`maxPrice`（選填，只能比政策低） | 依序檢查：供應商在允許清單內 → 價格 ≤ min(政策, `maxPrice`) → 當日金額與次數 → 每分鐘次數 → 需要新會話時的圈存額度檢查 → 呼叫 SDK `call()`。回傳狀態碼、這次的費用、會話累計、票根是否核對通過、`macaroonId`、回應內容（截斷到 `response.maxBytes`，包在 `untrusted_content` 欄位裡，並註明是否截斷） |
@@ -146,7 +150,7 @@
 
 | 檔案 | 內容 |
 |---|---|
-| `spend.jsonl` | 只追加。每次付費呼叫一行：時間、供應商、路徑（不含查詢字串中的值）、金額、`macaroonId`、序號、是否成功。補充餘額另記一行（`kind: "top_up"`） |
+| `spend.jsonl` | 只追加。每次付費呼叫一行：時間、供應商、路徑（不含查詢字串中的值）、金額、`macaroonId`、序號、是否成功。開新會話另記一行圈存（`kind: "lock"`，金額是憑證的 `maxCap`）；補充餘額另記一行（`kind: "top_up"`） |
 | `receipts/<macaroonId>.json` | 這個會話的全部票根，每次呼叫後更新（先寫暫存檔再改名） |
 | `sessions.json` | 會話摘要（不含會話私鑰或任何金鑰） |
 
@@ -276,7 +280,7 @@ CI：在 `.github/workflows/ci.yml` 的 Linux 整合測試 job 加一個步驟�
 ## 6. 已決定的預設（實作者不必再問）
 
 - MCP server 放在 `Backend/examples/agent-mcp/`，有自己的相依；只用 stdio。
-- 當日額度以 UTC 計算，依「已付金額」加上「新會話的圈存額度預檢」控制。
+- 當日額度以 UTC 計算；`daily.maxSpend` 依「今天開出的所有憑證的圈存額度總和」控制（2026-11-08 審查後修訂，原本是已付金額）。
 - 金鑰建議用 ethers 的加密 keystore；明文私鑰只限開發。
 - 擁有者收回資金只能用命令列（`withdraw` 後 `sweep`）。
 - 前端只用 `depositFor` 替代理入金，不提供轉帳。

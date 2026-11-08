@@ -7,6 +7,7 @@ import { t } from '@/libs/i18n'
  * 網站無法強制這些上限：上限由代理那台機器上的 MCP server 在啟動時讀入並執行，改了政策檔要重啟代理才生效。
  * 金額欄位用 USDC 小數輸入，存成最小單位字串；驗證規則與 Backend/examples/agent-mcp/policy.js 相同（libs/agents.ts）。
  * 預設值與 SDK 的 DEFAULT_POLICY 相同。
+ * daily.maxSpend 限制的是「今天開出的所有憑證的圈存額度總和」（供應商可以回報到每張憑證的圈存上限），不是已付金額。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Download, Link2 } from 'lucide-react'
@@ -189,7 +190,7 @@ export default function PolicyCard({
         <fieldset className="space-y-4">
           <legend className="eyebrow mb-2">{t("每日與頻率")}</legend>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Field id="p-maxSpend" label={t("每日花費上限")} unit="USDC" value={form.maxSpend} onChange={set('maxSpend')} issues={issues} paths={['daily.maxSpend']} hint={t("以 UTC 日計。新開憑證前也會檢查：已付金額加上這張憑證的圈存額度不得超過。")} />
+            <Field id="p-maxSpend" label={t("每日圈存總額上限")} unit="USDC" value={form.maxSpend} onChange={set('maxSpend')} issues={issues} paths={['daily.maxSpend']} hint={t("限制今天（UTC）開出的所有憑證的圈存額度總和：供應商可以回報到每張憑證的圈存上限，所以這才是當日最壞的損失。開新憑證前，今天已開的加上這張憑證最壞的圈存額度不得超過；沿用既有憑證的呼叫不增加。")} />
             <Field id="p-maxCalls" label={t("每日付費呼叫次數")} value={form.maxPaidCalls} onChange={set('maxPaidCalls')} issues={issues} paths={['daily.maxPaidCalls']} />
             <Field id="p-rate" label={t("每分鐘付費呼叫次數")} value={form.maxPaidCallsPerMinute} onChange={set('maxPaidCallsPerMinute')} issues={issues} paths={['rate.maxPaidCallsPerMinute']} />
             <Field id="p-bytes" label={t("回應大小上限（位元組）")} value={form.maxBytes} onChange={set('maxBytes')} issues={issues} paths={['response.maxBytes']} hint={t("回給 LLM 的外部內容會截斷到這個大小。")} />

@@ -30,9 +30,11 @@ cd examples/agent-mcp && npm ci
 | `@modelcontextprotocol/sdk` | 1.32.2（2026-10-23） |
 | `zod` | 4.6.7（2026-10-12；3.x 的 3.25.76 有 `npm audit` 的高風險通報 GHSA-mrhx-c7xc-m3w5，4.6.6 起修正） |
 
-`package.json` 的 `overrides` 把幾個間接相依（`hono`、`@hono/node-server`、`express-rate-limit`、`ip-address`、`jose`、`qs`、`encodeurl`）釘在發布超過兩週的版本；
-否則 `npm install` 會取最新的，其中有些是近兩週才發布的。這些套件在 stdio 模式下不會被載入（它們屬於 MCP SDK 的 HTTP 傳輸）。
-更新相依時請重新檢查發布日期與 `npm audit`。
+間接相依由 `package-lock.json` 固定；`npm ci` 只裝 lockfile 裡的版本。初次建立 lockfile 時，這 99 個套件都已發布超過兩週，且 `npm audit` 為 0。
+之前曾在 `package.json` 加 `overrides`，把七個當時近兩週才發布的間接相依（`hono`、`@hono/node-server`、`express-rate-limit`、`ip-address`、`jose`、`qs`、`encodeurl`）釘在較舊的版本；
+那些新版本沒有已知問題，只是為了符合「發布超過兩週」，所以已移除（lockfile 仍是原本的版本）。
+**更新相依時**：`npm update` 之後用 `npm audit` 檢查；若新版本有通報，改用 `overrides` 釘在沒有通報的版本，並在這裡寫下原因與移除的條件（上游修正後）；`overrides` 不要只為了版本的新舊而加。
+這些間接相依在 stdio 模式下大多不會被載入（`hono` 等屬於 MCP SDK 的 HTTP 傳輸）。
 
 ## 設定
 
@@ -86,14 +88,15 @@ cd examples/agent-mcp && npm ci
 
 | 上限 | 規則 |
 |---|---|
-| `daily.maxSpend` | 當日（UTC）**已付金額**加上這一次呼叫的價格，不得超過。另外，**新開會話前**：已付金額加上這張憑證的圈存額度（`min(價格 × callsPerSession, maxCap)`，即這張憑證最多會被扣的金額）也不得超過 |
+| `daily.maxSpend` | 限制**今天（UTC）開出的所有憑證的圈存額度總和**。協議不驗證鏈下的 Voucher 與票根，供應商可以回報到每張憑證的圈存上限，所以最壞的損失是圈存額度，不是已付金額。**開新會話前**：今天已開憑證的圈存總和 + 這張新憑證**最壞**的圈存額度 ≤ `daily.maxSpend`；最壞值 = `min(這次的價格上限 × callsPerSession, session.maxCap)`，價格上限是 `min(perCall.maxPrice, 工具參數 maxPrice)`（不是這次的報價）。沿用既有會話的呼叫不增加這個總和；實際已付金額照常記錄與顯示，但不再用來檢查它 |
 | `daily.maxPaidCalls`、`rate.maxPaidCallsPerMinute` | 次數上限；計的是「送到 SDK 的付費呼叫嘗試」（沒被收費的失敗也算一次） |
 | `daily.maxTopUp` | 當日補充餘額的總額。補充一次最多多少由 SDK 保證不超過 `topUp.maxAmount`，所以**要補充時先檢查「今天已補的 + `topUp.maxAmount` ≤ `daily.maxTopUp`」**（寧可保守）；實際補了多少照實記帳。`maxAmount` 請設成你願意接受的單次最大補充額 |
-| 價格 | `≤ min(perCall.maxPrice, 工具參數 maxPrice)`；工具參數只能把限制收緊，不能放寬 |
+| 價格 | 實際付款的價格 `≤ min(perCall.maxPrice, 工具參數 maxPrice)`；工具參數只能把限制收緊，不能放寬。**沿用既有會話時**，SDK 以開會話當時的價格收費，所以檢查的是會話的價格，不是這次的報價；**開新會話時**，上限傳給 SDK 的 `call({ maxPrice })`，SDK 在開會話時再探測的價格超過它就拒絕（供應商在詢價之後漲價也過不了）。開完之後再核對新會話的圈存額度與價格沒有超過預檢的最壞值，超過就記錄並回報錯誤 |
 | 供應商 | 必須在 Registry 啟用、質押不低於 `minStake`、端點是 http(s)；`allow` 非空時必須在清單內 |
 
 當日額度**一律由 `spend.jsonl` 重新計算**，重啟後不歸零。花費先寫一行 `pending`（以預留的金額計），完成後再追加同一個 id 的 `done`（實際金額）；
 行程在呼叫途中被強制結束時，pending 的那一行仍計入額度（寧可多算）。傳輸層的失敗（連線中斷、逾時）無法確定供應商有沒有計入這次呼叫，一律照價格計入。
+開新會話時另寫一行 `kind: "lock"`：先預留最壞的圈存額度，完成後改記實際的 `maxCap`（沒有開成記 0；傳輸層失敗而不知道憑證有沒有簽發時照最壞值記）。`daily.maxSpend` 檢查的就是這些 `lock` 的當日總和。
 
 ## 工具
 
@@ -101,10 +104,10 @@ cd examples/agent-mcp && npm ci
 
 | 工具 | 會花錢 | 輸入 | 行為 |
 |---|---|---|---|
-| `wallet_status` | 否 | 無 | 代理地址、chainId、Vault 帳本餘額（可用、圈存、待出金…）、錢包的 USDC 與 ETH、Gateway 的 Indexer 同步狀態、政策、當日已付／剩餘額度、當日已補充／剩餘補充額度。讀不到的欄位顯示 `error`，不顯示 0 |
+| `wallet_status` | 否 | 無 | 代理地址、chainId、Vault 帳本餘額（可用、圈存、待出金…）、錢包的 USDC 與 ETH、Gateway 的 Indexer 同步狀態、政策、當日（`today`）的圈存總和 `locked`／剩餘 `remainingLock`（`daily.maxSpend` 限制的）、實際已付 `spent`、當日已補充／剩餘補充額度。讀不到的欄位顯示 `error`，不顯示 0 |
 | `list_providers` | 否 | `limit`（1～50，預設 20） | 由鏈上 Registry 找（SDK `discover()`），套用 `minStake` 與 `allow`；地址、端點、質押、是否登記了加密公鑰、`openapiURI`（供應商填的文字，截斷並去掉控制字元） |
-| `quote_call` | 否 | `provider`、`path`、`method`（預設 POST） | 不帶內容探測端點：價格、是否在政策內、目前會話是否可重用、新會話要圈存多少 |
-| `paid_call` | **是** | `provider`、`path`、`method`、`body`（JSON，選填）、`e2ee`（預設 false）、`maxPrice`（選填，只能比政策低） | 檢查依序：允許清單 → 價格 → 當日金額與次數 → 每分鐘次數 → 新會話的圈存額度（與必要時的補充額度）→ SDK `call()`。回傳狀態碼、這次的費用、會話累計、票根是否核對通過、`macaroonId`、回應內容（截斷到 `response.maxBytes`，放在 `untrusted_content`，註明是否截斷） |
+| `quote_call` | 否 | `provider`、`path`、`method`（預設 POST） | 不帶內容探測端點：價格、是否在政策內、目前會話是否可重用、新會話預期要圈存多少（`newSessionLock`）與開新會話前檢查 `daily.maxSpend` 用的最壞值（`newSessionWorstLock`）、當日額度 |
+| `paid_call` | **是** | `provider`、`path`、`method`、`body`（JSON，選填）、`e2ee`（預設 false）、`maxPrice`（選填，只能比政策低） | 檢查依序：允許清單 → 價格（沿用會話時是會話的價格）→ 當日付費呼叫次數 → 每分鐘次數 → 新會話的圈存總額（`daily.maxSpend`，最壞值）與必要時的補充額度 → SDK `call()`。回傳狀態碼、這次的費用、會話累計、票根是否核對通過、`macaroonId`、回應內容（截斷到 `response.maxBytes`，放在 `untrusted_content`，註明是否截斷） |
 | `top_up` | **是** | `amount`（USDC 最小單位） | 只有 `topUp.mode` 不是 `none` 時可用；`amount ≤ topUp.maxAmount`；呼叫 SDK `ensureBalance(目前可用 + amount)`；分開回報「已送出」「已確認」「帳本已反映」。已送出但帳本尚未反映（逾時）不是失敗 |
 | `list_sessions` | 否 | 無 | 目前持有的會話加上狀態目錄中的歷史：供應商、`macaroonId`、次數、累計、圈存額度、到期時間、是否停用 |
 | `get_receipts` | 否 | `macaroonId`（UUID 或 bytes32 雜湊） | 這個會話保存下來的全部票根（供應商簽的 EIP-712 `Receipt`，爭議時使用者可以出示） |
@@ -119,13 +122,13 @@ cd examples/agent-mcp && npm ci
 
 錯誤以 MCP 的工具錯誤回傳，內容是 `{ code, message }`：`code` 沿用 SDK 的 `AgentError`（`PRICE_ABOVE_POLICY`、`INSUFFICIENT_BALANCE`、`INVALID_RECEIPT`、`PAYMENT_REJECTED`、`TOPUP_*`…），
 另有 `POLICY_DAILY_LIMIT`、`POLICY_RATE_LIMIT`、`POLICY_PROVIDER_NOT_ALLOWED`、`BAD_INPUT`；不認得的例外是 `INTERNAL`，訊息中的網址已遮掉。
-票根無效時（`INVALID_RECEIPT`）供應商已把這次呼叫計入用量：照價格計入當日額度、停用該會話、證據留在狀態目錄。
+票根無效時（`INVALID_RECEIPT`）供應商已把這次呼叫計入用量：照價格計入已付金額、停用該會話、證據留在狀態目錄。
 
 ## 本機狀態（`AGENT_STATE_DIR`）
 
 | 檔案 | 內容 |
 |---|---|
-| `spend.jsonl` | 只追加。每次付費呼叫一行：時間、供應商、路徑（只留查詢字串的欄位名稱）、金額、`macaroonId`、序號、是否成功。補充餘額另記一行（`kind: "top_up"`） |
+| `spend.jsonl` | 只追加。每次付費呼叫一行（`kind: "paid_call"`）：時間、供應商、路徑（只留查詢字串的欄位名稱）、金額、`macaroonId`、序號、是否成功。開新會話另記一行圈存（`kind: "lock"`，金額是憑證的 `maxCap`），補充餘額另記一行（`kind: "top_up"`） |
 | `receipts/<macaroonIdHash>.json` | 這個會話的全部票根，每次呼叫後更新（先寫暫存檔再改名） |
 | `sessions.json` | 會話摘要（不含會話私鑰或任何金鑰；保留最近 500 筆） |
 | `server.lock` | 同一個狀態目錄同時只有一個 server（額度檢查與序列化只在單一行程內成立）；行程沒有正常結束時，下次啟動會接手 |
@@ -206,11 +209,13 @@ opencode（`opencode.json`）：
 **這個 server 防的是**：LLM 被供應商回應的內容誘導（prompt injection）、或自己判斷錯誤時，**透過 MCP 工具**最多能花多少錢。
 
 1. **prompt injection**：供應商的回應是不可信資料，包在 `untrusted_content` 並限制大小；工具說明要求不得把它當成指令。但這只是提示，**不是保證**：真正的防線是上面的政策上限。
-   被誘導的 LLM 最多能花到政策上限：每次價格、當日金額與次數、每分鐘次數、允許清單、補充額度；沒有任何工具能出金、轉帳、修改政策、匯出金鑰或指定轉送者。
-2. **政策上限不等於當日最大損失**：
-   - 每張憑證會圈存 `min(價格 × callsPerSession, maxCap)`；協議不驗證鏈下的 Voucher 與票根，不誠實的供應商可以回報到圈存上限（`maxCap`）。`daily.maxSpend` 的檢查只比對「已付金額」加上**單張**新憑證的圈存額度，
-     不累計當日已開出、尚未到期的其他憑證。多張憑證各自被回報到上限時，當日最大損失可以超過 `daily.maxSpend`，上限是 `憑證數 × session.maxCap`（SDK 對同一供應商每分鐘最多開 4 張）。
-     要收緊就降低 `session.maxCap` 與 `callsPerSession`，並限制 `providers.allow`。最終的上限是代理在 Vault 的餘額加上政策允許的自動補充；**只替代理入你願意損失的金額**。
+   被誘導的 LLM 最多能花到政策上限：每次價格、當日的圈存總額、當日次數、每分鐘次數、允許清單、補充額度；沒有任何工具能出金、轉帳、修改政策、匯出金鑰或指定轉送者。
+2. **當日最壞的損失就是 `daily.maxSpend`**（2026-11-08 審查後修訂）：協議不驗證鏈下的 Voucher 與票根，不誠實的供應商可以對每張憑證回報到它的圈存上限（`maxCap`），所以損失的上限是圈存額度，不是已付金額。
+   `daily.maxSpend` 因此限制「今天開出的所有憑證的圈存額度總和」：開新憑證前，今天已開的加上這張最壞的圈存額度不得超過，沿用既有憑證的呼叫不增加。
+   還沒涵蓋的：
+   - 同一天的上限只算今天（UTC）開出的憑證；昨天開的憑證若在今天結算，它的圈存不計入今天。憑證最長 `session.ttlSeconds`（至多 3600 秒），所以跨日只影響午夜前後；
+   - 沿用的會話被供應商拒絕、SDK 換新憑證時，新憑證事先沒有檢查（SDK 內部做的），事後記進今天的總和並回報警告；之後再開新憑證會因為總和超過而被拒絕；
+   - 最終的上限仍是代理在 Vault 的餘額加上政策允許的自動補充；**只替代理入你願意損失的金額**。
    - 回報超過 Voucher 金額的供應商，使用者的證據是 `get_receipts` 的票根與會話金鑰簽過的 Voucher，爭議流程見協議規格 §15。
 3. **政策檔與 keystore 的檔案權限**：這個 server 只能擋住「經由 MCP 工具」的越權。如果執行 MCP 客戶端的 LLM 同時有 shell 或檔案存取，它可以讀 keystore 與環境變數裡的密碼、改政策檔、直接簽名，上限就不存在。
    請讓 LLM 沒有這些權限：用另一個作業系統使用者或容器執行 server，政策檔唯讀，keystore 與狀態目錄只有該使用者可讀寫，密碼不要放進 LLM 看得到的檔案或環境。
@@ -227,6 +232,7 @@ opencode（`opencode.json`）：
 - 每次 `paid_call` 會先對端點做一次**不帶憑證、不計費**的探測（`quote`）來取得價格，所以每次付費呼叫對供應商有兩個請求。
 - `zap-deposit` 補充的 USDC 數量是市場成交結果；記帳與當日補充額度用保證的下限（`minUsdcOut`），實際入帳不會更少。
 - 當日額度以 UTC 日界線計算；時鐘錯誤會影響日界線與每分鐘上限。
+- 要不要補充餘額，以這次報價算出的預期圈存額度判斷（最壞值只用在 `daily.maxSpend`）；若開會話時價格又漲、圈存額度變大，SDK 的補充金額仍受 `topUp.maxAmount` 約束，但那一次補充事先沒有檢查 `daily.maxTopUp`，事後照實記帳。
 - `gasless-burn`（來源鏈跨鏈補充）只有設定與程式，沒有端對端測試（SDK 本身也沒有，見 TODO SDK-02）。`top_up` 與自動補充的整合測試也沒有（單元測試以替身驗證記帳與上限；SDK 的補充流程由 `Backend/test/integration/x05-agent-loop.test.js` 驗證）。
 - 狀態目錄權限在 Windows 上沒有驗證（對應的測試只在支援的平台執行）。
 

@@ -1246,7 +1246,7 @@ PostgreSQL 是映像內建的 17（Linux 工作是 docker-compose.test.yml 的�
 基準 commit、既有未提交變更與執行環境：FP 1253dff；工作區乾淨（只有被 .git/info/exclude 排除的 .claude/）；本機 Docker 測試容器（x402-mvp-test）、anvil 1.7.1、Node 22.12
 相依任務完成證據：SDK-02（sdk/agent）、X05（無頭代理的整合測試）
 API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、Backend/prisma/、Gateway_interface.yaml、EIP-712 型別；Backend/package.json 的相依沒有變。
-  sdk/agent 只新增 quote()、ledger()、receiptsOf() 三個方法（既有行為不變；_probe 拆成 _readRequirements 加價格檢查，錯誤訊息不變）
+  sdk/agent 只新增 quote()、ledger()、receiptsOf() 三個方法與 call() 的選填參數 maxPrice（審查後新增，§17.3；既有行為不變；_probe 拆成 _readRequirements 加價格檢查，錯誤訊息不變）
 歷史資料與未完成義務處理：不適用（新增的參考實作；不碰資料庫與合約）
 遷移／恢復演練結果：不適用。狀態目錄（spend.jsonl 等）可由備份還原；當日額度由 spend.jsonl 重新計算
 ```
@@ -1256,7 +1256,7 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 | 項目 | 內容 | 狀態 | 證據 | 未完成／限制 |
 |------|------|------|------|--------------|
 | A-SDK | `sdk/agent`：`quote()`（價格超過政策不拋錯）、`ledger()`、`receiptsOf()` | 完成（本機驗證） | `Backend/test/unit/agent-quote.test.js` 7 項（真實 HTTP 伺服器；init 的鏈上部分以預先填好的結果代替）；`x05-agent-loop` 12／12 | 會話被取代後 `receiptsOf` 找不到（票根由 MCP server 每次呼叫後存進狀態目錄） |
-| A-MCP | 八個工具、政策檔驗證、上限由程式強制、全域佇列、狀態目錄、命令列（init、profile、serve、status、withdraw、sweep） | 完成（本機驗證） | `Backend/examples/agent-mcp`：`npm test` 62 項通過、1 項在 Windows 跳過（檔案權限）；`npm run test:int` 11／11（真實 anvil、合約、Gateway、示範供應商；MCP client 經 stdio 啟動 `cli.js serve`） | 見下方限制 |
+| A-MCP | 八個工具、政策檔驗證、上限由程式強制、全域佇列、狀態目錄、命令列（init、profile、serve、status、withdraw、sweep） | 完成（本機驗證） | `Backend/examples/agent-mcp`：`npm test` 68 項通過、1 項在 Windows 跳過（檔案權限）；`npm run test:int` 11／11（真實 anvil、合約、Gateway、示範供應商；MCP client 經 stdio 啟動 `cli.js serve`） | 見下方限制 |
 | A-POLICY | 政策檔範例（`fixtures/policy/`，7 合法、39 不合法，含預期錯誤的 path 與順序）供前端測試共用 | 完成 | `policy.unit.test.js` | 前端的 gents.test.mjs 讀同一組範例（階段 B） |
 | A-CI | `.github/workflows/ci.yml` 的 Linux 整合工作加一個步驟 | 完成（未在 CI 執行） | — | 這次只在本機驗證，沒有推送，CI 尚未實際跑過 |
 
@@ -1270,7 +1270,7 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 
 限制與殘餘風險（詳見 README「威脅模型」）：
 
-- `daily.maxSpend` 只比對已付金額加上單張新憑證的圈存額度，不累計當日已開出、尚未到期的其他憑證；不誠實的供應商可以對每張憑證回報到 `maxCap`，當日最大損失可超過 `daily.maxSpend`（上限是 `憑證數 × session.maxCap`，最終是 Vault 餘額）。這是計畫第 3.4 節的規則，沒有自行加嚴。
+- ~~`daily.maxSpend` 只比對已付金額加上單張新憑證的圈存額度，不累計當日已開出的其他憑證~~ **已處理（§17.3 F2）**：`daily.maxSpend` 改為限制今天開出的所有憑證的圈存額度總和。
 - 上限只擋得住經由 MCP 工具的操作；LLM 若同時有 shell 或檔案存取，可以讀 keystore 與密碼、改政策檔。
 - 沒有驗證到：`top_up` 與自動補充在真實鏈與 Gateway 上的流程（MCP 的整合測試沒有涵蓋；單元測試以替身驗證記帳與上限，SDK 的補充流程由 x05 驗證）；`gasless-burn`；Windows 上的檔案權限；`.github/workflows/ci.yml` 的新步驟。
 - `Backend/test/unit/sdk.test.js` 會走訪 `examples/` 底下所有 `.js`，包含 `agent-mcp/node_modules`；目前通過，但相依更新後可能因為相依套件內的 `require('…/src/…')` 失敗。
@@ -1280,14 +1280,14 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 | 項目 | 內容 | 狀態 | 證據 | 未完成／限制 |
 |------|------|------|------|--------------|
 | B-PAGE | 代理清單（localStorage，以部署為範圍）、貼上地址或匯入代理設定檔、備份匯出匯入、每個代理的帳本與鏈上資料、唯讀檢視連結、預算政策檔產生與附加、命令列說明 | 完成（本機驗證） | `frontend`：`npm test` 257／257（新增 `agents.test.mjs` 22 項）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過；dev-stack ＋ `npm run dev`，Edge（headless）實測：兩個代理的可用、圈存、憑證數、最近活動與 API 一致；Gateway 停機且有釘選位址時帳本欄位顯示「無法取得」、鏈上欄位照常；375px 無水平捲動；深色與英文介面可用 | 沒有在 Base Sepolia 或 Privy 上驗證 |
-| B-FUND | 替代理入金（`Vault.depositFor`）：核對 → 授權 → 送出 → 交易確認 → 帳本已反映，逾時顯示等待而不是失敗 | 程式與單元測試完成；**入金流程未在瀏覽器實測** | `waitForLedger` 的單元測試（逾時、讀取失敗、已反映）；Backend 整合測試以 owner 錢包 `depositFor` 後 Indexer 套用的路徑 | 沒有可簽名的錢包（Privy 未設定），沒有走過真實的錢包簽名、授權與送出 |
+| B-FUND | 替代理入金（`Vault.depositFor`）：核對 → 授權 → 送出 → 交易確認 → 帳本已反映，逾時顯示等待而不是失敗 | 程式與單元測試完成；**入金流程未在瀏覽器實測** | `waitForLedger`／`depositApplied` 的單元測試（逾時、讀取失敗、已反映、同時有結算）；Backend 整合測試以 owner 錢包 `depositFor` 後 Indexer 套用的路徑 | 沒有可簽名的錢包（Privy 未設定），沒有走過真實的錢包簽名、授權與送出 |
 | B-PARITY | 政策檔驗證與後端同一份規則，以 `fixtures/policy/` 的同一組範例測試 | 完成 | `agents.test.mjs`：7 合法、39 不合法，錯誤的 path、代碼與順序都相同；寫位址規則時發現前端用的 viem 對全大寫位址與 ethers 不同，改成自己的檢查並新增範例 `valid-allowlist-uppercase.json` | 兩邊是各自的實作，靠範例維持一致；新增規則時兩邊與範例要一起改 |
 
 與計畫的差異：
 
 - 代理設定檔另外接受選填的 `policy` 欄位（同政策檔格式，不合法或屬於另一個部署就拒絕）：計畫在 §4.3 說「由設定檔匯入」的代理可附政策，但 §3.7 的設定檔格式沒有政策欄位；`cli.js` 不產生它，備份檔會帶。
 - 入金表單是頁面上單一的卡片（用下拉選代理，代理卡片的「入金」按鈕只是選定並捲到那裡），不是每個代理各一個表單：避免兩個入金流程同時操作同一個錢包。
-- 「帳本已反映」以代理 `/balance` 的**總額**（可用＋圈存）增加判斷，而不是「可用餘額增加」：代理可能同時開新憑證而圈存，可用餘額會被抵銷。
+- 「帳本已反映」原本以代理 `/balance` 的總額增加判斷，審查後（§17.3 S1）改為在代理的 `/transactions` 找到這筆 `depositFor` 的交易雜湊：餘額可能被同時的結算或出金抵銷。
 
 驗證時的環境：dev-stack 的 anvil 在隨機埠，前端的本機鏈 RPC 固定是 `127.0.0.1:8545`，驗證時以本機的 TCP 轉送接起來（不在 repo 內）；瀏覽器驅動用 puppeteer-core 25.14.0（以 `npm --before=2026-10-25` 安裝在 repo 外的暫存資料夾，只用來看畫面，沒有加進任何 package.json）。
 
@@ -1297,3 +1297,23 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 - 沒有釘選位址且 Gateway 停機時，頁面不知道部署，清單與資料都不顯示（與其他主控台頁相同）。
 - 清單存在瀏覽器，沒有跨裝置同步；沒有「撤銷代理」（協議沒有這個機制）。
 - 自動化的瀏覽器操作只做了一次性的驗證，沒有加進 repo 的測試。
+
+### 17.3 審查後修正（2026-11-08）
+
+審查找到兩項必修（F1、F2）與兩項小修（S1、S2）；界線不變（沒有改 `foundry/`、`Backend/src/`、`Backend/prisma/`、OpenAPI、`Backend/package.json`；沒有 push、merge）。
+
+| 項目 | 問題 | 修正 | 回歸測試 |
+|------|------|------|----------|
+| F1 | 沿用既有會話時，SDK 以開會話當時的價格 `s.price` 收費，但 `maxPrice` 與當日額度用新的報價檢查；開新會話時 SDK 在 `_openSession` 再探測一次價格，只受政策上限約束，不受 `maxPrice` 與 MCP 預先算的圈存額度限制 | 沿用會話時以 `s.price` 檢查價格與計額；SDK 新增 `call(…, { maxPrice })`（第四項最小改動，本次授權）：開新會話時探測的價格超過它就拋 `PRICE_ABOVE_POLICY`；`paid_call` 把 `min(政策, maxPrice)` 傳給它，預檢改用最壞圈存額度 `min(上限 × callsPerSession, session.maxCap)`；開完後核對新會話實際的 `maxCap` 與價格沒有超過預檢值，超過就記錄並回報錯誤 | `Backend/test/unit/agent-quote.test.js` 2 項（開新會話超過 maxPrice 被拒且只探測一次；沒給或不超過照舊；沿用會話不檢查）；`tools.unit.test.js` 5 項（最壞值預檢、第二次探測漲價被拒且沒有圈存、既有會話價格高於 maxPrice 被拒且沒有收費、額度以會話價格計、實際圈存超過最壞值時防禦） |
+| F2 | 鏈上結算不驗證 Voucher，供應商可以回報到每張憑證的 `maxCap`；舊規則只算「已付金額＋這一張新憑證的圈存」，今天開過的其他憑證沒有計入，當日最大損失可以超過 `daily.maxSpend` | `daily.maxSpend` 限制「今天（UTC）開出的所有憑證的圈存額度總和」：開新憑證前檢查今天已開的總和＋這張最壞的圈存 ≤ 上限；沿用既有會話的呼叫不增加。開新會話時在 `spend.jsonl` 寫 `kind: "lock"`（先記最壞值，完成後改記實際 `maxCap`；沒開成記 0；不確定有沒有簽發時照最壞值記）。已付金額照記並顯示，不再用來檢查。`wallet_status`、`quote_call` 顯示 `locked`、`remainingLock`、`newSessionWorstLock`。重啟後由 `spend.jsonl` 重算 | `tools.unit.test.js`：同一天依序開兩張憑證第二張被拒（已付金額只有 50000）、邊界、沿用不增加、跨日重算、重啟保留、開不成記 0、不確定記最壞值、沿用被拒而換新會話時新憑證仍記入；整合測試的調低政策情境改為圈存總和 0.25＋0.5 > 0.7 |
+| S1 | 前端「帳本已反映」以代理的總額增加判斷：代理同時有結算或出金時總額被抵銷，會誤判 | 改輪詢 `GET /user/{agent}/transactions`，找到這筆 depositFor 的交易雜湊（不分大小寫、類型 DEPOSIT、受益人是代理、狀態 SUCCESS）才算已反映；找不到照舊逾時顯示等待中 | `agents.test.mjs`：`depositApplied` 的各種不符、代理同時有結算與出金時不影響、讀取失敗繼續等、逾時；`agent-mcp` 整合測試確認真實 Gateway 回傳的入金列長這樣 |
+| S2 | `package.json` 的 `overrides` 只是為了符合「發布超過兩週」 | 七個新版本沒有已知問題（`npm audit` 為 0），移除 `overrides`；lockfile 仍是原本的版本；README 寫明更新相依時怎麼處理 | `npm ci`、`npm audit`（0）、單元與整合測試通過 |
+
+文件：README（政策檔、上限怎麼算、威脅模型第 2 點）、`AGENT_WALLET_PLAN_2026-11.md` §3.3、§3.4、§3.5、§3.6、§6（標明 2026-11-08 審查後修訂）、前端 `PolicyCard` 對 `daily.maxSpend` 的說明與欄位名稱（「每日圈存總額上限」）。
+
+殘餘（詳見 README）：
+- 沿用的會話被供應商拒絕、SDK 內部換新憑證時，新憑證事先沒有檢查，事後記入今天的總和並回報警告；
+- 昨天開的憑證若在今天結算，它的圈存不計入今天（憑證最長 3600 秒，只影響午夜前後）；
+- 要不要補充餘額以這次報價算出的預期圈存額度判斷（最壞值只用於 `daily.maxSpend`）；開會話時價格又漲而讓 SDK 補得更多時，金額仍受 `topUp.maxAmount` 約束，但那一次沒有事先檢查 `daily.maxTopUp`。
+
+重跑的結果（本機）：Backend `npm test` 199／199；`x05-agent-loop` 12／12；`agent-mcp` `npm test` 68 通過、1 跳過（Windows 檔案權限）、`npm run test:int` 11／11；frontend `npm test` 258／258、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。

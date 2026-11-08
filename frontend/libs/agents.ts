@@ -240,7 +240,7 @@ const POLICY_FIELD_LABELS: [string, () => string][] = [
   ['session.callsPerSession', () => t("每張憑證的呼叫次數")],
   ['session.maxCap', () => t("單張憑證的圈存上限")],
   ['session.ttlSeconds', () => t("憑證有效秒數")],
-  ['daily.maxSpend', () => t("每日花費上限")],
+  ['daily.maxSpend', () => t("每日圈存總額上限")],
   ['daily.maxTopUp', () => t("每日補充上限")],
   ['daily.maxPaidCalls', () => t("每日付費呼叫次數")],
   ['providers.minStake', () => t("供應商最低質押")],
@@ -457,7 +457,7 @@ export function policySummary(p: AgentPolicy): PolicyLine[] {
   const usdc = (v: string) => `${formatUnitsExact(BigInt(v), USDC_DECIMALS)} USDC`
   const lines: PolicyLine[] = [
     { label: t("單次呼叫價格上限"), value: usdc(p.perCall.maxPrice) },
-    { label: t("每日花費上限"), value: usdc(p.daily.maxSpend) },
+    { label: t("每日圈存總額上限"), value: usdc(p.daily.maxSpend) },
     { label: t("每日付費呼叫次數"), value: String(p.daily.maxPaidCalls) },
     { label: t("每分鐘付費呼叫次數"), value: String(p.rate.maxPaidCallsPerMinute) },
     { label: t("單張憑證"), value: t("最多 {0} 次呼叫、圈存上限 {1}", p.session.callsPerSession, usdc(p.session.maxCap)) },

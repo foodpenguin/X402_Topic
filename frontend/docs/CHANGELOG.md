@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-11-08 · 代理錢包頁的審查後修正
+
+分支 `feat/agent-wallet`（尚未合併）。
+
+### 修正
+
+- **替代理入金的「帳本已反映」**：原本輪詢代理 `/balance` 的總額，代理同時有結算或出金時總額會被抵銷而誤判。改為輪詢 `GET /user/{agent}/transactions`，找到這筆 `depositFor` 的交易雜湊（不分大小寫、類型是入金、受益人是這個代理、狀態是 SUCCESS）才算已反映（`libs/agents.ts` 的 `depositApplied`、`waitForLedger`）；找不到照舊逾時，顯示「交易已確認，等待 Gateway 同步」。
+- **政策檔的 `daily.maxSpend` 說明與欄位名稱**：改成「每日圈存總額上限」，說明它限制的是今天（UTC）開出的所有憑證的圈存額度總和（供應商可以回報到每張憑證的圈存上限），開新憑證前檢查，沿用既有憑證的呼叫不增加；與 `Backend/examples/agent-mcp` 的新規則一致。欄位名稱與驗證規則不變，政策檔的格式沒有改。
+
+### 驗證
+
+- `npm test` 258／258（`agents.test.mjs` 新增 `depositApplied` 與「代理同時有結算與出金時不影響判斷」等測試）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- `Backend/examples/agent-mcp` 的整合測試確認真實的 Gateway 回傳的入金列（`txHash`、`DEPOSIT`、`SUCCESS`、受益人）與前端比對的欄位一致。
+- 沒有重新在瀏覽器實測替代理入金（仍沒有可簽名的錢包）。
+
 ## 2026-11-08 · 主控台「代理錢包」頁（/agents）
 
 分支 `feat/agent-wallet`（尚未合併）。依據：[AGENT_WALLET_PLAN_2026-11.md](../../AGENT_WALLET_PLAN_2026-11.md) §4；階段 A 的 MCP server 在 `Backend/examples/agent-mcp/`。
@@ -14,7 +29,7 @@
 - **新頁面 `/agents`**（側欄「帳戶」組的「代理錢包」）：
   - **代理清單只存在這個瀏覽器**（localStorage，鍵含 chainId 與 Vault；不能用時頁面照常顯示、只是不記得）。可貼上地址與名稱，或匯入 `cli.js init`／`profile` 印出的代理設定檔（chainId 與 vault 必須等於目前的部署，否則拒絕並說明原因）；可匯出／匯入整份清單；移除只影響本機清單。頁面明寫：協議沒有「擁有者與代理」的鏈上關係，要停用代理就停掉它的程序並用命令列出金。
   - **每個代理的資料**：Vault 可用／圈存／待出金／有效憑證（`GET /user/{address}/balance`）、錢包的 USDC 與 ETH（目標鏈公開 RPC）、最近一筆鏈上活動（`GET /user/{address}/transactions`），以及以唯讀檢視（`?address=`）開啟總覽、憑證、鏈上活動的連結。每一欄都有載入中、空、錯誤三種狀態；Gateway 停機時帳本欄位顯示「無法取得」（不顯示 0），有釘選部署位址時鏈上欄位照常顯示。
-  - **替代理入金**（`Vault.depositFor(agent, amount)`，擁有者的錢包簽名）：核對 → 授權（恰好的金額）→ 送出 → 交易確認 → 帳本已反映，五步分開顯示；送出前顯示受益人的名稱與地址並要求勾選「我確認受益人是這個代理」。「帳本已反映」輪詢代理的 `/balance`，直到總額增加；逾時顯示「交易已確認，等待 Gateway 同步」，不當成失敗。
+  - **替代理入金**（`Vault.depositFor(agent, amount)`，擁有者的錢包簽名）：核對 → 授權（恰好的金額）→ 送出 → 交易確認 → 帳本已反映，五步分開顯示；送出前顯示受益人的名稱與地址並要求勾選「我確認受益人是這個代理」。「帳本已反映」輪詢代理的鏈上活動，找到這筆入金的交易雜湊（審查後由輪詢 `/balance` 的總額改成這樣，見上方）；逾時顯示「交易已確認，等待 Gateway 同步」，不當成失敗。
   - **預算政策檔**：表單（USDC 小數輸入，存成最小單位字串；預設值同 SDK 的 `DEFAULT_POLICY`）產生 `agent-policy.json` 供下載，也可附到清單中的代理，卡片上顯示摘要。頁面明寫網站無法強制這些上限，由代理機器上的 MCP server 啟動時讀入並執行。
   - 這一頁**不處理任何私鑰**，也不做代理出金、轉帳或撤銷；對應的命令列做法列在頁面底部。
 - `libs/agents.ts`（純函式）：政策檔驗證與 `Backend/examples/agent-mcp/policy.js` 同一份規則，錯誤的 path、代碼與順序都相同；清單、設定檔與備份的解析；等待帳本反映。`libs/hooks/useAgentList.ts`：清單的 hook。
