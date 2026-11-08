@@ -7,7 +7,7 @@
 
 ## 2026-11-08 · 舉證雙簽（FE-REQ-03）
 
-分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-03；規格 v3 §6.4、D14；合約 `Dispute.slashEquivocation`。
+分支 `feat/fe-help-links`（PR #29）。依據：BACKLOG FE-REQ-03；規格 v3 §6.4、D14；合約 `Dispute.slashEquivocation`。
 
 ### 新增
 
@@ -30,7 +30,7 @@
 
 ## 2026-11-08 · 以證據檔挑戰付款人的 Exit（FE-REQ-02）
 
-分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-02；規格 v3 §3「Exit 與結算」；合約 `ExitManager.challenge`／`_validateChallenge`。
+分支 `feat/fe-help-links`（PR #29）。依據：BACKLOG FE-REQ-02；規格 v3 §3「Exit 與結算」；合約 `ExitManager.challenge`／`_validateChallenge`。
 
 ### 新增
 
@@ -47,7 +47,7 @@
 
 ## 2026-11-08 · 主控台各頁的說明連結（FE-UX-01）
 
-分支 `feat/fe-help-links`。依據：BACKLOG FE-UX-01（P1）：頁面上的原理說明已移到文件，在標題旁加說明圖示連到文件對應段落。
+分支 `feat/fe-help-links`（PR #29）。依據：BACKLOG FE-UX-01（P1）：頁面上的原理說明已移到文件，在標題旁加說明圖示連到文件對應段落。
 
 ### 新增
 
@@ -60,7 +60,7 @@
 
 ## 2026-11-08 · 淺色模式說明字的對比
 
-分支 `feat/fe-help-links`。依據：2026-11-07 深色模式檢查時發現的問題（BACKLOG 原誤編為 FE-FIX-10，與既有的「同步逾時後不會在背景繼續追蹤」重號）。
+分支 `feat/fe-help-links`（PR #29）。依據：2026-11-07 深色模式檢查時發現的問題（BACKLOG 原誤編為 FE-FIX-10，與既有的「同步逾時後不會在背景繼續追蹤」重號）。
 
 ### 修正
 
