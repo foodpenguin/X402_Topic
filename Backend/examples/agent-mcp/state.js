@@ -162,10 +162,14 @@ class StateDir {
     return [...byId.values()];
   }
 
-  /** 當日（UTC）與最近一分鐘的合計 */
+  /**
+   * 當日（UTC）與最近一分鐘的合計。
+   *   locked  今天開出的所有憑證的圈存額度總和（kind: "lock"）：daily.maxSpend 限制的是這個
+   *   spent   今天實際付出的金額（kind: "paid_call"）：只記錄與顯示，不用來檢查 daily.maxSpend
+   */
   totals(nowMs = this.now()) {
     const day = utcDay(nowMs);
-    const out = { day, spent: 0n, topUp: 0n, paidCalls: 0, lastMinuteCalls: 0 };
+    const out = { day, spent: 0n, locked: 0n, topUp: 0n, paidCalls: 0, lastMinuteCalls: 0 };
     for (const x of this.entries()) {
       const started = Date.parse(x.ts);
       if (x.kind === "paid_call") {
@@ -174,7 +178,8 @@ class StateDir {
           out.paidCalls++;
         }
         if (started > nowMs - 60_000 && started <= nowMs) out.lastMinuteCalls++;
-      } else if (x.kind === "top_up" && utcDay(started) === day) out.topUp += BigInt(x.amount);
+      } else if (x.kind === "lock" && utcDay(started) === day) out.locked += BigInt(x.amount);
+      else if (x.kind === "top_up" && utcDay(started) === day) out.topUp += BigInt(x.amount);
     }
     return out;
   }

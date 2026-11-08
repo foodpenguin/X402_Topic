@@ -243,7 +243,7 @@ test("MCP：wallet_status → list_providers → quote_call → paid_call 三次
     assert.deepEqual([status.wallet.usdc, status.wallet.eth], ["0", "0"], "the agent's own wallet holds nothing: everything is in the Vault");
     assert.equal(status.gateway.indexer.status, "synced");
     assert.equal(status.policy.daily.maxSpend, USDC(1).toString());
-    assert.deepEqual([status.today.spent, status.today.remainingSpend, status.today.paidCalls], ["0", USDC(1).toString(), 0]);
+    assert.deepEqual([status.today.locked, status.today.remainingLock, status.today.spent, status.today.paidCalls], ["0", USDC(1).toString(), "0", 0]);
 
     // list_providers：鏈上 Registry
     const list = (await mcp.tool("list_providers", { limit: 5 })).body;
@@ -257,6 +257,8 @@ test("MCP：wallet_status → list_providers → quote_call → paid_call 三次
     // quote_call：真實供應商的 402
     const quote = (await mcp.tool("quote_call", { provider: env.address("provider"), path: PATH })).body;
     assert.deepEqual([quote.pricePerCall, quote.withinPolicy, quote.session.reusable, quote.newSessionLock], [PRICE.toString(), true, false, CAP.toString()]);
+    // 開新會話前檢查 daily.maxSpend 用的最壞值：政策的單次上限 0.1 × 每張憑證 5 次
+    assert.equal(quote.newSessionWorstLock, USDC(0.5).toString());
     assert.equal((await ledgerOf(agent.address)).lockedBalance, "0", "a quote locks nothing");
 
     // paid_call 三次：同一個會話
@@ -287,9 +289,10 @@ test("MCP：wallet_status → list_providers → quote_call → paid_call 三次
     const sessions = (await mcp.tool("list_sessions")).body;
     assert.deepEqual([sessions.count, sessions.sessions[0].calls, sessions.sessions[0].active, sessions.sessions[0].cumulativeAmount], [1, 3, true, (PRICE * 3n).toString()]);
     const history = (await mcp.tool("spending_history")).body;
-    assert.deepEqual(history.entries.map((x) => [x.kind, x.amount, x.seq, x.ok]), [["paid_call", PRICE.toString(), 3, true], ["paid_call", PRICE.toString(), 2, true], ["paid_call", PRICE.toString(), 1, true]]);
+    assert.deepEqual(history.entries.filter((x) => x.kind === "paid_call").map((x) => [x.amount, x.seq, x.ok]), [[PRICE.toString(), 3, true], [PRICE.toString(), 2, true], [PRICE.toString(), 1, true]]);
+    assert.deepEqual(history.entries.filter((x) => x.kind === "lock").map((x) => [x.amount, x.ok]), [[CAP.toString(), true]], "the credential's lock is its actual maxCap");
     const after3 = (await mcp.tool("wallet_status")).body;
-    assert.deepEqual([after3.today.spent, after3.today.paidCalls], [(PRICE * 3n).toString(), 3]);
+    assert.deepEqual([after3.today.locked, after3.today.remainingLock, after3.today.spent, after3.today.paidCalls], [CAP.toString(), (USDC(1) - CAP).toString(), (PRICE * 3n).toString(), 3]);
 
     // 供應商端確實計到了三次
     const stored = await provider.store.get(c1.body.session.macaroonIdHash);
@@ -313,8 +316,8 @@ test("MCP：wallet_status → list_providers → quote_call → paid_call 三次
 
 test("調低政策後重啟：paid_call 被 POLICY_DAILY_LIMIT 拒絕；重啟後當日額度與票根仍在；get_receipts 的票根序號連續且簽名是供應商的", async () => {
   const first = firstSession;
-  // 當日上限調到剛好等於已付的金額：再付一次就超過
-  writePolicy({ maxSpend: (PRICE * 3n).toString() });
+  // 當日上限調到 0.7：今天已開的憑證鎖 0.25，再開一張最壞要鎖 0.5，合計 0.75 超過（已付金額只有 0.15）
+  writePolicy({ maxSpend: USDC(0.7).toString() });
   const mcp = await startMcp();
   try {
     const before = await ledgerOf(agent.address);
@@ -327,7 +330,7 @@ test("調低政策後重啟：paid_call 被 POLICY_DAILY_LIMIT 拒絕；重啟�
 
     // 重啟後：當日額度由 spend.jsonl 重算
     const status = (await mcp.tool("wallet_status")).body;
-    assert.deepEqual([status.today.spent, status.today.paidCalls, status.today.remainingSpend], [(PRICE * 3n).toString(), 3, "0"]);
+    assert.deepEqual([status.today.locked, status.today.remainingLock, status.today.spent, status.today.paidCalls], [CAP.toString(), (USDC(0.7) - CAP).toString(), (PRICE * 3n).toString(), 3]);
     assert.equal(status.ledger.activeMacaroons, 1);
 
     // 重啟後的 MCP server 沒有會話（會話私鑰只在記憶體），歷史與票根在狀態目錄
@@ -358,7 +361,8 @@ test("調低政策後重啟：paid_call 被 POLICY_DAILY_LIMIT 拒絕；重啟�
     .split("\n")
     .map((l) => JSON.parse(l));
   const done = spend.filter((x) => x.state === "done");
-  assert.deepEqual(done.map((x) => [x.kind, x.amount, x.ok, x.seq]), [["paid_call", PRICE.toString(), true, 1], ["paid_call", PRICE.toString(), true, 2], ["paid_call", PRICE.toString(), true, 3]]);
+  assert.deepEqual(done.filter((x) => x.kind === "paid_call").map((x) => [x.amount, x.ok, x.seq]), [[PRICE.toString(), true, 1], [PRICE.toString(), true, 2], [PRICE.toString(), true, 3]]);
+  assert.deepEqual(done.filter((x) => x.kind === "lock").map((x) => [x.amount, x.ok]), [[CAP.toString(), true]]);
   assert.ok(fs.existsSync(path.join(stateDir, "receipts", `${first.macaroonIdHash}.json`)));
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, "sessions.json"), "utf8"))[0].macaroonIdHash, first.macaroonIdHash);
   assert.equal(fs.existsSync(path.join(stateDir, "server.lock")), false, "the lock is released on a clean shutdown");
@@ -374,7 +378,7 @@ test("放寬政策後重啟：新的會話（重啟會多圈存一張憑證）�
     const ledger = await ledgerOf(agent.address);
     assert.deepEqual([ledger.lockedBalance, ledger.activeMacaroons], [(CAP * 2n).toString(), 2], "the restart opened a second credential; the first one is released when it expires and settles");
     const status = (await mcp.tool("wallet_status")).body;
-    assert.deepEqual([status.today.spent, status.today.paidCalls], [(PRICE * 4n).toString(), 4]);
+    assert.deepEqual([status.today.locked, status.today.spent, status.today.paidCalls], [(CAP * 2n).toString(), (PRICE * 4n).toString(), 4]);
     const sessions = (await mcp.tool("list_sessions")).body;
     assert.deepEqual(sessions.sessions.map((s) => [s.calls, s.active]).sort(), [[1, true], [3, false]]);
   } finally {

@@ -53,46 +53,79 @@ test("paid_call：成功時回傳費用、會話、票根狀態與外部內容�
   assert.equal(saved.provider, PROVIDER);
   assert.equal(t.state.loadSessions()[0].calls, 2);
   const history = await t.call("spending_history", {});
-  assert.deepEqual(history.entries.map((e) => [e.kind, e.amount, e.seq, e.ok, e.pending]), [["paid_call", "50000", 2, true, false], ["paid_call", "50000", 1, true, false]]);
+  assert.deepEqual(
+    history.entries.map((e) => [e.kind, e.amount, e.seq, e.ok, e.pending]),
+    [["paid_call", "50000", 2, true, false], ["lock", "500000", null, true, false], ["paid_call", "50000", 1, true, false]],
+    "the credential's lock (its actual maxCap) is its own line"
+  );
+  assert.deepEqual([t.state.totals().locked, t.state.totals().spent], [500000n, 100000n]);
 });
 
-test("當日金額上限：已付金額加上這次的價格超過 daily.maxSpend 時拒絕，agent.call 不會被呼叫", async () => {
-  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000" }, session: { callsPerSession: 2 } }, agentOptions: { callsPerSession: 2 } });
-  await t.call("paid_call", args());
-  await t.call("paid_call", args());
+test("當日圈存總額上限（F2）：今天開過的憑證的圈存總和加上新憑證最壞的圈存超過 daily.maxSpend 時拒絕，即使已付金額很少", async () => {
+  // 每張憑證最壞的圈存 = 單次上限 50000 × 10 次 = 500000
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "800000" } } });
+  const first = await t.call("paid_call", args());
+  assert.equal(first.newSession, true);
+  assert.deepEqual([t.state.totals().locked, t.state.totals().spent], [500000n, 50000n], "locked: the credential's maxCap; spent: one call's price");
+  // 第二張憑證（第一張不能沿用，例如供應商關閉了它）：500000 + 500000 > 800000，已付金額只有 50000 也一樣被拒絕
+  t.agent.sessions.clear();
   const calls = t.agent.calls.length;
   const e = await errorOf(t.call("paid_call", args()));
   assert.equal(e.code, "POLICY_DAILY_LIMIT");
-  assert.match(e.message, /daily\.maxSpend/);
-  assert.equal(t.agent.calls.length, calls, "the SDK was not asked to pay");
-  assert.equal(t.state.totals().spent, 100000n);
-  // 剩下的額度剛好夠一次也可以（邊界）
-  const t2 = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "150000" }, session: { callsPerSession: 3 } }, agentOptions: { callsPerSession: 3 } });
-  await t2.call("paid_call", args());
-  await t2.call("paid_call", args());
-  await t2.call("paid_call", args());
+  assert.match(e.message, /credentials opened today lock 500000 in total; a new one could lock up to 500000/);
+  assert.match(e.message, /daily\.maxSpend 800000/);
+  assert.equal(t.agent.calls.length, calls, "the SDK was not asked to open anything");
+  assert.equal(t.state.entries().filter((x) => x.kind === "lock").length, 1, "the refused credential reserved nothing");
+  assert.equal(t.state.totals().spent, 50000n);
+
+  // 剛好等於上限可以（邊界）；沿用既有會話的呼叫不增加圈存總和，已付金額（最多 500000）也不再用來檢查 daily.maxSpend
+  const t2 = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "500000" } } });
+  for (let i = 0; i < 10; i++) await t2.call("paid_call", args());
+  assert.deepEqual([t2.state.totals().locked, t2.state.totals().spent], [500000n, 500000n]);
+  // 第 11 次：會話的額度用完，要開新憑證：500000 + 500000 > 500000
   assert.equal((await errorOf(t2.call("paid_call", args()))).code, "POLICY_DAILY_LIMIT");
-  assert.equal(t2.state.totals().spent, 150000n);
+  assert.equal(t2.state.totals().locked, 500000n);
 });
 
-test("新開會話前的圈存額度預檢：已付金額加上這張憑證的圈存額度超過 daily.maxSpend 時拒絕（即使這次價格付得起）", async () => {
-  // 價格 0.05、每張憑證 10 次 = 圈存 0.5；當日上限 0.4：付得起一次呼叫，但憑證的圈存額度超過上限
+test("新開會話的圈存額度受 session.callsPerSession 與 session.maxCap 約束；沒有開成的憑證記 0，不確定有沒有開成的照最壞值記", async () => {
+  // 每張憑證 10 次 × 50000 = 500000 超過上限 400000：被拒絕，什麼都沒預留
   const t = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "400000" } } });
   const e = await errorOf(t.call("paid_call", args()));
   assert.equal(e.code, "POLICY_DAILY_LIMIT");
-  assert.match(e.message, /new credential's lock 500000/);
   assert.equal(t.agent.calls.length, 0);
   assert.equal(t.agent.sessions.size, 0, "no credential was opened");
   assert.equal(t.state.entries().length, 0, "nothing was reserved");
-  // 圈存額度受 session.callsPerSession 與 session.maxCap 約束：改成 5 次（0.25）就能開
+  // 改成每張 5 次（250000）就開得成；記進圈存總和的是實際的 maxCap
   const ok = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "400000" }, session: { callsPerSession: 5 } }, agentOptions: { callsPerSession: 5 } });
   assert.equal((await ok.call("paid_call", args())).charged, "50000");
-  // 已經有一張可重用的會話時，不再做圈存額度的預檢（錢在開憑證時已經算過）
-  const reuse = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "600000" } } });
-  await reuse.call("paid_call", args());
-  reuse.policy.daily.maxSpend = "150000";
-  assert.equal((await reuse.call("paid_call", args())).newSession, false);
-  assert.equal(reuse.state.totals().spent, 100000n);
+  assert.equal(ok.state.totals().locked, 250000n);
+  // session.maxCap 先限制：最壞值 min(50000 × 10, 300000) = 300000
+  const capped = makeTools({ patch: { perCall: { maxPrice: "50000" }, session: { maxCap: "300000" }, daily: { maxSpend: "300000" } }, agentOptions: { maxCap: 300000n } });
+  assert.equal((await capped.call("paid_call", args())).session.maxCap, "300000");
+
+  // 開不成（餘額不足）：預留的那一筆完成時改記 0
+  const broke = makeTools({ agentOptions: { available: 0n } });
+  assert.equal((await errorOf(broke.call("paid_call", args()))).code, "INSUFFICIENT_BALANCE");
+  assert.equal(broke.state.totals().locked, 0n);
+  const lock = broke.state.history().find((x) => x.kind === "lock");
+  assert.deepEqual([lock.amount, lock.ok, lock.state], ["0", false, "done"]);
+  // 傳輸層失敗而不知道憑證有沒有簽發：照最壞值記（寧可多算）
+  const unknown = makeTools({ patch: { perCall: { maxPrice: "50000" } } });
+  unknown.agent.failWith = () => new TypeError("fetch failed");
+  await errorOf(unknown.call("paid_call", args()));
+  assert.equal(unknown.state.totals().locked, 500000n);
+  assert.match(unknown.state.history().find((x) => x.kind === "lock").note, /worst case/);
+});
+
+test("沿用的會話被供應商拒絕而換了新會話：新憑證的圈存也記進當日總和，並附警告", async () => {
+  const t = makeTools({ patch: { perCall: { maxPrice: "50000" } } });
+  await t.call("paid_call", args());
+  assert.equal(t.state.totals().locked, 500000n);
+  t.agent.rejectReuse = true; // 供應商不再接受這個會話：SDK 換一張新憑證
+  const r = await t.call("paid_call", args());
+  assert.equal(r.newSession, true);
+  assert.equal(t.state.totals().locked, 1_000000n, "the replacement credential counts too");
+  assert.match(r.warnings.join(" "), /opened; it counts toward today's lock total/);
 });
 
 test("圈存額度取 callsPerSession × 價格與 session.maxCap 的較小者；maxCap 不足以付一次時拒絕", async () => {
@@ -128,25 +161,30 @@ test("每分鐘次數上限：rate.maxPaidCallsPerMinute；一分鐘後恢復", 
   assert.equal((await errorOf(t.call("paid_call", args()))).code, "POLICY_RATE_LIMIT");
 });
 
-test("跨日與重啟：換日後額度恢復；重啟後（新的工具、同一個狀態目錄）當日額度與次數不歸零", async () => {
-  const policyPatch = { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000", maxPaidCalls: 10 }, session: { callsPerSession: 2 } };
-  const t = makeTools({ patch: policyPatch, agentOptions: { callsPerSession: 2 } });
+test("跨日與重啟：換日後圈存總和重新計算；重啟後（新的工具、同一個狀態目錄）當日的圈存總和、已付金額與次數不歸零", async () => {
+  const policyPatch = { perCall: { maxPrice: "50000" }, daily: { maxSpend: "500000", maxPaidCalls: 10 } };
+  const t = makeTools({ patch: policyPatch });
   await t.call("paid_call", args());
-  await t.call("paid_call", args());
+  t.agent.sessions.clear();
   assert.equal((await errorOf(t.call("paid_call", args()))).code, "POLICY_DAILY_LIMIT");
 
   // 重啟：新的 Agent（沒有會話）與新的工具實例，同一個狀態目錄與時鐘
-  const restarted = makeTools({ dir: t.dir, clock: t.clock, patch: policyPatch, agentOptions: { callsPerSession: 2 } });
+  const restarted = makeTools({ dir: t.dir, clock: t.clock, patch: policyPatch });
   const e = await errorOf(restarted.call("paid_call", args()));
   assert.equal(e.code, "POLICY_DAILY_LIMIT");
   assert.equal(restarted.agent.calls.length, 0);
   const status = await restarted.call("wallet_status", {});
-  assert.deepEqual([status.today.spent, status.today.remainingSpend, status.today.paidCalls], ["100000", "0", 2]);
+  assert.deepEqual(
+    [status.today.locked, status.today.remainingLock, status.today.overLockLimit, status.today.spent, status.today.paidCalls],
+    ["500000", "0", false, "50000", 1]
+  );
 
-  // 換日（UTC）：恢復
+  // 換日（UTC）：圈存總和重新計算，舊紀錄仍在
   restarted.clock.ms = Date.parse("2026-11-09T00:00:01Z");
   assert.equal((await restarted.call("paid_call", args())).charged, "50000");
-  assert.equal(restarted.state.totals().spent, 50000n);
+  assert.deepEqual([restarted.state.totals().locked, restarted.state.totals().spent], [500000n, 50000n]);
+  restarted.clock.ms = Date.parse("2026-11-08T23:00:00Z");
+  assert.equal(restarted.state.totals().locked, 500000n, "the earlier day is unchanged");
 });
 
 test("供應商允許清單：不在清單內的供應商一律拒絕，且不會連線；比對前一律 checksum；清單為空時不限制", async () => {
@@ -239,7 +277,7 @@ test("付費失敗的記帳：被供應商拒絕的呼叫不計金額（仍算�
   const down = await runTool(t.byName.paid_call, args(), (x) => x, () => {});
   assert.equal(JSON.parse(down.content[0].text).code, "INTERNAL");
   assert.equal(t.state.totals().spent, 150000n);
-  const last = (await t.call("spending_history", { limit: 1 })).entries[0];
+  const last = (await t.call("spending_history", { limit: 10 })).entries.find((e) => e.kind === "paid_call");
   assert.deepEqual([last.amount, last.ok], ["50000", false]);
 });
 
@@ -287,6 +325,7 @@ test("quote_call：回傳價格、是否在政策內、會話是否可重用；�
   assert.deepEqual([q.pricePerCall, q.withinPolicy, q.session.reusable, q.newSessionLock], ["50000", true, false, "500000"]);
   assert.equal(t.agent.sessions.size, 0);
   assert.equal(t.state.entries().length, 0);
+  assert.deepEqual([q.newSessionWorstLock, q.today.locked, q.today.remainingLock], ["5000000", "0", "20000000"], "the worst case used for the daily check is shown");
   await t.call("paid_call", args());
   const again = await t.call("quote_call", { provider: PROVIDER, path: "/v1/images/generate" });
   assert.deepEqual([again.session.reusable, again.newSessionLock, again.session.current.calls], [true, null, 1]);
@@ -299,7 +338,7 @@ test("wallet_status：帳本、錢包、Gateway 同步狀態、政策與當日�
   const s = await t.call("wallet_status", {});
   assert.deepEqual([s.address, s.chainId, s.ledger.availableBalance, s.wallet.usdc, s.gateway.indexer.status], [t.agent.address, 84532, "100000000", "7000000", "synced"]);
   assert.equal(s.policy.daily.maxSpend, "20000000");
-  assert.deepEqual([s.today.remainingSpend, s.today.remainingTopUp, s.today.overSpendLimit], ["20000000", "10000000", false]);
+  assert.deepEqual([s.today.locked, s.today.remainingLock, s.today.overLockLimit, s.today.spent, s.today.remainingTopUp], ["0", "20000000", false, "0", "10000000"]);
 
   const down = makeTools({
     readWallet: async () => {
@@ -318,12 +357,12 @@ test("wallet_status：帳本、錢包、Gateway 同步狀態、政策與當日�
   assert.ok(!JSON.stringify(d).includes("SECRETKEY") && d.wallet.error.message.includes("<url>"), "RPC URLs are redacted in errors");
   assert.equal(d.ledger.availableBalance, undefined);
 
-  // 政策調低後已超過上限：如實顯示，不把負數截成 0 來掩蓋
-  const over = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "100000" } } });
-  await over.call("paid_call", args({ maxPrice: "50000" })).catch(() => {});
-  over.state.finish(over.state.begin({ kind: "paid_call", provider: PROVIDER, path: "/x", amount: "999999" }), { amount: "999999" });
+  // 政策調低後圈存總和已超過上限：如實顯示（overLockLimit），剩餘額度是 0，不把負數截成 0 來掩蓋
+  const over = makeTools({ patch: { perCall: { maxPrice: "50000" }, daily: { maxSpend: "600000" } } });
+  await over.call("paid_call", args({ maxPrice: "50000" }));
+  over.state.finish(over.state.begin({ kind: "lock", provider: PROVIDER, amount: "999999" }), { amount: "999999" });
   const o = await over.call("wallet_status", {});
-  assert.deepEqual([o.today.overSpendLimit, o.today.remainingSpend], [true, "0"]);
+  assert.deepEqual([o.today.overLockLimit, o.today.remainingLock, o.today.locked], [true, "0", "1499999"]);
 });
 
 test("list_sessions 與 get_receipts：目前的會話加上狀態目錄中的歷史；重啟後票根仍在", async () => {
@@ -353,9 +392,11 @@ test("spending_history：since 與 limit；補充餘額另記一行", async () =
   t.clock.ms += 3600_000;
   await t.call("paid_call", args());
   const all = await t.call("spending_history", {});
-  assert.deepEqual(all.entries.map((e) => e.kind), ["paid_call", "top_up", "paid_call"], "newest first; the top-up that opened the first credential has its own line");
+  assert.equal(all.entries.filter((e) => e.kind === "paid_call").length, 2);
+  for (const kind of ["lock", "top_up"]) assert.ok(all.entries.some((e) => e.kind === kind), kind + " has its own line");
+  assert.ok(all.entries.every((e, i) => i === 0 || Date.parse(all.entries[i - 1].time) >= Date.parse(e.time)), "newest first");
   const since = await t.call("spending_history", { since: "2026-11-08T12:30:00Z" });
-  assert.equal(since.count, 1);
+  assert.ok(since.count >= 1 && since.count < all.count && since.entries.every((e) => Date.parse(e.time) >= Date.parse("2026-11-08T12:30:00Z")));
   assert.equal((await t.call("spending_history", { limit: 1 })).count, 1);
 });
 
@@ -496,7 +537,7 @@ test("F1：開新會話時，預檢用最壞情況（這一次的價格上限 ×
   const t = makeTools({ patch: { daily: { maxSpend: "3000000" } } });
   const e = await errorOf(t.call("paid_call", args()));
   assert.equal(e.code, "POLICY_DAILY_LIMIT");
-  assert.match(e.message, /lock 5000000/);
+  assert.match(e.message, /could lock up to 5000000/);
   assert.equal(t.agent.calls.length, 0);
   // maxPrice 參數把上限收緊到 0.1：最壞值是 1 USDC，開得成；實際的圈存是 0.5
   const ok = await t.call("paid_call", args({ maxPrice: "100000" }));

@@ -99,7 +99,7 @@ async function cmdStatus(_args, env) {
     if (s.gateway.error) info(`Gateway: unavailable (${s.gateway.error.message})`);
     else info(`Gateway indexer: ${s.gateway.indexer ? `${s.gateway.indexer.status}${s.gateway.indexer.reason ? ` (${s.gateway.indexer.reason})` : ""}` : "unknown"}`);
     const d = s.today;
-    info(`Today (UTC ${d.utcDay}): spent ${fmtUsdc(d.spent)} of ${fmtUsdc(d.maxSpend)} (remaining ${fmtUsdc(d.remainingSpend)}), ${d.paidCalls}/${d.maxPaidCalls} paid calls, topped up ${fmtUsdc(d.toppedUp)} of ${fmtUsdc(d.maxTopUp)}`);
+    info(`Today (UTC ${d.utcDay}): credentials lock ${fmtUsdc(d.locked)} of the ${fmtUsdc(d.maxSpend)} limit (remaining ${fmtUsdc(d.remainingLock)}), paid ${fmtUsdc(d.spent)} in ${d.paidCalls}/${d.maxPaidCalls} calls, topped up ${fmtUsdc(d.toppedUp)} of ${fmtUsdc(d.maxTopUp)}`);
     out(s);
   } finally {
     await rt.close();

@@ -117,6 +117,13 @@ class FakeAgent {
         throw e;
       }
       let s = this.sessions.get(provider.address);
+      if (this.rejectReuse && this._usable(s)) {
+        // 供應商不再接受這個會話：SDK 換一張新憑證（測試用）
+        this.rejectReuse = false;
+        this.events.push({ ms: 0, step: "session_rejected", provider: provider.address, reason: "session_closed" });
+        this.sessions.delete(provider.address);
+        s = undefined;
+      }
       const fresh = !this._usable(s);
       if (fresh) {
         // 開會話時 SDK 會再探測一次價格（openPrice 讓測試模擬供應商在詢價之後漲價）
