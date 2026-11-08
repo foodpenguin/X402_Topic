@@ -342,6 +342,44 @@ export const DISPUTE_ABI = [
       },
     ],
   },
+  // ── FE-REQ-03：雙簽罰沒（規格 v3 §6.4、D14；任何人可呼叫） ──
+  {
+    type: 'function',
+    name: 'slashEquivocation',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'reportA', type: 'tuple', components: [{ name: 'macaroonId', type: 'bytes32' }, uint('actualAmount'), uint('reportedAt')] },
+      { name: 'sigA', type: 'bytes' },
+      { name: 'reportB', type: 'tuple', components: [{ name: 'macaroonId', type: 'bytes32' }, uint('actualAmount'), uint('reportedAt')] },
+      { name: 'sigB', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'isEquivocationPunished',
+    stateMutability: 'view',
+    inputs: [{ name: 'macaroonId', type: 'bytes32' }, address('provider')],
+    outputs: [{ type: 'bool' }],
+  },
+  {
+    type: 'function',
+    name: 'getProvenLowerAmount',
+    stateMutability: 'view',
+    inputs: [{ name: 'macaroonId', type: 'bytes32' }, address('provider')],
+    outputs: [{ name: 'proven', type: 'bool' }, uint('amount')],
+  },
+  {
+    type: 'event',
+    name: 'EquivocationSlashed',
+    inputs: [
+      { name: 'macaroonId', type: 'bytes32', indexed: true },
+      { name: 'provider', type: 'address', indexed: true },
+      { name: 'slashAmount', type: 'uint256', indexed: false },
+      { name: 'compensation', type: 'uint256', indexed: false },
+      { name: 'reporter', type: 'address', indexed: true },
+    ],
+  },
 ] as const
 
 const AUTH_TUPLE = {

@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-11-08 · 舉證雙簽（FE-REQ-03）
+
+分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-03；規格 v3 §6.4、D14；合約 `Dispute.slashEquivocation`。
+
+### 新增
+
+- **「支付爭議」頁的「舉證雙簽」**（`EquivocationCard.tsx`，以 `/disputes?slash=<憑證編號>` 開啟）；憑證明細的金額衝突提示加上「舉證雙簽」連結。
+- 第一步「取得並核對簽名」不送交易：以錢包簽名查詢（AuthQuery，使用者或供應商本人）取得 `GET /macaroons/{id}/evidence`，合併證據包裡被接受的回報、`reports`（含被拒絕的衝突回報）與上鏈交易中的那份（從 `Vault.postSettlement` 的 calldata 解出）。在本機以 EIP-712 還原每一份的簽署者，只採用供應商本人簽的，挑出金額最低與最高的一對；金額相同只差回報時間是合法重試，不算雙簽。
+- 讀合約的 `getProvenLowerAmount`、`isEquivocationPunished`（舊版合約沒有時略過）：已罰沒過、或鏈上已記下不高於這次的較低金額時提示，後者停用送出（再舉證不會增加補償）。
+- 第二步核對合約、模擬後送出 `slashEquivocation`，回報罰沒與補償金額。
+- 判定邏輯在 `libs/equivocation.ts`（純函式）；合約 ABI 補上 `slashEquivocation`、兩個讀取函式與 `EquivocationSlashed` 事件。
+
+### 驗證
+
+- 單元測試新增 6 項（`equivocation.test.mjs`）：以 `Backend/test/fixtures/evidence-export-v1.json` 確認 UsageReport 的 EIP-712 與後端一致（證據檔的供應商簽名都還原成供應商）；以測試金鑰簽出多份回報，確認挑出最低與最高金額、重試不算雙簽、他人簽名／其他憑證／竄改的回報被排除；從 `postSettlement` 的 calldata 取出指定憑證的回報；`slashEquivocation` 參數可原樣解回。`npm test` 235／235、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器（假 Gateway）：`/disputes?slash=…` 顯示卡片；沒有連接錢包時兩個按鈕停用並提示連接錢包。
+- 未驗證：錢包簽名查詢與實際舉證（需要 Privy App ID 與真實的雙簽資料）。
+
+### 限制
+
+- 憑證明細的「金額衝突」只在上鏈金額與 Gateway 接受的不同時出現；Gateway 只拒絕了衝突回報、尚未上鏈的情況不會標示，需要自行開啟 `/disputes?slash=<憑證編號>`。
+- 取得回報需要 Gateway；Gateway 停機時無法在這裡舉證。
+
 ## 2026-11-08 · 以證據檔挑戰付款人的 Exit（FE-REQ-02）
 
 分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-02；規格 v3 §3「Exit 與結算」；合約 `ExitManager.challenge`／`_validateChallenge`。

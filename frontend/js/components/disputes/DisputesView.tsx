@@ -20,6 +20,7 @@ import { isNotFound } from '@/libs/api/errors'
 import AccountBar from '@/js/components/account/AccountBar'
 import { Field, when } from '@/js/components/credentials/shared'
 import PageHeader from '@/js/components/PageHeader'
+import EquivocationCard from '@/js/components/disputes/EquivocationCard'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { useActionGate } from '@/js/components/tx/ActionGate'
@@ -678,6 +679,7 @@ export default function DisputesView() {
   const c = useConsole()
   const params = useSearchParams()
   const openId = params?.get('open')?.trim() || null
+  const slashId = params?.get('slash')?.trim() || null
   const [side, setSide] = useState<Side>('user')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<string | null>(params?.get('id')?.trim() || null)
@@ -711,6 +713,7 @@ export default function DisputesView() {
 
         {c.offline && <OfflineDisputePanel />}
         {openId && !c.offline && <OpenDisputeForm key={openId} macaroonId={openId} onDone={() => undefined} />}
+        {slashId && <EquivocationCard key={slashId} macaroonId={slashId} />}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <section className="card overflow-hidden" aria-label={t("爭議清單")}>
