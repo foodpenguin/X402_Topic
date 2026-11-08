@@ -20,6 +20,7 @@ const NAV = lazy(() => ([
   { href: '/docs/whitepaper', label: t("協議說明") },
   { href: '/docs/api', label: t("API 參考") },
   { href: '/docs/audit', label: t("安全與審查") },
+  { href: '/docs/privacy', label: t("隱私說明") },
   { href: '/docs/changelog', label: t("更新紀錄") },
 ]))
 

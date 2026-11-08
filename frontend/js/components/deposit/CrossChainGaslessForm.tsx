@@ -212,7 +212,7 @@ export default function CrossChainGaslessForm({
         throw new FlowError(t("代送沒有完成（{0}）。資金沒有變動{1}。", r.status, r.lastError ? t("：{0}", r.lastError.slice(0, 120)) : ''))
       }
       // 結果未知：保留請求編號，重新整理後繼續追蹤；不能當成失敗而再簽一次
-      throw new FlowError(t("代送等待逾時，結果還不確定。授權過期前仍可能被送出；重新整理會繼續追蹤，請先不要重新簽名。"))
+      throw new FlowError(t("代送等待逾時，結果還不確定。授權過期前仍可能被送出；重新整理或到「鏈上活動」的代送紀錄都能繼續追蹤，請先不要重新簽名。"))
     })
     // 燒毀已上鏈，資金已經離開錢包：清掉輸入，避免誤以為沒送出而再入金一次
     setAmountText('')

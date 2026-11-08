@@ -50,6 +50,48 @@
 
 - 清單只存在這個瀏覽器，換瀏覽器或清除網站資料前要先匯出；協議不確認一個地址是不是你的代理。
 - 摘要顯示的是你附到代理的政策，不代表代理機器上實際使用的檔案。
+
+---
+
+## 2026-11-08 · 隱私說明頁（FE-REQ-10）
+
+分支 `feat/fe-privacy-page`。依據：BACKLOG FE-REQ-10；D18（既有公開讀取端點維持公開並記錄隱私影響）；`Backend/docs/Gateway_interface.yaml` 各端點的認證方式；`foundry/src/interface` 的事件定義。
+
+### 新增
+
+- **文件新增「隱私說明」**（`/docs/privacy`），排在「安全與審查」之後；文件導覽、頁尾「開發者」與文件概覽的指南卡片都加上連結。內容：
+  - 公開的讀取端點：知道地址就能讀到的餘額、憑證、鏈上活動、Exit、爭議、跨鏈入金與代送紀錄（逐一列出端點）。
+  - 需要本人簽名的資料：單張與整批的結算證據要先以錢包簽 `AuthQuery`，簽名 5 分鐘後失效、不授權資金操作。
+  - 鏈上公開的資訊：入金、逐筆結算（事件與交易內容中的完整授權與用量回報）、出金、Exit、爭議、供應商註冊與跨鏈入金。
+  - 不經手的資料：服務內容、私鑰；以 Email 登入時 Email 由 Privy 處理，本網站與 Gateway 只拿到錢包地址。
+  - 存在瀏覽器的資料：依前端實際寫入 localStorage／sessionStorage 的項目列出用途與保存期間。
+  - 為什麼不加認證（D18）與降低曝露的作法。
+- `docs/STRUCTURE.md` 加上這個路由。
+- 順帶：CHANGELOG 的 2026-11-08「代送紀錄」補上 PR #30。
+
+### 驗證
+
+- `npm test` 240／240（含英文翻譯完整性）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器：導覽順序與章節編號正確；375px 寬沒有水平溢出；英文版主文沒有殘留中文。
+
+## 2026-11-08 · 代送紀錄（FE-REQ-06）
+
+分支 `feat/fe-relay-history`（PR #30）。依據：BACKLOG FE-REQ-06；規格 v3 §13.4；`GET /user/{address}/gasless/requests`。
+
+### 新增
+
+- **「鏈上活動」頁的「代送紀錄」**（`activity/RelayHistory.tsx`）：免 gas 入金、跨鏈燒毀與代送出金的請求，每筆顯示類型、金額／手續費／實收、階段、交易連結（跨鏈燒毀連到來源鏈的瀏覽器）、由他人送出的標示與失敗原因；跨鏈燒毀完成後連到跨鏈入金頁看到帳。分頁每頁 10 筆。
+- **階段判定**（`libs/relay-status.ts`，純函式）：Gateway 的 `CONFIRMED` 只是 1 個確認，不等於完成。未 `finalized` 為「等待最終確定」；之後入金看 `credit.ledgerApplied`、燒毀看 `burn.crossChainDepositId`、出金看 `withdrawal.status = USED`。失敗、過期、取消都標示「資金沒有變動」；不認得的狀態繼續追蹤，不當成完成。出金紀錄為 `NEEDS_REVIEW` 時提示聯絡營運者。
+- 有未完成的請求時每 10 秒更新，全部完成後每 60 秒（`POLL_INTERVAL_MS.relayListActive／relayListIdle`）。
+- 免 gas 入金、跨鏈免 gas 燒毀與代送出金逾時時，訊息改為指向「鏈上活動」的代送紀錄。
+- `fetchUserRelayRequests`、`parseRelayRequestList`：單筆格式錯誤時整頁視為無效，不默默少一筆。
+
+### 驗證
+
+- 單元測試新增 5 項（`relay-status.test.mjs`）：各狀態與種類的階段、CONFIRMED 未 finalized 不算完成、終態與未知狀態、清單解析與壞資料。`npm test` 240／240、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器（假 Gateway 加上四種階段的測試資料）：四筆的階段、金額、交易連結（燒毀連到 Ethereum Sepolia 的瀏覽器）、他人送出與失敗原因皆正確；有未完成的請求時顯示「自動更新中」。
+- 未驗證：真實 Gateway 的回應與實際代送。
+
 ## 2026-11-08 · 舉證雙簽（FE-REQ-03）
 
 分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-03；規格 v3 §6.4、D14；合約 `Dispute.slashEquivocation`。

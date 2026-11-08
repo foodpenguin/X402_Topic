@@ -11,6 +11,7 @@ const GUIDES = lazy(() => ([
   { href: '/docs/whitepaper', title: t("協議說明"), body: t("角色、時間線、簽名、帳本、爭議、Exit 與跨鏈入金的規則。") },
   { href: '/docs/api', title: t("API 參考"), body: t("Gateway 的端點、金額格式、錯誤碼與限流。") },
   { href: '/docs/audit', title: t("安全與審查"), body: t("已驗證的項目、內部審查紀錄、信任假設與已知限制。") },
+  { href: '/docs/privacy', title: t("隱私說明"), body: t("公開的讀取端點、鏈上可推得的資訊，以及哪些資料需要本人簽名。") },
   { href: '/docs/changelog', title: t("更新紀錄"), body: t("協議、合約、後端與前端的主要里程碑。") },
 ]))
 

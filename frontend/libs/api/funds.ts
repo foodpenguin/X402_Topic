@@ -652,6 +652,33 @@ export async function submitGaslessBurn(payload: GaslessBurnSubmission, options:
   return parseRelayRequest(body, requestId)
 }
 
+export interface RelayRequestList {
+  data: RelayRequest[]
+  pagination: Pagination
+}
+
+/**
+ * `GET /user/{address}/gasless/requests`：付款人、出金帳戶或受益人為此地址的代送請求（FE-REQ-06）。
+ * 單筆格式錯誤時整頁視為無效：清單是用來追蹤資金的，不能默默少一筆。
+ */
+export async function fetchUserRelayRequests(
+  address: string,
+  args: { page: number; pageSize: number },
+  options: FetchOptions = {}
+): Promise<RelayRequestList> {
+  const { body, requestId } = await apiGet(`/user/${requireAddress(address)}/gasless/requests`, {
+    ...options,
+    query: { page: Math.max(1, Math.floor(args.page)), pageSize: Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(args.pageSize))) },
+  })
+  return parseRelayRequestList(body, requestId)
+}
+
+export function parseRelayRequestList(body: unknown, requestId: string | null = null): RelayRequestList {
+  const rec = check.asRecord(body, 'relayRequests', requestId)
+  if (!Array.isArray(rec.data)) check.invalid('data', requestId)
+  return { data: (rec.data as unknown[]).map((x) => parseRelayRequest(x, requestId)), pagination: parsePagination(rec.pagination, requestId) }
+}
+
 export async function fetchRelayRequest(id: string, options: FetchOptions = {}): Promise<RelayRequest> {
   if (!/^[0-9a-fA-F-]{36}$/.test(id)) throw new ApiError({ kind: 'config', message: t("代送請求編號格式錯誤，請求未送出") })
   const { body, requestId } = await apiGet(`/gasless/requests/${id}`, options)

@@ -81,6 +81,7 @@ frontend/
 |-----|------|----------|
 | `/` | `index_html/home/page.tsx` | 首頁（主標下方顯示計畫完整名稱；右側 `home/CredentialMachine.tsx` 為示意動畫） |
 | `/console` | `index_html/console-entry/page.tsx` | 主控台入口：選身分 → 連接錢包 → 進入 `/dashboard` 或 `/provider-dashboard` |
+| `/docs/privacy` | `index_html/docs/privacy/page.tsx` | 隱私說明（FE-REQ-10）：公開的讀取端點、需要本人簽名的證據、鏈上公開的資訊、不經手的資料與瀏覽器裡的資料（D18） |
 | `/docs/about` | `index_html/docs/about/page.tsx` | 關於本計畫（完整名稱、目標、系統組成、預期與實測）；舊網址 `/about` 轉址至此 |
 | `/providers` | `index_html/providers/page.tsx` | `providers/ProvidersView.tsx` |
 | `/docs`、`/docs/*`、`/docs/changelog` | `index_html/docs/**` | `docs/DocsLayout.tsx`；更新紀錄的舊網址 `/blog` 轉址至 `/docs/changelog`（`next.config.mjs` 的 `redirects`） |
