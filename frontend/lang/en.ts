@@ -1703,6 +1703,8 @@ export const EN: Record<string, string> = {
   "預估最少入帳": "Estimated minimum credit",
   "這兩項功能已在測試網以 API 與 SDK 驗證。本網站的入金頁提供同鏈與跨鏈的 Gasless 與 Zap、出金頁提供免費代送；網站的錢包流程尚未以真實錢包完整驗收。 Zap 送出前會以建置時釘選的 QuoterV2 在瀏覽器獨立估價，核對最少收到的金額；沒有釘選時正式建置停用 Zap。": "Both have been verified on testnet through the API and SDK. On this site, the deposit page offers same-chain and cross-chain Gasless and Zap, and the withdrawal page offers free relaying; the site's wallet flows have not been fully accepted with a real wallet. Before sending, Zap independently quotes in the browser with the QuoterV2 pinned at build time to check the minimum received; without a pin, production builds disable Zap.",
   "跨鏈的免 gas 與 Zap": "Cross-chain no-gas and Zap",
+  "主控台新增「代理錢包」頁：登記代理、查看每個代理的餘額與活動、替代理入金、產生預算政策檔；尚待以真實錢包實際入金": "The console adds an Agent wallets page: register agents, see each agent's balance and activity, deposit for an agent, and generate a budget policy file; an actual deposit with a real wallet is still pending",
+  "AI 代理可以透過 MCP server 查價與付費呼叫 API；每日圈存總額、單次價格與呼叫頻率的上限由程式強制，代理無法自行放寬": "AI agents can quote and pay for API calls through an MCP server; the program enforces the limits on today's total credential lock, the price per call and the call rate, and the agent cannot raise them",
   "跨鏈入金頁新增付款方式：在來源鏈免 gas 簽名授權，或一筆交易把其他代幣換成 USDC 後燒毀；尚待以真實錢包實際入金": "The cross-chain deposit page adds payment methods: sign a no-gas authorization on the source chain, or swap other tokens to USDC and burn them in one transaction; an actual deposit with a real wallet is still pending",
   "跨鏈設定尚未載入": "The cross-chain settings have not loaded yet",
   "向 Gateway 登記入金": "Register the deposit with the Gateway",

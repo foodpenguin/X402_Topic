@@ -1,15 +1,12 @@
 # X402 跨鏈微支付協議 — 介面設計總覽文件
 
-> **v3 狀態（2026-10-04）**：本文件的 v2 內容保留作為架構背景與歷史審查紀錄。協議規則（時間窗、簽名、逐筆結算、爭議、Exit、帳本）
-> 已由 [Protocol_Spec_v3.md](./Protocol_Spec_v3.md) 取代；端點以 [Gateway_interface.yaml](./Gateway_interface.yaml)、Redis 以
-> [Redis_key_struct.txt](./Redis_key_struct.txt) 為準；切換與恢復見 [Runbook_v3_Cutover.md](./Runbook_v3_Cutover.md)，供應商整合見
-> [Provider_Guide_v3.md](./Provider_Guide_v3.md)。與本文件衝突時以上述文件為準。
+> **閱讀順序（2026-11-08 更新）**：先讀 [§0 目前架構（v3）](#0-目前架構v32026-11-08)，那是現況。§1 以後是 **v2 的設計與歷史審查紀錄**，
+> 保留作為背景；其中的架構圖、合約清單、端點數、Redis 熱帳本、WebSocket、ERC-4337 與跨鏈設計大多已不適用（差異見 §0.4）。
+> 規則與介面的權威來源：協議規則以 [Protocol_Spec_v3.md](./Protocol_Spec_v3.md)、端點以 [Gateway_interface.yaml](./Gateway_interface.yaml)、
+> Redis 以 [Redis_key_struct.txt](./Redis_key_struct.txt) 為準；切換與恢復見 [Runbook_v3_Cutover.md](./Runbook_v3_Cutover.md)，
+> 供應商整合見 [Provider_Guide_v3.md](./Provider_Guide_v3.md)。與本文件衝突時以上述文件為準。
 >
-> 本文件中已不適用於 v3 的部分：Redis 熱帳本與 Lua 記帳（改為 PostgreSQL 權威帳本）、HMAC Macaroon（改為 ECDSA 附署的
-> PaymentPayload）、`postSettlementBatch` 與 Merkle 批次（改為逐筆 `postSettlement`）、`ROLE_SETTLEMENT`（結算無須許可）、
-> Gateway 代理的爭議寫入端點、內部 webhook、Gas 代付與跨鏈 Solver（本階段凍結，D10／D11）。
->
-> F16～F20 的 v3 實作與本機驗證證據（公開測試網尚未驗證）：
+> F16～F20 的 v3 實作與本機驗證證據（之後也在 Base Sepolia 以 t01～t06 驗證過；見 §0.5 關於測試網合約版本的說明）：
 >
 > | 項目 | v3 實作 | 本機證據 |
 > |------|---------|----------|
@@ -19,6 +16,144 @@
 > | F19 Exit | 挑戰需未結算且在結算期限內、保留額自領取當下餘額扣除、申報額不得超過餘額 | `foundry/test/ExitManager.t.sol`；`e06`、`e10` |
 > | F20 爭議綁定結算紀錄 | 只能對鏈上逐筆結算紀錄開爭議，72 小時窗口，必定可結案 | `foundry/test/Dispute.t.sol`；`e09` |
 
+---
+
+## 0. 目前架構（v3，2026-11-08）
+
+本節描述目前程式的實際組成（基準：`FP` 分支 2026-11-08）。細節規則一律以 [Protocol_Spec_v3.md](./Protocol_Spec_v3.md) 為準，這裡只做導覽。
+
+### 0.1 架構圖
+
+```mermaid
+graph TD
+    classDef client fill:#E3F2FD,stroke:#1E88E5,color:#0D47A1
+    classDef gateway fill:#F3E5F5,stroke:#8E24AA,color:#4A148C
+    classDef db fill:#FFF3E0,stroke:#FB8C00,color:#E65100
+    classDef chain fill:#E8F5E9,stroke:#43A047,color:#1B5E20
+    classDef provider fill:#E0F7FA,stroke:#00ACC1,color:#006064
+    classDef ext fill:#FFFDE7,stroke:#FBC02D,color:#F57F17
+
+    subgraph Clients["使用者端"]
+        WEB["前端 Settle402<br/>官網＋主控台（含代理錢包頁 /agents）"]:::client
+        AGENT["AI 代理<br/>sdk/agent 無頭代理<br/>或 examples/agent-mcp（MCP server）"]:::client
+    end
+
+    subgraph Provider["供應商（服務內容與傳輸自行決定）"]
+        PMW["sdk/provider<br/>驗憑證、會話、回報、證據保存、自行結算"]:::provider
+    end
+
+    subgraph GW["Gateway（Backend/src）"]
+        API["API /v1（Express）"]:::gateway
+        IDX["Indexer（只用 safe 區塊）"]:::gateway
+        WK["workers：settlementPoster、expiryCron、reclaimCron、reconciliation、<br/>exitChallenger、outboxWorker、gaslessRelayer、<br/>cctpWatcher、solverBot、cctpRelayer"]:::gateway
+    end
+
+    subgraph Store["資料"]
+        PG["PostgreSQL<br/>權威鏈下帳本（D8）"]:::db
+        RD["Redis<br/>可重建的投影與限流"]:::db
+    end
+
+    subgraph Chain["目標鏈（Base Sepolia 84532）"]
+        VAULT["Vault（UUPS）"]:::chain
+        REG["Registry"]:::chain
+        DIS["Dispute"]:::chain
+        EXIT["ExitManager"]:::chain
+        SOLV["Solver（CCTP V2）"]:::chain
+        DR["DepositRouter（無 owner、不可升級）"]:::chain
+    end
+
+    subgraph Src["來源鏈（Ethereum Sepolia）"]
+        SR["SourceRouter（無 owner、不可升級）"]:::chain
+        TM["Circle TokenMessengerV2"]:::ext
+    end
+
+    IRIS["Circle Iris（證明服務）"]:::ext
+    UNI["Uniswap v3"]:::ext
+
+    WEB -->|"REST"| API
+    AGENT -->|"REST（prepare／簽發憑證、餘額、Gasless）"| API
+    AGENT ==>|"x402 v2 HTTP：PAYMENT-SIGNATURE＋會話／Voucher"| PMW
+    PMW -->|"用量回報、證據"| API
+    PMW -.->|"Gateway 停機：自行 postSettlement"| VAULT
+    WEB -.->|"入金、出金、Exit、爭議、depositFor（替代理入金）"| VAULT
+    WEB -.-> EXIT
+    WEB -.-> DIS
+
+    API <--> PG
+    API <--> RD
+    IDX -->|"事件套用"| PG
+    IDX -.->|"讀事件"| VAULT
+    WK -->|"逐筆 postSettlement（附署）"| VAULT
+    WK -->|"代送 EIP-3009 授權"| DR
+    WK -->|"代送跨鏈燒毀"| SR
+    WK -->|"墊付、報銷"| SOLV
+    WK -->|"取證明"| IRIS
+
+    DR -->|"depositFor"| VAULT
+    DR --> UNI
+    SR --> UNI
+    SR --> TM
+    TM -.->|"CCTP 訊息"| SOLV
+    SOLV -->|"depositFor"| VAULT
+    DIS --> VAULT
+    DIS --> REG
+    EXIT --> VAULT
+```
+
+### 0.2 組成
+
+| 層 | 元件 | 位置 | 說明 |
+|---|---|---|---|
+| 合約 | Vault、Registry、Dispute、ExitManager | `foundry/src/` | UUPS 可升級（D21）；Vault 只持有 USDC（D9）；逐筆結算與 Exit 不受 pause（D16） |
+| 合約 | Solver | `foundry/src/Solver.sol` | CCTP V2 墊付與報銷（D11 修訂）；入帳一律經 `Vault.depositFor`，不持有 Vault 角色 |
+| 合約 | DepositRouter、SourceRouter | `foundry/src/` | Gasless（EIP-3009）與 Zap 的周邊合約（D10 修訂、規格 §13、§14）；無 owner、不可升級、不持有 Vault 角色 |
+| 合約 | PaymentGateway | `foundry/src/PaymentGateway.sol` | 停用：`ROLE_PAYMENT_GATEWAY` 不授予（D10） |
+| Gateway | API | `Backend/src/api/` | `/v1` 下約 40 條路徑（以 OpenAPI 為準）；簽發憑證（ECDSA 附署的 x402 v2 PaymentPayload）、帳本查詢、出金 proof、Gasless 代送、Zap 報價、跨鏈入金、x402 facilitator 端點 |
+| Gateway | Indexer | `Backend/src/indexer/` | 只用 `safe` 區塊、偵測重組（D20）；掃描進度與套用進度分開 |
+| Gateway | workers | `Backend/src/workers/` | 每小時有界批次結算（D19；交易重送狀態機見規格 §17）、到期、圈存回收、對帳、Exit 挑戰、outbox、Gasless 代送、跨鏈監看／墊付／轉送 |
+| 資料 | PostgreSQL、Redis | `Backend/prisma/`、`Backend/src/redis/` | PG 是權威帳本；Redis 是可重建的投影與限流（D8） |
+| 參考實作 | `sdk/provider` | `Backend/sdk/provider/` | 供應商 middleware：離線驗憑證、會話協議（§15）、用量回報、證據保存（FileStore）、Gateway 停機時自行結算 |
+| 參考實作 | `sdk/agent` | `Backend/sdk/agent/` | 無頭代理：發現、詢價、圈存、呼叫、核對票根、依政策補充餘額；只依賴 ethers 與 Node 內建模組 |
+| 參考實作 | `examples/agent-mcp` | `Backend/examples/agent-mcp/` | 代理錢包的 MCP server（stdio）：把 `sdk/agent` 包成 8 個工具，預算上限由程式強制；另有給人用的命令列（`init`、`withdraw`、`sweep`…）。見 [README](../examples/agent-mcp/README.md) 與 [規劃](../../AGENT_WALLET_PLAN_2026-11.md) |
+| 參考實作 | 其他示範 | `Backend/examples/` | `provider-server.js`、`agent-demo.js`、`logging-proxy.js` |
+| 前端 | Settle402 | `frontend/` | 官網與主控台：總覽、憑證、活動、代理錢包、入金（錢包／Gasless／跨鏈／Zap）、出金、Exit、爭議、供應商後台；結構見 [STRUCTURE.md](../../frontend/docs/STRUCTURE.md) |
+
+### 0.3 主要流程（索引）
+
+| 流程 | 規則 |
+|---|---|
+| 入金（同鏈、Gasless、Zap、跨鏈） | 規格 §12～§14 |
+| 簽名、憑證簽發與狀態、會話、Voucher、票根 | 規格 §4、§8、§15 |
+| 用量回報與兩階段結算（寬限期後供應商可自行送鏈） | 規格 §3、§5、§9（D13、D14） |
+| 結算交易的重送與加價 | 規格 §17 |
+| 爭議 | 規格 §6（D1～D3、D5） |
+| Exit（含挑戰與釋放） | 規格 §1、§3 |
+| 鏈下帳本與 Indexer | 規格 §7、§10 |
+| 代理的預算上限 | `examples/agent-mcp/README.md`。因為鏈上結算不驗證 Voucher（規格 §15），代理端的每日上限以「當日開出的憑證圈存總額」計算，而不是已付金額 |
+
+### 0.4 與 §1 以後（v2）的主要差異
+
+| v2 的內容 | 目前 |
+|---|---|
+| Redis 熱帳本、Lua 記帳 | PostgreSQL 權威帳本，Redis 只是投影（D8） |
+| HMAC Macaroon | ECDSA 附署的 x402 v2 PaymentPayload（名稱沿用 macaroon） |
+| `postSettlementBatch`、Merkle 批次 | 逐筆 `postSettlement`，以 `macaroonId` 防重放（D13） |
+| `ROLE_SETTLEMENT` | 結算無須許可，階段一需 Gateway 結算附署（D14） |
+| `IPaymentGateway`、ERC-4337（§2.3、§11） | 停用；Gasless 改用 EIP-3009 加無特權代送者（D10 修訂、規格 §13） |
+| `ICrossChainSettlement`、見證者報銷（§2.4、§8） | 已移除；改為 CCTP V2 加 Solver 墊付（D11 修訂、規格 §12） |
+| WebSocket 事件（§7）、內部 webhook | 沒有實作；前端以 REST 輪詢 |
+| 「22 個端點」（§3） | 約 40 條路徑，以 OpenAPI 為準 |
+| x402 相容性結論（§10） | 已不成立：本專案的 `batch-settlement` 與官方 2026-05 合併的同名 scheme 內容不同，無法互通。見審查報告 `REVIEW_DOCS_X402_2026-11.md`（分支 `claude/lucid-thompson-gnaym6`） |
+
+### 0.5 部署與信任假設
+
+- 測試網：目標鏈 Base Sepolia（`chainId=84532`，部署區塊 47719129），來源鏈 Ethereum Sepolia。**目前部署的合約早於 2026-10-27 的修正**（FIX_PLAN 階段 3：Exit 挑戰釋放、雙簽補償、代送同意防重放），要重新部署才會反映；見 FIX_PLAN §7.6。
+- 治理：單一 EOA owner，沒有 timelock（D17：測試網不部署），未經第三方審計。owner 可以升級、改派角色、更換附署者，等同能影響結算與 Exit；主網門檻見 TODO（TASK-SC-08、TASK-SC-12）。
+- 主網：尚未部署，也沒有主網部署工具。
+
+---
+
+> 以下 §1～§15 為 v2（2026-07-16）的設計與歷史審查紀錄。
 
 > **版本**: v2.0  
 > **最後更新**: 2026-07-16  
@@ -48,7 +183,8 @@
 
 ## 目錄
 
-1. [系統架構總覽](#1-系統架構總覽)
+0. [目前架構（v3，2026-11-08）](#0-目前架構v32026-11-08)（現況）
+1. [系統架構總覽](#1-系統架構總覽)（以下為 v2 歷史內容）
 2. [智能合約介面 (區塊鏈層)](#2-智能合約介面)
 3. [Gateway API 介面 (後端層)](#3-gateway-api-介面)
 4. [資料庫 Schema (持久化層)](#4-資料庫-schema)

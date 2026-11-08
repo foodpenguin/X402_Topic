@@ -7,7 +7,7 @@
 
 ## 2026-11-08 · 代理錢包頁的審查後修正
 
-分支 `feat/agent-wallet`（尚未合併）。
+分支 `feat/agent-wallet`，2026-11-08 已併入 `FP`（尚未合併到 main）。
 
 ### 修正
 
@@ -22,7 +22,7 @@
 
 ## 2026-11-08 · 主控台「代理錢包」頁（/agents）
 
-分支 `feat/agent-wallet`（尚未合併）。依據：[AGENT_WALLET_PLAN_2026-11.md](../../AGENT_WALLET_PLAN_2026-11.md) §4；階段 A 的 MCP server 在 `Backend/examples/agent-mcp/`。
+分支 `feat/agent-wallet`，2026-11-08 已併入 `FP`（尚未合併到 main）。依據：[AGENT_WALLET_PLAN_2026-11.md](../../AGENT_WALLET_PLAN_2026-11.md) §4；階段 A 的 MCP server 在 `Backend/examples/agent-mcp/`。
 
 ### 新增
 
@@ -276,7 +276,7 @@
 
 ## 2026-11-05 · 修正網站文案：測試網版本、測試數、管理者權限與外部依賴
 
-依據：審查報告（`origin/claude/lucid-thompson-gnaym6` 的 `REVIEW_DOCS_X402_2026-11.md`）A-H1、A-M1、A-L4、A-L5、A-L10、A-L11，逐項對照合約、鏈上 bytecode 與 CI 紀錄後修改。分支 `fix/site-copy`，尚未合併。
+依據：審查報告（`origin/claude/lucid-thompson-gnaym6` 的 `REVIEW_DOCS_X402_2026-11.md`）A-H1、A-M1、A-L4、A-L5、A-L10、A-L11，逐項對照合約、鏈上 bytecode 與 CI 紀錄後修改。分支 `fix/site-copy`，已由 PR #24 合併。
 
 ### 修改
 
@@ -296,7 +296,7 @@
 
 ## 2026-11-04 · 語言切換（繁體中文／English）、主控台版面與像素頭像
 
-依據：使用者 2026-11-03～11-04 的要求（主控台各頁依設計稿調整、供應商圖示、頂部列排列、完成所有頁面的語言切換）。分支 `feat/style-v2-roast`，尚未合併。
+依據：使用者 2026-11-03～11-04 的要求（主控台各頁依設計稿調整、供應商圖示、頂部列排列、完成所有頁面的語言切換）。分支 `feat/style-v2-roast`，已由 PR #23 合併。
 
 ### 合併 main
 
@@ -375,7 +375,7 @@
 
 ## 2026-11-03 · 視覺風格 v2.2「街機帳本 × 焙火」、主控台入口與互動元件
 
-依據：使用者 2026-10-26～11-03 在 Claude Design 畫布「Settle402 復古街機帳本設計稿」逐項確認的設計（風格規格見 [STYLE_DESIGN.md](STYLE_DESIGN.md)）。分支 `feat/style-v2-roast`，尚未合併。
+依據：使用者 2026-10-26～11-03 在 Claude Design 畫布「Settle402 復古街機帳本設計稿」逐項確認的設計（風格規格見 [STYLE_DESIGN.md](STYLE_DESIGN.md)）。分支 `feat/style-v2-roast`，已由 PR #23 合併。
 
 ### 修改
 
@@ -419,7 +419,7 @@
 
 ---
 
-## 2026-10-29 · 第三輪審查 T-7、T-8、T-10：Exit 頁的鏈上狀態在同一個區塊讀取（尚未合併）
+## 2026-10-29 · 第三輪審查 T-7、T-8、T-10：Exit 頁的鏈上狀態在同一個區塊讀取（已由 PR #22 合併）
 
 - T-8：Exit 頁原本只把被挑戰的項目釘在某個區塊，`getExit`、可用餘額、未釋放的挑戰上限與清單仍讀 latest，可能混到不同區塊的狀態。
   改由 `libs/exit-read.ts` 的 `readExitSnapshot`：先讀目前的區塊，Exit、`getExitWindow`、可用餘額、`getOutstandingChallenged`、`getChallengedIds`、
@@ -434,7 +434,7 @@
 
 ---
 
-## 2026-10-29 · 第二輪審查後修正 S-8：Exit 頁讀取被挑戰的項目（尚未合併）
+## 2026-10-29 · 第二輪審查後修正 S-8：Exit 頁讀取被挑戰的項目（已由 PR #22 合併）
 
 - 所有合併呼叫與逐筆補讀都以同一個 blockNumber 讀取（ExitView 傳入讀取時的區塊），不會混到不同區塊的狀態。
 - 某一批合併呼叫失敗時只把那一批改成逐筆讀取，其他批次的結果保留；逐筆讀取時每個項目的兩個呼叫並行，同時處理 10 個項目（與改用 Multicall3 之前相同）。
@@ -443,7 +443,7 @@
 
 ---
 
-## 2026-10-29 · 審查後修正 R-9：Exit 頁合併讀取被挑戰的項目（尚未合併）
+## 2026-10-29 · 審查後修正 R-9：Exit 頁合併讀取被挑戰的項目（已由 PR #22 合併）
 
 - Exit 頁原本對每個被挑戰的項目各呼叫一次 `ExitManager.getChallengeInfo` 與 `Vault.isSettled`，項目多時會被公開 RPC 限流。
   改由 `libs/exit-read.ts` 的 `readChallengeItems`：鏈上有 Multicall3（標準位址 `0xcA11…CA11`）時每 100 個項目合併成一次 `eth_call`；
@@ -453,7 +453,7 @@
 
 ---
 
-## 2026-10-27 · 錯誤修正：釘選部署位址、離線退路、證據匯出、Zap 報價核對（尚未合併）
+## 2026-10-27 · 錯誤修正：釘選部署位址、離線退路、證據匯出、Zap 報價核對（已由 PR #22 合併）
 
 依據：根目錄 `FIX_PLAN_2026-10-27.md` 的前端項目（審查報告 `CODE_REVIEW_2026-10-27.md`）。只改既有頁面的行為與必要的狀態提示，沒有新增頁面或視覺改版。對照表見 [REDESIGN_2026-10.md](REDESIGN_2026-10.md) §8。
 

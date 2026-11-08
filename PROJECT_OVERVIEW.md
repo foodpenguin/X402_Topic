@@ -1,5 +1,9 @@
 # 專案理解筆記與待確認發現（2026-10-27）
 
+> **這是 2026-10-27 的快照，之後沒有更新。** 目前的架構與組成見 [介面設計總覽 §0](Backend/docs/X402_Interface_Design.md#0-目前架構v32026-11-08)。
+> 之後的主要變更：FIX_PLAN 的修正（PR #22，2026-11-02）、跨鏈的免 gas 與 Zap 介面（PR #26）、代理錢包的 MCP server 與主控台頁（2026-11-08，在 `FP`）。
+> 下面第 5 節的發現，處理結果見 FIX_PLAN 與 TODO。
+
 > 唯讀盤點的紀錄：閱讀文件與程式，**未修改產品程式、未執行 build／測試、未部署或送交易**。基準 commit `aeaf7e9`。
 > 程式審查結果見 [CODE_REVIEW_2026-10-27.md](CODE_REVIEW_2026-10-27.md)。修正規劃與核對結果見 [FIX_PLAN_2026-10-27.md](FIX_PLAN_2026-10-27.md)。
 > 規則以 [協議規格 v3](Backend/docs/Protocol_Spec_v3.md) 為準；實作狀態與測試證據以 [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md)、[TODO.md](TODO.md) 為準。

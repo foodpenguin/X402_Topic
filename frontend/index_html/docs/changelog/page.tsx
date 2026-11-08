@@ -6,6 +6,14 @@ import DocsLayout from '@/js/components/docs/DocsLayout'
 /** 更新紀錄。依據：git 歷史、TODO.md §13～§15、IMPLEMENTATION_PROGRESS.md 的各階段交付紀錄。 */
 const ENTRIES = lazy(() => ([
   {
+    date: '2026-11-08',
+    title: t("代理錢包"),
+    items: [
+      t("主控台新增「代理錢包」頁：登記代理、查看每個代理的餘額與活動、替代理入金、產生預算政策檔；尚待以真實錢包實際入金"),
+      t("AI 代理可以透過 MCP server 查價與付費呼叫 API；每日圈存總額、單次價格與呼叫頻率的上限由程式強制，代理無法自行放寬"),
+    ],
+  },
+  {
     date: '2026-11-06',
     title: t("跨鏈的免 gas 與 Zap"),
     items: [
