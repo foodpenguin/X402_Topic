@@ -277,7 +277,7 @@ export default function WithdrawView() {
 
   return (
     <>
-      <PageHeader title={t("出金")} />
+      <PageHeader title={t("出金")} help="/docs/whitepaper#signatures" />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />

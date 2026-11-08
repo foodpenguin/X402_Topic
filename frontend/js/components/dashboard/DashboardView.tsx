@@ -53,6 +53,7 @@ export default function DashboardView() {
     <>
       <PageHeader
         title={t("總覽")}
+        help="/docs#concepts"
         actions={
           !watch && (
             <>

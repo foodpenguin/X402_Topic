@@ -696,6 +696,7 @@ export default function DisputesView() {
     <>
       <PageHeader
         title={t("支付爭議")}
+        help="/docs/whitepaper#dispute"
         description={t("結算上鏈後 72 小時內可提出。")}
         actions={
           <Link href="/credentials" className="btn-secondary">
