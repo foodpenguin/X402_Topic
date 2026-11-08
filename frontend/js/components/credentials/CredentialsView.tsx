@@ -47,6 +47,7 @@ export default function CredentialsView() {
     <>
       <PageHeader
         title={t("支付憑證")}
+        help="/docs/whitepaper#timeline"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">

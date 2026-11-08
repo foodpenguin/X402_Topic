@@ -27,6 +27,14 @@ export interface SettlementItem {
   settlementAttestation: Hex
 }
 
+/** 圈存授權與兩個簽名：挑戰 Exit 只需要這些，不需要用量回報（FE-REQ-02） */
+export interface LockItem {
+  auth: SettlementItem['auth']
+  userSig: Hex
+  /** Gateway 的圈存附署 */
+  lockAttestation: Hex
+}
+
 export interface SettlementEvidence {
   macaroonId: Hex
   chainId: number
@@ -38,6 +46,8 @@ export interface SettlementEvidence {
   hasAttestation: boolean
   /** 可以送鏈的項目；沒有已簽名的用量回報或內容有誤時為 null */
   item: SettlementItem | null
+  /** 圈存授權與簽名（挑戰 Exit 用）；授權或簽名格式有誤時為 null。沒有用量回報也會有 */
+  lock: LockItem | null
   /** 內容有誤的說明；沒有問題時為 null */
   problem: string | null
 }
@@ -79,6 +89,26 @@ function bigIntOf(value: unknown): bigint {
   throw new Error('not an unsigned integer')
 }
 
+/** 單一證據包 → 圈存授權與簽名。內容有誤時拋出。 */
+export function toLockItem(e: Rec): LockItem {
+  const a = e.authorization as Rec
+  if (!isAddress(String(a.user), { strict: false }) || !isAddress(String(a.provider), { strict: false })) throw new Error('bad address')
+  if (!sameText(a.macaroonId, e.macaroonId)) throw new Error('macaroonId mismatch')
+  return {
+    auth: {
+      user: a.user as Address,
+      provider: a.provider as Address,
+      macaroonId: a.macaroonId as Hex,
+      maxCap: bigIntOf(a.maxCap),
+      chainId: bigIntOf(a.chainId),
+      expiresAt: bigIntOf(a.expiresAt),
+      nonce: bigIntOf(a.nonce),
+    },
+    userSig: normalizeSignature(e.userSignature),
+    lockAttestation: normalizeSignature(e.lockAttestation),
+  }
+}
+
 /** 單一證據包 → 結算項目。沒有已簽名的用量回報時回傳 null；內容有誤時拋出。 */
 export function toSettlementItem(e: Rec): SettlementItem | null {
   const a = e.authorization as Rec
@@ -117,7 +147,13 @@ function parseOne(e: Rec): SettlementEvidence {
     amount: null,
     hasAttestation: !!e.settlementAttestation,
     item: null,
+    lock: null,
     problem: null,
+  }
+  try {
+    base.lock = toLockItem(e)
+  } catch {
+    base.lock = null
   }
   try {
     base.expiresAt = bigIntOf(a.expiresAt)

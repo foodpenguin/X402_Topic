@@ -23,6 +23,7 @@ export default function ActivityView() {
     <>
       <PageHeader
         title={t("鏈上活動")}
+        help="/docs/whitepaper#ledger"
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">

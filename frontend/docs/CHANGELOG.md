@@ -5,6 +5,71 @@
 
 ---
 
+## 2026-11-08 · 舉證雙簽（FE-REQ-03）
+
+分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-03；規格 v3 §6.4、D14；合約 `Dispute.slashEquivocation`。
+
+### 新增
+
+- **「支付爭議」頁的「舉證雙簽」**（`EquivocationCard.tsx`，以 `/disputes?slash=<憑證編號>` 開啟）；憑證明細的金額衝突提示加上「舉證雙簽」連結。
+- 第一步「取得並核對簽名」不送交易：以錢包簽名查詢（AuthQuery，使用者或供應商本人）取得 `GET /macaroons/{id}/evidence`，合併證據包裡被接受的回報、`reports`（含被拒絕的衝突回報）與上鏈交易中的那份（從 `Vault.postSettlement` 的 calldata 解出）。在本機以 EIP-712 還原每一份的簽署者，只採用供應商本人簽的，挑出金額最低與最高的一對；金額相同只差回報時間是合法重試，不算雙簽。
+- 讀合約的 `getProvenLowerAmount`、`isEquivocationPunished`（舊版合約沒有時略過）：已罰沒過、或鏈上已記下不高於這次的較低金額時提示，後者停用送出（再舉證不會增加補償）。
+- 第二步核對合約、模擬後送出 `slashEquivocation`，回報罰沒與補償金額。
+- 判定邏輯在 `libs/equivocation.ts`（純函式）；合約 ABI 補上 `slashEquivocation`、兩個讀取函式與 `EquivocationSlashed` 事件。
+
+### 驗證
+
+- 單元測試新增 6 項（`equivocation.test.mjs`）：以 `Backend/test/fixtures/evidence-export-v1.json` 確認 UsageReport 的 EIP-712 與後端一致（證據檔的供應商簽名都還原成供應商）；以測試金鑰簽出多份回報，確認挑出最低與最高金額、重試不算雙簽、他人簽名／其他憑證／竄改的回報被排除；從 `postSettlement` 的 calldata 取出指定憑證的回報；`slashEquivocation` 參數可原樣解回。`npm test` 235／235、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器（假 Gateway）：`/disputes?slash=…` 顯示卡片；沒有連接錢包時兩個按鈕停用並提示連接錢包。
+- 未驗證：錢包簽名查詢與實際舉證（需要 Privy App ID 與真實的雙簽資料）。
+
+### 限制
+
+- 憑證明細的「金額衝突」只在上鏈金額與 Gateway 接受的不同時出現；Gateway 只拒絕了衝突回報、尚未上鏈的情況不會標示，需要自行開啟 `/disputes?slash=<憑證編號>`。
+- 取得回報需要 Gateway；Gateway 停機時無法在這裡舉證。
+
+## 2026-11-08 · 以證據檔挑戰付款人的 Exit（FE-REQ-02）
+
+分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-02；規格 v3 §3「Exit 與結算」；合約 `ExitManager.challenge`／`_validateChallenge`。
+
+### 新增
+
+- **「結算證據」頁新增「挑戰付款人的 Exit」**（`ExitChallengeCard.tsx`）：讀入與自行結算相同的證據檔，依付款人讀 `getExit`，列出有進行中 Exit 的付款人、申報額、可領取時間與可挑戰的憑證；逐筆模擬後依付款人分批送出 `challenge`，回報記錄的筆數與保留金額。正常情況由 Gateway 自動挑戰，這裡是 Gateway 失聯時的退路，與 Exit、自行結算一樣在 Gateway 停機時可用。
+- **判定與合約相同**（`libs/exit-challenge.ts`，純函式）：Exit 進行中且鏈上時間早於可領取時間；結算期限（到期 + 2 小時寬限 + 2 小時自行結算）不早於可領取時間；未結算、未挑戰過、上限不為 0、同一條鏈。合約只要一筆不合格就整批 revert，所以每一筆先單獨模擬；只有合約 revert 才標為「被拒」，節點錯誤標為「結果未知」。
+- 證據檔解析新增 `lock`（授權＋使用者簽名＋Gateway 圈存附署）：沒有用量回報的憑證也能拿來挑戰。
+- 合約 ABI 補上 `challenge`、`isChallenged` 與 `ExitChallenged` 事件；新增六個挑戰相關 revert 的中文說明。
+
+### 驗證
+
+- 單元測試新增 9 項（`exit-challenge.test.mjs`，以 `Backend/test/fixtures/evidence-export-v1.json`）：期限等於可領取時間仍可挑戰、晚 1 秒的可領取時間就不行；挑戰期在 now ≥ claimableAt 時結束；uint64 上限；讀不到時為「未知」；分組去重與排序；`challenge` 參數以 ABI 編碼後可原樣解回。`npm test` 229／229、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器（假 Gateway＋真實 Base Sepolia 合約，唯讀）：讀入證據檔後實際讀取鏈上 `getExit`，付款人沒有進行中的 Exit 時顯示「不需要挑戰」。
+- 未驗證：沒有在測試網建立進行中的 Exit，挑戰交易沒有實際送出過（需要真實錢包與 Privy App ID）。
+
+## 2026-11-08 · 主控台各頁的說明連結（FE-UX-01）
+
+分支 `feat/fe-help-links`。依據：BACKLOG FE-UX-01（P1）：頁面上的原理說明已移到文件，在標題旁加說明圖示連到文件對應段落。
+
+### 新增
+
+- `PageHeader` 新增 `help` 屬性：標題旁的沙色圓形「?」圖示，連到文件段落；aria 標籤為「〈頁名〉的說明文件」。
+- 各頁連到的段落：總覽 → 文件「核心概念」；支付憑證 → 協議說明「時間線」；鏈上活動 → 「帳本」；入金 → 「跨鏈入金」（下一段即 Gasless 與 Zap）；出金 → 「簽名」（WithdrawRequest／WithdrawProof）；鏈上退出 → 「Exit」；支付爭議 → 「爭議」；收益總覽、結算證據、註冊與質押、供應商目錄 → 「供應商整合」。
+
+### 驗證
+
+- 瀏覽器（假 Gateway）：Exit 頁的圖示連到 `/docs/whitepaper#exit`，抵達後該段落位於頂部列下方；其餘連結的段落 id 皆存在於文件頁原始碼。`npm test` 220／220（含英文翻譯完整性）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+
+## 2026-11-08 · 淺色模式說明字的對比
+
+分支 `feat/fe-help-links`。依據：2026-11-07 深色模式檢查時發現的問題（BACKLOG 原誤編為 FE-FIX-10，與既有的「同步逾時後不會在背景繼續追蹤」重號）。
+
+### 修正
+
+- 淺色的說明字 `--c-text-muted` 由 `#7A6553` 調深為 `#725D4B`：表格表頭、輸入欄單位等沙色底上的小字由 4.49:1 提高到 5.1:1，奶油紙上 5.6:1。與次要字 `#6A5646` 仍可區分。
+
+### 驗證
+
+- 以色票計算各底色的對比（奶油紙、面板、沙色、選取底皆 ≥ 5.0:1）。`npm test` 220／220、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+
 ## 2026-11-07 · 深色模式（FE-UX-05）
 
 分支 `feat/fe-dark-mode`（PR #28）。依據：BACKLOG FE-UX-05；色票見 STYLE_DESIGN §5（焙火的深色值）。

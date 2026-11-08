@@ -287,6 +287,7 @@ export default function ExitView() {
     <>
       <PageHeader
         title={t("鏈上退出（Exit）")}
+        help="/docs/whitepaper#exit"
         description={t("不經 Gateway，直接向合約領回餘額。")}
       />
       <div className="page space-y-5">

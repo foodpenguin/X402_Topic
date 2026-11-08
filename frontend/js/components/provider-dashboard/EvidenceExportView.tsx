@@ -17,6 +17,7 @@ import { Download } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
 import SelfSettleCard from '@/js/components/provider-dashboard/SelfSettleCard'
+import ExitChallengeCard from '@/js/components/provider-dashboard/ExitChallengeCard'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
 import Notice from '@/js/components/status/Notice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
@@ -174,6 +175,7 @@ export default function EvidenceExportView() {
     <>
       <PageHeader
         title={t("結算證據")}
+        help="/docs/whitepaper#provider"
         description={t("Gateway 失聯時，可憑證據自行結算。")}
       />
       <div className="page space-y-5">
@@ -241,6 +243,7 @@ export default function EvidenceExportView() {
         </div>
 
         <SelfSettleCard />
+        <ExitChallengeCard />
       </div>
     </>
   )
