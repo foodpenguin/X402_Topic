@@ -11,7 +11,7 @@ import { t } from '@/libs/i18n'
  * 協議沒有「擁有者 → 代理」的鏈上關係：這裡的清單只是這個瀏覽器記得的地址，不是授權，也不是控制。
  * 這個檔案不處理任何私鑰（不產生、不匯入、不顯示）。
  */
-import { formatUnitsExact, parseAmount, USDC_DECIMALS } from '@/libs/format'
+import { formatUnitsExact, USDC_DECIMALS } from '@/libs/format'
 import type { DeploymentScope } from '@/libs/query-keys'
 
 // ── 政策檔 ─────────────────────────────────────────────────────────────────
@@ -706,19 +706,34 @@ export function mergeAgents(list: AgentEntry[], incoming: AgentEntry[]): { list:
 
 // ── 等待 Gateway 帳本反映 ─────────────────────────────────────────────────
 
-/** 帳本餘額的比較基準：總額（可用＋圈存；圈存只是在兩者之間移動，不影響總額），沒有時用可用餘額 */
-export function ledgerTotal(balance: { totalBalance: string | null; availableBalance: string }): bigint | null {
-  return parseAmount(balance.totalBalance) ?? parseAmount(balance.availableBalance)
+/** GET /user/{address}/transactions 的一筆（只用到這幾個欄位） */
+export interface ChainTxLike {
+  txHash: string | null
+  type: string
+  status: string
+  userAddress: string | null
 }
 
 /**
- * 輪詢代理的帳本餘額，直到總額至少增加 `amount`（Indexer 已套用入金事件、Gateway 帳本已反映）。
+ * 這筆 depositFor 的交易，Indexer 已經套用到代理的帳本了嗎。
+ * 依據是代理的鏈上活動裡出現同一個交易雜湊（不分大小寫）、類型是入金、受益人是這個代理、狀態是 SUCCESS
+ * （Indexer 在套用入金事件的同一個資料庫交易裡寫入這一列）。不拿餘額的增減來判斷：代理可能同時有結算或出金，
+ * 總額會被抵銷或減少。
+ */
+export function depositApplied(list: readonly ChainTxLike[], txHash: string, agent: string): boolean {
+  const hash = txHash.toLowerCase()
+  const who = agent.toLowerCase()
+  return list.some((tx) => tx.txHash?.toLowerCase() === hash && tx.type === 'DEPOSIT' && tx.userAddress?.toLowerCase() === who && tx.status === 'SUCCESS')
+}
+
+/**
+ * 輪詢代理的鏈上活動，直到找到這筆入金交易（Gateway 帳本已反映）。
  * 回傳 false 表示逾時：交易已在鏈上生效，只是 Gateway 尚未反映，不是失敗。讀取失敗當作還沒反映，繼續等。
  */
 export async function waitForLedger(o: {
-  read: () => Promise<bigint | null>
-  before: bigint
-  amount: bigint
+  read: () => Promise<readonly ChainTxLike[]>
+  txHash: string
+  agent: string
   timeoutMs?: number
   intervalMs?: number
   now?: () => number
@@ -727,11 +742,9 @@ export async function waitForLedger(o: {
   const now = o.now ?? Date.now
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const deadline = now() + (o.timeoutMs ?? 300_000)
-  const target = o.before + o.amount
   for (;;) {
     try {
-      const total = await o.read()
-      if (total !== null && total >= target) return true
+      if (depositApplied(await o.read(), o.txHash, o.agent)) return true
     } catch {
       // Gateway 暫時無法連線：繼續等待到逾時
     }

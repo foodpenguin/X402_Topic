@@ -6,7 +6,8 @@ import { t, lazy } from '@/libs/i18n'
  *
  * 步驟分開顯示，前一步完成不代表後一步完成：
  *   核對（合約彼此一致、擁有者的 USDC 夠、讀得到代理的帳本）→ 授權（只授權恰好的金額）→ 送出（錢包簽名並送出）→
- *   交易確認（區塊上鏈）→ 帳本已反映（輪詢代理的 /balance 直到總額增加，Indexer 已套用）。
+ *   交易確認（區塊上鏈）→ 帳本已反映（輪詢代理的 /transactions，找到這筆 depositFor 的交易雜湊，表示 Indexer 已套用；
+ *   不拿餘額的增減判斷：代理可能同時有結算或出金）。
  * 帳本逾時不是失敗：交易已確認，只是 Gateway 尚未同步，畫面標為等待中。
  * 送出前顯示受益人（代理的名稱與地址），並要求勾選「我確認受益人是這個代理」：depositFor 記入受益人的餘額，
  * 地址貼錯就是入到別人的帳本。
@@ -19,8 +20,8 @@ import AmountField from '@/js/components/tx/AmountField'
 import FlowSteps from '@/js/components/tx/FlowSteps'
 import TxActionButton from '@/js/components/tx/TxActionButton'
 import { AddressText } from '@/js/components/ui/primitives'
-import { fetchUserBalance } from '@/libs/api/endpoints'
-import { ledgerTotal, waitForLedger, type AgentEntry } from '@/libs/agents'
+import { fetchUserBalance, fetchUserTransactions } from '@/libs/api/endpoints'
+import { waitForLedger, type AgentEntry } from '@/libs/agents'
 import { ERC20_ABI, VAULT_ABI, withErrors } from '@/libs/contracts'
 import { parseUsdcInput } from '@/libs/crosschain'
 import { formatUsdc } from '@/libs/format'
@@ -90,20 +91,18 @@ export default function FundAgentCard({
       const beneficiary = agent.address as Address
       const session = await getSession(meta.chainId)
 
-      const { usdc: token, before } = await ctx.step('check', async () => {
+      const { usdc: token } = await ctx.step('check', async () => {
         const checked = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts)
         const bal = await session.publicClient.readContract({ address: checked.usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
         if (bal < amount) throw new FlowError(t("你的錢包中只有 {0} USDC。", formatUsdc(bal.toString())))
-        // 入金前先記下代理的帳本總額：之後以它判斷「帳本已反映」
-        let ledger: bigint | null
+        // 讀得到代理的帳本才送出：之後要靠 Gateway 確認入帳
         try {
-          ledger = ledgerTotal(await fetchUserBalance(agent.address))
+          await fetchUserBalance(agent.address)
         } catch {
           throw new FlowError(t("讀不到代理目前的帳本餘額（Gateway 無法連線），沒有送出任何交易。"))
         }
-        if (ledger === null) throw new FlowError(t("Gateway 沒有回報代理的帳本餘額，沒有送出任何交易。"))
         ctx.detail('check', t("受益人：{0}（{1}）", agent.label, agent.address))
-        return { usdc: checked.usdc, before: ledger }
+        return { usdc: checked.usdc }
       })
 
       await ctx.step('approve', async () => {
@@ -139,11 +138,11 @@ export default function FundAgentCard({
 
       ctx.mark('sync', 'active', t("等待 Gateway 的帳本反映…"))
       const reflected = await waitForLedger({
-        before,
-        amount,
-        read: async () => ledgerTotal(await fetchUserBalance(agent.address)),
+        txHash: hash,
+        agent: agent.address,
+        read: async () => (await fetchUserTransactions(agent.address, { page: 1, pageSize: 50 })).data,
       })
-      ctx.mark('sync', reflected ? 'done' : 'pending', reflected ? t("代理的帳本餘額已增加") : t("交易已確認，等待 Gateway 同步。區塊達到 safe finality 後帳本會自動更新，不需要重送。"))
+      ctx.mark('sync', reflected ? 'done' : 'pending', reflected ? t("Gateway 的帳本已套用這筆入金") : t("交易已確認，等待 Gateway 同步。區塊達到 safe finality 後帳本會自動更新，不需要重送。"))
       if (c.scope) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, agent.address) })
         void queryClient.invalidateQueries({ queryKey: queryKeys.userTransactions(c.scope, agent.address, 1, 1) })

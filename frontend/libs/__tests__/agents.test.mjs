@@ -18,7 +18,7 @@ import {
   defaultPolicyForm,
   ethToWei,
   exportAgents,
-  ledgerTotal,
+  depositApplied,
   mergeAgents,
   parseAgentAddress,
   parseAgentBackup,
@@ -350,51 +350,69 @@ test('備份：匯出再匯入得到同一份清單；鏈或 Vault 不同的備�
   assert.equal(mergeAgents(crowded, back.agents).overflow, 2)
 })
 
-// ── 等待 Gateway 帳本反映 ─────────────────────────────────────────────────
+// ── 等待 Gateway 帳本反映（以代理的鏈上活動裡出現這筆入金的交易雜湊為準）──────────
 
 function fakeClock() {
   const c = { t: 0 }
   return { now: () => c.t, sleep: async (ms) => void (c.t += ms), clock: c }
 }
 
-test('ledgerTotal：總額優先，沒有時用可用餘額；未知是 null', () => {
-  assert.equal(ledgerTotal({ totalBalance: '10000000', availableBalance: '9750000' }), BigInt(10_000_000))
-  assert.equal(ledgerTotal({ totalBalance: null, availableBalance: '9750000' }), BigInt(9_750_000))
-  assert.equal(ledgerTotal({ totalBalance: null, availableBalance: 'nope' }), null)
+const HASH = '0x' + 'ab'.repeat(32)
+const row = (o = {}) => ({ txHash: HASH, type: 'DEPOSIT', status: 'SUCCESS', userAddress: A1, ...o })
+
+test('depositApplied：同一個交易雜湊（不分大小寫）、入金、受益人是這個代理、狀態 SUCCESS 才算已套用', () => {
+  assert.equal(depositApplied([row()], HASH, A1), true)
+  assert.equal(depositApplied([row({ txHash: HASH.toUpperCase().replace('0X', '0x') })], HASH, A1), true)
+  assert.equal(depositApplied([row()], HASH.toUpperCase().replace('0X', '0x'), A1.toLowerCase()), true)
+  for (const patch of [{ txHash: '0x' + 'cd'.repeat(32) }, { txHash: null }, { type: 'SETTLEMENT_ITEM' }, { type: 'USER_WITHDRAW' }, { status: 'PENDING' }, { status: 'CONFIRMING' }, { userAddress: A2 }, { userAddress: null }]) {
+    assert.equal(depositApplied([row(patch)], HASH, A1), false, JSON.stringify(patch))
+  }
+  assert.equal(depositApplied([], HASH, A1), false)
 })
 
-test('等待帳本反映：總額增加到入金的金額後才算反映；逾時回傳 false（不是失敗）；讀取失敗繼續等', async () => {
-  const before = BigInt(5_000_000)
-  const amount = BigInt(2_000_000)
+test('代理同時有結算使總額減少時不影響判斷：只看這筆入金的交易雜湊，不看餘額', () => {
+  // 入金 2 USDC 的同時，代理有一筆 1.25 USDC 的結算扣款與一筆出金：總額不增反減，但入金的那一列在，就是已反映
+  const list = [
+    { txHash: '0x' + '11'.repeat(32), type: 'SETTLEMENT_ITEM', status: 'SUCCESS', userAddress: A1 },
+    { txHash: '0x' + '22'.repeat(32), type: 'USER_WITHDRAW', status: 'SUCCESS', userAddress: A1 },
+    row(),
+  ]
+  assert.equal(depositApplied(list, HASH, A1), true)
+  // 反過來：只有別的活動（餘額可能因別的入金而增加）、沒有這筆，就不算
+  assert.equal(depositApplied([row({ txHash: '0x' + '33'.repeat(32) }), list[0]], HASH, A1), false)
+})
+
+test('等待帳本反映：找到入金的交易雜湊才算反映；先看到 PENDING 或別的活動不算；逾時回傳 false（不是失敗）；讀取失敗繼續等', async () => {
   let calls = 0
   const clock = fakeClock()
   const reflected = await waitForLedger({
     read: async () => {
       calls++
+      if (calls === 1) return [{ txHash: '0x' + '11'.repeat(32), type: 'SETTLEMENT_ITEM', status: 'SUCCESS', userAddress: A1 }] // 別的活動
       if (calls === 2) throw new Error('Gateway down')
-      if (calls === 3) return null
-      return calls < 5 ? before : before + amount
+      if (calls === 3) return [row({ status: 'PENDING' })]
+      return [row()]
     },
-    before,
-    amount,
+    txHash: HASH,
+    agent: A1,
     now: clock.now,
     sleep: clock.sleep,
     intervalMs: 1000,
   })
-  assert.deepEqual([reflected, calls], [true, 5])
+  assert.deepEqual([reflected, calls, clock.clock.t], [true, 4, 3000])
 
   const slow = fakeClock()
-  const never = await waitForLedger({ read: async () => before + amount - BigInt(1), before, amount, timeoutMs: 10_000, intervalMs: 4000, now: slow.now, sleep: slow.sleep })
+  const never = await waitForLedger({ read: async () => [row({ txHash: '0x' + '44'.repeat(32) })], txHash: HASH, agent: A1, timeoutMs: 10_000, intervalMs: 4000, now: slow.now, sleep: slow.sleep })
   assert.equal(never, false)
   assert.ok(slow.clock.t >= 10_000 && slow.clock.t < 20_000)
 
   const fast = fakeClock()
-  assert.equal(await waitForLedger({ read: async () => before + amount + BigInt(1), before, amount, now: fast.now, sleep: fast.sleep }), true)
+  assert.equal(await waitForLedger({ read: async () => [row()], txHash: HASH, agent: A1, now: fast.now, sleep: fast.sleep }), true)
   assert.equal(fast.clock.t, 0)
 
   const down = fakeClock()
   const read = async () => {
     throw new Error('x')
   }
-  assert.equal(await waitForLedger({ read, before, amount, timeoutMs: 5000, intervalMs: 1000, now: down.now, sleep: down.sleep }), false)
+  assert.equal(await waitForLedger({ read, txHash: HASH, agent: A1, timeoutMs: 5000, intervalMs: 1000, now: down.now, sleep: down.sleep }), false)
 })

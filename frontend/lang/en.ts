@@ -1790,7 +1790,7 @@ export const EN: Record<string, string> = {
   "Gateway 沒有回報代理的帳本餘額，沒有送出任何交易。": "The Gateway did not report the agent's ledger balance; no transaction was sent.",
   "受益人：{0}（{1}）": "Beneficiary: {0} ({1})",
   "等待 Gateway 的帳本反映…": "Waiting for the Gateway ledger to reflect it…",
-  "代理的帳本餘額已增加": "The agent's ledger balance has increased",
+  "Gateway 的帳本已套用這筆入金": "The Gateway ledger has applied this deposit",
   "交易已確認，等待 Gateway 同步。區塊達到 safe finality 後帳本會自動更新，不需要重送。": "The transaction is confirmed; waiting for the Gateway to sync. The ledger updates automatically once the block reaches safe finality; do not send it again.",
   "替代理入金": "Deposit for an agent",
   "你的錢包簽名 · 需要少量 ETH 支付 gas": "Signed by your wallet · needs a little ETH for gas",
