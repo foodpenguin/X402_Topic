@@ -224,6 +224,11 @@ class Agent {
     return BigInt(b.availableBalance);
   }
 
+  /** Gateway 帳本中這個帳戶的完整餘額（GET /user/{address}/balance 的回應，欄位依 OpenAPI 的 UserBalance） */
+  async ledger() {
+    return this._api("GET", `/user/${this.address}/balance`);
+  }
+
   async ensureBalance(required) {
     const have = await this.balance();
     if (have >= required) return have;
@@ -361,8 +366,8 @@ class Agent {
 
   // ── 會話 ──────────────────────────────────
 
-  /** 不帶內容探測端點，取得付款條件（402） */
-  async _probe(provider, url, method) {
+  /** 不帶內容探測端點，讀出 402 的付款條件並核對收款人與 Vault；價格是否在政策內由呼叫端決定 */
+  async _readRequirements(provider, url, method) {
     const res = await this.fetch(url, { method, redirect: "error" });
     if (res.status !== 402) throw new AgentError("UNEXPECTED_RESPONSE", `expected 402 from ${url}, got ${res.status}`);
     const reqs = t.decodeHeader(res.headers.get(H.PAYMENT_REQUIRED)) || (await res.json().catch(() => null));
@@ -373,10 +378,37 @@ class Agent {
     if (ethers.getAddress(accepted.payTo) !== provider.address) throw new AgentError("PAYEE_MISMATCH", "payTo is not the provider registered on-chain");
     if (!accepted.extra?.vault || ethers.getAddress(accepted.extra.vault) !== this.ctx.vault) throw new AgentError("VAULT_MISMATCH", "the provider expects a different Vault");
     const price = BigInt(accepted.extra.pricePerCall ?? accepted.amount);
-    if (price <= 0n || price > BigInt(this.policy.maxPricePerCall)) {
-      throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the policy limit ${this.policy.maxPricePerCall}`);
-    }
     return { accepted, price };
+  }
+
+  _priceWithinPolicy(price) {
+    return price > 0n && price <= BigInt(this.policy.maxPricePerCall);
+  }
+
+  /** 不帶內容探測端點，取得付款條件（402），價格超過政策時拋出 PRICE_ABOVE_POLICY */
+  async _probe(provider, url, method) {
+    const r = await this._readRequirements(provider, url, method);
+    if (!this._priceWithinPolicy(r.price)) {
+      throw new AgentError("PRICE_ABOVE_POLICY", `price ${r.price} exceeds the policy limit ${this.policy.maxPricePerCall}`);
+    }
+    return r;
+  }
+
+  /**
+   * 詢價：不圈存、不簽名、不補充餘額。回傳每次呼叫的價格與付款條件；價格超過政策時不拋錯，以 withinPolicy: false 表示。
+   * 收款人、Vault、付款方式等核對與 call() 相同，不符時照樣拋錯。
+   * @param {object} provider  resolveProvider()／discover() 的結果
+   * @param {string} path      相對於供應商端點的路徑
+   * @param {object} [o]
+   * @param {string} [o.method="POST"]
+   * @returns {Promise<{price: bigint, accepted: object, withinPolicy: boolean}>}
+   */
+  async quote(provider, path, o = {}) {
+    await this.init();
+    const method = (o.method || "POST").toUpperCase();
+    const target = new URL(path, provider.endpointUrl.endsWith("/") ? provider.endpointUrl : `${provider.endpointUrl}/`);
+    const { accepted, price } = await this._readRequirements(provider, target.toString(), method);
+    return { price, accepted, withinPolicy: this._priceWithinPolicy(price) };
   }
 
   async _openSession(provider, url, method) {
@@ -581,6 +613,18 @@ class Agent {
       lastReceipt: s.receipts[s.receipts.length - 1] || null,
       broken: s.broken,
     }));
+  }
+
+  /**
+   * 這個會話目前保存的全部票根（複本，不含會話私鑰）。macaroonId 可以是憑證 UUID 或其 bytes32 雜湊。
+   * 只找得到目前持有的會話；找不到時回傳 null。
+   */
+  receiptsOf(macaroonId) {
+    const id = String(macaroonId).toLowerCase();
+    for (const s of this.sessions.values()) {
+      if (String(s.uuid).toLowerCase() === id || String(s.macaroonId).toLowerCase() === id) return JSON.parse(JSON.stringify(s.receipts));
+    }
+    return null;
   }
 }
 
