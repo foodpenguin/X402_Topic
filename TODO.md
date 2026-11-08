@@ -1238,7 +1238,7 @@ PostgreSQL 是映像內建的 17（Linux 工作是 docker-compose.test.yml 的�
 ## 17. 交付紀錄：代理錢包（2026-11-08）
 
 範圍：[AGENT_WALLET_PLAN_2026-11.md](AGENT_WALLET_PLAN_2026-11.md)（規格與驗收標準）。分支 `feat/agent-wallet`，基準 `FP` 的 `1253dff`。
-階段 A（MCP server）在這一節；階段 B（主控台「代理錢包」頁）完成後補在 §17.2。
+階段 A（MCP server）在這一節；階段 B（主控台「代理錢包」頁）在 §17.2。
 
 ```text
 任務 ID／負責人：AGENT-A（本節新增）／opencode
@@ -1257,7 +1257,7 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 |------|------|------|------|--------------|
 | A-SDK | `sdk/agent`：`quote()`（價格超過政策不拋錯）、`ledger()`、`receiptsOf()` | 完成（本機驗證） | `Backend/test/unit/agent-quote.test.js` 7 項（真實 HTTP 伺服器；init 的鏈上部分以預先填好的結果代替）；`x05-agent-loop` 12／12 | 會話被取代後 `receiptsOf` 找不到（票根由 MCP server 每次呼叫後存進狀態目錄） |
 | A-MCP | 八個工具、政策檔驗證、上限由程式強制、全域佇列、狀態目錄、命令列（init、profile、serve、status、withdraw、sweep） | 完成（本機驗證） | `Backend/examples/agent-mcp`：`npm test` 62 項通過、1 項在 Windows 跳過（檔案權限）；`npm run test:int` 11／11（真實 anvil、合約、Gateway、示範供應商；MCP client 經 stdio 啟動 `cli.js serve`） | 見下方限制 |
-| A-POLICY | 政策檔範例（`fixtures/policy/`，6 合法、39 不合法，含預期錯誤的 path 與順序）供前端測試共用 | 完成 | `policy.unit.test.js` | 前端尚未讀這組範例（階段 B） |
+| A-POLICY | 政策檔範例（`fixtures/policy/`，7 合法、39 不合法，含預期錯誤的 path 與順序）供前端測試共用 | 完成 | `policy.unit.test.js` | 前端的 gents.test.mjs 讀同一組範例（階段 B） |
 | A-CI | `.github/workflows/ci.yml` 的 Linux 整合工作加一個步驟 | 完成（未在 CI 執行） | — | 這次只在本機驗證，沒有推送，CI 尚未實際跑過 |
 
 與計畫的差異：
@@ -1274,3 +1274,26 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 - 上限只擋得住經由 MCP 工具的操作；LLM 若同時有 shell 或檔案存取，可以讀 keystore 與密碼、改政策檔。
 - 沒有驗證到：`top_up` 與自動補充在真實鏈與 Gateway 上的流程（MCP 的整合測試沒有涵蓋；單元測試以替身驗證記帳與上限，SDK 的補充流程由 x05 驗證）；`gasless-burn`；Windows 上的檔案權限；`.github/workflows/ci.yml` 的新步驟。
 - `Backend/test/unit/sdk.test.js` 會走訪 `examples/` 底下所有 `.js`，包含 `agent-mcp/node_modules`；目前通過，但相依更新後可能因為相依套件內的 `require('…/src/…')` 失敗。
+
+### 17.2 階段 B：主控台「代理錢包」頁（`/agents`）
+
+| 項目 | 內容 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|--------------|
+| B-PAGE | 代理清單（localStorage，以部署為範圍）、貼上地址或匯入代理設定檔、備份匯出匯入、每個代理的帳本與鏈上資料、唯讀檢視連結、預算政策檔產生與附加、命令列說明 | 完成（本機驗證） | `frontend`：`npm test` 257／257（新增 `agents.test.mjs` 22 項）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過；dev-stack ＋ `npm run dev`，Edge（headless）實測：兩個代理的可用、圈存、憑證數、最近活動與 API 一致；Gateway 停機且有釘選位址時帳本欄位顯示「無法取得」、鏈上欄位照常；375px 無水平捲動；深色與英文介面可用 | 沒有在 Base Sepolia 或 Privy 上驗證 |
+| B-FUND | 替代理入金（`Vault.depositFor`）：核對 → 授權 → 送出 → 交易確認 → 帳本已反映，逾時顯示等待而不是失敗 | 程式與單元測試完成；**入金流程未在瀏覽器實測** | `waitForLedger` 的單元測試（逾時、讀取失敗、已反映）；Backend 整合測試以 owner 錢包 `depositFor` 後 Indexer 套用的路徑 | 沒有可簽名的錢包（Privy 未設定），沒有走過真實的錢包簽名、授權與送出 |
+| B-PARITY | 政策檔驗證與後端同一份規則，以 `fixtures/policy/` 的同一組範例測試 | 完成 | `agents.test.mjs`：7 合法、39 不合法，錯誤的 path、代碼與順序都相同；寫位址規則時發現前端用的 viem 對全大寫位址與 ethers 不同，改成自己的檢查並新增範例 `valid-allowlist-uppercase.json` | 兩邊是各自的實作，靠範例維持一致；新增規則時兩邊與範例要一起改 |
+
+與計畫的差異：
+
+- 代理設定檔另外接受選填的 `policy` 欄位（同政策檔格式，不合法或屬於另一個部署就拒絕）：計畫在 §4.3 說「由設定檔匯入」的代理可附政策，但 §3.7 的設定檔格式沒有政策欄位；`cli.js` 不產生它，備份檔會帶。
+- 入金表單是頁面上單一的卡片（用下拉選代理，代理卡片的「入金」按鈕只是選定並捲到那裡），不是每個代理各一個表單：避免兩個入金流程同時操作同一個錢包。
+- 「帳本已反映」以代理 `/balance` 的**總額**（可用＋圈存）增加判斷，而不是「可用餘額增加」：代理可能同時開新憑證而圈存，可用餘額會被抵銷。
+
+驗證時的環境：dev-stack 的 anvil 在隨機埠，前端的本機鏈 RPC 固定是 `127.0.0.1:8545`，驗證時以本機的 TCP 轉送接起來（不在 repo 內）；瀏覽器驅動用 puppeteer-core 25.14.0（以 `npm --before=2026-10-25` 安裝在 repo 外的暫存資料夾，只用來看畫面，沒有加進任何 package.json）。
+
+限制與沒有驗證到：
+
+- 替代理入金的真實流程（見 B-FUND）；Privy 與 Base Sepolia 上的行為。
+- 沒有釘選位址且 Gateway 停機時，頁面不知道部署，清單與資料都不顯示（與其他主控台頁相同）。
+- 清單存在瀏覽器，沒有跨裝置同步；沒有「撤銷代理」（協議沒有這個機制）。
+- 自動化的瀏覽器操作只做了一次性的驗證，沒有加進 repo 的測試。

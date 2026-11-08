@@ -5,6 +5,36 @@
 
 ---
 
+## 2026-11-08 · 主控台「代理錢包」頁（/agents）
+
+分支 `feat/agent-wallet`（尚未合併）。依據：[AGENT_WALLET_PLAN_2026-11.md](../../AGENT_WALLET_PLAN_2026-11.md) §4；階段 A 的 MCP server 在 `Backend/examples/agent-mcp/`。
+
+### 新增
+
+- **新頁面 `/agents`**（側欄「帳戶」組的「代理錢包」）：
+  - **代理清單只存在這個瀏覽器**（localStorage，鍵含 chainId 與 Vault；不能用時頁面照常顯示、只是不記得）。可貼上地址與名稱，或匯入 `cli.js init`／`profile` 印出的代理設定檔（chainId 與 vault 必須等於目前的部署，否則拒絕並說明原因）；可匯出／匯入整份清單；移除只影響本機清單。頁面明寫：協議沒有「擁有者與代理」的鏈上關係，要停用代理就停掉它的程序並用命令列出金。
+  - **每個代理的資料**：Vault 可用／圈存／待出金／有效憑證（`GET /user/{address}/balance`）、錢包的 USDC 與 ETH（目標鏈公開 RPC）、最近一筆鏈上活動（`GET /user/{address}/transactions`），以及以唯讀檢視（`?address=`）開啟總覽、憑證、鏈上活動的連結。每一欄都有載入中、空、錯誤三種狀態；Gateway 停機時帳本欄位顯示「無法取得」（不顯示 0），有釘選部署位址時鏈上欄位照常顯示。
+  - **替代理入金**（`Vault.depositFor(agent, amount)`，擁有者的錢包簽名）：核對 → 授權（恰好的金額）→ 送出 → 交易確認 → 帳本已反映，五步分開顯示；送出前顯示受益人的名稱與地址並要求勾選「我確認受益人是這個代理」。「帳本已反映」輪詢代理的 `/balance`，直到總額增加；逾時顯示「交易已確認，等待 Gateway 同步」，不當成失敗。
+  - **預算政策檔**：表單（USDC 小數輸入，存成最小單位字串；預設值同 SDK 的 `DEFAULT_POLICY`）產生 `agent-policy.json` 供下載，也可附到清單中的代理，卡片上顯示摘要。頁面明寫網站無法強制這些上限，由代理機器上的 MCP server 啟動時讀入並執行。
+  - 這一頁**不處理任何私鑰**，也不做代理出金、轉帳或撤銷；對應的命令列做法列在頁面底部。
+- `libs/agents.ts`（純函式）：政策檔驗證與 `Backend/examples/agent-mcp/policy.js` 同一份規則，錯誤的 path、代碼與順序都相同；清單、設定檔與備份的解析；等待帳本反映。`libs/hooks/useAgentList.ts`：清單的 hook。
+- 合約 ABI 補上 `Vault.depositFor`（只加這個函式）。`lang/en.ts` 補上英文（173 句）。
+
+### 驗證
+
+- `npm test` 257／257（新增 `agents.test.mjs` 22 項：讀 `Backend/examples/agent-mcp/fixtures/policy/` 的同一組範例〔7 合法、39 不合法〕確認兩邊的判斷、錯誤與順序一致；匯入檢查〔錯的部署、錯的地址、超長名稱、私鑰欄位被丟棄〕；localStorage 不可用時不拋錯；等待帳本反映的逾時與讀取失敗）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 本機環境（`Backend/test/integration/dev-stack.js` 起 Gateway 與 anvil，`NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1`、`NEXT_PUBLIC_CHAIN_ID=31337`，`npm run dev`），以 Edge（headless，puppeteer-core 驅動）操作：
+  - 登記 dev-stack 的 `user` 與 `provider` 兩個地址：卡片上的可用（21.45）、圈存（1.5）、有效憑證（1）與 API 回傳一致；最近活動是真實的「結算扣款」「結算入帳」，交易雜湊可連到區塊瀏覽器；三個唯讀檢視連結的網址正確，開啟後總覽顯示唯讀檢視；重新整理後清單仍在；localStorage 沒有任何私鑰欄位。
+  - 錢包 USDC 與 ETH 為真實的鏈上讀取（dev-stack 的 anvil 在隨機埠，這裡以本機的 TCP 轉送把前端預設的 `127.0.0.1:8545` 接到它；轉送程式不在 repo 內）。
+  - Gateway 停機（瀏覽器端把 `:3001` 的請求全部中斷）且有釘選部署位址時：帳本欄位與最近活動顯示「無法取得」，錢包 USDC 與 ETH 照常顯示；沒有釘選位址時不知道部署，清單與資料都不顯示（與其他頁面相同的行為）。
+  - 政策表單：預設值為 1 USDC／20 USDC／500 次…，輸入 `1.1234567` 顯示錯誤並停用下載，改成 `0.5` 後可下載。
+  - 375px 寬沒有水平捲動；深色模式與英文介面可用（英文介面沒有殘留中文）。
+- **未驗證**：替代理入金的流程沒有在瀏覽器實測（沒有可簽名的錢包；Privy 未設定），所以「核對 → 授權 → 送出 → 交易確認 → 帳本已反映」只由程式與單元測試（`waitForLedger`）驗證，沒有走過真實的錢包簽名；Backend 的整合測試有用 owner 錢包對代理做 `depositFor` 後等 Indexer 套用的路徑，但那不是前端。
+
+### 限制
+
+- 清單只存在這個瀏覽器，換瀏覽器或清除網站資料前要先匯出；協議不確認一個地址是不是你的代理。
+- 摘要顯示的是你附到代理的政策，不代表代理機器上實際使用的檔案。
 ## 2026-11-08 · 舉證雙簽（FE-REQ-03）
 
 分支 `feat/fe-help-links`。依據：BACKLOG FE-REQ-03；規格 v3 §6.4、D14；合約 `Dispute.slashEquivocation`。

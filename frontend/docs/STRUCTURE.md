@@ -32,7 +32,7 @@ frontend/
 │   ├── layout.tsx                # 根版面（字型、AppProviders）
 │   ├── (site)/                   # 官網：layout.tsx、page.tsx、console（主控台入口）、providers、docs、blog、about、login
 │   └── (console)/                # 主控台：layout.tsx、dashboard、credentials、activity、deposit、withdraw、
-│                                 #         exit、disputes、provider-dashboard（＋ evidence、settings）
+│                                 #         exit、disputes、agents、provider-dashboard（＋ evidence、settings）
 ├── index_html/                   # 頁面實作（依路由分資料夾）；site-layout.tsx、console-layout.tsx
 ├── css/                          # 全域樣式、CSS 變數（色票）、元件類別（見 docs/DESIGN.md）
 ├── js/components/
@@ -49,6 +49,7 @@ frontend/
 │   ├── activity/                 # 鏈上活動頁
 │   ├── deposit/                  # 入金分頁：錢包、Gasless、跨鏈、Zap
 │   ├── withdraw/、exit/、disputes/
+│   ├── agents/                   # 代理錢包頁：清單、每個代理的資料、替代理入金、政策檔、備份
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
 │   ├── docs/、login/、status/
@@ -64,6 +65,7 @@ frontend/
 │   ├── onchain.ts                # 送出前的鏈上核對、錯誤訊息
 │   ├── pending-withdraw.ts       # 未送出的出金憑證（本機便利紀錄，依身分與 withdrawalId 分開）
 │   ├── relay.ts                  # 代送請求的共用輪詢、收據等待、sameAddress／sleep
+│   ├── agents.ts                 # 代理錢包頁的純函式：代理清單與匯入、政策檔驗證（與 Backend/examples/agent-mcp/policy.js 同規則）、等待帳本反映
 │   ├── evidence-export.ts        # 結算證據整批匯出：組檔（settle402-evidence-export-v1）與逐頁取得
 │   ├── zap-validate.ts           # Zap 報價的本地核對、滑價上下限、候選路徑與 QuoterV2 獨立估價
 │   ├── self-settle.ts            # 以證據檔自行結算：解析證據檔、期限與階段判定、分批
@@ -87,6 +89,7 @@ frontend/
 | `/credentials` | `index_html/credentials/page.tsx` | `credentials/CredentialsView.tsx`（`?role=provider`） |
 | `/activity` | `index_html/activity/page.tsx` | `activity/ActivityView.tsx` |
 | `/deposit` | `index_html/deposit/page.tsx` | `deposit/DepositView.tsx`（`?method=gasless｜crosschain｜zap`） |
+| `/agents` | `index_html/agents/page.tsx` | `agents/AgentsView.tsx`（`AddAgentCard`、`AgentCard`、`FundAgentCard`、`PolicyCard`、`BackupCard`、`CommandLineCard`） |
 | `/withdraw` | `index_html/withdraw/page.tsx` | `withdraw/WithdrawView.tsx`（`?role=provider`） |
 | `/exit` | `index_html/exit/page.tsx` | `exit/ExitView.tsx` |
 | `/disputes` | `index_html/disputes/page.tsx` | `disputes/DisputesView.tsx`（`?id=`、`?open=<憑證 ID>`） |
@@ -130,6 +133,19 @@ frontend/
 
 規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。
 
+## 代理錢包（2026-11-08 新增）
+
+| 位置 | 內容 |
+|------|------|
+| `index_html/agents/page.tsx`、`app/(console)/agents/page.tsx` | 路由 `/agents`（側欄「帳戶」組的「代理錢包」） |
+| `js/components/agents/AgentsView.tsx` | 頁面：說明、登記、代理清單、入金、政策檔、備份、命令列說明、同步狀態 |
+| `js/components/agents/AgentCard.tsx` | 一個代理：Vault 帳本（Gateway）、錢包 USDC 與 ETH（公開 RPC）、最近活動、唯讀檢視連結、政策摘要；每欄有載入／空／錯誤狀態 |
+| `js/components/agents/AddAgentCard.tsx`、`BackupCard.tsx` | 貼上地址或匯入代理設定檔；匯出／匯入整份清單 |
+| `js/components/agents/FundAgentCard.tsx` | 替代理入金（`Vault.depositFor`）：核對 → 授權 → 送出 → 交易確認 → 帳本已反映 |
+| `js/components/agents/PolicyCard.tsx` | 預算政策檔表單與下載 |
+| `libs/agents.ts`、`libs/hooks/useAgentList.ts` | 純函式與清單 hook；清單存在 localStorage（鍵 `x402:agents:<chainId>:<vault>`），不處理任何私鑰 |
+
+政策檔的驗證規則與 `Backend/examples/agent-mcp/policy.js` 相同；`libs/__tests__/agents.test.mjs` 讀 `Backend/examples/agent-mcp/fixtures/policy/` 的同一組範例。改規則時兩邊與範例要一起改。
 ## 唯讀檢視
 
 主控台各頁支援網址參數 `?address=0x…`：不連接錢包，以唯讀方式檢視任一地址的公開資料（D18），在主控台內換頁時保留。
