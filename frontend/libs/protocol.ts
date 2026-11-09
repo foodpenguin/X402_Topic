@@ -244,6 +244,54 @@ export function disputeTimeline(evidenceDeadline: number | null): DisputeTimelin
 
 const OPEN_DISPUTE_STATUSES = ['OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION']
 
+/** Dispute 合約 DisputeStatus 的順序（IDispute.sol） */
+export const CHAIN_DISPUTE_STATUSES = ['OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION', 'RESOLVED', 'REJECTED', 'AUTO_RESOLVED', 'TIMED_OUT'] as const
+const CHAIN_EVIDENCE_PERIOD = 1
+
+export type DisputeAction = 'evidence' | 'auto' | 'timeout'
+
+export interface ChainDisputeState {
+  /** getDispute 回傳的 openedAt 不為 0 */
+  exists: boolean
+  /** DisputeStatus 的數值 */
+  status: number
+  evidenceDeadline: number
+  providerResponded: boolean
+  user: string
+  provider: string
+}
+
+/**
+ * 送出前以鏈上狀態核對爭議操作（FE-FIX-04）。條件與 Dispute.sol 相同：
+ *   三個操作都要求狀態仍是 EVIDENCE_PERIOD（_getOpenDispute）；
+ *   submitEvidence：鏈上時間 ≤ 證據期截止，且呼叫者是使用者或供應商；
+ *   autoResolve：鏈上時間 > 證據期截止，且供應商沒有提交證據；
+ *   resolveByTimeout：供應商已提交證據，且鏈上時間 > 證據期截止 + 7 天。
+ * 畫面的按鈕依 Gateway 的鏡像顯示，Indexer 落後時可能與鏈上不同；這裡回傳不能送出的原因，可以送出時回傳 null。
+ * chainNow 用最新區塊的時間，不用電腦時鐘。
+ */
+export function disputeActionProblem(action: DisputeAction, chain: ChainDisputeState, chainNow: number, caller: string | null): string | null {
+  if (!chain.exists) return t("鏈上沒有這筆爭議。")
+  if (chain.status !== CHAIN_EVIDENCE_PERIOD) {
+    const name = CHAIN_DISPUTE_STATUSES[chain.status] ?? String(chain.status)
+    return t("鏈上狀態已是 {0}，這筆爭議不能再操作；畫面的資料可能落後，已重新整理。", name)
+  }
+  if (action === 'evidence') {
+    if (chainNow > chain.evidenceDeadline) return t("鏈上的證據期已結束，不能再提交證據。")
+    const me = caller?.toLowerCase() ?? ''
+    if (me !== chain.user.toLowerCase() && me !== chain.provider.toLowerCase()) return t("目前的錢包不是這筆爭議的使用者或供應商。")
+    return null
+  }
+  if (action === 'auto') {
+    if (chainNow <= chain.evidenceDeadline) return t("鏈上的證據期還沒結束，還不能觸發全額退款。")
+    if (chain.providerResponded) return t("供應商已在鏈上提交證據，不能觸發全額退款；需等仲裁，或仲裁期限過後改觸發逾時結案。")
+    return null
+  }
+  if (!chain.providerResponded) return t("供應商沒有在鏈上提交證據，應改為觸發全額退款（autoResolve）。")
+  if (chainNow <= chain.evidenceDeadline + ARBITRATION_PERIOD_SEC) return t("鏈上的仲裁期限還沒到，還不能觸發逾時結案。")
+  return null
+}
+
 export function isDisputeOpen(status: string): boolean {
   return OPEN_DISPUTE_STATUSES.includes(status)
 }

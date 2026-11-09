@@ -12,6 +12,7 @@ import { t, lazy } from '@/libs/i18n'
  *   仍可提交證據、觸發 autoResolve 或 resolveByTimeout（合約位址用釘選值，FIX_PLAN FP-2）。
  */
 import { useEffect, useMemo, useState } from 'react'
+import type { PublicClient } from 'viem'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
@@ -39,7 +40,7 @@ import { featureAccess } from '@/libs/environment'
 import { useDispute, useDisputes, useSettlement } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession, waitForIndexer, waitForSuccess } from '@/libs/hooks/useTxFlow'
 import { FlowError, readClient, verifyDeployment } from '@/libs/onchain'
-import { DISPUTE_REASONS, disputeBond, disputeTimeline, evidenceHashOf, isDisputeOpen } from '@/libs/protocol'
+import { CHAIN_DISPUTE_STATUSES, DISPUTE_REASONS, disputeActionProblem, disputeBond, disputeTimeline, evidenceHashOf, isDisputeOpen, type DisputeAction } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 
 type Address = `0x${string}`
@@ -284,6 +285,43 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
 
 // ── 爭議明細 ────────────────────────────────────────────────────────────────
 
+/**
+ * 送出前以鏈上狀態核對（FE-FIX-04）：按鈕依 Gateway 的鏡像顯示，Indexer 落後時可能與鏈上不同。
+ * 讀 getDispute 與最新區塊的時間，條件不符時不開錢包、直接說明原因；符合時再模擬一次，把其他會被拒的情況也擋在送出前。
+ */
+async function checkDisputeOnChain(args: {
+  client: PublicClient
+  dispute: Address
+  disputeId: Address
+  action: DisputeAction
+  account: Address
+  evidenceHash: Address | null
+}): Promise<string | null> {
+  const [info, block] = await Promise.all([
+    args.client.readContract({ address: args.dispute, abi: DISPUTE_ABI, functionName: 'getDispute', args: [args.disputeId] }),
+    args.client.getBlock(),
+  ])
+  const problem = disputeActionProblem(
+    args.action,
+    {
+      exists: info.openedAt !== BigInt(0),
+      status: Number(info.status),
+      evidenceDeadline: Number(info.evidenceDeadline),
+      providerResponded: info.providerEvidenceHash !== ZERO_BYTES32,
+      user: info.user,
+      provider: info.provider,
+    },
+    Number(block.timestamp),
+    args.account
+  )
+  if (problem) return problem
+  const common = { account: args.account, address: args.dispute, abi: withErrors(DISPUTE_ABI) } as const
+  if (args.action === 'evidence') await args.client.simulateContract({ ...common, functionName: 'submitEvidence', args: [args.disputeId, args.evidenceHash as Address] })
+  else if (args.action === 'auto') await args.client.simulateContract({ ...common, functionName: 'autoResolve', args: [args.disputeId] })
+  else await args.client.simulateContract({ ...common, functionName: 'resolveByTimeout', args: [args.disputeId] })
+  return null
+}
+
 function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
   const c = useConsole()
   const gate = useActionGate(c.env, c.account)
@@ -317,6 +355,19 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
         await ctx.step('check', async () => {
           await verifyDeployment(session.publicClient, deployment.chainId, deployment.contracts, { dispute: true })
           if (kind === 'evidence' && !hash) throw new FlowError(t("請填寫證據內容。"))
+          const problem = await checkDisputeOnChain({
+            client: session.publicClient,
+            dispute: disputeAddress,
+            disputeId: d.onChainDisputeId as Address,
+            action: kind,
+            account: session.account,
+            evidenceHash: hash as Address | null,
+          })
+          if (problem) {
+            // 畫面依的是落後的鏡像：重新整理，讓按鈕跟上鏈上狀態
+            if (c.scope) void queryClient.invalidateQueries({ queryKey: queryKeys.dispute(c.scope, id) })
+            throw new FlowError(problem)
+          }
         })
         const block = await ctx.step('send', async () => {
           const common = { account: session.account, chain: session.chain, address: disputeAddress, abi: withErrors(DISPUTE_ABI) } as const
@@ -483,8 +534,6 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
 
 // ── Gateway 無法使用時：直接讀鏈的爭議操作 ────────────────────────────────────────
 
-/** IDispute.DisputeStatus 的順序 */
-const CHAIN_STATUSES = ['OPENED', 'EVIDENCE_PERIOD', 'ARBITRATION', 'RESOLVED', 'REJECTED', 'AUTO_RESOLVED', 'TIMED_OUT']
 const ZERO_BYTES32 = `0x${'0'.repeat(64)}`
 const BYTES32_INPUT_RE = /^0x[0-9a-fA-F]{64}$/
 
@@ -538,7 +587,7 @@ function OfflineDisputePanel() {
         disputeId: info.disputeId,
         user: info.user,
         provider: info.provider,
-        status: CHAIN_STATUSES[Number(info.status)] ?? 'UNKNOWN',
+        status: CHAIN_DISPUTE_STATUSES[Number(info.status)] ?? 'UNKNOWN',
         disputedAmount: info.disputedAmount,
         bond: info.bond,
         evidenceDeadline: Number(info.evidenceDeadline),
@@ -572,6 +621,19 @@ function OfflineDisputePanel() {
         await ctx.step('check', async () => {
           await verifyDeployment(session.publicClient, deployment.chainId, deployment.contracts, { dispute: true })
           if (kind === 'evidence' && !hash) throw new FlowError(t("請填寫證據內容。"))
+          // 查詢之後鏈上可能已改變（別人先結案、供應商剛回應）：送出前再讀一次
+          const problem = await checkDisputeOnChain({
+            client: session.publicClient,
+            dispute: target,
+            disputeId: d.disputeId,
+            action: kind,
+            account: session.account,
+            evidenceHash: hash as Address | null,
+          })
+          if (problem) {
+            void lookup(d.disputeId)
+            throw new FlowError(problem)
+          }
         })
         await ctx.step('send', async () => {
           const common = { account: session.account, chain: session.chain, address: target, abi: withErrors(DISPUTE_ABI) } as const
