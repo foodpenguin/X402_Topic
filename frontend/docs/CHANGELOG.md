@@ -7,7 +7,7 @@
 
 ## 2026-11-09 · 爭議操作送出前改讀鏈上狀態（FE-FIX-04）
 
-分支 `fix/fe-dispute-onchain`。依據：BACKLOG FE-FIX-04；合約 `Dispute.sol` 的 `_getOpenDispute`、`submitEvidence`、`autoResolve`、`resolveByTimeout`。
+分支 `fix/fe-dispute-onchain`（PR #33）。依據：BACKLOG FE-FIX-04；合約 `Dispute.sol` 的 `_getOpenDispute`、`submitEvidence`、`autoResolve`、`resolveByTimeout`。
 
 ### 修正
 
