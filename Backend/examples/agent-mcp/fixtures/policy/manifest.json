@@ -1,0 +1,451 @@
+{
+  "valid": [
+    "valid-full.json",
+    "valid-minimal.json",
+    "valid-allowlist.json",
+    "valid-gasless.json",
+    "valid-zap.json",
+    "valid-limits.json",
+    "valid-allowlist-uppercase.json"
+  ],
+  "invalid": {
+    "invalid-root-array.json": [
+      {
+        "path": "",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-version-2.json": [
+      {
+        "path": "version",
+        "code": "unsupported_version"
+      }
+    ],
+    "invalid-version-string.json": [
+      {
+        "path": "version",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-missing-version.json": [
+      {
+        "path": "version",
+        "code": "missing"
+      }
+    ],
+    "invalid-missing-deployment.json": [
+      {
+        "path": "deployment",
+        "code": "missing"
+      }
+    ],
+    "invalid-deployment-chain.json": [
+      {
+        "path": "deployment.chainId",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-deployment-chain-string.json": [
+      {
+        "path": "deployment.chainId",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-deployment-vault.json": [
+      {
+        "path": "deployment.vault",
+        "code": "invalid_address"
+      }
+    ],
+    "invalid-deployment-vault-checksum.json": [
+      {
+        "path": "deployment.vault",
+        "code": "invalid_address"
+      }
+    ],
+    "invalid-unknown-top-field.json": [
+      {
+        "path": "extra",
+        "code": "unknown_field"
+      }
+    ],
+    "invalid-unknown-nested-field.json": [
+      {
+        "path": "perCall.maxPriceUsd",
+        "code": "unknown_field"
+      }
+    ],
+    "invalid-section-type.json": [
+      {
+        "path": "daily",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-amount-negative.json": [
+      {
+        "path": "perCall.maxPrice",
+        "code": "invalid_amount"
+      }
+    ],
+    "invalid-amount-decimal.json": [
+      {
+        "path": "daily.maxSpend",
+        "code": "invalid_amount"
+      }
+    ],
+    "invalid-amount-number.json": [
+      {
+        "path": "perCall.maxPrice",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-amount-leading-zero.json": [
+      {
+        "path": "session.maxCap",
+        "code": "invalid_amount"
+      }
+    ],
+    "invalid-amount-exponent.json": [
+      {
+        "path": "daily.maxTopUp",
+        "code": "invalid_amount"
+      }
+    ],
+    "invalid-amount-empty.json": [
+      {
+        "path": "providers.minStake",
+        "code": "invalid_amount"
+      }
+    ],
+    "invalid-amount-too-long.json": [
+      {
+        "path": "daily.maxSpend",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-amount-zero-price.json": [
+      {
+        "path": "perCall.maxPrice",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-int-string.json": [
+      {
+        "path": "session.callsPerSession",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-int-fraction.json": [
+      {
+        "path": "daily.maxPaidCalls",
+        "code": "invalid_integer"
+      }
+    ],
+    "invalid-int-negative.json": [
+      {
+        "path": "rate.maxPaidCallsPerMinute",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-calls-zero.json": [
+      {
+        "path": "session.callsPerSession",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-ttl-low.json": [
+      {
+        "path": "session.ttlSeconds",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-ttl-high.json": [
+      {
+        "path": "session.ttlSeconds",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-slippage.json": [
+      {
+        "path": "topUp.slippageBps",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-response-bytes.json": [
+      {
+        "path": "response.maxBytes",
+        "code": "out_of_range"
+      }
+    ],
+    "invalid-mode.json": [
+      {
+        "path": "topUp.mode",
+        "code": "invalid_value"
+      }
+    ],
+    "invalid-allow-type.json": [
+      {
+        "path": "providers.allow",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-allow-address.json": [
+      {
+        "path": "providers.allow[1]",
+        "code": "invalid_address"
+      }
+    ],
+    "invalid-allow-zero-address.json": [
+      {
+        "path": "providers.allow[0]",
+        "code": "invalid_address"
+      }
+    ],
+    "invalid-allow-checksum.json": [
+      {
+        "path": "providers.allow[0]",
+        "code": "invalid_address"
+      }
+    ],
+    "invalid-allow-number.json": [
+      {
+        "path": "providers.allow[0]",
+        "code": "wrong_type"
+      }
+    ],
+    "invalid-cap-below-price.json": [
+      {
+        "path": "session.maxCap",
+        "code": "inconsistent"
+      }
+    ],
+    "invalid-zap-without-eth.json": [
+      {
+        "path": "topUp.ethAmount",
+        "code": "required_for_mode"
+      },
+      {
+        "path": "topUp.minUsdcOut",
+        "code": "required_for_mode"
+      }
+    ],
+    "invalid-gasless-amount-above-max.json": [
+      {
+        "path": "topUp.amount",
+        "code": "inconsistent"
+      }
+    ],
+    "invalid-topup-max-above-daily.json": [
+      {
+        "path": "topUp.maxAmount",
+        "code": "inconsistent"
+      }
+    ],
+    "invalid-order.json": [
+      {
+        "path": "zzz",
+        "code": "unknown_field"
+      },
+      {
+        "path": "aaa",
+        "code": "unknown_field"
+      },
+      {
+        "path": "version",
+        "code": "unsupported_version"
+      },
+      {
+        "path": "deployment.extra",
+        "code": "unknown_field"
+      },
+      {
+        "path": "deployment.chainId",
+        "code": "out_of_range"
+      },
+      {
+        "path": "deployment.vault",
+        "code": "invalid_address"
+      },
+      {
+        "path": "perCall.nope",
+        "code": "unknown_field"
+      },
+      {
+        "path": "perCall.maxPrice",
+        "code": "invalid_amount"
+      },
+      {
+        "path": "session.callsPerSession",
+        "code": "wrong_type"
+      },
+      {
+        "path": "session.ttlSeconds",
+        "code": "out_of_range"
+      }
+    ]
+  },
+  "normalized": {
+    "valid-minimal.json": {
+      "version": 1,
+      "deployment": {
+        "chainId": 84532,
+        "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+      },
+      "perCall": {
+        "maxPrice": "1000000"
+      },
+      "session": {
+        "callsPerSession": 10,
+        "maxCap": "5000000",
+        "ttlSeconds": 600
+      },
+      "daily": {
+        "maxSpend": "20000000",
+        "maxTopUp": "10000000",
+        "maxPaidCalls": 500
+      },
+      "providers": {
+        "minStake": "0",
+        "allow": []
+      },
+      "topUp": {
+        "mode": "none",
+        "amount": "0",
+        "maxAmount": "10000000",
+        "maxFee": "100000",
+        "ethAmount": "0",
+        "minUsdcOut": "0",
+        "slippageBps": 100
+      },
+      "response": {
+        "maxBytes": 65536
+      },
+      "rate": {
+        "maxPaidCallsPerMinute": 30
+      }
+    },
+    "valid-allowlist.json": {
+      "version": 1,
+      "deployment": {
+        "chainId": 84532,
+        "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+      },
+      "perCall": {
+        "maxPrice": "1000000"
+      },
+      "session": {
+        "callsPerSession": 10,
+        "maxCap": "5000000",
+        "ttlSeconds": 600
+      },
+      "daily": {
+        "maxSpend": "20000000",
+        "maxTopUp": "10000000",
+        "maxPaidCalls": 500
+      },
+      "providers": {
+        "minStake": "100000000",
+        "allow": [
+          "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+        ]
+      },
+      "topUp": {
+        "mode": "none",
+        "amount": "0",
+        "maxAmount": "10000000",
+        "maxFee": "100000",
+        "ethAmount": "0",
+        "minUsdcOut": "0",
+        "slippageBps": 100
+      },
+      "response": {
+        "maxBytes": 65536
+      },
+      "rate": {
+        "maxPaidCallsPerMinute": 30
+      }
+    },
+    "valid-zap.json": {
+      "version": 1,
+      "deployment": {
+        "chainId": 84532,
+        "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+      },
+      "perCall": {
+        "maxPrice": "1000000"
+      },
+      "session": {
+        "callsPerSession": 10,
+        "maxCap": "5000000",
+        "ttlSeconds": 600
+      },
+      "daily": {
+        "maxSpend": "20000000",
+        "maxTopUp": "10000000",
+        "maxPaidCalls": 500
+      },
+      "providers": {
+        "minStake": "0",
+        "allow": []
+      },
+      "topUp": {
+        "mode": "zap-deposit",
+        "amount": "0",
+        "maxAmount": "10000000",
+        "maxFee": "100000",
+        "ethAmount": "1000000000000000",
+        "minUsdcOut": "1900000",
+        "slippageBps": 50
+      },
+      "response": {
+        "maxBytes": 65536
+      },
+      "rate": {
+        "maxPaidCallsPerMinute": 30
+      }
+    },
+    "valid-allowlist-uppercase.json": {
+      "version": 1,
+      "deployment": {
+        "chainId": 84532,
+        "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+      },
+      "perCall": {
+        "maxPrice": "1000000"
+      },
+      "session": {
+        "callsPerSession": 10,
+        "maxCap": "5000000",
+        "ttlSeconds": 600
+      },
+      "daily": {
+        "maxSpend": "20000000",
+        "maxTopUp": "10000000",
+        "maxPaidCalls": 500
+      },
+      "providers": {
+        "minStake": "0",
+        "allow": [
+          "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+        ]
+      },
+      "topUp": {
+        "mode": "none",
+        "amount": "0",
+        "maxAmount": "10000000",
+        "maxFee": "100000",
+        "ethAmount": "0",
+        "minUsdcOut": "0",
+        "slippageBps": 100
+      },
+      "response": {
+        "maxBytes": 65536
+      },
+      "rate": {
+        "maxPaidCallsPerMinute": 30
+      }
+    }
+  }
+}

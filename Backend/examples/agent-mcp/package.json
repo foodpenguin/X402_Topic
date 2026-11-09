@@ -1,0 +1,22 @@
+{
+  "name": "settle402-agent-mcp",
+  "version": "0.1.0",
+  "description": "Settle402 代理錢包的 MCP server（stdio）：把 Backend/sdk/agent 包成工具，預算上限由程式強制",
+  "private": true,
+  "license": "ISC",
+  "main": "cli.js",
+  "bin": {
+    "settle402-agent": "cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.unit.test.js\"",
+    "test:int": "node --test --test-concurrency=1 --test-timeout=600000 test/integration.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

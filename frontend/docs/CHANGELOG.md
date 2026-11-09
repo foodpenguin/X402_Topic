@@ -5,6 +5,54 @@
 
 ---
 
+## 2026-11-08 · 代理錢包頁的審查後修正
+
+分支 `feat/agent-wallet`，2026-11-08 已併入 `FP`（尚未合併到 main）。
+
+### 修正
+
+- **替代理入金的「帳本已反映」**：原本輪詢代理 `/balance` 的總額，代理同時有結算或出金時總額會被抵銷而誤判。改為輪詢 `GET /user/{agent}/transactions`，找到這筆 `depositFor` 的交易雜湊（不分大小寫、類型是入金、受益人是這個代理、狀態是 SUCCESS）才算已反映（`libs/agents.ts` 的 `depositApplied`、`waitForLedger`）；找不到照舊逾時，顯示「交易已確認，等待 Gateway 同步」。
+- **政策檔的 `daily.maxSpend` 說明與欄位名稱**：改成「每日圈存總額上限」，說明它限制的是今天（UTC）開出的所有憑證的圈存額度總和（供應商可以回報到每張憑證的圈存上限），開新憑證前檢查，沿用既有憑證的呼叫不增加；與 `Backend/examples/agent-mcp` 的新規則一致。欄位名稱與驗證規則不變，政策檔的格式沒有改。
+
+### 驗證
+
+- `npm test` 258／258（`agents.test.mjs` 新增 `depositApplied` 與「代理同時有結算與出金時不影響判斷」等測試）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- `Backend/examples/agent-mcp` 的整合測試確認真實的 Gateway 回傳的入金列（`txHash`、`DEPOSIT`、`SUCCESS`、受益人）與前端比對的欄位一致。
+- 沒有重新在瀏覽器實測替代理入金（仍沒有可簽名的錢包）。
+
+## 2026-11-08 · 主控台「代理錢包」頁（/agents）
+
+分支 `feat/agent-wallet`，2026-11-08 已併入 `FP`（尚未合併到 main）。依據：[AGENT_WALLET_PLAN_2026-11.md](../../AGENT_WALLET_PLAN_2026-11.md) §4；階段 A 的 MCP server 在 `Backend/examples/agent-mcp/`。
+
+### 新增
+
+- **新頁面 `/agents`**（側欄「帳戶」組的「代理錢包」）：
+  - **代理清單只存在這個瀏覽器**（localStorage，鍵含 chainId 與 Vault；不能用時頁面照常顯示、只是不記得）。可貼上地址與名稱，或匯入 `cli.js init`／`profile` 印出的代理設定檔（chainId 與 vault 必須等於目前的部署，否則拒絕並說明原因）；可匯出／匯入整份清單；移除只影響本機清單。頁面明寫：協議沒有「擁有者與代理」的鏈上關係，要停用代理就停掉它的程序並用命令列出金。
+  - **每個代理的資料**：Vault 可用／圈存／待出金／有效憑證（`GET /user/{address}/balance`）、錢包的 USDC 與 ETH（目標鏈公開 RPC）、最近一筆鏈上活動（`GET /user/{address}/transactions`），以及以唯讀檢視（`?address=`）開啟總覽、憑證、鏈上活動的連結。每一欄都有載入中、空、錯誤三種狀態；Gateway 停機時帳本欄位顯示「無法取得」（不顯示 0），有釘選部署位址時鏈上欄位照常顯示。
+  - **替代理入金**（`Vault.depositFor(agent, amount)`，擁有者的錢包簽名）：核對 → 授權（恰好的金額）→ 送出 → 交易確認 → 帳本已反映，五步分開顯示；送出前顯示受益人的名稱與地址並要求勾選「我確認受益人是這個代理」。「帳本已反映」輪詢代理的鏈上活動，找到這筆入金的交易雜湊（審查後由輪詢 `/balance` 的總額改成這樣，見上方）；逾時顯示「交易已確認，等待 Gateway 同步」，不當成失敗。
+  - **預算政策檔**：表單（USDC 小數輸入，存成最小單位字串；預設值同 SDK 的 `DEFAULT_POLICY`）產生 `agent-policy.json` 供下載，也可附到清單中的代理，卡片上顯示摘要。頁面明寫網站無法強制這些上限，由代理機器上的 MCP server 啟動時讀入並執行。
+  - 這一頁**不處理任何私鑰**，也不做代理出金、轉帳或撤銷；對應的命令列做法列在頁面底部。
+- `libs/agents.ts`（純函式）：政策檔驗證與 `Backend/examples/agent-mcp/policy.js` 同一份規則，錯誤的 path、代碼與順序都相同；清單、設定檔與備份的解析；等待帳本反映。`libs/hooks/useAgentList.ts`：清單的 hook。
+- 合約 ABI 補上 `Vault.depositFor`（只加這個函式）。`lang/en.ts` 補上英文（173 句）。
+
+### 驗證
+
+- `npm test` 257／257（新增 `agents.test.mjs` 22 項：讀 `Backend/examples/agent-mcp/fixtures/policy/` 的同一組範例〔7 合法、39 不合法〕確認兩邊的判斷、錯誤與順序一致；匯入檢查〔錯的部署、錯的地址、超長名稱、私鑰欄位被丟棄〕；localStorage 不可用時不拋錯；等待帳本反映的逾時與讀取失敗）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 本機環境（`Backend/test/integration/dev-stack.js` 起 Gateway 與 anvil，`NEXT_PUBLIC_API_BASE_URL=http://localhost:3001/v1`、`NEXT_PUBLIC_CHAIN_ID=31337`，`npm run dev`），以 Edge（headless，puppeteer-core 驅動）操作：
+  - 登記 dev-stack 的 `user` 與 `provider` 兩個地址：卡片上的可用（21.45）、圈存（1.5）、有效憑證（1）與 API 回傳一致；最近活動是真實的「結算扣款」「結算入帳」，交易雜湊可連到區塊瀏覽器；三個唯讀檢視連結的網址正確，開啟後總覽顯示唯讀檢視；重新整理後清單仍在；localStorage 沒有任何私鑰欄位。
+  - 錢包 USDC 與 ETH 為真實的鏈上讀取（dev-stack 的 anvil 在隨機埠，這裡以本機的 TCP 轉送把前端預設的 `127.0.0.1:8545` 接到它；轉送程式不在 repo 內）。
+  - Gateway 停機（瀏覽器端把 `:3001` 的請求全部中斷）且有釘選部署位址時：帳本欄位與最近活動顯示「無法取得」，錢包 USDC 與 ETH 照常顯示；沒有釘選位址時不知道部署，清單與資料都不顯示（與其他頁面相同的行為）。
+  - 政策表單：預設值為 1 USDC／20 USDC／500 次…，輸入 `1.1234567` 顯示錯誤並停用下載，改成 `0.5` 後可下載。
+  - 375px 寬沒有水平捲動；深色模式與英文介面可用（英文介面沒有殘留中文）。
+- **未驗證**：替代理入金的流程沒有在瀏覽器實測（沒有可簽名的錢包；Privy 未設定），所以「核對 → 授權 → 送出 → 交易確認 → 帳本已反映」只由程式與單元測試（`waitForLedger`）驗證，沒有走過真實的錢包簽名；Backend 的整合測試有用 owner 錢包對代理做 `depositFor` 後等 Indexer 套用的路徑，但那不是前端。
+
+### 限制
+
+- 清單只存在這個瀏覽器，換瀏覽器或清除網站資料前要先匯出；協議不確認一個地址是不是你的代理。
+- 摘要顯示的是你附到代理的政策，不代表代理機器上實際使用的檔案。
+
+---
+
 ## 2026-11-08 · 隱私說明頁（FE-REQ-10）
 
 分支 `feat/fe-privacy-page`。依據：BACKLOG FE-REQ-10；D18（既有公開讀取端點維持公開並記錄隱私影響）；`Backend/docs/Gateway_interface.yaml` 各端點的認證方式；`foundry/src/interface` 的事件定義。
@@ -270,7 +318,7 @@
 
 ## 2026-11-05 · 修正網站文案：測試網版本、測試數、管理者權限與外部依賴
 
-依據：審查報告（`origin/claude/lucid-thompson-gnaym6` 的 `REVIEW_DOCS_X402_2026-11.md`）A-H1、A-M1、A-L4、A-L5、A-L10、A-L11，逐項對照合約、鏈上 bytecode 與 CI 紀錄後修改。分支 `fix/site-copy`，尚未合併。
+依據：審查報告（`origin/claude/lucid-thompson-gnaym6` 的 `REVIEW_DOCS_X402_2026-11.md`）A-H1、A-M1、A-L4、A-L5、A-L10、A-L11，逐項對照合約、鏈上 bytecode 與 CI 紀錄後修改。分支 `fix/site-copy`，已由 PR #24 合併。
 
 ### 修改
 
@@ -290,7 +338,7 @@
 
 ## 2026-11-04 · 語言切換（繁體中文／English）、主控台版面與像素頭像
 
-依據：使用者 2026-11-03～11-04 的要求（主控台各頁依設計稿調整、供應商圖示、頂部列排列、完成所有頁面的語言切換）。分支 `feat/style-v2-roast`，尚未合併。
+依據：使用者 2026-11-03～11-04 的要求（主控台各頁依設計稿調整、供應商圖示、頂部列排列、完成所有頁面的語言切換）。分支 `feat/style-v2-roast`，已由 PR #23 合併。
 
 ### 合併 main
 
@@ -369,7 +417,7 @@
 
 ## 2026-11-03 · 視覺風格 v2.2「街機帳本 × 焙火」、主控台入口與互動元件
 
-依據：使用者 2026-10-26～11-03 在 Claude Design 畫布「Settle402 復古街機帳本設計稿」逐項確認的設計（風格規格見 [STYLE_DESIGN.md](STYLE_DESIGN.md)）。分支 `feat/style-v2-roast`，尚未合併。
+依據：使用者 2026-10-26～11-03 在 Claude Design 畫布「Settle402 復古街機帳本設計稿」逐項確認的設計（風格規格見 [STYLE_DESIGN.md](STYLE_DESIGN.md)）。分支 `feat/style-v2-roast`，已由 PR #23 合併。
 
 ### 修改
 
@@ -413,7 +461,7 @@
 
 ---
 
-## 2026-10-29 · 第三輪審查 T-7、T-8、T-10：Exit 頁的鏈上狀態在同一個區塊讀取（尚未合併）
+## 2026-10-29 · 第三輪審查 T-7、T-8、T-10：Exit 頁的鏈上狀態在同一個區塊讀取（已由 PR #22 合併）
 
 - T-8：Exit 頁原本只把被挑戰的項目釘在某個區塊，`getExit`、可用餘額、未釋放的挑戰上限與清單仍讀 latest，可能混到不同區塊的狀態。
   改由 `libs/exit-read.ts` 的 `readExitSnapshot`：先讀目前的區塊，Exit、`getExitWindow`、可用餘額、`getOutstandingChallenged`、`getChallengedIds`、
@@ -428,7 +476,7 @@
 
 ---
 
-## 2026-10-29 · 第二輪審查後修正 S-8：Exit 頁讀取被挑戰的項目（尚未合併）
+## 2026-10-29 · 第二輪審查後修正 S-8：Exit 頁讀取被挑戰的項目（已由 PR #22 合併）
 
 - 所有合併呼叫與逐筆補讀都以同一個 blockNumber 讀取（ExitView 傳入讀取時的區塊），不會混到不同區塊的狀態。
 - 某一批合併呼叫失敗時只把那一批改成逐筆讀取，其他批次的結果保留；逐筆讀取時每個項目的兩個呼叫並行，同時處理 10 個項目（與改用 Multicall3 之前相同）。
@@ -437,7 +485,7 @@
 
 ---
 
-## 2026-10-29 · 審查後修正 R-9：Exit 頁合併讀取被挑戰的項目（尚未合併）
+## 2026-10-29 · 審查後修正 R-9：Exit 頁合併讀取被挑戰的項目（已由 PR #22 合併）
 
 - Exit 頁原本對每個被挑戰的項目各呼叫一次 `ExitManager.getChallengeInfo` 與 `Vault.isSettled`，項目多時會被公開 RPC 限流。
   改由 `libs/exit-read.ts` 的 `readChallengeItems`：鏈上有 Multicall3（標準位址 `0xcA11…CA11`）時每 100 個項目合併成一次 `eth_call`；
@@ -447,7 +495,7 @@
 
 ---
 
-## 2026-10-27 · 錯誤修正：釘選部署位址、離線退路、證據匯出、Zap 報價核對（尚未合併）
+## 2026-10-27 · 錯誤修正：釘選部署位址、離線退路、證據匯出、Zap 報價核對（已由 PR #22 合併）
 
 依據：根目錄 `FIX_PLAN_2026-10-27.md` 的前端項目（審查報告 `CODE_REVIEW_2026-10-27.md`）。只改既有頁面的行為與必要的狀態提示，沒有新增頁面或視覺改版。對照表見 [REDESIGN_2026-10.md](REDESIGN_2026-10.md) §8。
 

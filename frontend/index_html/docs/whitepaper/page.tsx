@@ -5,7 +5,8 @@ import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/Doc
 import SettlementTimeline from '@/js/components/docs/SettlementTimeline'
 
 /**
- * 協議說明。依據：Backend/docs/Protocol_Spec_v3.md（§1～§14）、Provider_Guide_v3.md、AGENTS.md（D1～D22）。
+ * 協議說明。依據：Backend/docs/Protocol_Spec_v3.md（§1～§17）、Provider_Guide_v3.md、AGENTS.md（D1～D22）、
+ * Backend/examples/agent-mcp/README.md（AI 代理一節）。
  * 規則有變更時以 Protocol_Spec_v3.md 為準並同步本頁。
  */
 export default function WhitepaperPage() {
@@ -23,6 +24,7 @@ export default function WhitepaperPage() {
           { id: 'exit', label: 'Exit' },
           { id: 'crosschain', label: t("跨鏈入金") },
           { id: 'gasless', label: t("Gasless 與 Zap") },
+          { id: 'agent', label: t("AI 代理") },
           { id: 'provider', label: t("供應商整合") },
           { id: 'trust', label: t("信任假設") },
         ]}
@@ -113,6 +115,21 @@ export default function WhitepaperPage() {
             {t("這兩項功能已在測試網以 API 與 SDK 驗證。本網站的入金頁提供同鏈與跨鏈的 Gasless 與 Zap、出金頁提供免費代送；網站的錢包流程尚未以真實錢包完整驗收。 Zap 送出前會以建置時釘選的 QuoterV2 在瀏覽器獨立估價，核對最少收到的金額；沒有釘選時正式建置停用 Zap。")}</p>
         </DocSection>
 
+        <DocSection id="agent" title={t("AI 代理")}>
+          <p>{t("協議不區分人與代理：代理就是一個一般帳戶（EOA），在 Vault 有自己的餘額，自己簽圈存授權與每次呼叫的 Voucher。協議也沒有「擁有者與代理」的鏈上關係；代理最多能花掉的，是它在 Vault 的餘額加上預算政策允許的自動補充。")}</p>
+          <DocTable
+            head={[t("參考實作"), t("給誰用"), t("做什麼")]}
+            rows={[
+              [t("無頭代理 SDK"), t("自己寫程式的代理"), t("從鏈上找供應商、詢價、圈存、呼叫、核對供應商簽的票根；餘額不足時依政策補充")],
+              [t("MCP server"), t("Claude、opencode 這類 LLM 代理"), t("把上面的功能包成 8 個工具；預算上限由程式強制，LLM 不能放寬；沒有出金、轉帳或匯出金鑰的工具")],
+              [t("「代理錢包」頁"), t("代理的擁有者"), t("登記代理地址（只存在這個瀏覽器）、查看每個代理的餘額與活動、用自己的錢包替代理入金、產生預算政策檔")],
+            ]}
+          />
+          <p>{t("代理的私鑰只在代理執行的那台機器上，不經過網站或 Gateway。鏈上結算不核對 Voucher，供應商最多可以回報到每張憑證的圈存上限，所以 MCP server 的每日上限限制的是「當天開出的所有憑證的圈存總額」，而不是已付金額；既有憑證被供應商拒絕、需要換新時也計入。")}</p>
+          <p>{t("要停用代理：停掉它的程序。要收回資金：在代理的機器上用命令列申請出金（款項只會付到代理自己的地址），再轉回擁有者。網站無法替你強制預算上限，也無法撤銷代理。")}</p>
+          <p className="text-sm text-text-muted">{t("MCP server 與代理錢包頁已在本機以真實的 Gateway、合約與示範供應商測試；尚未在測試網使用，替代理入金的網頁流程也還沒以真實錢包實測。")}</p>
+        </DocSection>
+
         <DocSection id="provider" title={t("供應商整合")}>
           <ol className="list-decimal space-y-2 pl-5">
             <li>{t("對 Registry 授權並質押 USDC（不低於最低質押），呼叫")} <Code>registerProvider</Code>{t("；不需人工審核。")}</li>
@@ -131,6 +148,7 @@ export default function WhitepaperPage() {
             <li>{t("出金在正常情況下需要 Gateway 的出金簽名；Gateway 拒絕時以 Exit 取回。")}</li>
             <li>{t("跨鏈入金依賴 Circle 的 CCTP 合約與證明服務。")}</li>
             <li>{t("支付憑證是持有者憑證：被截取者可在上限與期限內使用，需以 TLS 傳輸；會話協議可進一步防止冒用，但屬於參考實作。")}</li>
+            <li>{t("代理的預算上限是代理機器上程式的設定，不是鏈上限制：代理的程式或主機被入侵時，最多損失代理在 Vault 的餘額與錢包裡的資金。")}</li>
           </ul>
         </DocSection>
       </DocsLayout>

@@ -1,0 +1,18 @@
+{
+  "zzz": 1,
+  "version": 2,
+  "deployment": {
+    "vault": "x",
+    "chainId": 0,
+    "extra": 1
+  },
+  "perCall": {
+    "maxPrice": "-1",
+    "nope": 1
+  },
+  "session": {
+    "ttlSeconds": 1,
+    "callsPerSession": "x"
+  },
+  "aaa": 2
+}

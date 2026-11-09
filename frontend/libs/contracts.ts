@@ -30,6 +30,8 @@ export const ERC20_ABI = [
 
 export const VAULT_ABI = [
   { type: 'function', name: 'deposit', stateMutability: 'nonpayable', inputs: [uint('amount')], outputs: [] },
+  // 代他人入金：USDC 由呼叫者支付，記入 beneficiary 的餘額（代理錢包頁替代理入金）
+  { type: 'function', name: 'depositFor', stateMutability: 'nonpayable', inputs: [address('beneficiary'), uint('amount')], outputs: [] },
   {
     type: 'function',
     name: 'userWithdraw',

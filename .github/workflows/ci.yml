@@ -134,6 +134,14 @@ jobs:
         working-directory: Backend
         run: npm run test:int
 
+      # 代理錢包的 MCP server（Backend/examples/agent-mcp：自己的相依與 lockfile；sdk 的 ethers 由 Backend/node_modules 解析，所以要在上面的 npm ci 之後）
+      - name: Agent MCP server (npm ci, unit, integration)
+        working-directory: Backend/examples/agent-mcp
+        run: |
+          npm ci
+          npm test
+          npm run test:int
+
       # 第五輪審查 V-8：dev-stack 收到 SIGINT 後，本次建立的資料庫被刪除、Redis 連線關閉、anvil 結束
       #（Windows 無法對其他行程送 SIGINT，這個檢查只在這裡執行）
       - name: dev-stack cleanup on Ctrl-C

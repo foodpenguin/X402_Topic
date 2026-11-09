@@ -224,6 +224,11 @@ class Agent {
     return BigInt(b.availableBalance);
   }
 
+  /** Gateway 帳本中這個帳戶的完整餘額（GET /user/{address}/balance 的回應，欄位依 OpenAPI 的 UserBalance） */
+  async ledger() {
+    return this._api("GET", `/user/${this.address}/balance`);
+  }
+
   async ensureBalance(required) {
     const have = await this.balance();
     if (have >= required) return have;
@@ -361,8 +366,8 @@ class Agent {
 
   // ── 會話 ──────────────────────────────────
 
-  /** 不帶內容探測端點，取得付款條件（402） */
-  async _probe(provider, url, method) {
+  /** 不帶內容探測端點，讀出 402 的付款條件並核對收款人與 Vault；價格是否在政策內由呼叫端決定 */
+  async _readRequirements(provider, url, method) {
     const res = await this.fetch(url, { method, redirect: "error" });
     if (res.status !== 402) throw new AgentError("UNEXPECTED_RESPONSE", `expected 402 from ${url}, got ${res.status}`);
     const reqs = t.decodeHeader(res.headers.get(H.PAYMENT_REQUIRED)) || (await res.json().catch(() => null));
@@ -373,19 +378,50 @@ class Agent {
     if (ethers.getAddress(accepted.payTo) !== provider.address) throw new AgentError("PAYEE_MISMATCH", "payTo is not the provider registered on-chain");
     if (!accepted.extra?.vault || ethers.getAddress(accepted.extra.vault) !== this.ctx.vault) throw new AgentError("VAULT_MISMATCH", "the provider expects a different Vault");
     const price = BigInt(accepted.extra.pricePerCall ?? accepted.amount);
-    if (price <= 0n || price > BigInt(this.policy.maxPricePerCall)) {
-      throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the policy limit ${this.policy.maxPricePerCall}`);
-    }
     return { accepted, price };
   }
 
-  async _openSession(provider, url, method) {
+  _priceWithinPolicy(price) {
+    return price > 0n && price <= BigInt(this.policy.maxPricePerCall);
+  }
+
+  /** 不帶內容探測端點，取得付款條件（402），價格超過政策時拋出 PRICE_ABOVE_POLICY */
+  async _probe(provider, url, method) {
+    const r = await this._readRequirements(provider, url, method);
+    if (!this._priceWithinPolicy(r.price)) {
+      throw new AgentError("PRICE_ABOVE_POLICY", `price ${r.price} exceeds the policy limit ${this.policy.maxPricePerCall}`);
+    }
+    return r;
+  }
+
+  /**
+   * 詢價：不圈存、不簽名、不補充餘額。回傳每次呼叫的價格與付款條件；價格超過政策時不拋錯，以 withinPolicy: false 表示。
+   * 收款人、Vault、付款方式等核對與 call() 相同，不符時照樣拋錯。
+   * @param {object} provider  resolveProvider()／discover() 的結果
+   * @param {string} path      相對於供應商端點的路徑
+   * @param {object} [o]
+   * @param {string} [o.method="POST"]
+   * @returns {Promise<{price: bigint, accepted: object, withinPolicy: boolean}>}
+   */
+  async quote(provider, path, o = {}) {
+    await this.init();
+    const method = (o.method || "POST").toUpperCase();
+    const target = new URL(path, provider.endpointUrl.endsWith("/") ? provider.endpointUrl : `${provider.endpointUrl}/`);
+    const { accepted, price } = await this._readRequirements(provider, target.toString(), method);
+    return { price, accepted, withinPolicy: this._priceWithinPolicy(price) };
+  }
+
+  async _openSession(provider, url, method, maxPrice) {
     // 開新會話會圈存一筆額度（可能還會補充餘額）：限制頻率，轉送者反覆回 402 也不會一直開下去
     const recent = (this._opens.get(provider.address) || []).filter((t0) => Date.now() - t0 < 60000);
     if (recent.length >= this.policy.maxSessionsPerMinute) throw new AgentError("SESSION_RATE_LIMIT", "too many new sessions with this provider in the last minute");
     recent.push(Date.now());
     this._opens.set(provider.address, recent);
     const { price } = await this._probe(provider, url, method);
+    // 呼叫端這一次願意付的上限（選填）：價格以這次探測的為準，所以要在這裡核對，不能只信呼叫前的詢價
+    if (maxPrice !== undefined && maxPrice !== null && price > BigInt(maxPrice)) {
+      throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the limit for this call ${maxPrice}`);
+    }
     this._emit("quote", { provider: provider.address, pricePerCall: price.toString() });
     let cap = price * BigInt(this.policy.callsPerSession);
     if (cap > BigInt(this.policy.maxCapPerSession)) cap = BigInt(this.policy.maxCapPerSession);
@@ -447,6 +483,8 @@ class Agent {
    * @param {any} [o.body]     會以 JSON 送出
    * @param {boolean} [o.e2ee] 以供應商在鏈上登記的公鑰加密請求，回應也會是加密的
    * @param {string} [o.via]   經由轉送者（例如 API 聚合器）時的位址；路徑不變
+   * @param {bigint|string|number} [o.maxPrice]  這一次呼叫願意付的價格上限（選填）。開新會話時，探測到的價格超過它就拋 PRICE_ABOVE_POLICY；沿用既有會話時不檢查（價格是開會話時定的）
+   * @param {boolean} [o.allowNewSession=true]  false 時不開新會話：需要開新會話的情況（一開始沒有可用的會話，或沿用的會話被供應商拒絕後要換新的）都改拋 NEW_SESSION_NOT_ALLOWED；被拒的會話照舊刪除並發出 session_rejected
    */
   async call(provider, path, o = {}) {
     await this.init();
@@ -460,7 +498,11 @@ class Agent {
     for (let attempt = 0; ; attempt++) {
       let s = this.sessions.get(provider.address);
       const fresh = !this._usable(s);
-      if (fresh) s = await this._openSession(provider, url, method);
+      if (fresh && o.allowNewSession === false) {
+        // 呼叫端不許再開新憑證（例如當日圈存額度已滿）：沒有可用的會話，或沿用的會話剛被供應商拒絕（上面已刪除並發出 session_rejected）
+        throw new AgentError("NEW_SESSION_NOT_ALLOWED", "no usable session with this provider and the caller does not allow opening a new one");
+      }
+      if (fresh) s = await this._openSession(provider, url, method, o.maxPrice);
 
       const seq = s.seq + 1n;
       const cumulative = s.cumulative + s.price;
@@ -581,6 +623,18 @@ class Agent {
       lastReceipt: s.receipts[s.receipts.length - 1] || null,
       broken: s.broken,
     }));
+  }
+
+  /**
+   * 這個會話目前保存的全部票根（複本，不含會話私鑰）。macaroonId 可以是憑證 UUID 或其 bytes32 雜湊。
+   * 只找得到目前持有的會話；找不到時回傳 null。
+   */
+  receiptsOf(macaroonId) {
+    const id = String(macaroonId).toLowerCase();
+    for (const s of this.sessions.values()) {
+      if (String(s.uuid).toLowerCase() === id || String(s.macaroonId).toLowerCase() === id) return JSON.parse(JSON.stringify(s.receipts));
+    }
+    return null;
   }
 }
 
