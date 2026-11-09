@@ -70,7 +70,6 @@
 |---|---|---|---|---|
 | FE-FIX-02 | P2 | 表格排序只作用於目前這一頁 | Gateway 依建立時間分頁，沒有排序參數 | 後端加排序參數後改為伺服器排序 |
 | FE-FIX-03 | P2 | 「我收到的憑證」不能依狀態篩選 | `/provider/{addr}/macaroons` 不支援 `status` | 後端補參數 |
-| FE-FIX-04 | P2 | 爭議的結案按鈕依 Gateway 鏡像判斷 | Indexer 落後時按鈕可能顯示，但合約會拒絕（以合約為準，資金不受影響） | 送出前改讀鏈上 `getDispute` 狀態 |
 | FE-FIX-05 | P2 | 未釘選時仍擋不住「整組一致的假合約」 | 有設定 `NEXT_PUBLIC_DEPLOYMENT` 時已解決（地址必須等於釘選值，Router 與 Quoter 也釘選）。沒有設定時 `verifyDeployment` 仍只核對合約彼此一致與 Circle 的 USDC，畫面揭露「合約位址信任 /meta」 | 正式建置改為必須設定釘選（目前為選填；沒有 quoter 時正式建置已停用 Zap） |
 | FE-FIX-06 | P2 | 出金前沒有預先檢查鏈上已結算餘額 | 供應商收入尚未上鏈時，Gateway 回 `EXCEEDS_ONCHAIN_BALANCE`，畫面已有中文說明但要送出後才知道 | 顯示「待上鏈收益」並提示等下一批結算 |
 | FE-FIX-07 | P2 | 倒數與相對時間每 30 秒更新 | Zap 報價倒數已改為每秒；Exit 倒數以分鐘為單位，影響不大 | 需要時個別改用 1 秒時鐘 |

@@ -3,6 +3,13 @@
  * 由抽取工具產生後人工翻譯；修改中文原文時要一併更新這裡，否則英文版會顯示中文。
  */
 export const EN: Record<string, string> = {
+  "供應商已在鏈上提交證據，不能觸發全額退款；需等仲裁，或仲裁期限過後改觸發逾時結案。": "The provider has submitted evidence on-chain, so a full refund cannot be triggered; wait for arbitration, or trigger the timeout resolution once the arbitration deadline has passed.",
+  "供應商沒有在鏈上提交證據，應改為觸發全額退款（autoResolve）。": "The provider has not submitted evidence on-chain; trigger the full refund (autoResolve) instead.",
+  "目前的錢包不是這筆爭議的使用者或供應商。": "The current wallet is neither the user nor the provider of this dispute.",
+  "鏈上狀態已是 {0}，這筆爭議不能再操作；畫面的資料可能落後，已重新整理。": "The on-chain status is already {0}, so this dispute can no longer be acted on; the data on screen may have been behind and has been refreshed.",
+  "鏈上的仲裁期限還沒到，還不能觸發逾時結案。": "The on-chain arbitration deadline has not passed yet, so the timeout resolution cannot be triggered.",
+  "鏈上的證據期已結束，不能再提交證據。": "The on-chain evidence period has ended; evidence can no longer be submitted.",
+  "鏈上的證據期還沒結束，還不能觸發全額退款。": "The on-chain evidence period has not ended yet, so the full refund cannot be triggered.",
   "隱私說明": "Privacy",
   "哪些資料任何人都查得到、哪些需要本人簽名，以及哪些資訊本來就公開在鏈上。": "What anyone can look up, what needs your own signature, and what is public on-chain anyway.",
   "公開的讀取端點、鏈上可推得的資訊，以及哪些資料需要本人簽名。": "Public read endpoints, what can be inferred on-chain, and which data needs your own signature.",
