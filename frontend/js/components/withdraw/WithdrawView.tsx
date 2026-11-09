@@ -35,7 +35,10 @@ import { VAULT_ABI, withErrors } from '@/libs/contracts'
 import { parseUsdcInput } from '@/libs/crosschain'
 import { dateFromUnixSeconds, formatDateTime, formatUsdc, parseAmount } from '@/libs/format'
 import { useConsole } from '@/libs/hooks/useConsole'
-import { useUserBalance } from '@/libs/hooks/useGatewayQueries'
+import { useProviderBalance, useUserBalance } from '@/libs/hooks/useGatewayQueries'
+import { useChainRead } from '@/libs/hooks/useChainRead'
+import { relativeTime } from '@/libs/credentials'
+import { withdrawLimit } from '@/libs/withdraw-limit'
 import { useTxFlow, useWalletSession, waitForIndexer, waitForSuccess, type FlowContext, type WalletSession } from '@/libs/hooks/useTxFlow'
 import { FlowError, readClient, verifyDeployment } from '@/libs/onchain'
 import { clearPendingProof, readPendingProofs, writePendingProof } from '@/libs/pending-withdraw'
@@ -158,9 +161,25 @@ export default function WithdrawView() {
 
   const balance = useUserBalance(c.scope, c.address)
   const data = balance.view.state === 'ready' ? balance.view.data : null
-  const available = parseAmount(data?.availableBalance)
-  const reserved = parseAmount(data?.disputeReserved) ?? BigInt(0)
-  const spendable = available === null ? null : available - reserved > BigInt(0) ? available - reserved : BigInt(0)
+  // Gateway 簽出憑證前另以鏈上可動用額檢查（FE-FIX-06）：這裡先讀同一個數字，送出前就知道上限
+  const vaultAddress = (c.deployment?.contracts.vault ?? null) as Address | null
+  const onChain = useChainRead<bigint>(
+    c.chainScope && c.address && vaultAddress && c.deployment ? queryKeys.chainAccount(c.chainScope, c.address, 'vault-available') : null,
+    () => readClient(c.deployment!.chainId).readContract({ address: vaultAddress!, abi: VAULT_ABI, functionName: 'getAvailableBalance', args: [c.address as Address] })
+  )
+  const limit = withdrawLimit({
+    available: parseAmount(data?.availableBalance),
+    disputeReserved: parseAmount(data?.disputeReserved),
+    locked: parseAmount(data?.lockedBalance),
+    spentUnposted: parseAmount(data?.spentUnposted),
+    withdrawPending: parseAmount(data?.withdrawPending),
+    onChainAvailable: onChain.view.state === 'ready' ? onChain.view.data : null,
+  })
+  const spendable = limit.max
+  // 供應商的待上鏈收益：上鏈後才計入可用，提示預計時間
+  const providerBalance = useProviderBalance(c.scope, c.address, role === 'provider')
+  const providerData = providerBalance.view.state === 'ready' ? providerBalance.view.data : null
+  const pendingEarnings = parseAmount(providerData?.pendingBalance)
   const minAmount = parseAmount(c.meta?.minWithdrawAmount)
   const relayEnabled = c.meta?.features.gasless?.withdraw === true
 
@@ -170,9 +189,14 @@ export default function WithdrawView() {
     if (amount === null) return t("請輸入正數，小數最多 6 位。")
     if (amount <= BigInt(0)) return t("金額必須大於 0。")
     if (minAmount !== null && amount < minAmount) return t("最低出金金額為 {0} USDC。", formatUsdc(minAmount.toString()))
-    if (spendable !== null && amount > spendable) return t("超過可出金的餘額。")
+    if (spendable !== null && amount > spendable) {
+      if (limit.limitedByChain && limit.ledgerMax !== null && amount <= limit.ledgerMax) {
+        return t("鏈上已結算的餘額只夠出金 {0} USDC；其餘 {1} USDC 尚未上鏈或尚未同步，請等下一批結算（每小時）後再試。", formatUsdc(spendable.toString()), formatUsdc(limit.gap.toString()))
+      }
+      return t("超過可出金的餘額。")
+    }
     return null
-  }, [amountText, amount, minAmount, spendable])
+  }, [amountText, amount, minAmount, spendable, limit.limitedByChain, limit.ledgerMax, limit.gap])
 
   useEffect(() => {
     if (!relayEnabled) setDelivery('self')
@@ -197,6 +221,7 @@ export default function WithdrawView() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, c.address) })
       void queryClient.invalidateQueries({ queryKey: queryKeys.userTransactions(c.scope, c.address, 1, 8).slice(0, 6) })
     }
+    if (c.chainScope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.chainAccount(c.chainScope, c.address, 'vault-available') })
   }
 
   const submit = () =>
@@ -313,6 +338,21 @@ export default function WithdrawView() {
                   </p>
                 </div>
               </div>
+              {limit.limitedByChain && (
+                <p className="text-xs text-amber-800">
+                  {t("帳本上還有 {0} USDC 尚未上鏈或尚未同步，鏈上結算後（每小時一批）才能出金。", formatUsdc(limit.gap.toString()))}
+                </p>
+              )}
+              {data !== null && onChain.view.state === 'error' && (
+                <p className="text-xs text-text-muted">{t("讀不到鏈上已結算的餘額，可出金以帳本計算；送出時 Gateway 會再核對鏈上金額。")}</p>
+              )}
+              {role === 'provider' && pendingEarnings !== null && pendingEarnings > BigInt(0) && (
+                <p className="text-xs text-text-muted">
+                  {providerData?.nextBatchEta
+                    ? t("待上鏈收益 {0} USDC 還不能出金，預計 {1}隨下一批結算上鏈。", formatUsdc(pendingEarnings.toString()), relativeTime(providerData.nextBatchEta, c.nowSec) ?? '')
+                    : t("待上鏈收益 {0} USDC 還不能出金，下一批結算（每小時）上鏈後才計入可出金。", formatUsdc(pendingEarnings.toString()))}
+                </p>
+              )}
 
               <AmountField
                 id="withdraw-amount"
