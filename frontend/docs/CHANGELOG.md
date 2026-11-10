@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-11-10 · 出金前顯示鏈上上限與待上鏈收益（FE-FIX-06）
+
+分支 `fix/fe-withdraw-limit`。依據：BACKLOG FE-FIX-06；`Backend/src/api/services/withdrawService.js` 的兩個上限；`Vault.getAvailableBalance`。
+
+### 修正
+
+- Gateway 簽出出金憑證前檢查兩個上限：帳本的「可用 − 爭議保留」，以及鏈上的「`Vault.getAvailableBalance` − 圈存 − 已消費未上鏈 − 出金處理中」。原本畫面只檢查前者，超過後者要送出後才收到 `EXCEEDS_ONCHAIN_BALANCE`。現在出金頁直接讀同一個鏈上數字，「可出金」取兩者較小的值（`libs/withdraw-limit.ts`，純函式）。
+- 鏈上比帳本少時，說明差額尚未上鏈或尚未同步、要等下一批結算；輸入的金額落在兩個上限之間時，錯誤訊息直接說明鏈上已結算的部分夠出多少。
+- 以供應商身分出金時，另外顯示待上鏈收益（`pendingBalance`）與預計上鏈時間（`nextBatchEta`）：這筆錢上鏈後才計入可用。
+- 讀不到鏈上數字時不臆測：可出金以帳本計算，並提示送出時 Gateway 會再核對。出金完成後一併重新讀取鏈上數字。
+- 原 BACKLOG 的說明寫「供應商收入尚未上鏈時 Gateway 回 `EXCEEDS_ONCHAIN_BALANCE`」：實際上待上鏈收益記在 `earnedUnposted`，不在可用裡；`EXCEEDS_ONCHAIN_BALANCE` 發生在帳本可用已增加、但鏈上尚未入帳或同步時。兩種情況這次都有提示。
+
+### 驗證
+
+- 單元測試新增 6 項（`withdraw-limit.test.mjs`）：兩個上限一致、鏈上要先扣三項保留、鏈上較少時的差額、鏈上較多時不放寬、讀不到時退回帳本、負數截為 0。`npm test` 269／269、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器（假 Gateway 的帳本＋真實 Base Sepolia 的 `getAvailableBalance`，唯讀）：帳本可用 17.305、鏈上 0 時「可出金」為 0 並說明差額；供應商身分顯示待上鏈收益 0.42 USDC 與預計時間；輸入 5 USDC 時顯示新的錯誤訊息。
+- 未驗證：以真實錢包實際出金。
+
 ## 2026-11-09 · 爭議操作送出前改讀鏈上狀態（FE-FIX-04）
 
 分支 `fix/fe-dispute-onchain`（PR #33）。依據：BACKLOG FE-FIX-04；合約 `Dispute.sol` 的 `_getOpenDispute`、`submitEvidence`、`autoResolve`、`resolveByTimeout`。
