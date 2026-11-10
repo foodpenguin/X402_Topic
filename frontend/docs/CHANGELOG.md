@@ -7,7 +7,7 @@
 
 ## 2026-11-10 · 文件站內搜尋（FE-UX-04）
 
-分支 `feat/fe-docs-search`。依據：BACKLOG FE-UX-04。
+分支 `feat/fe-docs-search`（PR #35）。依據：BACKLOG FE-UX-04。
 
 ### 新增
 
