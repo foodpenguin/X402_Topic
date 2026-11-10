@@ -7,7 +7,7 @@
 
 ## 2026-11-10 · 出金前顯示鏈上上限與待上鏈收益（FE-FIX-06）
 
-分支 `fix/fe-withdraw-limit`。依據：BACKLOG FE-FIX-06；`Backend/src/api/services/withdrawService.js` 的兩個上限；`Vault.getAvailableBalance`。
+分支 `fix/fe-withdraw-limit`（PR #34）。依據：BACKLOG FE-FIX-06；`Backend/src/api/services/withdrawService.js` 的兩個上限；`Vault.getAvailableBalance`。
 
 ### 修正
 
