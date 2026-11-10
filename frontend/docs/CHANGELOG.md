@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-11-10 · 文件站內搜尋（FE-UX-04）
+
+分支 `feat/fe-docs-search`。依據：BACKLOG FE-UX-04。
+
+### 新增
+
+- **文件目錄上方的「搜尋文件」**（`docs/DocsSearch.tsx`），也可以按 ⌘K／Ctrl+K 開啟。搜尋所有文件頁的頁名、說明、段落標題與內文；結果顯示段落、所在頁面與內文摘要（標出關鍵字），上下鍵選擇、Enter 前往該段落、Esc 關閉，開啟時 Tab 只在對話框內循環。
+- **索引不另外維護**：第一次開啟時，把每一頁以目前的語言畫成靜態 HTML（`react-dom/server`），取出頁首與每個 `DocSection`。內容只有一份（各頁的 `t()`），中英文都能全文搜尋；頁面與 `react-dom/server` 只在第一次開啟時載入，索引依語言快取。
+- **比對與排序**（`libs/docs-search.ts`，純函式）：不分大小寫，以空白分詞、每個詞都要出現；中文以子字串比對、不需斷詞。段落標題命中 > 頁名命中 > 內文命中，整句出現另外加分，同分依文件目錄的順序，最多 20 筆。
+- 對話框掛在 `body` 下：文件目錄是 sticky，放在裡面會被頂部列蓋住。
+
+### 驗證
+
+- 單元測試新增 7 項（`docs-search.test.mjs`）：分詞與大小寫、段落標題優先、中文子字串、多詞 AND、頁名命中與摘要、長摘要截斷、同分順序與數量上限。`npm test` 281／281、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 瀏覽器：在 `/docs` 與 `/docs/privacy` 以按鈕與 Ctrl+K 開啟；「保證金」「簽名」「exit」的結果橫跨多頁且摘要正確；下鍵＋Enter 跨頁前往 `/docs/whitepaper#signatures`，段落停在頂部列下方；英文介面搜尋「bond」得到英文結果；375px 寬沒有水平溢出。
+
 ## 2026-11-10 · 出金前顯示鏈上上限與待上鏈收益（FE-FIX-06）
 
 分支 `fix/fe-withdraw-limit`。依據：BACKLOG FE-FIX-06；`Backend/src/api/services/withdrawService.js` 的兩個上限；`Vault.getAvailableBalance`。

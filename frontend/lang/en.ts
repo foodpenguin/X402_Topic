@@ -3,6 +3,15 @@
  * 由抽取工具產生後人工翻譯；修改中文原文時要一併更新這裡，否則英文版會顯示中文。
  */
 export const EN: Record<string, string> = {
+  "搜尋文件": "Search docs",
+  "輸入關鍵字，例如 Exit、爭議、簽名": "Type a keyword, e.g. Exit, dispute, signature",
+  "關閉搜尋": "Close search",
+  "無法建立搜尋索引，請重新整理頁面再試。": "Could not build the search index; reload the page and try again.",
+  "正在建立索引…": "Building the index…",
+  "搜尋所有文件的標題與內文。": "Search the titles and text of all docs.",
+  "找不到「{0}」。": "No results for “{0}”.",
+  "搜尋結果": "Search results",
+  "↑↓ 選擇 · Enter 前往 · Esc 關閉": "↑↓ select · Enter open · Esc close",
   "供應商已在鏈上提交證據，不能觸發全額退款；需等仲裁，或仲裁期限過後改觸發逾時結案。": "The provider has submitted evidence on-chain, so a full refund cannot be triggered; wait for arbitration, or trigger the timeout resolution once the arbitration deadline has passed.",
   "供應商沒有在鏈上提交證據，應改為觸發全額退款（autoResolve）。": "The provider has not submitted evidence on-chain; trigger the full refund (autoResolve) instead.",
   "目前的錢包不是這筆爭議的使用者或供應商。": "The current wallet is neither the user nor the provider of this dispute.",

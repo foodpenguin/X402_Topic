@@ -13,6 +13,7 @@ import { usePathname } from 'next/navigation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Check, Copy } from 'lucide-react'
 import { PixelBurst } from '@/js/components/ui/Motion'
+import DocsSearch from '@/js/components/docs/DocsSearch'
 
 const NAV = lazy(() => ([
   { href: '/docs', label: t("概覽") },
@@ -182,6 +183,9 @@ export default function DocsLayout({
         className={`grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10 2xl:gap-14 ${hasToc ? 'xl:grid-cols-[13rem_minmax(0,1fr)_14rem]' : ''}`}
       >
         <nav aria-label={t("文件")} className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+          <div className="mb-3 empty:hidden">
+            <DocsSearch />
+          </div>
           <ul ref={navList} className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0 lg:pb-0">
             {NAV.map((item, index) => {
               const isActive = pathname === item.href
