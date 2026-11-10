@@ -203,7 +203,7 @@ export default function CrossChainGaslessForm({
       if (outcome.kind === 'confirmed') {
         const r = outcome.request
         if (!r.txHash) throw new FlowError(t("Gateway 回報代送已完成，卻沒有交易雜湊。請到下方最近的跨鏈入金查看。"))
-        if (!r.finalized) ctx.detail('relay', t("已上鏈，等待 finality；在那之前若被重組，Gateway 會以同一份授權重送"))
+        if (!r.finalized) ctx.detail('relay', t("已上鏈，等待 finality（被重組時 Gateway 會自動重送）"))
         return { txHash: r.txHash, finalized: r.finalized }
       }
       if (outcome.kind === 'failed') {
@@ -401,7 +401,7 @@ export default function CrossChainGaslessForm({
           </dl>
           <p className="flex items-center gap-1.5 text-xs text-text-muted">
             <Fuel size={13} aria-hidden />
-            {t("不需要持有 ETH。簽名時會請錢包切換到 {0}，這不會花費 gas。", chainDisplayName(source.chainId))}
+            {t("不需要 ETH；簽名時錢包會切換到 {0}，不花 gas。", chainDisplayName(source.chainId))}
           </p>
           <TxActionButton
             status={flow.status}
