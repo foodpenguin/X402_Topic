@@ -7,7 +7,7 @@
 
 ## 2026-11-10 · 跨鏈入金頁的文字精簡（FE-UX-02）
 
-分支 `feat/fe-crosschain-copy-trim`。依據：BACKLOG FE-UX-02；DESIGN.md「文字精簡」：頁面只放操作與判斷需要的文字，原理與背景放在文件區。
+分支 `feat/fe-crosschain-copy-trim`（PR #36）。依據：BACKLOG FE-UX-02；DESIGN.md「文字精簡」：頁面只放操作與判斷需要的文字，原理與背景放在文件區。
 
 ### 修改
 
