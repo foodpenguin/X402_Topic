@@ -203,7 +203,7 @@ export default function CrossChainZapForm({
     })
 
   if (ZAP_LOCKED) {
-    return <p className="text-sm text-text-muted">{t("此網站建置時沒有釘選來源鏈的 Uniswap QuoterV2（NEXT_PUBLIC_DEPLOYMENT 的 sourceQuoter），無法在瀏覽器獨立核對報價的最少收到金額，因此停用跨鏈 Zap。可改用錢包燒毀或免 gas。")}</p>
+    return <p className="text-sm text-text-muted">{t("建置時沒有釘選來源鏈的 QuoterV2（sourceQuoter），無法核對報價，已停用跨鏈 Zap；可改用錢包燒毀或免 gas。")}</p>
   }
   if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("此部署未啟用跨鏈 Zap。可改用錢包燒毀。")}</p>
 
@@ -240,7 +240,7 @@ export default function CrossChainZapForm({
             )}
             {floorQuery.view.state === 'error' && <p className="text-xs text-red-700">{describeApiError(floorQuery.view.error)}</p>}
           </ZapFields>
-          <p className="text-xs text-text-muted">{t("需要 {0} 的 ETH 支付 gas。送出時會請錢包切換到這條鏈。實際燒毀金額以成交為準；上面的入帳是依「最少收到」試算的估計。", chainDisplayName(source.chainId))}</p>
+          <p className="text-xs text-text-muted">{t("需要 {0} 的 ETH 付 gas。入帳金額依「最少收到」試算，實際以成交為準。", chainDisplayName(source.chainId))}</p>
           {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={explorerUrl(source.chainId)} />}
         </>
       )}
