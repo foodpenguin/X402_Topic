@@ -265,4 +265,17 @@ async function reportUsageBatch({ reports, requestId }) {
   };
 }
 
-module.exports = { reportUsage, reportUsageBatch, findTicket, isLegacy };
+/**
+ * 開爭議的上限與全額爭議的保證金（GET /settlements/{id} 的 disputeParams）。
+ * 與 Dispute.openDispute 相同：可爭議額 = 鏈上結算額 − 已因雙簽補償的金額（規格 v3 §6.1、§6.4）；
+ * 保證金 = max(0.1 USDC, 爭議額 / 10)（D2，整數除法，與 Dispute.computeBond 相同）。
+ * @param {bigint} amount       鏈上結算紀錄的金額
+ * @param {bigint} compensated  Dispute.getCompensated
+ */
+function disputeLimits(amount, compensated) {
+  const max = amount > compensated ? amount - compensated : 0n;
+  const bond = max / 10n > 100000n ? max / 10n : 100000n;
+  return { maxDisputableAmount: max, bondForFullAmount: bond };
+}
+
+module.exports = { reportUsage, reportUsageBatch, findTicket, isLegacy, disputeLimits };

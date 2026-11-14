@@ -484,7 +484,7 @@ paths:
                   ticket: { $ref: "#/components/schemas/Ticket" }
                   onChain:
                     nullable: true
-                    description: null = 鏈上狀態未知（不是「未結算」）
+                    description: null = 鏈上狀態未知（不是「未結算」），包括讀不到 Dispute 的已補償額時
                     type: object
                     properties:
                       settled: { type: boolean }
@@ -499,9 +499,9 @@ paths:
                     properties:
                       contract: { $ref: "#/components/schemas/Address" }
                       macaroonId: { type: string }
-                      maxDisputableAmount: { $ref: "#/components/schemas/Amount" }
+                      maxDisputableAmount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: "與 Dispute.openDispute 的上限相同：鏈上結算額 − 已因雙簽補償的金額（Dispute.getCompensated）；可能為 0" }
                       windowEndsAt: { type: integer }
-                      bondForFullAmount: { $ref: "#/components/schemas/Amount" }
+                      bondForFullAmount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: "以 maxDisputableAmount 爭議時的保證金：max(0.1 USDC, maxDisputableAmount / 10)（D2）" }
         "404": { description: 憑證不存在 }
 
   /settlement/txs:

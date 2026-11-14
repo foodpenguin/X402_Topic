@@ -13,6 +13,7 @@
 const { ethers } = require("ethers");
 const { config } = require("../core/config");
 const { ApiError } = require("../core/errors");
+const eip712 = require("../core/eip712");
 const { getPrisma, audit } = require("../core/db");
 const gasless = require("./index");
 const { rateLimiter } = require("../redis");
@@ -39,6 +40,18 @@ function _uint(v, field, { optional = false, fallback = 0n } = {}) {
   }
   if (!UINT_RE.test(String(v))) throw new ApiError("BAD_REQUEST", `${field} must be a non-negative integer string`);
   return BigInt(v);
+}
+
+/**
+ * 與其他入口相同（規格 v3 §4）：接受 65-byte 或 64-byte（EIP-2098），一律正規化為 65-byte、low-s、v ∈ {27, 28}；
+ * 其他長度、high-s 或無法解析者回 INVALID_SIGNATURE。Router 收到的是拆開後的 (v, r, s)。
+ */
+function _signature(v) {
+  try {
+    return eip712.normalizeSignature(v);
+  } catch {
+    throw new ApiError("INVALID_SIGNATURE", "signature must be a 65-byte or 64-byte (EIP-2098) low-s hex string");
+  }
 }
 
 function _usdcDomainView(d) {
@@ -216,9 +229,7 @@ async function _submitTransfer(kind, body, requestId) {
   }
   if (typeof b.salt !== "string" || !BYTES32_RE.test(b.salt)) throw new ApiError("BAD_REQUEST", "salt must be a 32-byte hex string");
   const salt = b.salt.toLowerCase();
-  if (typeof b.signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(b.signature)) {
-    throw new ApiError("INVALID_SIGNATURE", "signature must be a 65-byte hex string");
-  }
+  const signature = _signature(b.signature);
   if (chainIdMismatch(b.chainId, t.chainId)) throw new ApiError("UNSUPPORTED_CHAIN");
 
   const minFee = kind === KIND.BURN ? g.burnMinFee : g.depositMinFee;
@@ -249,7 +260,7 @@ async function _submitTransfer(kind, body, requestId) {
   let sig;
   let recovered;
   try {
-    sig = ethers.Signature.from(b.signature);
+    sig = ethers.Signature.from(signature);
     recovered = await gasless.recoverAuthorizer(kind, { from, amount, validAfter, validBefore, nonce }, sig);
   } catch {
     throw new ApiError("INVALID_SIGNATURE");
@@ -446,4 +457,4 @@ function metaSection() {
   return { enabled: g.enabled, deposit: g.deposit, burn: g.burn, withdraw: g.withdraw };
 }
 
-module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection, refundBudget };
+module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection, refundBudget, _test: { signature: _signature } };

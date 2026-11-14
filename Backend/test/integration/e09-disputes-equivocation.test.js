@@ -248,6 +248,12 @@ test("E9 雙簽：Gateway 拒絕第二個金額並保存兩份簽名；任何人
   assert.equal((await env.read.registry.getProvider(env.address("provider"))).stakeAmount, stakeMid);
   assert.equal(await env.chainBalance("user"), userMid);
   assert.equal(await env.read.dispute.owedEquivocationCompensation(macaroonIdHash), 0n);
+  // 補償後的可爭議額是結算額扣掉已補償的金額（與 Dispute.openDispute 的上限相同）；API 不得建議會被合約拒絕的金額
+  assert.equal(await env.read.dispute.getCompensated(macaroonIdHash), 2_000000n);
+  const sv = await env.api("GET", "/settlements/" + macaroonId);
+  assert.equal(sv.body.onChain.amount, "3000000");
+  assert.equal(sv.body.disputeParams.maxDisputableAmount, "1000000");
+  assert.equal(sv.body.disputeParams.bondForFullAmount, "100000");
 
   const stakeAfter = (await env.read.registry.getProvider(env.address("provider"))).stakeAmount;
   const slashed = stakeBefore / 10n;

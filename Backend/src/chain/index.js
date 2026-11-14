@@ -95,6 +95,15 @@ async function getSettlement(macaroonIdHash, blockTag) {
   });
 }
 
+/**
+ * Dispute 已因雙簽補償的金額（規格 v3 §6.4）。openDispute 的可爭議額是 `record.amount − 此值`；未知為 null
+ */
+function getCompensated(macaroonIdHash) {
+  const dispute = getDispute();
+  if (!dispute) return Promise.resolve(null);
+  return _read("getCompensated", () => dispute.getCompensated(macaroonIdHash));
+}
+
 function getSettlementFeeBps() {
   const vault = getVault();
   if (!vault) return Promise.resolve(null);
@@ -250,6 +259,7 @@ module.exports = {
   getAvailableBalance,
   isNonceUsed,
   getSettlement,
+  getCompensated,
   getSettlementFeeBps,
   getFinalityBlocks,
   getFinalityHeader,

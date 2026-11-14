@@ -28,6 +28,7 @@ const EXPECTED = {
   lockAuthDigest: "0x1505ffec8b3f6238400135cbcc23280c0b4a67c2e1c6f4bf6449fa058d5e6e94",
   usageReportDigest: "0x70c97f797ec4f8e26c3dc9be9e5401e8c2bc25e072a9977264b24f9161809e1b",
   settlementAttestationDigest: "0xa056e157a1c94f86d6ae2ad2ef0fb9e02e76200267989c1656a95ec355b48603",
+  withdrawRequestDigest: "0x822a6e2a24a59b13a9ca92efb7f8fdee15fc545b2f5f046ebde74f89aa561ea8",
 };
 
 const auth = {
@@ -40,6 +41,7 @@ const auth = {
   nonce: 42,
 };
 const report = { macaroonId: EXPECTED.macaroonId, actualAmount: 450000n, reportedAt: 1716120000 };
+const withdrawRequest = { account: USER, amount: 1234567n, timestamp: 1716120000n };
 
 test("macaroonId = keccak256(utf8(小寫 uuid))", () => {
   assert.equal(eip712.macaroonIdToBytes32(UUID), EXPECTED.macaroonId);
@@ -60,6 +62,12 @@ test("UsageReport digest 與 Solidity 相同", () => {
 
 test("SettlementAttestation digest 與 Solidity 相同", () => {
   assert.equal(eip712.settlementAttestationDigest(EXPECTED.macaroonId, 450000n, opts), EXPECTED.settlementAttestationDigest);
+});
+
+test("WithdrawRequest digest 與 Solidity 相同（後端驗證出金申請；Vault 驗證代送出金的同意）", () => {
+  assert.equal(eip712.withdrawRequestDigest(withdrawRequest, opts), EXPECTED.withdrawRequestDigest);
+  // 型別字串與 X402Types.WITHDRAW_REQUEST_TYPEHASH 相同
+  assert.equal(ethers.TypedDataEncoder.from(eip712.WITHDRAW_REQUEST_TYPES).encodeType("WithdrawRequest"), "WithdrawRequest(address account,uint256 amount,uint256 timestamp)");
 });
 
 test("digest 綁定 verifyingContract 與 chainId（防跨部署、跨鏈重放）", () => {

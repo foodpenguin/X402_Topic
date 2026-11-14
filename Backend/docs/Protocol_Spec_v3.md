@@ -13,7 +13,7 @@
 | Gateway 附署金鑰 | 對圈存附署（保證鏈下已保留資金）、對結算金額附署 | 單獨扣款：每筆結算仍需使用者與供應商簽名 | 失聯：供應商於寬限期後憑自存證據自行送鏈；使用者以 Exit 取回 |
 | Gateway 出金簽署金鑰 | 簽 `WithdrawProof`，金額受鏈上帳戶可用餘額限制 | 動用他人餘額 | 失聯：Exit |
 | 結算代送者（任何人） | 代付 gas 送出已簽名的結算項目 | 更改金額或對象 | 無特權 |
-| owner（治理） | 升級、設定附署者／出金簽署者／費率／期限、暫停入出金、仲裁 | 以 `pause()` 暫停逐筆結算或 Exit（`pause()` 不影響這兩條路徑）。但 owner 仍可透過角色指派（`setAuthorizedContract`、`Registry.setVault`／`setDisputeContract`）、更換或撤銷附署者，或升級合約達到相同效果（FIX_PLAN CP-1） | 測試網為單一 EOA、無 timelock：**可即時取走資金，屬已揭露的信任假設**（D17） |
+| owner（治理） | 升級、設定附署者／出金簽署者／費率／期限、暫停 `Vault.deposit()` 與出金（不含 `depositFor`，見 §3）、仲裁 | 以 `pause()` 暫停逐筆結算或 Exit（`pause()` 不影響這兩條路徑）。但 owner 仍可透過角色指派（`setAuthorizedContract`、`Registry.setVault`／`setDisputeContract`）、更換或撤銷附署者，或升級合約達到相同效果（FIX_PLAN CP-1） | 測試網為單一 EOA、無 timelock：**可即時取走資金，屬已揭露的信任假設**（D17） |
 
 停用模組：`ROLE_PAYMENT_GATEWAY`、`ROLE_CROSS_CHAIN` 不授予（D10、D11）；只支援 USDC（D9）；只支援 EOA 簽名（D12）。
 跨鏈入金（§12）不使用 `ROLE_CROSS_CHAIN`：Solver 合約對 Vault 沒有任何角色。
@@ -94,6 +94,10 @@ Gateway 正常運作時在階段一內（每小時批次）就會把 `X` 上鏈�
 領取不做迴圈，gas 與被挑戰的筆數無關。
 Indexer 停滯（進度超過 `INDEXER_STALE_MS` 未更新或最近一輪失敗）時，Gateway 停止所有簽發與出金。
 結算與 Exit 都不受 pause 影響（D16）。
+Vault 的 `pause()` 只擋 `deposit()` 與四個出金函式（`userWithdraw`／`providerWithdraw` 及其 `*For` 代送版本）。
+`depositFor` 刻意不受 pause 影響（爭議結案時 Registry 經它把質押補償記給使用者，不能被暫停阻擋），而它是無須許可的：
+任何人都能在暫停期間經 `depositFor` 替任一帳戶入金，`DepositRouter`（Gasless 入金、同鏈 Zap，§13、§14）與跨鏈的 `Solver`（§12）也都經由它入帳，
+所以這些入金在暫停期間照常完成。`depositToTreasury` 同樣不受 pause 影響。暫停期間入帳的款項要等恢復後才能出金，或走 Exit 取回。
 
 ## 4. 簽名
 
@@ -248,7 +252,10 @@ mapping(bytes32 macaroonId => SettlementRecord)
 「永久無法上鏈」只在 `now > settleDeadline` 且鏈上確認沒有紀錄時成立。RPC 錯誤、交易結果未知、餘額暫時不足都不是永久失敗。
 負的 `AVAILABLE` 不截為 0：帳戶標記 `deficit`，禁止簽發與出金並告警。
 
-**Redis**：只保存餘額快照投影（帶版本，僅在版本較新時覆寫）、限流、分散式鎖、Provider 快取與 Exit 停簽標記；全部可由 PG 重建。資金判斷只讀 PG 並鎖定帳戶列。
+**Redis**：只保存三類資料（鍵與 Lua 腳本見 [Redis_key_struct.txt](./Redis_key_struct.txt)）：帳戶餘額快照投影（帶版本，僅在版本較新時覆寫）、
+限流計數，以及出金告警的滑動窗（`alert:withdraw-window`，只用於告警、不阻擋出金；Redis 不可用時退回行程內計算）。
+快照可由 PG 重建；限流與告警窗遺失只會重新計數，不影響資金。資金判斷只讀 PG 並鎖定帳戶列。
+Redis 不保存分散式鎖、Provider 快取或 Exit 停簽標記：並行控制用 PG 的列鎖與 advisory lock，Exit 進行中停止簽發由 PG 的 `ExitRequest` 判斷（`EXIT_IN_PROGRESS`）。
 
 ## 8. 憑證狀態機（PG `MacaroonTicket.status`）
 
@@ -527,6 +534,7 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 | 已確認的代送交易被重組掉 | finality 核對時發現收據不在且授權未使用 → 退回 `QUEUED` 重送；使用者不需要重新簽名 |
 | 出金簽署金鑰外洩 | 沒有帳戶本人近期的出金請求簽名，不能代送任何帳戶的出金 |
 | Vault 暫停 | 代送出金被拒並標為 `FAILED`；proof 不受影響，恢復後帳戶可自行送出，逾期由既有流程回收 |
+| Vault 暫停時的入金與跨鏈燒毀 | 不受影響：`DepositRouter` 經 `Vault.depositFor` 入帳（不受 pause 影響，§3），代送入金照常完成；跨鏈燒毀在來源鏈進行，目標鏈的 Solver 也經 `depositFor` 入帳。只有自行呼叫 `Vault.deposit()` 被擋。款項要等恢復後才能出金，或走 Exit |
 | Gateway 停機 | 沒有代送；已簽的授權逾期失效。入金可改為自行送交易，出金可自行送 proof 或走 Exit |
 
 ## 14. 原子化 Zap（Uniswap v3 → USDC → 入金或燒毀）

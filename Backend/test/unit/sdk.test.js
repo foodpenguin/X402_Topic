@@ -878,6 +878,96 @@ test("FileStore（後續第 8 項）：判定破鎖鎖過期之後、移除之�
   assert.equal(fs.readFileSync(lock, "utf8"), "dead-holder", "only the live breaker may clear the stale lock");
 });
 
+// 「清除者也崩潰」的 300 次壓力測試在 Windows 上偶發留下破鎖鎖：等待者以過期的觀察（舊的破鎖鎖）改名時，搬走的是另一個等待者剛建立、
+// 活著的破鎖鎖；核對內容不符而放回時，那個等待者已經釋放（在原處看不到自己的而直接返回），放回的破鎖鎖沒有人刪除。
+// 以下固定三種時序（持有者都在搬走之後、放回之前開始釋放）：
+//   moved：持有者釋放時，原處沒有檔案、搬走的那一份還在
+//   restored-before-scan：持有者讀原處時還被搬走，等它去找搬走的檔案時已經放回
+//   other-in-place：原處已是第三個等待者新建立的破鎖鎖；第三個等待者在放回之前釋放，放回因而成功
+test("FileStore（後續第 8 項壓力測試）：破鎖鎖被以過期的觀察搬走、放回之前持有者已釋放：不留下破鎖鎖或搬走的檔案", async () => {
+  const leftovers = [];
+  for (const timing of ["moved", "restored-before-scan", "other-in-place"]) {
+    const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
+    const lock = store._file(ethers.id("breaker-restore-" + timing), ".lock");
+    const breaker = `${lock}.break`;
+    const live = "live-breaker-token";
+    fs.writeFileSync(breaker, live); // 另一個等待者剛清除舊的破鎖鎖並建立了自己的
+    const origLink = fs.promises.link;
+    const origReaddir = fs.promises.readdir;
+    let release = null;
+    let lookedForMoved;
+    const looking = new Promise((r) => (lookedForMoved = r));
+    let openGate;
+    const gate = new Promise((r) => (openGate = r));
+    fs.promises.readdir = async (...args) => {
+      lookedForMoved();
+      if (timing === "restored-before-scan") await gate; // 放回完成之後才讓它找
+      return origReaddir.apply(fs.promises, args);
+    };
+    fs.promises.link = async (src, dst, ...rest) => {
+      if (!release && String(dst) === breaker) {
+        // 持有者在這個時間點釋放自己的破鎖鎖（此時它不在原處）
+        if (timing === "moved") {
+          release = store._unlinkIfMine(breaker, live);
+          await release;
+        } else if (timing === "restored-before-scan") {
+          release = store._unlinkIfMine(breaker, live);
+          await Promise.race([looking, release]); // 舊程式在原處讀不到就直接返回，不會去找
+        } else {
+          fs.writeFileSync(breaker, "third-breaker-token");
+          release = store._unlinkIfMine(breaker, live);
+          await release;
+          fs.unlinkSync(breaker); // 第三個等待者釋放自己的
+        }
+      }
+      return origLink.call(fs.promises, src, dst, ...rest);
+    };
+    try {
+      // 這個等待者先前讀到的是已被清除的舊破鎖鎖（內容 dead-breaker），判定過期後才改名
+      assert.equal(await store._removeIfUnchanged(breaker, "dead-breaker"), false, timing);
+      openGate();
+      await release;
+    } finally {
+      fs.promises.link = origLink;
+      fs.promises.readdir = origReaddir;
+      openGate();
+    }
+    assert.ok(release, timing);
+    const left = fs.readdirSync(store.dir).filter((n) => /\.(lock|break)$|\.stale-/.test(n));
+    if (left.length) leftovers.push(`${timing}: ${left.map((n) => n.replace(/^0x[0-9a-f]{64}/, "")).join(", ")}`);
+  }
+  assert.deepEqual(leftovers, [], "no breaker or moved file is left behind");
+});
+
+// 同一個壓力測試中，修正上一項之後（以放大檔案操作延遲的重現程式）仍偶發的另一個時序：持有者釋放時讀到自己的破鎖鎖、刪除之前，它被以過期的觀察搬走，
+// 原處換成第三個等待者新建立的；舊程式直接刪除原處，刪掉的是第三個等待者活著的破鎖鎖（之後搬走的那一份又被放回）。
+test("FileStore（後續第 8 項壓力測試）：釋放時讀到自己的鎖、刪除之前被搬走並換成別人的：不刪除別人的鎖，自己被搬走的那一份不會被放回", async () => {
+  const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
+  const breaker = `${store._file(ethers.id("release-toctou"), ".lock")}.break`;
+  const movedByWaiter = `${breaker}.stale-0123456789ab`; // 以過期的觀察搬走它的等待者，核對內容後會放回
+  fs.writeFileSync(breaker, "my-token");
+  const origReadFile = fs.promises.readFile;
+  let swapped = false;
+  fs.promises.readFile = async (p, ...rest) => {
+    const out = await origReadFile.call(fs.promises, p, ...rest);
+    if (!swapped && String(p) === breaker) {
+      swapped = true;
+      fs.renameSync(breaker, movedByWaiter);
+      fs.writeFileSync(breaker, "third-breaker-token");
+    }
+    return out;
+  };
+  try {
+    await store._unlinkIfMine(breaker, "my-token");
+  } finally {
+    fs.promises.readFile = origReadFile;
+  }
+  assert.ok(swapped);
+  assert.equal(fs.existsSync(breaker) && fs.readFileSync(breaker, "utf8"), "third-breaker-token", "the third waiter's breaker is not deleted");
+  assert.equal(fs.existsSync(movedByWaiter), false, "the moved copy is removed, so the waiter cannot put it back");
+  assert.deepEqual(fs.readdirSync(store.dir).filter((n) => /\.stale-/.test(n)), []);
+});
+
 test("FileStore（後續第 8 項）：讀鎖檔時暫時遇到 EPERM（Windows 上檔案正被刪除）會重試，不當成「不是自己的鎖」", async () => {
   const store = new FileStore(tmpStore(), { logger: () => {} });
   const file = path.join(store.dir, "probe.lock");

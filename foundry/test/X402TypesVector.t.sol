@@ -14,6 +14,9 @@ import {X402Types} from "../src/lib/X402Types.sol";
  * 兩邊都以下列常數斷言：任何一邊的型別、欄位順序或 domain 改動，都會讓其中一邊的測試失敗。
  * 修改簽名格式時，必須同步更新 X402Types.sol、Backend/src/core/eip712.js、本檔與 JS 向量測試的期望值。
  *
+ * WithdrawRequest（domain A）在後端驗證出金申請，也由 Vault 驗證代送出金的同意（userWithdrawFor／providerWithdrawFor），
+ * 因此同樣以固定向量鎖定。
+ *
  * WithdrawProof 使用 Vault 自己的 EIP712 domain（X402Vault），其鏈上驗證由整合測試
  * （Backend/test/integration/e01、e05）以真實出金交易涵蓋。
  */
@@ -31,6 +34,8 @@ contract X402TypesVectorTest is Test {
     bytes32 constant EXPECTED_USAGE_REPORT_DIGEST = 0x70c97f797ec4f8e26c3dc9be9e5401e8c2bc25e072a9977264b24f9161809e1b;
     bytes32 constant EXPECTED_SETTLEMENT_ATTESTATION_DIGEST =
         0xa056e157a1c94f86d6ae2ad2ef0fb9e02e76200267989c1656a95ec355b48603;
+    bytes32 constant EXPECTED_WITHDRAW_REQUEST_DIGEST =
+        0x822a6e2a24a59b13a9ca92efb7f8fdee15fc545b2f5f046ebde74f89aa561ea8;
 
     function setUp() public {
         vm.chainId(CHAIN_ID);
@@ -69,6 +74,10 @@ contract X402TypesVectorTest is Test {
         );
     }
 
+    function test_vector_withdrawRequestDigest() public view {
+        assertEq(X402Types.withdrawRequestDigest(USER, 1234567, 1716120000, VAULT), EXPECTED_WITHDRAW_REQUEST_DIGEST);
+    }
+
     /// @dev typehash 常數本身未被意外更動
     function test_vector_typeHashes() public pure {
         assertEq(
@@ -84,6 +93,10 @@ contract X402TypesVectorTest is Test {
         assertEq(
             X402Types.SETTLEMENT_ATTESTATION_TYPEHASH,
             keccak256("SettlementAttestation(bytes32 macaroonId,uint256 actualAmount)")
+        );
+        assertEq(
+            X402Types.WITHDRAW_REQUEST_TYPEHASH,
+            keccak256("WithdrawRequest(address account,uint256 amount,uint256 timestamp)")
         );
     }
 

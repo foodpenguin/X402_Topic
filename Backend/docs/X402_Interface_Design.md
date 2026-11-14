@@ -576,11 +576,11 @@ SourceRouter（來源鏈）:
 | `ReportUsageRequest.providerSignature` 為 `UsageReport` 簽名、新增 `reportedAt` | 相同；回應帶完整證據包（含 Gateway 的結算附署），供應商須立刻保存 |
 | `OpenDisputeRequest`（雙簽）、`DisputeResponse.reason` 收窄 | 沒有開爭議的 API；`GET /disputes*` 為鏈上事件的鏡像，`reason` 只有 `OVERCHARGE`／`SERVICE_NOT_DELIVERED` |
 | `GET /user/{addr}/macaroons/{id}/authorization` | 改為 `GET /macaroons/{id}/evidence` 與 `GET /provider/{address}/evidence` |
-| 錯誤碼新增 40017、40045、40046、40904 | 40017 仍使用；40045、40046、40904 已定義但目前沒有程式丟出（見下表） |
+| 錯誤碼新增 40017、40045、40046、40904 | 40017 仍使用；40045、40046、40904 已移除（見下表） |
 
 ### 統一錯誤碼表
 
-> 唯一來源是 [`Backend/src/core/errors.js`](../src/core/errors.js)（該檔註解要求同步本表）。「未使用」表示該碼仍定義，但目前 `Backend/src/` 沒有任何程式丟出它（2026-11-08 以 grep 確認）。
+> 唯一來源是 [`Backend/src/core/errors.js`](../src/core/errors.js)（該檔註解要求同步本表）。「保留」表示該碼仍定義、前端仍有對應訊息，但目前 `Backend/src/` 沒有任何程式丟出它；「已移除」的碼不再定義，也不要重新使用（2026-11-14 以 grep 確認）。
 
 | 錯誤碼 | HTTP | 說明 |
 |--------|------|------|
@@ -597,14 +597,14 @@ SourceRouter（來源鏈）:
 | 40019 | 400 | 找不到對應的 prepare 紀錄（逾時、已簽發或參數不符） |
 | 40020 | 403 | 供應商未註冊或已停用 |
 | 40030 | — | 已移除 |
-| 40031 | 403 | 供應商有進行中爭議，出金凍結（未使用：v3 改為只保留爭議金額） |
-| 40040 | 400 | 證據期已結束（未使用） |
-| 40041 | 400 | 非爭議當事人（未使用） |
-| 40042 | 400 | 未達自動裁決條件（未使用） |
-| 40043 | 400 | 超過每日出金上限（未使用：每日上限由 Vault 鏈上強制） |
+| 40031 | 403 | 供應商有進行中爭議，出金凍結（保留：v3 改為只保留爭議金額） |
+| 40040 | — | 已移除（原為證據期已結束） |
+| 40041 | — | 已移除（原為非爭議當事人） |
+| 40042 | — | 已移除（原為未達自動裁決條件） |
+| 40043 | 400 | 超過每日出金上限（保留：每日上限由 Vault 鏈上強制） |
 | 40044 | 400 | 未達最低出金金額（`WITHDRAW_MIN_AMOUNT`，預設 1 USDC） |
-| 40045 | 400 | 超過爭議窗口（未使用） |
-| 40046 | 400 | 爭議理由不可裁決（未使用） |
+| 40045 | — | 已移除（原為超過爭議窗口） |
+| 40046 | — | 已移除（原為爭議理由不可裁決） |
 | 40047 | 402 | 金額超過鏈上已結算的餘額，待下一輪結算後重試 |
 | 40048 | 409 | 帳戶可用餘額為負，待對帳 |
 | 40049 | 409 | 帳戶有進行中的 Exit，暫停簽發 |
@@ -617,13 +617,13 @@ SourceRouter（來源鏈）:
 | 40300 | 403 | 禁止 |
 | 40401 | 404 | 憑證不存在 |
 | 40402 | 404 | 供應商不存在 |
-| 40403 | 404 | 使用者不存在（未使用） |
+| 40403 | — | 已移除（原為使用者不存在） |
 | 40404 | 404 | 跨鏈入金不存在 |
 | 40405 | 404 | 代送請求不存在 |
 | 40901 | 409 | 憑證已結算（重放被拒） |
 | 40902 | 409 | Nonce 已使用（出金時鏈上 nonce 領先帳本，需人工檢查） |
-| 40903 | 409 | 爭議已存在（未使用） |
-| 40904 | 409 | 結算批次已入帳（未使用） |
+| 40903 | — | 已移除（原為爭議已存在） |
+| 40904 | — | 已移除（原為結算批次已入帳） |
 | 40905 | 409 | 此憑證的回報期限已過（回應帶 `status`、`selfSettleAfter`、`settleDeadline`） |
 | 40906 | 409 | 相同 ID 的憑證已存在 |
 | 40907 | 409 | 此憑證已回報過不同金額（回應帶 `acceptedAmount`） |
@@ -633,7 +633,7 @@ SourceRouter（來源鏈）:
 | 42902 | 429 | 此帳戶的代送額度已用完（排隊上限，或每日免費代送出金次數） |
 | 50000 | 500 | 內部錯誤 |
 | 50001 | 500 | Redis 連線失敗（限流不可用時寫入暫停） |
-| 50002 | 500 | 簽名服務不可用（未使用：金鑰未設定時丟出一般錯誤，結果為 50000） |
+| 50002 | 500 | 簽名服務不可用（保留：金鑰未設定時丟出一般錯誤，結果為 50000） |
 | 50003 | 501 | 功能停用（例如 `/x402/external-pay`、未啟用的 Gasless 出金） |
 | 50301 | 503 | 鏈上狀態暫時不可用，資金操作暫停 |
 | 50302 | 503 | Indexer 有缺口或停滯，資金操作暫停 |
@@ -1139,6 +1139,7 @@ v2 建議的 `GET /providers?format=x402-bazaar` **沒有實作**。審查報告
 | F2 | Dispute 可被虛構爭議掏空供應商 | 已修復（LockAuthorization 雙簽綁定，[§2.6](#26-idispute--爭議解決雙簽綁定)） | 已被取代：爭議綁定鏈上結算紀錄（F20），只有紀錄中的 user 能開，額度受結算額限制（規格 §6.1） |
 | F3 | 解質押可逃脫 Slash | 已修復（`completeUnstake` 爭議互鎖，[§2.1](#21-iregistry--供應商註冊與質押免審核)） | 仍有效並擴充：冷卻期滿、無進行中爭議、距最後一筆結算已過 `DISPUTE_WINDOW`（`Registry.completeUnstake`） |
 | F4 | UUPS 即時升級權 = 免信任後門 | 測試網暫緩；主網前置：timelock | **仍是限制**：測試網 owner 為單一 EOA、無 timelock（D17）；主網 timelock 延遲須至少為 Exit 窗口加結算寬限期，未部署。見 TODO TASK-SC-08、SC-12 |
+| F5 | 盤點備忘：出金簽署者輪換沒有事件；供應商公鑰強制 32 bytes | 已修復（低，只見於 `Refactor_Plan_Pure_Payment.md`） | 仍成立：`setWithdrawSigner` 發出 `WithdrawSignerUpdated`；`registerProvider` 的公鑰可省略（長度 0 或 32） |
 | F6 | `executeExternalPayment` 扣款但從未轉出 USDC | 已修復（方案 C 移除，[§10.4](#104--無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6)） | 仍成立：函式已移除；`PaymentGateway` 停用，`/x402/external-pay` 固定回 501 |
 | F7 | `deductGasFromBalance` 扣款無去向 | 已修復（改用 `debitUserToTreasury`，[§12.5](#125-f6f7-扣款無去向缺陷v20-已修復)） | 路徑停用：`ROLE_PAYMENT_GATEWAY` 不授予；`debitUserToTreasury` 仍在 Vault 但無人可呼叫 |
 | F8 | 爭議凍結標記併發覆蓋 | 已修復（Key P 改為 Set，[§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復)） | 不再適用：Redis 凍結 Set 已隨熱帳本移除；改為鏈上對供應商保留爭議金額（`Vault.reserveDisputeAmount`） |
@@ -1743,6 +1744,7 @@ Events: ExitRequested、ExitChallenged、ExitChallengeRecorded、ChallengeReleas
 | F2 | Dispute 可被虛構爭議掏空供應商（免審核下致命） | 高 | 已修復 | 已被取代（綁定鏈上結算紀錄，F20） | [§2.6](#26-idispute--爭議解決雙簽綁定) |
 | F3 | 解質押可逃脫 Slash | 中 | 已修復 | 仍有效並擴充 | [§2.1](#21-iregistry--供應商註冊與質押免審核) |
 | F4 | UUPS 即時升級權 = 免信任後門 | 高（主網前置） | 測試網階段暫緩 | **仍是限制**（D17） | [§12.0](#120-風險處理狀態總覽v20-更新) |
+| F5 | 出金簽署者輪換沒有事件；供應商公鑰強制 32 bytes | 低 | 已修復 | 仍成立（`WithdrawSignerUpdated` 事件；公鑰可省略） | [`Refactor_Plan_Pure_Payment.md`](Refactor_Plan_Pure_Payment.md) 的 F5 |
 | F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC | 高（資損） | 已修復（移除整個函式） | 仍成立；`PaymentGateway` 停用 | [§10.4](#104--無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6) |
 | F7 | `deductGasFromBalance` 扣款無去向，資金滯留 Vault 成帳外盈餘 | 高（資損） | 已修復（改用 `debitUserToTreasury`） | 路徑停用（角色不授予） | [§12.5](#125-f6f7-扣款無去向缺陷v20-已修復) |
 | F8 | 爭議凍結標記為 String 只存單一 disputeId，多筆併發時後者覆蓋前者 | 中 | 已修復（Key P 改為 Set） | 不再適用（Redis 凍結 Set 已移除） | [§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復) |

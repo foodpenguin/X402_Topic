@@ -724,6 +724,7 @@ export const EN: Record<string, string> = {
   "核對條件": "Check conditions",
   "送出結案": "Submit resolution",
   "超過這筆結算可爭議的上限。": "Exceeds the disputable amount for this settlement.",
+  "超過這筆結算目前可爭議的上限 {0} USDC（已扣除雙簽補償）。": "Exceeds this settlement's current disputable amount of {0} USDC (equivocation compensation already deducted).",
   "這張憑證已經有爭議，每張憑證只能開一次。": "This credential already has a dispute; each credential can be disputed only once.",
   "鏈上狀態暫時無法取得，請稍後再試。": "On-chain state is temporarily unavailable; try again later.",
   "這張憑證尚未在鏈上結算，不能提出爭議。": "This credential has not been settled on-chain yet, so it cannot be disputed.",

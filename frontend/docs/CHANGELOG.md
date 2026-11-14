@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-11-14 · 開爭議的上限扣除雙簽補償
+
+尚未合併（與後端 `GET /settlements/{id}` 的修正同一個 commit）。依據：`Dispute.openDispute` 的上限是 `record.amount − getCompensated`（規格 v3 §6.4），
+Gateway 原本回傳 `record.amount`，雙簽補償後依它開爭議會被合約拒絕。
+
+### 修改
+
+- 後端的 `disputeParams.maxDisputableAmount`／`bondForFullAmount` 改為扣除已補償額後的值，爭議頁顯示的上限隨之正確，畫面不需改動。
+- 開爭議的「核對」步驟另讀鏈上的 `Dispute.getCompensated`（與 FE-FIX-04 相同，送出前以鏈上狀態為準），金額超過 `結算額 − 已補償` 時不開錢包並說明上限。
+  `libs/protocol.ts` 新增 `disputableAmount`；`libs/contracts.ts` 的 `DISPUTE_ABI` 補上 `getCompensated`。
+
+### 驗證
+
+- 單元測試新增 1 項（`protocol.test.mjs`）。`npm test` 282／282、`npx tsc --noEmit` 0 錯誤。
+- 未驗證：瀏覽器與真實錢包在雙簽補償後開爭議（需要鏈上先有一筆已補償的結算）。
+
 ## 2026-11-10 · 跨鏈入金頁的文字精簡（FE-UX-02）
 
 分支 `feat/fe-crosschain-copy-trim`（PR #36）。依據：BACKLOG FE-UX-02；DESIGN.md「文字精簡」：頁面只放操作與判斷需要的文字，原理與背景放在文件區。

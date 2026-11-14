@@ -558,6 +558,8 @@ router.get(
     ]);
     const available = BigInt(a.available);
     const reserved = BigInt(a.disputeReserved);
+    // 可提領是顯示用的值，爭議保留超過可用餘額時為 0（使用者 2026-11-14 同意）。差額沒有被掩蓋：
+    // availableBalance 與 disputeReserved 一併回傳，帳本本身不截斷。
     const withdrawable = available - reserved > 0n ? available - reserved : 0n;
     res.json({
       address: addr,
@@ -630,11 +632,13 @@ router.get(
     const t = await settlement.findTicket(prisma, req.params.id);
     if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
     if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
-    const rec = await chain.getSettlement(t.macaroonIdHash);
+    let rec = await chain.getSettlement(t.macaroonIdHash);
+    // 雙簽補償後，Dispute 只接受剩下的金額（record.amount − getCompensated）；讀不到補償額時整體視為鏈上狀態未知
+    const compensated = rec && rec.settled ? await chain.getCompensated(t.macaroonIdHash) : 0n;
+    if (compensated === null) rec = null;
     const params = chain.getParams();
     const dispute = await prisma.dispute.findUnique({ where: { macaroonId: t.macaroonId } });
-    const amount = rec && rec.settled ? BigInt(rec.amount) : null;
-    const bond = amount === null ? null : amount / 10n > 100000n ? amount / 10n : 100000n;
+    const limits = rec && rec.settled ? settlement.disputeLimits(BigInt(rec.amount), BigInt(compensated)) : null;
     res.json({
       ticket: _serializeTicket(t),
       // null = 鏈上狀態未知（RPC 不可用），不是「未結算」
@@ -650,10 +654,11 @@ router.get(
           ? {
               contract: ethers.getAddress(config.chain.contracts.dispute),
               macaroonId: t.macaroonIdHash,
-              maxDisputableAmount: rec.amount.toString(),
+              // 鏈上結算額扣掉已因雙簽補償的金額（與 Dispute.openDispute 的上限相同）
+              maxDisputableAmount: limits.maxDisputableAmount.toString(),
               windowEndsAt: rec.postedAt + params.disputeWindow,
-              // 全額爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)（D2），由合約計算
-              bondForFullAmount: bond.toString(),
+              // 以上限爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)（D2），由合約計算
+              bondForFullAmount: limits.bondForFullAmount.toString(),
             }
           : null,
     });
