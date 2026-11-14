@@ -58,7 +58,8 @@ class MemoryStore {
  * 一個會話一個 JSON 檔；先寫暫存檔再改名，行程中途結束不會留下寫到一半的檔案。
  *
  * 跨行程的鎖（FIX_PLAN B-6、N-5）：
- *   - 鎖檔以獨占建立，內容是擁有者識別（主機、pid、隨機值）；釋放時只刪除內容仍是自己的鎖。
+ *   - 鎖檔以獨占建立，內容是擁有者識別（主機、pid、隨機值）；釋放時只刪除內容仍是自己的鎖（同樣以改名並核對內容刪除，
+ *     並刪掉自己被別人搬走核對、還沒放回的那一份，見 _unlinkIfMine）。
  *   - 持有期間每 staleLockMs／3 更新鎖檔的 mtime（鎖與破鎖鎖都是；間隔不設 1 秒的下限，第五輪 V-0）：
  *     活著的持有者不會被判為過期，只有崩潰（或停住超過 staleLockMs）的持有者的鎖會過期。
  *   - 清除過期的鎖要先取得「破鎖」鎖（同一時間只有一個行程在清除），再以 rename 把鎖檔搬走並核對擁有者，
@@ -167,28 +168,56 @@ class FileStore {
     }
   }
   /**
-   * 移除過期的檔案：先改名（原子的，只有一個行程會成功），再核對搬走的內容是不是判定過期的那一份。
+   * 移除檔案：先改名，再核對搬走的內容是不是 observed（判定過期的那一份，或釋放時自己的擁有者識別）。
    * 不是（在判定與改名之間被換成別人新建立的）時原樣放回，不刪除別人的檔案。
-   * @returns {Promise<boolean>} 有沒有移除
+   * 不能假設只有一個改名成功：Windows 上同時對同一個檔案改名，常常每一個都成功（同一個檔案被依序改名，
+   * 最後只剩一個名字；本機 4 個同時改名，2000 次中 1926 次 4 個都成功）。所以結論一律取決於改名之後讀到的內容：
+   * 讀不到（已被下一個改名搬走）就不刪除也放不回；多個都讀到 observed 時都回報已移除，只有一個刪得到。
+   * @returns {Promise<"removed"|"absent"|"busy"|"restored">} removed：已刪除；absent：原處沒有；
+   *   busy：Windows 上檔案正被刪除或處理（EPERM／EBUSY）；restored：不是 observed（或讀不到），已嘗試放回
    */
-  async _removeIfUnchanged(file, observed) {
+  async _moveAndCheck(file, observed) {
     const moved = `${file}.stale-${crypto.randomBytes(6).toString("hex")}`;
     try {
       await fs.promises.rename(file, moved);
     } catch (e) {
-      if (e.code === "ENOENT" || e.code === "EPERM" || e.code === "EBUSY") return false; // 已被別人移除，或正在被處理
+      if (e.code === "ENOENT") return "absent";
+      if (e.code === "EPERM" || e.code === "EBUSY") return "busy";
       throw e;
     }
     const movedText = await this._readText(moved);
     if (movedText === observed) {
-      await fs.promises.unlink(moved).catch(() => {});
-      return true;
+      for (let i = 0; ; i++) {
+        try {
+          await fs.promises.unlink(moved);
+        } catch (e) {
+          if ((e.code === "EBUSY" || e.code === "EPERM") && i < 5) {
+            await new Promise((r) => setTimeout(r, 20 * (i + 1)));
+            continue;
+          }
+          // ENOENT：已被下一個改名搬走（Windows），由那一個處理
+        }
+        return "removed";
+      }
     }
-    // 殘餘的競態：放回之前若又有人建立了 file，link 失敗（EEXIST），搬走的那一份的持有者與新的持有者會同時以為自己持有。
-    // 這需要三個等待者在兩個連續的檔案操作之間交錯；主鎖的清除另有「內容必須是判定過期的那一份」的核對。
+    // 讀不到（null：已被下一個改名搬走，或一直 EPERM）時也嘗試放回；已不在時 link 失敗，什麼都不做。
+    // 搬走的是別人活著的檔案。持有者若在放回之前就釋放了，它在原處看不到自己的檔案（不存在或已是別人的），會刪掉這裡搬走的那一份
+    // （_unlinkIfMine → _dropMovedCopies），下面的 link 因而失敗，不會放回一個沒有人持有的檔案；
+    // 放回在它找之前就完成時，它再讀一次原處就看得到並刪除。
+    // 殘餘的競態（都需要兩個以上的等待者各自持有過時的觀察，並在連續的檔案操作之間交錯）：
+    //   1. 放回之前若又有人建立了 file，link 失敗（EEXIST），搬走的那一份的持有者與新的持有者會同時以為自己持有。
+    //      主鎖的清除另有「內容必須是判定過期的那一份」的核對。
+    //   2. 持有者釋放時讀原處讀不到（被第一個等待者搬走），去找搬走的檔案時第一個等待者已經放回、也刪掉了搬走的那一份，
+    //      所以一份都沒找到；持有者再讀原處之前，第二個等待者又把放回的檔案搬走，
+    //      持有者讀不到而返回之後才放回：放回的檔案沒有人釋放，留到過期（staleLockMs）後由下一個需要它的等待者清除。
+    //      不影響互斥，只延後一次 staleLockMs。
     await fs.promises.link(moved, file).catch(() => {});
     await fs.promises.unlink(moved).catch(() => {});
-    return false;
+    return "restored";
+  }
+  /** 移除判定過期的檔案（見 _moveAndCheck）；@returns {Promise<boolean>} 有沒有移除 */
+  async _removeIfUnchanged(file, observed) {
+    return (await this._moveAndCheck(file, observed)) === "removed";
   }
   /**
    * 判定為過期時清除：先取得破鎖鎖，在鎖內重新確認同一把鎖仍然過期，再搬走並核對內容。
@@ -220,24 +249,53 @@ class FileStore {
       await this._unlinkIfMine(breaker, me);
     }
   }
-  /** 只刪除內容仍是自己的鎖；Windows 上刪除中的檔案會暫時 EBUSY／EPERM：重試幾次，仍失敗就記錄 */
-  async _unlinkIfMine(file, token) {
-    for (let i = 0; ; i++) {
-      const text = await this._readText(file);
-      if (text !== token) return; // 已不是自己的（被判定過期並清除後，別人取得了）：不動它
-      try {
-        await fs.promises.unlink(file);
-        return;
-      } catch (e) {
-        if (e.code === "ENOENT") return;
-        if ((e.code === "EBUSY" || e.code === "EPERM") && i < 5) {
-          await new Promise((r) => setTimeout(r, 20 * (i + 1)));
-          continue;
-        }
-        this.log("error", "could not release a session lock; it will be removed after it becomes stale", { lock: path.basename(file), code: e.code });
-        return;
-      }
+  /**
+   * 刪除被 _moveAndCheck 搬走、還沒放回的自己的檔案（內容仍是 token 的 `<file>.stale-*`），讓放回失敗。
+   * @returns {Promise<boolean>} 有沒有找到任何一份（刪不掉的也算：它剛被放回或又被搬走，呼叫端要再檢查一次）
+   */
+  async _dropMovedCopies(file, token) {
+    const dir = path.dirname(file);
+    const prefix = `${path.basename(file)}.stale-`;
+    let found = false;
+    for (const name of await fs.promises.readdir(dir).catch(() => [])) {
+      if (!name.startsWith(prefix)) continue;
+      const moved = path.join(dir, name);
+      if ((await this._readText(moved)) !== token) continue;
+      found = true;
+      await fs.promises.unlink(moved).catch(() => {});
     }
+    return found;
+  }
+  /**
+   * 只刪除內容仍是自己的鎖。
+   *   - 以改名並核對內容刪除（_moveAndCheck），不是讀到自己的就直接刪除：讀與刪之間，自己的鎖可能被以過期的判定搬走、
+   *     原處換成別人新建立的鎖，直接刪除會刪掉別人的。
+   *   - 原處不是自己的鎖（不存在，或已是別人的）時，自己的鎖可能正被別的等待者以過期的判定搬走核對，核對後會放回
+   *     （原處的別人的鎖在放回之前釋放時，放回也會成功）；若就此返回，放回的鎖沒有人釋放，留到過期才被清除。
+   *     所以先刪掉搬走的那一份（放回因而失敗），再讀一次原處（搬走、核對、放回都在刪除之前完成時，會在原處看到放回的鎖）。
+   *   - Windows 上刪除中的檔案會暫時 EBUSY／EPERM：重試幾次，仍失敗就記錄。
+   *   - 最多 20 輪（每一輪都代表又有人搬動了自己的鎖）；超過就記錄，鎖留到過期後被清除。
+   */
+  async _unlinkIfMine(file, token) {
+    let movedChecked = false;
+    let result = null;
+    for (let round = 0, busy = 0; round < 20; round++) {
+      const text = await this._readText(file);
+      if (text !== token) {
+        // 已不是自己的（被判定過期並清除後，別人取得了）：不動它；只處理自己被搬走的那一份
+        if (movedChecked) return;
+        movedChecked = !(await this._dropMovedCopies(file, token));
+        continue;
+      }
+      result = await this._moveAndCheck(file, token);
+      if (result === "removed") return;
+      if (result === "busy") {
+        if (++busy > 5) break;
+        await new Promise((r) => setTimeout(r, 20 * busy));
+      }
+      movedChecked = false; // 讀到之後、改名之前被搬走或換掉：重新檢查
+    }
+    this.log("error", "could not release a session lock; it will be removed after it becomes stale", { lock: path.basename(file), result });
   }
   /** 跨行程的互斥：以獨占建立的鎖檔保護「讀版本 → 寫入」。fn(owns)：owns() 確認鎖仍是自己的 */
   async _withLock(id, fn) {
