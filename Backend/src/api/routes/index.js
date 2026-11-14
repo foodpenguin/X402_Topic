@@ -558,6 +558,8 @@ router.get(
     ]);
     const available = BigInt(a.available);
     const reserved = BigInt(a.disputeReserved);
+    // 可提領是顯示用的值，爭議保留超過可用餘額時為 0（使用者 2026-11-14 同意）。差額沒有被掩蓋：
+    // availableBalance 與 disputeReserved 一併回傳，帳本本身不截斷。
     const withdrawable = available - reserved > 0n ? available - reserved : 0n;
     res.json({
       address: addr,

@@ -1139,6 +1139,7 @@ v2 建議的 `GET /providers?format=x402-bazaar` **沒有實作**。審查報告
 | F2 | Dispute 可被虛構爭議掏空供應商 | 已修復（LockAuthorization 雙簽綁定，[§2.6](#26-idispute--爭議解決雙簽綁定)） | 已被取代：爭議綁定鏈上結算紀錄（F20），只有紀錄中的 user 能開，額度受結算額限制（規格 §6.1） |
 | F3 | 解質押可逃脫 Slash | 已修復（`completeUnstake` 爭議互鎖，[§2.1](#21-iregistry--供應商註冊與質押免審核)） | 仍有效並擴充：冷卻期滿、無進行中爭議、距最後一筆結算已過 `DISPUTE_WINDOW`（`Registry.completeUnstake`） |
 | F4 | UUPS 即時升級權 = 免信任後門 | 測試網暫緩；主網前置：timelock | **仍是限制**：測試網 owner 為單一 EOA、無 timelock（D17）；主網 timelock 延遲須至少為 Exit 窗口加結算寬限期，未部署。見 TODO TASK-SC-08、SC-12 |
+| F5 | 盤點備忘：出金簽署者輪換沒有事件；供應商公鑰強制 32 bytes | 已修復（低，只見於 `Refactor_Plan_Pure_Payment.md`） | 仍成立：`setWithdrawSigner` 發出 `WithdrawSignerUpdated`；`registerProvider` 的公鑰可省略（長度 0 或 32） |
 | F6 | `executeExternalPayment` 扣款但從未轉出 USDC | 已修復（方案 C 移除，[§10.4](#104--無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6)） | 仍成立：函式已移除；`PaymentGateway` 停用，`/x402/external-pay` 固定回 501 |
 | F7 | `deductGasFromBalance` 扣款無去向 | 已修復（改用 `debitUserToTreasury`，[§12.5](#125-f6f7-扣款無去向缺陷v20-已修復)） | 路徑停用：`ROLE_PAYMENT_GATEWAY` 不授予；`debitUserToTreasury` 仍在 Vault 但無人可呼叫 |
 | F8 | 爭議凍結標記併發覆蓋 | 已修復（Key P 改為 Set，[§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復)） | 不再適用：Redis 凍結 Set 已隨熱帳本移除；改為鏈上對供應商保留爭議金額（`Vault.reserveDisputeAmount`） |
@@ -1743,6 +1744,7 @@ Events: ExitRequested、ExitChallenged、ExitChallengeRecorded、ChallengeReleas
 | F2 | Dispute 可被虛構爭議掏空供應商（免審核下致命） | 高 | 已修復 | 已被取代（綁定鏈上結算紀錄，F20） | [§2.6](#26-idispute--爭議解決雙簽綁定) |
 | F3 | 解質押可逃脫 Slash | 中 | 已修復 | 仍有效並擴充 | [§2.1](#21-iregistry--供應商註冊與質押免審核) |
 | F4 | UUPS 即時升級權 = 免信任後門 | 高（主網前置） | 測試網階段暫緩 | **仍是限制**（D17） | [§12.0](#120-風險處理狀態總覽v20-更新) |
+| F5 | 出金簽署者輪換沒有事件；供應商公鑰強制 32 bytes | 低 | 已修復 | 仍成立（`WithdrawSignerUpdated` 事件；公鑰可省略） | [`Refactor_Plan_Pure_Payment.md`](Refactor_Plan_Pure_Payment.md) 的 F5 |
 | F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC | 高（資損） | 已修復（移除整個函式） | 仍成立；`PaymentGateway` 停用 | [§10.4](#104--無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6) |
 | F7 | `deductGasFromBalance` 扣款無去向，資金滯留 Vault 成帳外盈餘 | 高（資損） | 已修復（改用 `debitUserToTreasury`） | 路徑停用（角色不授予） | [§12.5](#125-f6f7-扣款無去向缺陷v20-已修復) |
 | F8 | 爭議凍結標記為 String 只存單一 disputeId，多筆併發時後者覆蓋前者 | 中 | 已修復（Key P 改為 Set） | 不再適用（Redis 凍結 Set 已移除） | [§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復) |
