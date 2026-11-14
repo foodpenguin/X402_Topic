@@ -3,7 +3,9 @@ X402 Gateway v3 — Redis 資料結構
 
 定位（D8）
 ----------
-Redis 只保存「可由 PostgreSQL 重建」的資料：帳戶餘額投影與限流計數。
+Redis 只保存三類資料：帳戶餘額投影（可由 PostgreSQL 重建）、限流計數與出金告警的滑動窗（遺失只會重新計數）。
+不保存分散式鎖、Provider 快取或 Exit 停簽標記：並行控制用 PostgreSQL 的列鎖與 advisory lock，
+Exit 進行中停止簽發由 PostgreSQL 的 ExitRequest 判斷。
 任何資金判斷（簽發、回報、出金、到期、回收）都只讀 PostgreSQL 並鎖定帳戶列，不讀 Redis。
 Redis 全部遺失不影響資金正確性：讀取端點在快取未命中時改讀 PostgreSQL 並回填。
 
@@ -54,12 +56,25 @@ TTL   : 窗口秒數（60）
 實作  : Lua rateLimit（INCR＋首次 EXPIRE，原子）。各路由上限見 src/redis/rateLimiter.js。
 Redis 不可用時：GET 放行；POST 回 500（50001）—— 沒有濫用防護時不簽發。
 
+C. 出金告警的滑動窗（Sorted Set）
+---------------------------------
+Key   : {prefix}:alert:withdraw-window
+TTL   : 窗口長度（每次寫入以 PEXPIRE 重設；WITHDRAW_ALERT_WINDOW_SECONDS，預設 86400 秒）
+成員  : "{毫秒}:{隨機字串}:{金額}"，score 為毫秒時間戳
+寫入  : 簽出 WithdrawProof 時（src/signer/index.js）以 Lua withdrawWindow 加入一筆、移除窗外者並取回窗內全部成員；
+        呼叫端加總金額，超過 WITHDRAW_ALERT_WINDOW（或單筆超過 WITHDRAW_ALERT_SINGLE）時發出告警。
+用途  : 只用於告警（FIX_PLAN BP-6），不阻擋任何出金。多個 API 行程共享，重啟不歸零。
+Redis 不可用時：退回行程內的視窗計算（告警事件標示 windowShared: false），出金照常。
+遺失或清除只會讓累計從零開始，不影響資金；scripts/rebuild-redis.js 不會清除它（只清除帳戶快照）。
+
 Lua 腳本（src/redis/luaScripts.js）
 -----------------------------------
 setSnapshotIfNewer(key, version, field, value, ...)
   現有 version >= 傳入 version → 回 0，不寫入；否則 HSET 全部欄位並回 1。
 rateLimit(key, windowSeconds, maxRequests)
   回 [count, ttl, allowed]。
+withdrawWindow(key, nowMs, windowMs, member)
+  ZADD 成員、ZREMRANGEBYSCORE 移除 nowMs − windowMs 以前者、PEXPIRE windowMs，回窗內全部成員。Lua 不做金額運算。
 
 重建與驗證
 ----------

@@ -252,7 +252,10 @@ mapping(bytes32 macaroonId => SettlementRecord)
 「永久無法上鏈」只在 `now > settleDeadline` 且鏈上確認沒有紀錄時成立。RPC 錯誤、交易結果未知、餘額暫時不足都不是永久失敗。
 負的 `AVAILABLE` 不截為 0：帳戶標記 `deficit`，禁止簽發與出金並告警。
 
-**Redis**：只保存餘額快照投影（帶版本，僅在版本較新時覆寫）、限流、分散式鎖、Provider 快取與 Exit 停簽標記；全部可由 PG 重建。資金判斷只讀 PG 並鎖定帳戶列。
+**Redis**：只保存三類資料（鍵與 Lua 腳本見 [Redis_key_struct.txt](./Redis_key_struct.txt)）：帳戶餘額快照投影（帶版本，僅在版本較新時覆寫）、
+限流計數，以及出金告警的滑動窗（`alert:withdraw-window`，只用於告警、不阻擋出金；Redis 不可用時退回行程內計算）。
+快照可由 PG 重建；限流與告警窗遺失只會重新計數，不影響資金。資金判斷只讀 PG 並鎖定帳戶列。
+Redis 不保存分散式鎖、Provider 快取或 Exit 停簽標記：並行控制用 PG 的列鎖與 advisory lock，Exit 進行中停止簽發由 PG 的 `ExitRequest` 判斷（`EXIT_IN_PROGRESS`）。
 
 ## 8. 憑證狀態機（PG `MacaroonTicket.status`）
 
