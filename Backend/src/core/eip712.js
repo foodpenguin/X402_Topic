@@ -5,7 +5,7 @@
 //    1. foundry/src/lib/X402Types.sol、Vault.sol（WithdrawProof）   鏈上驗證
 //    2. 本檔                                                          Gateway 簽發與驗證
 //    3. docs/Protocol_Spec_v3.md §4、docs/Gateway_interface.yaml      對外契約
-//    4. test/eip712-vector.test.js、foundry/test/X402TypesVector.t.sol 跨語言向量
+//    4. test/unit/eip712-vector.test.js、foundry/test/X402TypesVector.t.sol 跨語言向量
 //
 // Domain A（X402）以 **Vault 地址**為 verifyingContract，使 Vault、ExitManager 與供應商驗證同一份簽名。
 // Domain B（X402Vault）是 Vault 自己的 EIP712 domain，只用於 WithdrawProof。
