@@ -11,6 +11,7 @@ import {
   usdcDomainMatches,
   authQueryTypedData,
   depositRouterNonce,
+  disputableAmount,
   disputeBond,
   disputeTimeline,
   evidenceHashOf,
@@ -129,6 +130,13 @@ test('爭議保證金 = max(0.1 USDC, 金額 / 10)，整數除法', () => {
   assert.equal(disputeBond(BigInt(1_000_009)), BigInt(100_000))
   assert.equal(disputeBond(BigInt(5_000_000)), BigInt(500_000))
   assert.equal(disputeBond(BigInt(5_000_009)), BigInt(500_000))
+})
+
+test('可爭議額 = 結算額 − 已因雙簽補償的金額（與 Dispute.openDispute 相同），不出現負值', () => {
+  assert.equal(disputableAmount(BigInt(3_000_000), BigInt(0)), BigInt(3_000_000))
+  assert.equal(disputableAmount(BigInt(3_000_000), BigInt(2_000_000)), BigInt(1_000_000))
+  assert.equal(disputableAmount(BigInt(3_000_000), BigInt(3_000_000)), BigInt(0))
+  assert.equal(disputableAmount(BigInt(3_000_000), BigInt(4_000_000)), BigInt(0))
 })
 
 test('證據雜湊：空白不產生雜湊；組合字與分解字視為同一段文字', () => {

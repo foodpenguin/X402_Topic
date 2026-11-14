@@ -40,7 +40,7 @@ import { featureAccess } from '@/libs/environment'
 import { useDispute, useDisputes, useSettlement } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession, waitForIndexer, waitForSuccess } from '@/libs/hooks/useTxFlow'
 import { FlowError, readClient, verifyDeployment } from '@/libs/onchain'
-import { CHAIN_DISPUTE_STATUSES, DISPUTE_REASONS, disputeActionProblem, disputeBond, disputeTimeline, evidenceHashOf, isDisputeOpen, type DisputeAction } from '@/libs/protocol'
+import { CHAIN_DISPUTE_STATUSES, DISPUTE_REASONS, disputeActionProblem, disputableAmount, disputeBond, disputeTimeline, evidenceHashOf, isDisputeOpen, type DisputeAction } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 
 type Address = `0x${string}`
@@ -149,13 +149,19 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
         if (sv.onChain && sv.onChain.settled && sv.onChain.user.toLowerCase() !== session.account.toLowerCase()) {
           throw new FlowError(t("目前的錢包不是這筆結算的付款人。"))
         }
-        const [hasDispute] = await session.publicClient.readContract({
-          address: dp.contract as Address,
-          abi: DISPUTE_ABI,
-          functionName: 'getMacaroonDispute',
-          args: [dp.macaroonId as Address],
-        })
+        const [[hasDispute], compensated] = await Promise.all([
+          session.publicClient.readContract({
+            address: dp.contract as Address,
+            abi: DISPUTE_ABI,
+            functionName: 'getMacaroonDispute',
+            args: [dp.macaroonId as Address],
+          }),
+          session.publicClient.readContract({ address: dp.contract as Address, abi: DISPUTE_ABI, functionName: 'getCompensated', args: [dp.macaroonId as Address] }),
+        ])
         if (hasDispute) throw new FlowError(t("鏈上已經有這張憑證的爭議。"))
+        // 上限以鏈上的已補償額重算（Gateway 的回應可能早於這次補償）：雙簽補償後合約只接受剩下的金額
+        const onChainMax = sv.onChain && sv.onChain.settled ? disputableAmount(BigInt(sv.onChain.amount), compensated) : BigInt(0)
+        if (amount > onChainMax) throw new FlowError(t("超過這筆結算目前可爭議的上限 {0} USDC（已扣除雙簽補償）。", formatUsdc(onChainMax.toString())))
         const balance = await session.publicClient.readContract({ address: checked.usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
         if (balance < disputeBond(amount)) throw new FlowError(t("錢包中的 USDC 不足以支付保證金（需要 {0} USDC）。", formatUsdc(disputeBond(amount).toString())))
         return checked

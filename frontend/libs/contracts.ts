@@ -304,6 +304,8 @@ export const DISPUTE_ABI = [
   { type: 'function', name: 'autoResolve', stateMutability: 'nonpayable', inputs: [{ name: 'disputeId', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'resolveByTimeout', stateMutability: 'nonpayable', inputs: [{ name: 'disputeId', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'computeBond', stateMutability: 'pure', inputs: [uint('disputedAmount')], outputs: [{ type: 'uint256' }] },
+  // 已因雙簽補償的金額；openDispute 的上限是結算額扣掉它（規格 v3 §6.4）
+  { type: 'function', name: 'getCompensated', stateMutability: 'view', inputs: [{ name: 'macaroonId', type: 'bytes32' }], outputs: [{ type: 'uint256' }] },
   {
     type: 'function',
     name: 'getMacaroonDispute',

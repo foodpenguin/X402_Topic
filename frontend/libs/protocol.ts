@@ -207,6 +207,14 @@ export function disputeBond(disputedAmount: bigint): bigint {
   return proportional > MIN_DISPUTE_BOND ? proportional : MIN_DISPUTE_BOND
 }
 
+/**
+ * openDispute 可接受的最大金額：鏈上結算額扣掉已因雙簽補償的金額（Dispute.getCompensated；規格 v3 §6.4）。
+ * 與合約的 `rec.amount - _compensated[macaroonId]` 相同；不會是負值。
+ */
+export function disputableAmount(settledAmount: bigint, compensated: bigint): bigint {
+  return settledAmount > compensated ? settledAmount - compensated : BigInt(0)
+}
+
 export const DISPUTE_REASONS = lazy(() => ([
   { value: 0, key: 'OVERCHARGE', label: t("收費超過實際用量"), hint: t("供應商回報並結算的金額高於你認為應付的金額。") },
   { value: 1, key: 'SERVICE_NOT_DELIVERED', label: t("已結算但未交付"), hint: t("這筆款項已上鏈結算，但你主張服務沒有交付。") },
