@@ -17,7 +17,11 @@ const toneClass: Record<Tone, string> = {
   idle: 'text-gray-400',
 }
 
-export default function NetworkStatus({ compact = false }: { compact?: boolean }) {
+/**
+ * compact：手機上只顯示圓點。labelClassName：自訂文字在哪些寬度隱藏（例如官網頁首在平板寬度只留圓點）。
+ * 隱藏時文字仍留給螢幕閱讀器。
+ */
+export default function NetworkStatus({ compact = false, labelClassName }: { compact?: boolean; labelClassName?: string }) {
   const { environment } = useEnvironment()
 
   let tone: Tone = 'idle'
@@ -76,11 +80,11 @@ export default function NetworkStatus({ compact = false }: { compact?: boolean }
 
   return (
     <span
-      className="inline-flex items-center gap-2 rounded-full bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary"
+      className="inline-flex h-9 items-center gap-2 rounded-full bg-surface px-3 text-xs font-medium text-text-secondary"
       title={detail}
     >
       <span className={`dot ${toneClass[tone]}`} aria-hidden />
-      <span className={compact ? 'sr-only sm:not-sr-only' : ''}>{label}</span>
+      <span className={labelClassName ?? (compact ? 'sr-only sm:not-sr-only' : '')}>{label}</span>
       <span className="sr-only">{t("：")}{detail}</span>
     </span>
   )

@@ -5,7 +5,7 @@
  * 選項顯示語言代碼、該語言自己的名稱與打勾；點外面、按 Esc 或選完即關閉。
  */
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, Globe } from 'lucide-react'
 import { useLocale } from '@/js/components/LocaleProvider'
 import { LANGS } from '@/libs/i18n'
 
@@ -35,17 +35,16 @@ export default function LanguageSwitcher({ compact = false }: { compact?: boolea
     <div ref={root} className="relative">
       <button
         type="button"
-        className={`inline-flex h-9 items-center gap-2 rounded-full bg-surface-muted px-3 text-sm font-semibold text-ink transition-colors hover:bg-line ${compact ? '!px-2' : ''}`}
+        className={`inline-flex h-9 items-center rounded-full bg-surface-muted px-3 text-sm font-semibold text-ink transition-colors hover:bg-line ${compact ? 'gap-1.5 !px-2.5' : 'gap-2'}`}
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label="切換語言 Language"
       >
-        <span className="rounded-[4px] bg-brand px-1 py-0.5 text-[10px] font-bold leading-none text-ink" aria-hidden>
-          文A
-        </span>
+        {/* 地球圖示：與常見網站（例如 Microsoft）的語言切換一致，不必看懂文字也認得出來 */}
+        <Globe size={16} className="shrink-0 text-text-secondary" aria-hidden />
         {compact ? current.code === 'en' ? 'EN' : '中' : current.short}
-        <ChevronDown size={13} className="text-text-muted" aria-hidden />
+        {!compact && <ChevronDown size={13} className="text-text-muted" aria-hidden />}
       </button>
       {open && (
         <div className="lang-menu absolute right-0 top-[calc(100%+8px)] z-50 min-w-[11.5rem] overflow-hidden rounded-[14px] bg-surface shadow-pop" role="listbox" aria-label="Language">

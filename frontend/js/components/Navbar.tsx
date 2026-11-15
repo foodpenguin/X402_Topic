@@ -79,16 +79,27 @@ export default function Navbar() {
   return (
     <header className="topbar sticky top-0 z-40" data-stuck={stuck}>
       {/* 文件區比一般頁面寬，頁首跟著對齊 */}
+      {/*
+        單列、固定 56px 高、全部垂直置中（2026-11-15 依使用者確認的預覽調整）。
+        左：品牌＋主導覽；右：網路狀態、語言、主題 | 進入主控台、錢包（參考 Microsoft：工具類在右側，帳號在最右）。
+        平板寬度（768–1099px）不換行：網路狀態只留圓點、語言縮成「中／EN」、按鈕文字縮短。
+      */}
       <div
-        className={`topbar-in relative flex min-h-14 flex-wrap items-center gap-x-6 gap-y-1 bg-surface-subtle md:max-[1099px]:py-2 ${
+        className={`topbar-in relative flex h-14 items-center gap-3 bg-surface-subtle ${
           isDocs ? 'mx-auto w-full max-w-[100rem] px-4 md:px-8 2xl:px-12' : 'page'
         }`}
       >
-        <Link href="/" className="shrink-0" aria-label={t("Settle402 首頁")}>
-          <BrandMark />
+        <Link href="/" className="flex shrink-0 items-center" aria-label={t("Settle402 首頁")}>
+          {/* 400px 以下（小手機）只放圖示，右側的語言、主題、錢包與選單才放得下 */}
+          <span className="min-[400px]:hidden">
+            <BrandMark iconOnly />
+          </span>
+          <span className="hidden min-[400px]:inline-flex">
+            <BrandMark />
+          </span>
         </Link>
 
-        <nav aria-label={t("主要導覽")} className="hidden md:block">
+        <nav aria-label={t("主要導覽")} className="ml-2 hidden md:block lg:ml-4">
           <ul className="flex items-center gap-1">
             {navLinks.map((link) => {
               const active = isActive(pathname, link.href)
@@ -97,12 +108,12 @@ export default function Navbar() {
                   <Link
                     href={link.href}
                     aria-current={active ? 'page' : undefined}
-                    className={`relative px-3 py-1.5 text-sm font-semibold transition-colors ${
+                    className={`relative flex h-9 items-center px-3 text-sm font-semibold transition-colors ${
                       active ? 'text-ink' : 'text-text-secondary hover:text-ink'
                     }`}
                   >
                     <Roll>{link.label}</Roll>
-                    {active && <span className="absolute inset-x-3 -bottom-[7px] h-[3px] bg-brand" aria-hidden />}
+                    {active && <span className="absolute inset-x-3 bottom-0 h-[3px] bg-brand" aria-hidden />}
                   </Link>
                 </li>
               )
@@ -110,27 +121,24 @@ export default function Navbar() {
           </ul>
         </nav>
 
-        {/* 語言切換：永遠在第一列、主導覽的右邊（STYLE_DESIGN §10） */}
-        <div className="hidden items-center gap-2 md:flex">
-          <LanguageSwitcher />
-          <ThemeToggle />
-        </div>
-
-        {/* 寬螢幕與導覽同一列；768～1099px 時換到第二列靠右（語言切換會留在第一列） */}
-        <div className="ml-auto flex items-center gap-2 md:max-[1099px]:basis-full md:max-[1099px]:justify-end">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <span className="hidden md:inline-flex">
-            <NetworkStatus />
+            <NetworkStatus labelClassName="sr-only min-[1100px]:not-sr-only" />
           </span>
-          <Link href="/console" className="btn-primary btn-sm hidden sm:inline-flex">
-            {t("進入主控台")}<ArrowRight size={14} aria-hidden />
-          </Link>
-          <WalletControl />
-          <span className="md:hidden">
+          <span className="hidden min-[1100px]:inline-flex">
+            <LanguageSwitcher />
+          </span>
+          <span className="inline-flex min-[1100px]:hidden">
             <LanguageSwitcher compact />
           </span>
-          <span className="md:hidden">
-            <ThemeToggle />
-          </span>
+          <ThemeToggle />
+          <span className="mx-1 hidden h-5 w-px bg-line-strong md:block" aria-hidden />
+          <Link href="/console" className="btn-primary btn-sm hidden h-9 sm:inline-flex">
+            <span className="min-[1100px]:hidden">{t("主控台")}</span>
+            <span className="hidden min-[1100px]:inline">{t("進入主控台")}</span>
+            <ArrowRight size={14} aria-hidden />
+          </Link>
+          <WalletControl />
           <button
             ref={toggle}
             type="button"
