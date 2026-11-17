@@ -682,7 +682,7 @@ export default function CrossChainDeposit() {
       </div>
 
       <div className="space-y-6">
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_16rem] lg:items-start">
         <div className={CARD}>
           <div className="space-y-5">
             <CardTitle>{text.formTitle}</CardTitle>

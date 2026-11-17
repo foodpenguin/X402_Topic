@@ -309,7 +309,7 @@ export default function WithdrawView() {
         </div>
         <AccountBar account={c.account} walletNotice={false} />
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
           <section className="card" aria-labelledby="withdraw-form">
             <div className="card-header">
               <h2 id="withdraw-form" className="card-title">

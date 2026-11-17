@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-11-17 · 首頁英文標題大寫、主控台側欄拿掉副標、資金頁加寬主欄
+
+分支 `feat/fe-layout-polish`。依據：使用者 2026-11-17 的三項回饋，先在瀏覽器以暫時樣式預覽後才修改。
+
+### 修改
+
+- **首頁英文標題**：改為字首大寫，介系詞 with 維持小寫：「AI Agents Pay with / USDC Micropayments」；完整標題同步為「USDC Micropayments Built for AI Agents」。中文不變（`lang/en.ts`）。
+- **主控台側欄**：英文副標「AI micropayment settlement protocol」超出側欄寬度，側欄與手機選單都拿掉副標，只留產品名稱（`ConsoleShell.tsx`）。頁尾仍顯示副標。
+- **資金頁兩欄比例**：右側「進度」欄 22rem → 16rem，左側操作區在 1536px 寬時由 856px 加寬到約 952px。套用於入金四種方式、出金、鏈上退出與雙簽罰沒；窄螢幕仍上下排列。支付爭議頁原本就是 18rem，未改。
+
+### 驗證
+
+- 瀏覽器（1536px，假 Gateway）：英文首頁標題為「AI Agents Pay with / USDC Micropayments」；主控台側欄只顯示 Settle402；入金頁兩欄量測為 952px／256px；出金頁英文版進度步驟換成兩行，版面正常。
+- `npx tsc --noEmit` 0 錯誤、`npm test` 282／282、`npm run build` 通過。
+
 ## 2026-11-15 · 深色模式：區塊外框與層次加強（C 混合）
 
 分支 `fix/fe-dark-contrast`。依據：使用者 2026-11-15 回饋深色模式的區塊外框不明顯，看過預覽後選定加強版色票與「C 混合」外框。

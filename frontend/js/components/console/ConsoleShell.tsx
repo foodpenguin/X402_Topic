@@ -194,7 +194,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
       >
         <div className={`flex h-[var(--topbar-h)] items-center ${collapsed ? 'justify-center px-2' : 'px-5'}`}>
           <Link href="/" aria-label={t("Settle402 首頁")}>
-            <BrandMark iconOnly={collapsed} withTagline />
+            <BrandMark iconOnly={collapsed} />
           </Link>
         </div>
         <Suspense fallback={<div className="flex-1" />}>
@@ -222,7 +222,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
           <div ref={drawerPanel} tabIndex={-1} className="animate-drawer-left absolute inset-y-0 left-0 flex w-[min(80vw,var(--sidebar-w))] flex-col rounded-r-[20px] bg-surface shadow-pop outline-none">
             <div className="flex h-[var(--topbar-h)] items-center justify-between px-4">
               <Link href="/" aria-label={t("Settle402 首頁")}>
-                <BrandMark withTagline />
+                <BrandMark />
               </Link>
               <button type="button" className="btn-ghost !p-2" onClick={() => setDrawerOpen(false)} aria-label={t("關閉選單")}>
                 <X size={18} />
