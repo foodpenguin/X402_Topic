@@ -4,8 +4,9 @@ type Tone = 'info' | 'warning' | 'error'
 
 const toneClass: Record<Tone, string> = {
   info: 'bg-surface-subtle text-text-secondary',
-  warning: 'bg-amber-50 text-amber-900',
-  error: 'bg-red-50 text-red-800',
+  // 深色模式：警告與錯誤加實色外框（C 混合：實色只給需要注意的地方）
+  warning: 'bg-amber-50 text-amber-900 shadow-[inset_0_0_0_1px_rgb(var(--c-amber-700)/var(--selected-ring))]',
+  error: 'bg-red-50 text-red-800 shadow-[inset_0_0_0_1px_rgb(var(--c-red-700)/var(--selected-ring))]',
 }
 
 /** 串接所需的最小狀態提示：一個純色底的文字區塊，不引入新的設計元件。 */

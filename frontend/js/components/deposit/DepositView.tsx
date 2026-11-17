@@ -61,7 +61,7 @@ export default function DepositView() {
                 aria-selected={active}
                 onClick={() => select(m.key)}
                 className={`rounded-[14px] px-4 py-3 text-left transition-colors ${
-                  active ? 'bg-brand-soft shadow-[inset_4px_0_0_rgb(var(--c-brand))]' : 'bg-surface-subtle hover:bg-surface-muted'
+                  active ? 'bg-brand-soft shadow-[inset_4px_0_0_rgb(var(--c-brand)),inset_0_0_0_1.5px_rgb(var(--c-brand)/var(--selected-ring))]' : 'bg-surface-subtle hover:bg-surface-muted'
                 }`}
               >
                 <span className="flex items-center justify-between gap-2">

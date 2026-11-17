@@ -26,11 +26,11 @@ const iconClass = {
   none: 'bg-surface-muted text-text-muted',
 }
 
-/** 收據捲紙：每筆左側一條色條（入帳鼠尾草、出帳橘、其他萬壽菊） */
+/** 收據捲紙：每筆左側一條色條（入帳鼠尾草、出帳橘、其他萬壽菊）；深色模式另加同色系的淡外框（--row-tint） */
 const RECEIPT_BAR = {
-  in: 'shadow-[inset_4px_0_0_rgb(var(--c-sage))]',
-  out: 'shadow-[inset_4px_0_0_rgb(var(--c-brand))]',
-  none: 'shadow-[inset_4px_0_0_rgb(var(--c-marigold))]',
+  in: 'shadow-[inset_4px_0_0_rgb(var(--c-sage)),inset_0_0_0_1px_rgb(var(--c-sage)/var(--row-tint))]',
+  out: 'shadow-[inset_4px_0_0_rgb(var(--c-brand)),inset_0_0_0_1px_rgb(var(--c-brand)/var(--row-tint))]',
+  none: 'shadow-[inset_4px_0_0_rgb(var(--c-marigold)),inset_0_0_0_1px_rgb(var(--c-marigold)/var(--row-tint))]',
 }
 
 export default function ActivityTimeline({

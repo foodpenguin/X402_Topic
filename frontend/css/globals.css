@@ -53,6 +53,14 @@
   --c-cocoa: 70 54 42;
   --c-cream: 250 243 225;
   --c-on-accent-secondary: 106 86 70; /* 亮色塊上的次要字 */
+  /* 外框（深色模式才顯示；淺色維持「不畫外框、用色塊分區」） */
+  --c-card-border: 0 0 0;
+  --card-border-alpha: 0;
+  --c-raised: 250 243 225; /* 卡片裡的列：淺色與頁面底色相同 */
+  --c-raised-border: 0 0 0;
+  --raised-border-alpha: 0;
+  --row-tint: 0;
+  --selected-ring: 0;
   /* 目前模式的文字色（亮色塊裡的面板用來還原） */
   --t-ink: 70 54 42;
   --t-text-secondary: 106 86 70;
@@ -97,11 +105,19 @@
   --c-ink-soft: 58 42 32; /* #3A2A20 深烘焙：計分板、抽屜標題列（深色模式調柔） */
   --c-text-secondary: 214 207 195; /* #D6CFC3 次要字：紙底 11.2:1、沙色 8.9:1 */
   --c-text-muted: 186 178 164; /* #BAB2A4 說明字：紙底 8.1:1、沙色 6.4:1 */
-  --c-line: 58 55 51; /* #3A3733 */
-  --c-line-strong: 77 73 67; /* #4D4943 */
-  --c-surface: 37 35 32; /* 面板 #252320 */
-  --c-surface-subtle: 28 26 23; /* 頁面底 #1C1A17：中性偏暖的深灰（不用深棕） */
-  --c-surface-muted: 48 45 41; /* 沙色 #302D29：次要按鈕、輸入欄、表頭 */
+  --c-line: 110 103 92; /* #6E675C：虛線分隔線，卡片上 2.5:1（2026-11-15 加強） */
+  --c-line-strong: 132 124 112; /* #847C70 */
+  --c-surface: 47 43 38; /* 面板 #2F2B26：與頁面 1.36:1 */
+  --c-surface-subtle: 16 15 13; /* 頁面底 #100F0D */
+  --c-surface-muted: 69 64 58; /* 沙色 #45403A：次要按鈕、輸入欄、表頭 */
+  /* 外框：C 混合（中性外框分區塊；列用同色系淡外框；實色只給選取、錯誤、焦點） */
+  --c-card-border: 90 84 75; /* #5A544B：卡片外框，對頁面 2.56:1 */
+  --card-border-alpha: 1;
+  --c-raised: 61 56 50; /* #3D3832：卡片與對話框裡的列（比卡片亮一階） */
+  --c-raised-border: 106 99 88; /* #6A6358：列的外框，對卡片 2.37:1 */
+  --raised-border-alpha: 1;
+  --row-tint: 0.45; /* 列的類型色淡外框 */
+  --selected-ring: 1; /* 選取中的實色外框 */
   --c-brand: 238 154 88; /* #EE9A58 降低飽和度的烘焙橘：深字 7.1:1 */
   --c-brand-soft: 61 42 28; /* #3D2A1C 選取底 */
   --c-brand-line: 227 185 124;
@@ -133,11 +149,19 @@
     --c-ink-soft: 58 42 32; /* #3A2A20 深烘焙：計分板、抽屜標題列（深色模式調柔） */
     --c-text-secondary: 214 207 195; /* #D6CFC3 次要字：紙底 11.2:1、沙色 8.9:1 */
     --c-text-muted: 186 178 164; /* #BAB2A4 說明字：紙底 8.1:1、沙色 6.4:1 */
-    --c-line: 58 55 51; /* #3A3733 */
-    --c-line-strong: 77 73 67; /* #4D4943 */
-    --c-surface: 37 35 32; /* 面板 #252320 */
-    --c-surface-subtle: 28 26 23; /* 頁面底 #1C1A17：中性偏暖的深灰（不用深棕） */
-    --c-surface-muted: 48 45 41; /* 沙色 #302D29：次要按鈕、輸入欄、表頭 */
+    --c-line: 110 103 92; /* #6E675C：虛線分隔線，卡片上 2.5:1（2026-11-15 加強） */
+    --c-line-strong: 132 124 112; /* #847C70 */
+    --c-surface: 47 43 38; /* 面板 #2F2B26：與頁面 1.36:1 */
+    --c-surface-subtle: 16 15 13; /* 頁面底 #100F0D */
+    --c-surface-muted: 69 64 58; /* 沙色 #45403A：次要按鈕、輸入欄、表頭 */
+    /* 外框：C 混合（中性外框分區塊；列用同色系淡外框；實色只給選取、錯誤、焦點） */
+    --c-card-border: 90 84 75; /* #5A544B：卡片外框，對頁面 2.56:1 */
+    --card-border-alpha: 1;
+    --c-raised: 61 56 50; /* #3D3832：卡片與對話框裡的列（比卡片亮一階） */
+    --c-raised-border: 106 99 88; /* #6A6358：列的外框，對卡片 2.37:1 */
+    --raised-border-alpha: 1;
+    --row-tint: 0.45; /* 列的類型色淡外框 */
+    --selected-ring: 1; /* 選取中的實色外框 */
     --c-brand: 238 154 88; /* #EE9A58 降低飽和度的烘焙橘：深字 7.1:1 */
     --c-brand-soft: 61 42 28; /* #3D2A1C 選取底 */
     --c-brand-line: 227 185 124;
@@ -265,6 +289,17 @@ h1 {
   /* ── 卡片：純色塊、20px 圓角，不畫外框 ─────────────────────────────────── */
   .card {
     @apply rounded-[20px] bg-surface;
+    box-shadow: inset 0 0 0 1px rgb(var(--c-card-border) / var(--card-border-alpha));
+  }
+  /* 卡片與對話框裡的列：深色模式改用比卡片亮一階的顏色並加細框（淺色與頁面底色相同、沒有框）。
+     列自己有 shadow 工具類（例如左側色條）時以工具類為準。 */
+  .card,
+  [role='dialog'] {
+    --c-surface-subtle: var(--c-raised);
+  }
+  /* :where() 讓權重和一般工具類相同：列自己的 shadow 工具類（排在後面）會覆蓋這條 */
+  :where(.card, [role='dialog']) .bg-surface-subtle {
+    box-shadow: inset 0 0 0 1px rgb(var(--c-raised-border) / var(--raised-border-alpha));
   }
   .card-header {
     @apply flex items-center justify-between gap-3 border-b-2 border-dashed border-line px-5 py-4;
@@ -439,7 +474,7 @@ h1 {
   }
   .data-table tbody tr[aria-selected='true'] {
     @apply bg-brand-soft/70;
-    box-shadow: inset 4px 0 0 rgb(var(--c-ember));
+    box-shadow: inset 4px 0 0 rgb(var(--c-ember)), inset 0 0 0 1.5px rgb(var(--c-ember) / var(--selected-ring));
   }
   .sort-button {
     @apply inline-flex items-center gap-1 rounded hover:text-ink;

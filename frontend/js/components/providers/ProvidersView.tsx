@@ -248,7 +248,7 @@ export default function ProvidersView() {
                         aria-selected={active}
                         onClick={() => select(provider.address)}
                         className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-[background-color,transform] duration-200 ${
-                          active ? 'bg-brand-soft shadow-[inset_4px_0_0_rgb(var(--c-ember))]' : 'hover:translate-x-1 hover:bg-surface-muted'
+                          active ? 'bg-brand-soft shadow-[inset_4px_0_0_rgb(var(--c-ember)),inset_0_0_0_1.5px_rgb(var(--c-ember)/var(--selected-ring))]' : 'hover:translate-x-1 hover:bg-surface-muted'
                         }`}
                       >
                         <AddressAvatar address={provider.address} size={28} />
