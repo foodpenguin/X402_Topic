@@ -174,7 +174,7 @@ export default function GaslessDeposit() {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <section className="card" aria-labelledby="gasless-deposit">
         <div className="card-header">
           <h2 id="gasless-deposit" className="card-title">

@@ -296,7 +296,7 @@ export default function ExitView() {
         </div>
         <AccountBar account={c.account} walletNotice={false} />
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
           <div className="space-y-6">
             {/* 目前狀態（直接讀鏈） */}
             <section className="card" aria-labelledby="exit-status">
