@@ -14,6 +14,7 @@ const { config } = require("../core/config");
 const { getPrisma } = require("../core/db");
 const redis = require("../redis");
 const { makeLoop, log } = require("./loop");
+const { redactUrls } = require("../../sdk/common/redact");
 
 const WORKER_ID = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
 
@@ -70,7 +71,7 @@ async function runOnce({ workerId = WORKER_ID, limit = config.workers.outboxBatc
       const retryCount = evt.retryCount + 1;
       await prisma.outboxEvent.updateMany({
         where: { id: evt.id, lockedBy: workerId },
-        data: { retryCount, error: String(e.message).slice(0, 1000), lockedBy: null, lockedUntil: null },
+        data: { retryCount, error: redactUrls(e.message).slice(0, 1000), lockedBy: null, lockedUntil: null },
       });
       if (retryCount >= config.workers.outboxMaxRetry) {
         // 不再重試的投影事件不影響帳本正確性；對帳 worker 會以 PG 重寫 Redis

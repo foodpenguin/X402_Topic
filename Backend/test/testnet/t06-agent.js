@@ -32,6 +32,7 @@ const { Agent } = require("../../sdk/agent");
 const { FileStore } = require("../../sdk/provider");
 const { createApp, renderImage } = require("../../examples/provider-server");
 const { createProxy } = require("../../examples/logging-proxy");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const PRICE = USDC(0.05);
 const CALLS = 3;
@@ -221,7 +222,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error("[t06] FAILED:", e.shortMessage || e.message);
+  console.error("[t06] FAILED:", shortMessage(e));
   if (process.env.DEBUG) console.error(e);
   process.exit(1);
 });

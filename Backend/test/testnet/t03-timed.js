@@ -28,6 +28,7 @@ const path = require("path");
 const { ethers } = require("ethers");
 const { setup, teardown, log, saveEvidence, sleep, j } = require("./env");
 const lib = require("../../scripts/testnet/lib");
+const { shortMessage, redactUrls } = require("../../sdk/common/redact");
 
 const USDC = (n) => BigInt(Math.round(n * 1e6));
 const STATE_DIR = path.join(__dirname, ".state");
@@ -352,7 +353,7 @@ async function main() {
         } catch (e) {
           // 暫時性的錯誤（RPC 節流、連線中斷）不應讓整晚的等待白費：稍後重試；連續失敗多次才放棄
           if (++failures >= 8) throw e;
-          log("watch: check failed; retrying in 2 minutes", { attempt: failures, error: e.shortMessage || e.message });
+          log("watch: check failed; retrying in 2 minutes", { attempt: failures, error: shortMessage(e) });
           await sleep(120000);
           continue;
         }
@@ -382,7 +383,7 @@ async function main() {
 main().then(
   () => process.exit(0),
   (e) => {
-    console.error("T03 FAILED:", e.stack || e.message);
+    console.error("T03 FAILED:", redactUrls(e.stack || e.message));
     process.exit(1);
   }
 );

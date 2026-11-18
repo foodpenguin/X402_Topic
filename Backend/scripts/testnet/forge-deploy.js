@@ -19,6 +19,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { ethers } = require("ethers");
+const { redactUrls } = require("../../sdk/common/redact");
 
 const DEFAULT_MIN_MULTIPLIER = 130; // 節點估計與 forge 估計相近時仍留 30%
 const ESTIMATE_MARGIN = 1.25; // 節點估計再加 25%
@@ -101,7 +102,9 @@ function readJson(file) {
  */
 async function deployWithForge(o) {
   const log = o.log || ((m) => console.error(m));
-  const redact = (s) => String(s || "").split(o.key).join("<redacted-key>").split(o.key.slice(2)).join("<redacted-key>").split(o.rpcUrl).join("<rpc>");
+  // 先去掉已知的金鑰與這次用的 RPC 網址，再用共用規則掃掉任何其他網址：
+  // forge 的錯誤可能提到備援端點或其他網址，只比對 o.rpcUrl 會漏掉
+  const redact = (s) => redactUrls(String(s || "").split(o.key).join("<redacted-key>").split(o.key.slice(2)).join("<redacted-key>").split(o.rpcUrl).join("<rpc>"));
   const prev = fs.existsSync(o.manifestFile) ? fs.readFileSync(o.manifestFile) : null;
   const restore = () => {
     if (prev) fs.writeFileSync(o.manifestFile, prev);

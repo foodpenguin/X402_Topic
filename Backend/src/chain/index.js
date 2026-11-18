@@ -10,20 +10,41 @@
 
 const { ethers } = require("ethers");
 const { config } = require("../core/config");
+const { shortMessage } = require("../../sdk/common/redact");
 const abis = require("./abis");
 
 let _provider = null;
 const _contracts = {};
 
+/** 單一端點的 provider；每個請求都有網路逾時（ethers 預設 300 秒會讓讀鏈的 HTTP 請求整個卡住） */
+function _one(url) {
+  const req = new ethers.FetchRequest(url);
+  req.timeout = config.chain.rpcTimeoutMs;
+  // staticNetwork：chainId 已由設定與 verifyDeployment 核對，避免每次呼叫前重複偵測網路
+  return new ethers.JsonRpcProvider(req, config.chain.chainId, {
+    staticNetwork: true,
+    cacheTimeout: config.chain.rpcCacheMs, // ethers 對相同請求的短暫快取；-1 = 停用
+    batchMaxCount: config.chain.rpcBatchMax,
+  });
+}
+
 function getProvider() {
-  if (!config.chain.rpcUrl) return null;
+  const urls = config.chain.rpcUrls;
+  if (urls.length === 0) return null;
   if (!_provider) {
-    // staticNetwork：chainId 已由設定與 verifyDeployment 核對，避免每次呼叫前重複偵測網路
-    _provider = new ethers.JsonRpcProvider(config.chain.rpcUrl, config.chain.chainId, {
-      staticNetwork: true,
-      cacheTimeout: config.chain.rpcCacheMs, // ethers 對相同請求的短暫快取；-1 = 停用
-      batchMaxCount: config.chain.rpcBatchMax,
-    });
+    if (urls.length === 1) {
+      _provider = _one(urls[0]);
+    } else {
+      // 多端點：quorum 1 + 依設定順序的 priority，所以平常只打第一個，逾時或被節流才換下一個。
+      // 注意這表示連續兩次讀取可能來自不同節點，彼此的區塊視角會有落差；Indexer 已經會核對
+      // log 與區塊標頭的 blockHash 是否一致（不一致就放棄本輪重掃），所以這只會變成重試，
+      // 不會讓錯誤的資料被套用。D20 的 safe 標籤與重組偵測也維持不變。
+      _provider = new ethers.FallbackProvider(
+        urls.map((u, i) => ({ provider: _one(u), priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
+        config.chain.chainId,
+        { quorum: 1 }
+      );
+    }
   }
   return _provider;
 }
@@ -50,16 +71,33 @@ const getExitManager = (runner) =>
 const getUsdc = (runner) => _contract("usdc", config.chain.contracts.usdc, abis.ERC20_ABI, runner);
 
 function _logReadFailure(fn, e) {
-  console.error(JSON.stringify({ level: "error", type: "chain_read_failed", fn, error: e.shortMessage || e.message }));
+  // shortMessage 會遮掉網址：ethers 的錯誤訊息內嵌 requestUrl，RPC 網址帶有 API key
+  console.error(JSON.stringify({ level: "error", type: "chain_read_failed", fn, error: shortMessage(e) }));
 }
 
-/** 包裝唯讀呼叫：任何錯誤 → null */
-async function _read(fn, call) {
+/**
+ * 包裝唯讀呼叫：任何錯誤或逾時 → null（未知）。
+ *
+ * 逾時是必要的：ethers 遇 429 會自行退避重試，單次呼叫可以耗上數分鐘，而這些函式被 HTTP 路由
+ * 直接 await。沒有上限時「讀不到就回 null、標成 degraded」這條路永遠走不到，請求會先卡死。
+ * @param {{timeoutMs?: number}} [opts] timeoutMs 省略時用 config.chain.readTimeoutMs
+ */
+async function _read(fn, call, opts = {}) {
+  const ms = opts.timeoutMs === undefined ? config.chain.readTimeoutMs : opts.timeoutMs;
+  let timer = null;
   try {
-    return await call();
+    if (!(ms > 0)) return await call();
+    return await Promise.race([
+      call(),
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`chain read timed out after ${ms}ms`)), ms);
+      }),
+    ]);
   } catch (e) {
     _logReadFailure(fn, e);
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -104,10 +142,10 @@ function getCompensated(macaroonIdHash) {
   return _read("getCompensated", () => dispute.getCompensated(macaroonIdHash));
 }
 
-function getSettlementFeeBps() {
+function getSettlementFeeBps(opts) {
   const vault = getVault();
   if (!vault) return Promise.resolve(null);
-  return _read("getSettlementFeeBps", () => vault.getSettlementFeeBps());
+  return _read("getSettlementFeeBps", () => vault.getSettlementFeeBps(), opts);
 }
 
 /**
@@ -266,4 +304,6 @@ module.exports = {
   verifyDeployment,
   loadParams,
   getParams,
+  // 測試用：驗證唯讀包裝的逾時與遮蔽行為，不必起一個真的節點
+  _test: { read: _read },
 };

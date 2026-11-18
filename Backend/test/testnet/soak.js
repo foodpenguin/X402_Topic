@@ -29,6 +29,7 @@ const { spawn, execFileSync } = require("child_process");
 const dotenv = require("dotenv");
 const { ethers } = require("ethers");
 const lib = require("../../scripts/testnet/lib");
+const { shortMessage, redactUrls } = require("../../sdk/common/redact");
 
 const BACKEND = lib.BACKEND;
 const DIR = path.join(BACKEND, ".soak");
@@ -166,7 +167,7 @@ function stop() {
       else process.kill(pid, "SIGTERM");
       out[name] = `stopped (PID ${pid})`;
     } catch (e) {
-      out[name] = `failed to stop PID ${pid}: ${e.message}`;
+      out[name] = redactUrls(`failed to stop PID ${pid}: ${e.message}`);
     }
   }
   if (fs.existsSync(ACTIONS)) append(ACTIONS, { action: "soak_stopped", ok: true, result: out });
@@ -304,7 +305,7 @@ async function drive() {
       append(ACTIONS, { action, ok: true, ms: Date.now() - t0, ...(detail || {}) });
       return detail;
     } catch (e) {
-      append(ACTIONS, { action, ok: false, ms: Date.now() - t0, error: String(e.shortMessage || e.message).replace(/https?:\/\/\S+/g, "<url>").slice(0, 300), code: e.code });
+      append(ACTIONS, { action, ok: false, ms: Date.now() - t0, error: shortMessage(e).slice(0, 300), code: e.code });
       return null;
     }
   };
@@ -423,7 +424,7 @@ async function drive() {
       m.watcher = meta && meta.crosschain && meta.crosschain.watcher ? { lastError: meta.crosschain.watcher.lastError } : null;
     } catch (e) {
       m.health = "unreachable";
-      m.error = e.message;
+      m.error = shortMessage(e);
     }
     try {
       const old = (min) => new Date(Date.now() - min * 60000);
@@ -437,7 +438,7 @@ async function drive() {
         crossChainOpenOver45m: await prisma.crossChainDeposit.count({ where: { status: { in: ["DETECTED", "FRONTED"] }, createdAt: { lt: old(45) } } }),
       };
     } catch (e) {
-      m.dbError = e.message.slice(0, 200);
+      m.dbError = redactUrls(e.message).slice(0, 200);
     }
     if (withReconcile) {
       try {
@@ -446,7 +447,7 @@ async function drive() {
         const sender = new ethers.Wallet(keys.sender).address;
         m.relayerEth = { base: ethers.formatEther(await base.getBalance(sender)), sepolia: ethers.formatEther(await sepolia.getBalance(sender)) };
       } catch (e) {
-        m.reconcileError = e.message.slice(0, 200);
+        m.reconcileError = redactUrls(e.message).slice(0, 200);
       }
     }
     append(MONITOR, m);
@@ -489,7 +490,7 @@ if (!run) {
   process.exit(2);
 }
 run().catch((e) => {
-  if (cmd === "drive") append(ACTIONS, { action: "driver_crashed", ok: false, error: e.message });
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  if (cmd === "drive") append(ACTIONS, { action: "driver_crashed", ok: false, error: shortMessage(e) });
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

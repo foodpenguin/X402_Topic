@@ -112,7 +112,8 @@ async function setup(opts = {}) {
 
   const keys = lib.loadRoleKeys();
   const provider = lib.provider("baseSepolia");
-  const proxy = await harness.startRpcProxy(fileEnv.RPC_URL);
+  // 備援端點也要經過代理：主要端點被節流（429）時代理會改用下一個，情境測試才不會因額度中斷
+  const proxy = await harness.startRpcProxy([fileEnv.RPC_URL, ...String(fileEnv.RPC_URL_FALLBACKS || "").split(",")]);
   await ensureDatabase(fileEnv.DATABASE_URL, { reset: !!opts.resetDatabase });
 
   Object.assign(process.env, {

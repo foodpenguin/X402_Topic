@@ -120,6 +120,14 @@ if (manifest && process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== chainId
 // 跨鏈入金的來源鏈清單（規格 v3 §12.10）：舊的單一來源設定對應成只有一條的清單
 const { sources: xSources, legacy: xSourcesLegacy } = parseSources({ env: process.env, xManifest, destinationChainId: chainId });
 
+// 目標鏈的 RPC 端點，依序嘗試：RPC_URL 是主要端點，RPC_URL_FALLBACKS 是逗號分隔的備援。
+// 單一供應商的免費額度用盡會讓 Indexer 停住並連帶暫停資金操作（實測 Infura 429 → indexerHealth
+// 的 blocksFundOps = true，簽發與出金一起停），所以備援端點是可用性的一部分，不是選配。
+//
+// 備援刻意放在另一個變數而不是讓 RPC_URL 收逗號清單：examples/ 與 sdk/ 的參考實作會把
+// process.env.RPC_URL 原樣交給 ethers.JsonRpcProvider，清單會讓它們直接壞掉。
+const rpcUrls = [...new Set([optional("RPC_URL", ""), ...list("RPC_URL_FALLBACKS")].filter(Boolean))];
+
 const contracts = manifest
   ? {
       vault: manifest.contracts.vault,
@@ -152,11 +160,24 @@ const config = {
 
   chain: {
     chainId,
-    rpcUrl: optional("RPC_URL", ""),
+    rpcUrls, // 依序嘗試的完整清單（主要 + 備援）；實際連線用這個
+    rpcUrl: rpcUrls[0] || "", // 主要端點；既有呼叫端與啟動檢查沿用
     rpcCacheMs: int("RPC_CACHE_MS", 250),
     // 單一 HTTP 請求內合併的 JSON-RPC 呼叫數上限（ethers 的 batchMaxCount）。
     // 有流量限制的公開 RPC 在節流時會讓整批請求失敗且無法逐筆重試；設為 1 時每個呼叫各自送出，遇 429 由 ethers 自動退避重試。
     rpcBatchMax: int("RPC_BATCH_MAX_COUNT", 100),
+    // 單一 JSON-RPC 請求的網路逾時。ethers 的預設是 300 秒：節流時會讓任何會讀鏈的 HTTP 請求
+    // 一起卡住（實測 GET /v1/meta 超過 60 秒不回，而同時 GET /v1/providers 正常）。
+    rpcTimeoutMs: int("RPC_TIMEOUT_MS", 15000),
+    // 有多個端點時，主要端點超過這個時間沒回應就同時嘗試下一個（ethers FallbackProvider 的 stallTimeout）。
+    // ethers 預設 400ms 太短，會讓每個稍慢的呼叫都去打備援端點，等於同時燒掉兩邊的額度。
+    rpcStallTimeoutMs: int("RPC_STALL_TIMEOUT_MS", 2500),
+    // 一次鏈上唯讀呼叫的總時間上限（含 ethers 內部的退避重試）。超過即視為「未知」回傳 null，
+    // 由呼叫端依 fail-closed 原則停止資金動作，而不是讓請求無限等待。
+    readTimeoutMs: int("CHAIN_READ_TIMEOUT_MS", 20000),
+    // API 路由（GET /v1/health、GET /v1/meta）內的鏈上探測上限。這兩個端點的用途是回報狀態，
+    // 讀不到時回報 down／null 就夠，不值得讓呼叫端等上面那個較長的上限。
+    statusReadTimeoutMs: int("CHAIN_STATUS_READ_TIMEOUT_MS", 2000),
     get caip2() {
       return `eip155:${this.chainId}`;
     },
@@ -401,7 +422,7 @@ function validate(role) {
 
   if (!process.env.DATABASE_URL) missing.push("DATABASE_URL");
   if (!process.env.REDIS_URL) missing.push("REDIS_URL");
-  if (!config.chain.rpcUrl) missing.push("RPC_URL");
+  if (config.chain.rpcUrls.length === 0) missing.push("RPC_URL");
   for (const [k, v] of Object.entries(config.chain.contracts)) {
     if (!v) missing.push(`${k} 合約地址（DEPLOYMENT_MANIFEST 或對應環境變數）`);
   }

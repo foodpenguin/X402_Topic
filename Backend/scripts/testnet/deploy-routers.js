@@ -27,6 +27,7 @@ const { spawnSync } = require("child_process");
 const { ethers } = require("ethers");
 const { FOUNDRY, CHAINS, SOURCE_CHAINS, chainByName, loadRoleKeys, rpcUrl, provider, manifestPath } = require("./lib");
 const { deployWithForge } = require("./forge-deploy");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const TOKEN_MESSENGER = "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"; // Circle TokenMessengerV2（兩條測試網位址相同）
 const UNISWAP = {
@@ -204,6 +205,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

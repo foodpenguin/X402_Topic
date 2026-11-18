@@ -15,6 +15,7 @@ const { ApiError } = require("../core/errors");
 const { getPrisma } = require("../core/db");
 const crosschain = require("./index");
 const cctp = require("./cctp");
+const { redactUrls } = require("../../sdk/common/redact");
 
 const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -369,7 +370,13 @@ async function metaSection() {
   const watcherOf = (s) => {
     const c = cursors.find((k) => k.id === crosschain.cursorId(s.chainId));
     return c
-      ? { scannedBlock: Number(c.scannedBlock), headBlock: c.headBlock === null ? null : Number(c.headBlock), lastError: c.lastError, updatedAt: _unix(c.updatedAt) }
+      ? // redactUrls：寫入端已經遮蔽（workers/cctpWatcher.js），這裡再遮一次是為了修正前就寫下的舊資料列
+        {
+          scannedBlock: Number(c.scannedBlock),
+          headBlock: c.headBlock === null ? null : Number(c.headBlock),
+          lastError: c.lastError ? redactUrls(c.lastError) : null,
+          updatedAt: _unix(c.updatedAt),
+        }
       : null;
   };
   const first = x.sources[0];

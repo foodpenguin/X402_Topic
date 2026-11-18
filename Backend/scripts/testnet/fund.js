@@ -12,6 +12,7 @@
 
 const { ethers } = require("ethers");
 const { CHAINS, loadRoleKeys, addressesOf, provider } = require("./lib");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const ERC20 = ["function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)"];
 
@@ -90,6 +91,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

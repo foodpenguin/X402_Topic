@@ -178,9 +178,11 @@ router.get(
   rateLimit("meta", byIp),
   asyncRoute(async (req, res) => {
     const params = chain.getParams();
+    // 鏈上費率有短逾時：這個端點是狀態查詢，RPC 被節流時回 null（欄位本來就可為 null）比讓請求卡住好。
+    // 沒有這個上限時，實測 RPC 回 429 期間 GET /v1/meta 超過 60 秒不回，而前端每次開頁都會打這支。
     const [idx, feeBps, xc] = await Promise.all([
       indexerStatus.getStatus(getPrisma()),
-      chain.getSettlementFeeBps(),
+      chain.getSettlementFeeBps({ timeoutMs: config.chain.statusReadTimeoutMs }),
       crosschainService.metaSection(),
     ]);
     res.json({
@@ -1053,7 +1055,10 @@ router.get(
     } catch {
       /* down */
     }
-    if ((await chain.getSettlementFeeBps()) !== null) services.blockchain = "up";
+    // 短逾時：健康檢查不能依賴它要回報的對象。沒有上限時，RPC 壞掉的時候這支端點也跟著沒反應
+    // （ethers 遇 429 會自行退避重試，單次呼叫可達數分鐘），而這支沒有驗證也沒有限流。
+    // "down" 的語意是「在期限內無法確認鏈可用」，不是「確定鏈故障」。
+    if ((await chain.getSettlementFeeBps({ timeoutMs: config.chain.statusReadTimeoutMs })) !== null) services.blockchain = "up";
 
     let idx = { status: "unknown" };
     if (services.postgresql === "up") idx = await indexerStatus.getStatus(getPrisma());
