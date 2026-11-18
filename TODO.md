@@ -1638,3 +1638,40 @@ L2 是唯一能在一次執行裡走完整條金流又能注入故障的層級�
 - 修正後的程式**還沒在測試網實際運轉**。目前 soak 的五個行程啟動於 17:00，讀的是舊設定（仍連著已 402 的 Infura），必須 `soak.js stop` 後重啟才會套用。
 - FallbackProvider 在「主要端點回 402 時自動改用備援」這條路徑只有人工端點盤點（§19.3），沒有自動測試（見 §20.5）。
 - 新的公開端點在長時間高頻輪詢下是否會被節流，沒有長跑資料。
+
+### 19.6 第二輪修正：provider 分工（2026-11-18 22:22 之後）
+
+**第一輪的錯誤**：commit `f3361ac` 把 `ethers.FallbackProvider` 當成全系統共用的 provider。soak 以修正後的程式重啟時，Gateway 三個行程（api、indexer、workers）全部在啟動的部署核對 fatal 退出：`verifyDeployment` 以 `provider.send("eth_chainId", [])` 核對節點實際上是哪條鏈，而 `FallbackProvider` 沒有 `send()`。§19.5 的驗證漏掉了它：真實鏈上讀取只測了 `getFinalityBlocks`、`getLogs`、`getSettlementFeeBps`、`getUserBalance`，沒有測啟動時才跑的 `verifyDeployment`；單元與整合測試都只給單一端點（走 `JsonRpcProvider`），所以沒有測到多端點的路徑。
+
+追查時發現更深的**設計缺陷**：`FallbackProvider` 的模型是每次呼叫在多個節點間切換或同時送出。這對唯讀掃描無害，但不能放在送交易的路徑上 —— `sdk/common/txpool.js` 的規則（規則 1～7、T-6、U-5、V-5）依「同一個節點的一致視角」設計與測試，而交易池與 pending nonce 是節點各自的：
+
+- `broadcastTransaction` 會同時送給所有節點；全部失敗時以 quorum 從各節點的錯誤中**挑一個**拋出（ethers 原始碼註解自己就提到節點會回 already seen、NONCE_EXPIRED、REPLACEMENT_UNDERPRICED 這類誤導性的錯誤），`classifyBroadcastError` 的分類依據跟著改變。
+- `inPool`（`getTransaction(hash)`）可能問到從沒看過這筆交易的節點而得到 null，被判讀成交易已離開交易池。
+
+**修正後的分工**（`src/chain/index.js`、`src/crosschain/index.js` 的檔頭有完整說明）：
+
+| 用途 | provider | 理由 |
+|---|---|---|
+| 送交易與一切資金判斷：結算、Gasless 代送、Exit 挑戰、Solver、API 的餘額與 nonce 檢查、gasless 的 finality 判斷 | `getProvider()`／`getSourceProvider()`：**主要端點的單一 `JsonRpcProvider`** | 語意與修改前只有單一端點時完全相同 |
+| Indexer 的區塊掃描（finality、`getLogs`、區塊標頭、重組偵測、死信重放的正規鏈核對）、跨鏈監看（`cctpWatcher`） | `getReadProvider()`／`getSourceReadProvider()`：有備援時是 `FallbackProvider` | 這正是 §19.1 停擺的元件；安全前提是 `safe` 標籤與 log／區塊標頭的 blockHash 一致性核對，節點不一致只會變成重試 |
+
+採「選擇加入」而非「選擇排除」：只有逐一審查過的掃描路徑改用 read provider，其餘全部維持單一節點。沒審查到的地方保持修改前已測過的行為。
+
+**啟動核對**（`checkEndpointChainIds`）：逐一對每個端點送原始 `eth_chainId`（不能用 `getNetwork()`：設了 `staticNetwork` 時它直接回傳設定值、不會問節點，核對會變成恆真）。結果依輸入順序回傳，主要端點就是 `results[0]`（不以主機名比對：兩把不同金鑰的 `lb.drpc.live` 主機名相同）。
+
+- 主要端點讀不到或是錯的鏈 → 目標鏈拒絕啟動；來源鏈記為 unverified 並稍後重試（兩者都與修改前相同）
+- 任何備援讀得到但是錯的鏈 → 拒絕（它會在主要端點逾時時餵資料給 Indexer）
+- 備援讀不到 → 只記警告、不擋（額度用盡的備援不該讓整個服務起不來）
+
+**取捨**：主要端點在執行期間掛掉時，送交易會失敗並被歸類為「結果未知、下一輪重試」（安全的方向），API 的資金相關讀取回 null（fail-closed）；Indexer 與跨鏈監看則會改用備援繼續前進。送交易路徑的自動切換需要另外設計（一次只用一個節點、只在硬性失敗時才整體切換，等同於「節點重啟」這個 txpool 本來就要承受的情境），並以 txpool 的既有測試驗證，不在本次範圍。
+
+**驗證（第二輪）**：
+
+| 命令 | 結果 |
+|---|---|
+| `node --test test/unit/rpc-provider-roles.test.js`（新增） | **4／4**：有備援時 `getProvider()` 仍是 `JsonRpcProvider` 且只打主要端點；`getReadProvider()` 是 `FallbackProvider`、單一端點時與 `getProvider()` 是同一物件；`checkEndpointChainIds` 真的問節點、依順序回傳、不洩漏金鑰；同主機的兩個端點不會被混淆 |
+| `npm test`（abis＋openapi＋單元） | **245／245** |
+| `require('./src/api/server').init()`，真實 `.env`、真實端點（只核對、不綁埠） | **成功，12.4 秒**。這正是崩潰的那條路徑。三個 402 的 Infura 記為警告、不擋啟動，警告只有主機名；兩條來源鏈的跨鏈與 gasless 核對都是 `ok` |
+| `node --test` e01、e06、e08、x01、x03、x06（Indexer 掃描、重組與 finality、跨鏈監看、Gasless 代送 —— 這次改動直接涉及的整合測試） | **58／58**，耗時 4.5 分鐘 |
+
+整合測試只給單一端點，所以 `getReadProvider()` 與 `getProvider()` 是同一個物件，驗證的是「單一端點時行為與修改前完全相同」；多端點的切換由上面的單元測試與真實端點的 `server.init()` 涵蓋。

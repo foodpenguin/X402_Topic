@@ -16,7 +16,13 @@ const cctp = require("./cctp");
 const { makeReadiness, SourceMismatch } = require("./readiness");
 const { shortMessage } = require("../../sdk/common/redact");
 
-const _sourceProviders = new Map(); // chainId → provider
+// 與目標鏈相同的分工（見 src/chain/index.js 檔頭）：
+//   getSourceProvider()      主要端點的單一 JsonRpcProvider：代送燒毀、Solver 讀取、部署核對
+//   getSourceReadProvider()  有備援端點時是 FallbackProvider：只給跨鏈監看（cctpWatcher）的區塊掃描
+const _sourceProviders = new Map(); // chainId → 主要端點的 provider
+const _sourceReadProviders = new Map(); // chainId → 掃描用 provider
+// chainId → [{ url, provider }]：各端點自己的 JsonRpcProvider，核對 chainId 時逐一問節點
+const _sourceEndpoints = new Map();
 let _solverWallet = null;
 
 function enabled() {
@@ -46,10 +52,11 @@ function _src(chainId) {
   return getSource(chainId);
 }
 
-function getSourceProvider(chainId) {
+/** 一條來源鏈的每個端點：[{ url, provider }]（第一個是主要端點） */
+function getSourceEndpoints(chainId) {
   const s = _src(chainId);
-  if (!s || !s.rpcUrl) return null;
-  if (!_sourceProviders.has(s.chainId)) {
+  if (!s || !s.rpcUrl) return [];
+  if (!_sourceEndpoints.has(s.chainId)) {
     // 單一請求設逾時：一條來源鏈的節點沒有回應時，不讓它把同一輪其他來源鏈的處理拖住太久
     const one = (url) => {
       const req = new ethers.FetchRequest(url);
@@ -61,25 +68,50 @@ function getSourceProvider(chainId) {
       });
     };
     const urls = s.rpcUrls && s.rpcUrls.length ? s.rpcUrls : [s.rpcUrl];
-    // 多端點時 quorum 1 + 依設定順序的 priority：平常只打第一個，逾時或被節流才換下一個
-    _sourceProviders.set(
+    _sourceEndpoints.set(
       s.chainId,
-      urls.length === 1
-        ? one(urls[0])
+      urls.map((url) => ({ url, provider: one(url) }))
+    );
+  }
+  return _sourceEndpoints.get(s.chainId);
+}
+
+/** 主要端點的單一 JsonRpcProvider（代送燒毀、Solver、部署核對） */
+function getSourceProvider(chainId) {
+  const s = _src(chainId);
+  if (!s || !s.rpcUrl) return null;
+  if (!_sourceProviders.has(s.chainId)) _sourceProviders.set(s.chainId, getSourceEndpoints(s.chainId)[0].provider);
+  return _sourceProviders.get(s.chainId);
+}
+
+/** 跨鏈監看的區塊掃描用：多端點時 quorum 1 + 依設定順序的 priority，平常只打主要端點 */
+function getSourceReadProvider(chainId) {
+  const s = _src(chainId);
+  if (!s || !s.rpcUrl) return null;
+  if (!_sourceReadProviders.has(s.chainId)) {
+    const eps = getSourceEndpoints(s.chainId);
+    _sourceReadProviders.set(
+      s.chainId,
+      eps.length === 1
+        ? getSourceProvider(s.chainId)
         : new ethers.FallbackProvider(
-            urls.map((u, i) => ({ provider: one(u), priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
+            eps.map((e, i) => ({ provider: e.provider, priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
             s.chainId,
             { quorum: 1 }
           )
     );
   }
-  return _sourceProviders.get(s.chainId);
+  return _sourceReadProviders.get(s.chainId);
 }
 
 /** 測試用：更換 RPC 或設定後重建連線 */
 function reset() {
-  for (const p of _sourceProviders.values()) p.destroy();
+  // 每個端點各自銷毀，FallbackProvider 也銷毀（重複呼叫無害）
+  for (const eps of _sourceEndpoints.values()) for (const e of eps) e.provider.destroy();
+  for (const p of _sourceReadProviders.values()) p.destroy();
   _sourceProviders.clear();
+  _sourceReadProviders.clear();
+  _sourceEndpoints.clear();
   _solverWallet = null;
   _fees = null;
   readiness.reset();
@@ -162,9 +194,24 @@ async function verifySourceChain(chainId) {
   if (!s) throw new SourceMismatch([`來源鏈 ${chainId} 不在設定中`]);
   const source = getSourceProvider(s.chainId);
   const problems = [];
-  const rpcChainId = Number(await source.send("eth_chainId", []));
-  if (rpcChainId !== s.chainId) {
-    problems.push(`來源鏈 RPC（${s.envPrefix}RPC_URL）的 chainId (${rpcChainId}) 與設定 (${s.chainId}) 不一致`);
+  // 每個端點各自核對 chainId（規則同 chain.verifyDeployment；不能問 FallbackProvider，它沒有 send()）：
+  //   - 任何端點讀得到但是錯的鏈 → SourceMismatch（這條來源鏈不使用）
+  //   - 主要端點讀不到 → 拋出 RPC 錯誤，由 readiness 記為 unverified 並稍後重試（與單一端點時相同）：
+  //     代送燒毀與 Solver 只用主要端點
+  //   - 備援端點讀不到 → 只記警告，不擋
+  const ids = await chain.checkEndpointChainIds(getSourceEndpoints(s.chainId), s.chainId);
+  const primary = ids.results[0];
+  if (ids.wrong.length === 0 && primary.status === "unreachable") {
+    throw new Error(`來源鏈 ${s.chainId} 的主要 RPC 端點（${s.envPrefix}RPC_URL：${primary.label}）無法使用：${primary.error}`);
+  }
+  for (const r of ids.unreachable) {
+    console.error(JSON.stringify({ level: "warn", type: "source_rpc_fallback_unreachable", chainId: s.chainId, endpoint: r.label, error: r.error }));
+  }
+  if (ids.wrong.length > 0) {
+    problems.push(
+      `來源鏈 RPC（${s.envPrefix}RPC_URL／${s.envPrefix}RPC_URL_FALLBACKS）回報的 chainId 與設定 (${s.chainId}) 不一致：` +
+        ids.wrong.map((r) => `${r.label}=${r.chainId}`).join("、")
+    );
   } else {
     if ((await source.getCode(s.usdc)) === "0x") problems.push(`來源鏈 ${s.chainId} 的 USDC ${s.usdc} 沒有合約`);
     if ((await source.getCode(s.tokenMessenger)) === "0x") {
@@ -377,6 +424,8 @@ module.exports = {
   sourceState,
   verifySourceChain,
   getSourceProvider,
+  getSourceReadProvider,
+  getSourceEndpoints,
   getSolver,
   getMessageTransmitter,
   getSolverWallet,
