@@ -366,7 +366,8 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
 | 參數 | 值 | 位置 |
 |------|----|------|
 | `platformFeeBps`／`solverSpreadBps` | 測試網 10／20；上限各 300 | Solver 合約（owner） |
-| 來源鏈確認數 | 預設 2 | Gateway 設定 `CROSSCHAIN_SOURCE_CONFIRMATIONS`（參考 Solver 的風控，不是鏈上保證） |
+| 來源鏈確認數 | 每條來源鏈各自設定；預設 2（測試網腳本：Ethereum Sepolia 2、Arbitrum Sepolia 240） | Gateway 設定 `CROSSCHAIN_SOURCE_<chainId>_CONFIRMATIONS`（舊格式 `CROSSCHAIN_SOURCE_CONFIRMATIONS`；參考 Solver 的風控，不是鏈上保證） |
+| 啟用的來源 domain | 每條來源鏈一個；目前為 Ethereum Sepolia（0）、Arbitrum Sepolia（3） | Solver 合約（owner 以 `setSourceDomain` 登記；見 §12.10） |
 | 參考 Solver 的單筆上下限、未報銷總額上限 | `SOLVER_MIN_AMOUNT`／`SOLVER_MAX_AMOUNT`／`SOLVER_MAX_PENDING` | Gateway 設定 |
 | `minFinalityThreshold` | 2000（標準，Circle 不收費，證明需等來源鏈 finality）／1000（快速，Circle 收費） | 使用者於燒毀時指定 |
 
@@ -374,7 +375,7 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
 
 | worker | 工作 | 結果未知時 |
 |--------|------|-----------|
-| `cctpWatcher` | 掃來源鏈 TokenMessenger 的 `DepositForBurn`（只到 `head − 確認數`），把指向本部署的燒毀寫入 `CrossChainDeposit` | 進度停在原地，下一輪重試 |
+| `cctpWatcher` | 每條來源鏈各自一個迴圈、各自一個游標：掃該鏈 TokenMessenger 的 `DepositForBurn`（只到 `head − 該鏈的確認數`），把指向本部署的燒毀寫入 `CrossChainDeposit` | 該條來源鏈的進度停在原地，下一輪重試；其他來源鏈不受影響 |
 | `solverBot`（參考 Solver；`SOLVER_KEY`） | 墊付前自行確認：燒毀指向本合約且 `destinationCaller` 是本合約、燒毀的是 USDC、已達確認數且區塊仍在主鏈、金額與曝險在上限內、鏈上該 intent 尚未處理、不是快速轉帳、Circle 的證明還沒出來 | 不改狀態；下一輪讀鏈上 intent 狀態，`FRONTED` 則補記，`NONE` 才再送 |
 | `cctpRelayer`（送出者金鑰） | 向 Circle 查證明並送出 `settle`；只代送達到 `CROSSCHAIN_RELAY_MIN_AMOUNT`（預設 0.01 USDC）的未墊付入金，未達者由使用者自行送出 | 不改狀態；下一輪以 `usedNonces` 判斷。訊息已被別人接收時，以 Indexer 鏡像的事件結案。`settle` 連續無法送出（例如快速轉帳的證明過期）時，每三次丟棄保存的證明、請 Circle 重新出具並重查；重試間隔逐次拉長，第十次告警 |
 
@@ -436,6 +437,53 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 | 保存的證明已失效 | 轉送者丟棄並請 Circle 重新出具；期間沒有交易上鏈 |
 | Solver 事件的鏡像寫入失敗 | 成為死信、`/meta` 為 degraded，但不阻擋任何帳戶的簽發與出金（入帳由 Vault 事件決定） |
 | owner 停用來源 domain | 該鏈在途訊息的 `settle` revert、訊息不被消耗；重新啟用後照常完成 |
+| 兩條來源鏈各燒一筆 | 各自的游標與入金列；`intentId` 含 `sourceDomain`，兩筆互不相干；各只入帳一次 |
+| 一條來源鏈的 RPC 停掉 | 只有那一條的監看與墊付停在原地；其他來源鏈照常。恢復後補掃，不漏不重（以交易雜湊登記該鏈的入金回 503） |
+
+### 12.10 多條來源鏈
+
+> 2026-11-18 新增。目前的測試網來源鏈為 Ethereum Sepolia（chainId 11155111，domain 0）與 Arbitrum Sepolia（421614，domain 3），
+> 目標鏈仍是 Base Sepolia（84532，domain 6）。**Arbitrum Sepolia 尚未在測試網完成入金驗收**（見 TODO.md）。
+
+合約不需要修改：`Solver` 以 mapping 記錄每個啟用的來源 domain 與其 TokenMessenger（owner 的 `setSourceDomain`），
+`intentId` 含 `sourceDomain`；`SourceRouter` 每條來源鏈部署一份（`foundry/deployments/<來源 chainId>.source-router.json`）。
+新增一條來源鏈的步驟：在該鏈部署 SourceRouter（選用，代送燒毀與跨鏈 Zap 需要）→ owner 在 Solver 登記該 domain
+（`scripts/testnet/deploy-solver.js --add-source <鏈>`，同時寫入跨鏈 manifest 的 `sources[]`）→ Gateway 設定加入該鏈 → 重新啟動。
+目標鏈的 Circle TokenMessengerV2 已登記各 domain 的對端，不需要也不能由本專案設定（腳本只唯讀確認）。
+
+**Gateway 設定**（`Backend/src/core/crosschainSources.js`、`.env.example`）：
+
+- 新格式：`CROSSCHAIN_SOURCES=11155111,421614`（順序即 API 列出的順序），每條以 `CROSSCHAIN_SOURCE_<chainId>_*` 各自設定
+  RPC、USDC、確認數、起始區塊、getLogs 範圍、瀏覽器、SourceRouter manifest、代送 gas 上限；domain 與 TokenMessenger 可省略
+  （依跨鏈 manifest 的 `sources[]`、已知鏈的 domain、manifest 的 `source.tokenMessenger`）。
+- 舊格式（`CROSSCHAIN_SOURCE_*`、`SOURCE_ROUTER_MANIFEST`、manifest 的 `source`）仍可用，等同只有一條的清單。兩種格式不可混用。
+- 啟動時拒絕（設定錯誤，行程不啟動）：chainId 重複或等於目標鏈；domain 重複或等於目標鏈的 domain；SourceRouter manifest 與該來源鏈或本部署不一致；
+  **Solver 上沒有登記該 domain、或登記的 TokenMessenger 不同**（`getRemoteTokenMessenger`）；來源鏈 RPC 回報的 chainId 或 CCTP domain 與設定不符。
+  選擇「拒絕啟動」而不是「停用該來源鏈」：這些都是部署設定錯誤，靜默停用會讓使用者以為可以入金而燒毀卻沒有人追蹤。
+- 不擋啟動：來源鏈的 RPC 在啟動時**讀不到**。該來源鏈標為 `unverified`、暫不使用（不掃描、不墊付、不受理該鏈的登記與代送），
+  每 `CROSSCHAIN_SOURCE_VERIFY_RETRY_MS` 重試核對；通過後恢復。執行期間才發現不一致時標為 `disabled` 並告警。
+  這樣一條來源鏈的節點故障不會阻斷其他來源鏈與核心功能。
+
+**隔離**：每條來源鏈各自的游標（`CrossChainCursor.id = "<來源 chainId>:<solver>"`）、各自的監看迴圈、各自讀 head；
+來源鏈 RPC 的單一請求有逾時（`CROSSCHAIN_SOURCE_RPC_TIMEOUT_MS`）。Solver 墊付都在目標鏈、由同一把 `SOLVER_KEY` 送出，
+所以仍在同一個迴圈內依序送出，只是每條來源鏈各取一批、某一條讀不到 head 時只略過那一條。代送燒毀每條來源鏈一個佇列（各鏈的 nonce 互不相干）。
+入帳仍只經 `Vault.depositFor`；一筆燒毀只入帳一次的保證（CCTP nonce、`intentId` 去重）與來源鏈的數量無關。
+
+**API**（`Gateway_interface.yaml`；舊欄位保留一個版本並標為 deprecated）：
+
+| 端點 | 變更 |
+|---|---|
+| `GET /crosschain/config` | `sources[]` 每條加 `status`（`ok`／`unverified`／`disabled`）、`available`、`reason`、`sourceRouter`、`cctpFees`；頂層 `fees.cctp*` deprecated |
+| `GET /crosschain/quote`、`POST /crosschain/deposits` | `sourceChainId`：只有一條來源鏈時可省略，多條時必填（40056）；未知的來源鏈 40055；該來源鏈不可用 50303 |
+| `GET /gasless/config`、`POST /gasless/burn` | `burns[]`（每條有 SourceRouter 的來源鏈一筆；`burn` deprecated）；請求加 `sourceChainId`（`chainId` 為同義的舊欄位） |
+| `GET /zap/config`、`GET /zap/quote` | `sources[]`（`source` deprecated）；報價可用 `sourceChainId` |
+| `GET /meta` | `crosschain.sources[]`（各自的狀態與掃描進度；`source`、`watcher` deprecated）、`gasless.burnSourceChainIds`、`zap.sourceChainIds` |
+
+**資料**：`CrossChainDeposit`、`CrossChainCursor`、`RelayRequest` 原本就以來源鏈 chainId 為鍵（代送燒毀的 `RelayRequest.chainId` 就是來源鏈），
+不需要 migration；既有資料都屬於 11155111，舊的游標 id 也是 `11155111:<solver>`，換成新格式後沿用。
+
+**限制**：來源鏈的「確認數」是 Gateway 的風控，不是最終性；Arbitrum 約 0.25 秒一個區塊，2 個確認不到 1 秒，測試網腳本設為 240（約 1 分鐘）。
+排序器的軟確認之後仍可能因 L1 重組而改變，損失由墊付的 Solver 承擔（§12.8）。Circle 的費率依來源 domain 不同，報價與 `cctpFees` 各自查詢。
 
 ---
 
@@ -474,6 +522,9 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 - 規則：`fee < amount`；跨鏈另有 `maxFee < amount − fee`。Gateway 另要求 `fee` 不低於設定的下限、扣費後不低於最低金額、
   `validBefore` 至少比該鏈的時間晚 `GASLESS_MIN_VALIDITY_SECONDS`。
 - Router 不可升級、沒有 owner、交易之間不留資金。誤轉進去的代幣無法取回（沒有任何管理函式）。
+- 多條來源鏈（§12.10）：每條來源鏈各有一個 SourceRouter，nonce 含該鏈的 `chainid` 與 Router 位址，所以一份簽名只能在簽的那條來源鏈使用。
+  `POST /gasless/burn` 以 `sourceChainId` 指定來源鏈；代送者在各來源鏈共用同一把金鑰（`GASLESS_SOURCE_RELAYER_KEY`，未設定時同目標鏈的代送者），
+  但每條來源鏈一個佇列、各自的 gas 上限（`CROSSCHAIN_SOURCE_<chainId>_MAX_GAS_PRICE_GWEI`）與確認數。
 
 ### 13.3 出金
 
@@ -519,6 +570,7 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 - 手續費下限是營運者設定的固定金額，不隨 gas 價格調整。gas 價格高於 `GASLESS_MAX_GAS_PRICE_GWEI`（選填）時代送者暫不送出；
   未設定上限時，gas 高漲期間代送者可能虧損。代送的總支出沒有鏈上的上限，需以監控與金鑰內的餘額控制。
 - 目標鏈的代送預設與結算共用送出者金鑰（同一條 nonce 序列，彼此會互相等待）；設定 `GASLESS_RELAYER_KEY` 可分開。
+- 來源鏈的代送者地址在每條來源鏈都需要原生代幣付 gas；某一條來源鏈的 RPC 不可用時，只有那一條的代送燒毀停住（請求留在佇列，授權過期即 `EXPIRED`）。
 - 同一把金鑰只應由一個行程使用。多個行程不會造成重複入帳或出金（鏈上的 nonce 只能用一次），但會多付 revert 的 gas。
 - 使用者可以在送件後自己搶先使用或取消授權，讓代送者的交易 revert。損失的是代送者的 gas；手續費下限與每帳戶的排隊上限是唯一的防護。
 - EIP-3009 只有支援它的代幣才能使用（Circle 的 USDC 支援；啟動時會核對 `DOMAIN_SEPARATOR`）。
@@ -550,6 +602,8 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
   （`Router__PartialFill`），不會把沒用掉的輸入留在合約裡。使用者應改用較小的金額或別的路徑。
 - 跨鏈 Zap 的燒毀金額是實際換得的 USDC，送出前無法確知；`maxFee` 依報價估計：以試算產出與 Circle 回報的費率計算（快速與標準各用自己的費率，
   與 `/crosschain/quote` 相同），再加 2% 與 1 個最小單位的餘量；費率為 0 時為 0。之後的流程同 §12。
+- 多條來源鏈（§12.10）：每條部署了 SourceRouter（含 Uniswap 設定）的來源鏈都提供跨鏈 Zap（`GET /zap/config` 的 `sources[]`）；
+  報價以 `chainId`（或 `sourceChainId`）指定來源鏈，Circle 費率依該鏈的 domain。各鏈 Uniswap 的位址與池子不同（Arbitrum Sepolia 的 WETH 由 SwapRouter02 的 `WETH9()` 讀出）。
 
 限制：報價只是試算，實際成交量以鏈上為準。測試網的池子價格是任意的、流動性也可能變動。轉帳時扣費的代幣可以使用，但產出以實收計算。
 Router 沒有 owner，也沒有取回誤轉資金的函式。

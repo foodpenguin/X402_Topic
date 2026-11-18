@@ -9,7 +9,8 @@ import { t, lazy } from '@/libs/i18n'
  * 燒毀金額是實際換得的 USDC，送出前無法確知；入帳下限以「最少收到」向 /crosschain/quote 試算。
  *
  * 報價核對與同鏈 Zap 共用（ZapFields.tsx），另核對燒毀條件（finality、Circle 費用上限、目標鏈）。
- * 獨立估價用釘選的來源鏈 QuoterV2（sourceQuoter），沒有釘選時正式建置停用。Router 必須等於釘選的 sourceRouter，
+ * 一切以所選的來源鏈為準（多條來源鏈時 zap.sources[] 與釘選的 sources[] 各取同一條 chainId）：
+ * 獨立估價用釘選的這條來源鏈的 QuoterV2，沒有釘選時正式建置停用。Router 必須等於釘選的這條來源鏈的 router，
  * 且它在鏈上指向來源鏈的 Circle 合約與目標鏈的 Solver；Solver 指向目前的 Vault。
  *
  * 交易一送出就交給跨鏈入金頁記下雜湊：之後任何一步失敗都能憑它接續，不會讓使用者誤以為沒送出。
@@ -22,12 +23,14 @@ import TxActionButton from '@/js/components/tx/TxActionButton'
 import { ZapFields, useZapForm } from '@/js/components/deposit/ZapFields'
 import { depositText as text } from '@/lang/app'
 import { describeApiError } from '@/libs/api/errors'
+import { zapSourceFor } from '@/libs/api/funds'
+import { sourceFeatureEnabled } from '@/libs/api/validate'
 import type { CrossChainConfig, CrossChainMode, CrossChainSource } from '@/libs/api/types'
 import { chainDisplayName, explorerUrl, isLocalChain } from '@/libs/chains'
-import { appConfig } from '@/libs/config'
+import { appConfig, pinnedSource } from '@/libs/config'
 import { ERC20_ABI, SOURCE_ROUTER_ABI, withErrors } from '@/libs/contracts'
 import { randomSalt } from '@/libs/crosschain'
-import { sourceRouterPinProblems, zapBurnQuoteProblems, type BurnTarget } from '@/libs/crosschain/source-router'
+import { routerMatchesSource, sourceRouterPinProblems, zapBurnQuoteProblems, type BurnTarget } from '@/libs/crosschain/source-router'
 import { verifySolver, verifySourceRouter, waitForBurn, type BurnHandlers } from '@/libs/crosschain/verify'
 import { formatUnitsExact, formatUsdc } from '@/libs/format'
 import { useConsole } from '@/libs/hooks/useConsole'
@@ -48,10 +51,6 @@ const STEPS = lazy(() => ([
   { key: 'register', label: t("向 Gateway 登記入金") },
 ]))
 
-const PINNED_QUOTER = appConfig.deployment?.crosschain?.sourceQuoter ?? null
-/** 沒有釘選來源鏈的 QuoterV2 時，正式建置停用跨鏈 Zap：最少收到的金額無法獨立核對 */
-const ZAP_LOCKED = PINNED_QUOTER === null && process.env.NODE_ENV === 'production'
-
 export default function CrossChainZapForm({
   config,
   source,
@@ -69,25 +68,35 @@ export default function CrossChainZapForm({
   const gate = useActionGate(c.env, c.account)
   const getSession = useWalletSession()
   const flow = useTxFlow(STEPS)
-  const enabled = c.meta?.features.zap?.source === true
-  const configQuery = useZapConfig(c.scope, enabled && !ZAP_LOCKED)
+  // 這條來源鏈的釘選值：獨立估價用它的 QuoterV2，沒有時正式建置停用（最少收到的金額無法獨立核對）
+  const pinned = pinnedSource(appConfig.deployment, source.chainId)
+  const pinnedQuoter = pinned?.quoter ?? null
+  const zapLocked = pinnedQuoter === null && process.env.NODE_ENV === 'production'
+  // /meta 的 zap.sourceChainIds 為準（舊版 Gateway 只有布林值，代表第一條來源鏈）
+  const zapFeature = c.meta?.features.zap ?? null
+  const enabled = sourceFeatureEnabled(zapFeature?.source, zapFeature?.sourceChainIds, source.chainId, config.sources[0]?.chainId === source.chainId)
+  const configQuery = useZapConfig(c.scope, enabled && !zapLocked)
   const cfg = configQuery.view.state === 'ready' ? configQuery.view.data : null
-  const side = cfg?.source ?? null
-  const router = appConfig.deployment?.crosschain?.sourceRouter ?? side?.router ?? null
+  // 只用這條來源鏈的那一筆（zap.sources[]；舊版 Gateway 的單一 source 也要 chainId 相符）
+  const side = cfg ? zapSourceFor(cfg, source.chainId) : null
+  const router = pinned?.router ?? side?.router ?? null
   const target: BurnTarget = useMemo(
     () => ({
-      source: { chainId: source.chainId, usdc: source.usdc, tokenMessenger: source.tokenMessenger },
+      source: { chainId: source.chainId, usdc: source.usdc, tokenMessenger: source.tokenMessenger, router: source.sourceRouter },
       destination: { chainId: config.destination.chainId, domain: config.destination.domain, solver: config.destination.solver },
     }),
     [source, config]
   )
   const basePinProblems = useMemo(() => {
     if (!side) return []
-    const problems = sourceRouterPinProblems(appConfig.deployment, { router: side.router, quoter: side.quoter })
+    const problems = [
+      ...sourceRouterPinProblems(appConfig.deployment, source.chainId, { router: side.router, quoter: side.quoter }),
+      ...routerMatchesSource(side.router, target),
+    ]
     if (side.chainId !== source.chainId) problems.push(t("Zap 設定的鏈與來源鏈不同"))
     if (!same(side.usdc, source.usdc)) problems.push(t("Zap 設定的 USDC 與來源鏈的不同"))
     return problems
-  }, [side, source])
+  }, [side, source, target])
   const zap = useZapForm({
     scope: c.scope,
     meta: c.meta,
@@ -95,7 +104,7 @@ export default function CrossChainZapForm({
     config: cfg,
     side,
     router,
-    quoter: PINNED_QUOTER,
+    quoter: pinnedQuoter,
     pinProblems: basePinProblems,
     mode,
     checkQuote: (q) => zapBurnQuoteProblems(q, { mode, destinationChainId: config.destination.chainId }),
@@ -103,7 +112,7 @@ export default function CrossChainZapForm({
   const { quote, token, decimals, pinProblems } = zap
 
   // 入帳下限：燒毀金額至少是「最少收到」
-  const floorQuery = useCrossChainQuote(quote ? c.scope : null, quote ? quote.minUsdcOut : null, mode)
+  const floorQuery = useCrossChainQuote(quote ? c.scope : null, quote ? quote.minUsdcOut : null, mode, source.chainId)
   const floor = floorQuery.view.state === 'ready' && quote && floorQuery.view.data.amount === quote.minUsdcOut ? floorQuery.view.data : null
   const fronted = floor !== null && mode === 'solver' && floor.fronted.available
   const receive = floor ? (fronted ? floor.fronted.userAmount : floor.direct.userAmount) : null
@@ -173,7 +182,7 @@ export default function CrossChainZapForm({
           value: token.native ? BigInt(quote.amountIn) : BigInt(0),
         })
         // 交易已送出：先記下雜湊，之後任何一步失敗都能憑它接續
-        handlers.onBroadcast(hash)
+        handlers.onBroadcast(hash, source.chainId)
         ctx.tx('send', hash)
         let receipt
         try {
@@ -197,29 +206,29 @@ export default function CrossChainZapForm({
       // 交易已送出，資金已經離開錢包：清掉輸入，避免誤以為沒送出而再入金一次
       zap.setAmountText('')
       await ctx.step('register', async () => {
-        const result = await handlers.onBurned(minedHash)
+        const result = await handlers.onBurned(minedHash, source.chainId)
         if (!result.ok) throw new FlowError(t("燒毀已上鏈，但 Gateway 還沒登記這筆入金：{0}。款項不會遺失，可在下方重試登記或自行入帳。", result.message))
       })
     })
 
-  if (ZAP_LOCKED) {
-    return <p className="text-sm text-text-muted">{t("建置時沒有釘選來源鏈的 QuoterV2（sourceQuoter），無法核對報價，已停用跨鏈 Zap；可改用錢包燒毀或免 gas。")}</p>
+  if (zapLocked) {
+    return <p className="text-sm text-text-muted">{t("建置時沒有釘選 {0} 的 QuoterV2（sources[].quoter），無法核對報價，已停用這條來源鏈的跨鏈 Zap；可改用錢包燒毀或免 gas。", chainDisplayName(source.chainId))}</p>
   }
-  if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("此部署未啟用跨鏈 Zap。可改用錢包燒毀。")}</p>
+  if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("{0} 沒有啟用跨鏈 Zap。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>
 
   return (
     <div className="space-y-5">
       {!gate.ok && gate.notice}
       {configQuery.view.state === 'loading' && <div className="skeleton h-16 w-full" />}
       <QueryFootnote view={configQuery.view} retry={configQuery.retry} />
-      {configQuery.view.state === 'ready' && !side && <p className="text-sm text-text-muted">{t("此部署未啟用跨鏈 Zap。可改用錢包燒毀。")}</p>}
+      {configQuery.view.state === 'ready' && !side && <p className="text-sm text-text-muted">{t("{0} 沒有啟用跨鏈 Zap。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>}
       {side && (
         <>
           <ZapFields
             zap={zap}
             quotable={side.quotable}
             busy={flow.busy}
-            quoterPinned={PINNED_QUOTER !== null}
+            quoterPinned={pinnedQuoter !== null}
             action={
               <TxActionButton wide className="btn-primary whitespace-normal" status={flow.status} steps={flow.steps} onClick={submit} disabled={!gate.ok || flow.busy || !zap.quoteReady || pinProblems.length > 0}>
                 {t("換成 USDC 並跨鏈入金")}</TxActionButton>

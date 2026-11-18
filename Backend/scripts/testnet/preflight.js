@@ -3,7 +3,7 @@
 // 測試網唯讀預檢：不送任何交易、不寫任何檔案。
 //
 // 檢查 RPC 的 chainId、safe／finalized 區塊標籤、eth_getLogs 的區塊範圍上限、USDC 合約、
-// Circle CCTP V2 合約是否存在，以及各金鑰地址的 ETH／USDC 餘額。
+// Circle CCTP V2 合約是否存在，以及各金鑰地址的 ETH／USDC 餘額。來源鏈：Ethereum Sepolia、Arbitrum Sepolia（env 檔有其 RPC 時）。
 //
 // 金鑰與 RPC 網址取自 env 檔（預設 ../foundry/.env）；本腳本只輸出**地址、餘額與 RPC 主機名**，
 // 不輸出私鑰，也不輸出可能含 API key 的完整 RPC 網址。
@@ -20,7 +20,13 @@ const { ethers } = require("ethers");
 const USDC = {
   84532: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", // Base Sepolia
   11155111: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", // Ethereum Sepolia
+  421614: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", // Arbitrum Sepolia
 };
+// 跨鏈入金的來源鏈（env 檔沒有該鏈的 RPC 時略過並註明）
+const SOURCE_CHAINS = [
+  { key: "ethereumSepolia", label: "Ethereum Sepolia", rpcVar: "ETHEREUM_SEPOLIA", chainId: 11155111 },
+  { key: "arbitrumSepolia", label: "Arbitrum Sepolia", rpcVar: "ARBITRUM_SEPOLIA", chainId: 421614 },
+];
 // Circle 文件所列的 CCTP V2 測試網地址（各鏈相同）；此處只確認該地址上有合約
 const CCTP_V2 = {
   tokenMessenger: "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA",
@@ -112,8 +118,10 @@ async function main() {
     envFile: path.basename(path.dirname(envPath)) + "/" + path.basename(envPath),
     keys: addresses,
     baseSepolia: await checkChain("Base Sepolia", env.BASE_SEPOLIA, 84532, valid),
-    ethereumSepolia: await checkChain("Ethereum Sepolia", env.ETHEREUM_SEPOLIA, 11155111, valid),
   };
+  for (const c of SOURCE_CHAINS) {
+    result[c.key] = env[c.rpcVar] ? await checkChain(c.label, env[c.rpcVar], c.chainId, valid) : { chain: c.label, skipped: `${c.rpcVar} not set` };
+  }
   console.log(JSON.stringify(result, null, 2));
 }
 

@@ -58,8 +58,10 @@ export interface Meta {
   /** 此部署啟用的周邊功能；未提供為 null（未知，不當成停用或啟用） */
   features: {
     crosschain: boolean | null
-    gasless: { deposit: boolean; burn: boolean; withdraw: boolean } | null
-    zap: { destination: boolean; source: boolean } | null
+    /** burnSourceChainIds：有免 gas 燒毀的來源鏈；舊版 Gateway 沒有這個欄位時為 null（只知道 burn 的布林值） */
+    gasless: { deposit: boolean; burn: boolean; withdraw: boolean; burnSourceChainIds: number[] | null } | null
+    /** sourceChainIds：有跨鏈 Zap 的來源鏈；舊版 Gateway 沒有時為 null */
+    zap: { destination: boolean; source: boolean; sourceChainIds: number[] | null } | null
   }
   /** 已揭露的治理假設（D17）：測試網沒有 timelock */
   timelock: boolean | null
@@ -231,7 +233,21 @@ export interface CrossChainSource {
   /** Solver 墊付前要求的來源鏈確認數 */
   confirmations: number
   explorerUrl: string | null
+  /**
+   * 以下為多來源鏈版本新增的欄位；舊版 Gateway 沒有時為 null（視為可用、沒有 SourceRouter 資訊、費率用頂層 fees）。
+   * available＝false 或 status 不是 ok 時，這條來源鏈不可用（RPC 尚未通過啟動核對或已停用），reason 為原因。
+   */
+  available: boolean | null
+  status: CrossChainSourceStatus | null
+  reason: string | null
+  /** 這條來源鏈的 SourceRouter；Gateway 沒有設定時為 null */
+  sourceRouter: Address | null
+  /** Circle 費率依來源 domain 而不同 */
+  cctpFees: { fastFeeBps: number | null; standardFeeBps: number | null; source: string | null } | null
 }
+
+/** ok：可用；unverified：RPC 尚未通過啟動核對；disabled：已停用。不認得的值以 'unverified' 處理（不可用） */
+export type CrossChainSourceStatus = 'ok' | 'unverified' | 'disabled'
 
 export interface CrossChainSolverStatus {
   available: boolean
@@ -271,6 +287,8 @@ export type CrossChainConfig =
 export type CrossChainMode = 'solver' | 'fast'
 
 export interface CrossChainQuote {
+  /** 報價所屬的來源鏈；舊版 Gateway 沒有回傳時為 null */
+  sourceChainId: number | null
   amount: UsdcAmount
   mode: CrossChainMode
   minFinalityThreshold: number

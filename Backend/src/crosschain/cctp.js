@@ -108,10 +108,13 @@ function parseMessage(message) {
 /**
  * 把來源鏈的 DepositForBurn log 解成入金資料。不是指向本部署的燒毀時回傳 null。
  * 資料只取自 RPC 回傳的 log，不採信任何由用戶端提供的欄位。
+ * @param {object} log
+ * @param {object} [src]  該 log 所在的來源鏈（config.crosschain.sources 的一項）；省略時為第一條
  */
-function parseDepositLog(log) {
+function parseDepositLog(log, src = config.crosschain.sources[0]) {
   const x = config.crosschain;
-  if (log.address.toLowerCase() !== x.source.tokenMessenger.toLowerCase()) return null;
+  if (!src) return null;
+  if (log.address.toLowerCase() !== src.tokenMessenger.toLowerCase()) return null;
   if (log.topics[0] !== DEPOSIT_FOR_BURN_TOPIC) return null;
   let ev;
   try {
@@ -133,7 +136,7 @@ function parseDepositLog(log) {
   let eligible = true;
   let ineligibleReason = null;
   let unsupported = false;
-  if (ethers.getAddress(a.burnToken) !== ethers.getAddress(x.source.usdc)) {
+  if (ethers.getAddress(a.burnToken) !== ethers.getAddress(src.usdc)) {
     eligible = false;
     unsupported = true;
     ineligibleReason = "BURN_TOKEN_NOT_USDC";
@@ -158,8 +161,8 @@ function parseDepositLog(log) {
   const amount = BigInt(a.amount);
   const maxFee = BigInt(a.maxFee);
   return {
-    sourceChainId: x.source.chainId,
-    sourceDomain: x.source.domain,
+    sourceChainId: src.chainId,
+    sourceDomain: src.domain,
     sourceTxHash: log.transactionHash.toLowerCase(),
     sourceLogIndex: log.index ?? log.logIndex,
     sourceBlockNumber: BigInt(log.blockNumber),
@@ -174,7 +177,7 @@ function parseDepositLog(log) {
     intentId: computeIntentId({
       chainId: config.chain.chainId,
       solver: x.solver,
-      sourceDomain: x.source.domain,
+      sourceDomain: src.domain,
       messageSender,
       beneficiary: hook.beneficiary || depositor,
       amount,
@@ -257,18 +260,21 @@ async function requestReattest(nonce) {
   }
 }
 
-let _feeCache = null;
+const _feeCache = new Map(); // 來源 domain → { at, value }
 /**
- * 快速轉帳的最低費率（bps）。查詢失敗時使用設定的預設值並標示來源。
+ * 快速轉帳的最低費率（bps），依來源 domain 而不同。查詢失敗時使用設定的預設值並標示來源。
+ * @param {number} [sourceDomain]  省略時為第一條來源鏈
  * @returns {Promise<{fastFeeBps:number, standardFeeBps:number, source:'circle'|'fallback'}>}
  */
-async function getFeeRates() {
+async function getFeeRates(sourceDomain) {
   const x = config.crosschain;
-  if (_feeCache && Date.now() - _feeCache.at < 60000) return _feeCache.value;
+  const domain = sourceDomain === undefined || sourceDomain === null ? x.sources[0].domain : Number(sourceDomain);
+  const cached = _feeCache.get(domain);
+  if (cached && Date.now() - cached.at < 60000) return cached.value;
   let value = { fastFeeBps: x.fastFeeBpsFallback, standardFeeBps: 0, source: "fallback" };
   try {
     const base = x.attestationApi.replace(/\/+$/, "");
-    const { status, body } = await _getJson(`${base}/v2/burn/USDC/fees/${x.source.domain}/${x.localDomain}`);
+    const { status, body } = await _getJson(`${base}/v2/burn/USDC/fees/${domain}/${x.localDomain}`);
     const rows = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : null;
     if (status === 200 && rows) {
       const of = (threshold) => rows.find((r) => Number(r.finalityThreshold) === threshold);
@@ -285,7 +291,7 @@ async function getFeeRates() {
   } catch {
     /* 使用預設值 */
   }
-  _feeCache = { at: Date.now(), value };
+  _feeCache.set(domain, { at: Date.now(), value });
   return value;
 }
 
@@ -298,7 +304,7 @@ function feeFor(amount, feeBps) {
 }
 
 function resetCaches() {
-  _feeCache = null;
+  _feeCache.clear();
 }
 
 const _payerKey = (txHash, beneficiary, amount, salt) =>
@@ -309,9 +315,10 @@ const _payerKey = (txHash, beneficiary, amount, salt) =>
  * 只採信本部署 Router 位址發出的事件；找不到對應事件時 payer 為 null。
  * @param {object[]} deposits  parseDepositLog 的結果（就地修改）
  * @param {object[]} logs      同一批交易的 log（含 Router 的事件）
+ * @param {object} [src]       這些 log 所在的來源鏈；省略時為第一條
  */
-function attachPayers(deposits, logs) {
-  const router = config.routers.source;
+function attachPayers(deposits, logs, src = config.crosschain.sources[0]) {
+  const router = src ? src.router : null;
   if (!router) return deposits;
   const payers = new Map();
   for (const l of logs) {

@@ -15,6 +15,13 @@ import {MockSwapRouter02, MockWETH, MockToken} from "../test/mocks/MockSwap.sol"
  * Uniswap 的位址：公開鏈必須以 SWAP_ROUTER 與 WETH 指定（兩者都省略則該部署只提供 Gasless，不提供 Zap）；
  * QUOTER（QuoterV2）選填，只寫入 manifest 供 Gateway 報價。
  * 本機鏈（31337、31338）省略時會部署固定匯率的模擬合約（1 WETH = 2,000 USDC；另有測試代幣 TKN，1 TKN = 2 USDC）。
+ *
+ * 注意（測試網實測）：
+ *   - manifest 在 forge 的模擬階段就寫出，交易失敗時仍會留下；manifest 的 deployBlock 是 EVM 的 block.number，
+ *     在 Arbitrum 上是近似的 L1 區塊號而不是 L2 區塊。公開測試網請一律經 Backend/scripts/testnet/deploy-routers.js 部署：
+ *     它在廣播後以交易收據確認合約有程式碼、把 deployBlock 改成收據的區塊號，失敗時刪除 manifest。
+ *   - forge 的本機模擬會低估建立合約的 gas（Ethereum Sepolia 實測約 7 倍；Arbitrum 另有 L1 資料費），
+ *     deploy-routers.js 以節點的 eth_estimateGas 算出 --gas-estimate-multiplier（或以 --gas-multiplier 指定）。
  */
 abstract contract RouterDeployBase is Script {
     struct Dex {

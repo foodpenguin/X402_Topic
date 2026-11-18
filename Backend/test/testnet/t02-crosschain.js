@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // test/testnet/t02-crosschain.js
-// 跨鏈入金驗收：Ethereum Sepolia → Base Sepolia，使用 Circle 真實的 CCTP V2 合約與證明服務（sandbox）。
+// 跨鏈入金驗收：來源鏈（預設 Ethereum Sepolia；--source arbitrumSepolia 可改用 Arbitrum Sepolia）→ Base Sepolia，使用 Circle 真實的 CCTP V2 合約與證明服務（sandbox）。
 // 會送出兩條測試網的真實交易；約需 25～40 分鐘（標準 finality 的 Circle 證明約 15～20 分鐘）。
 //
 // 前提：
 //   node scripts/testnet/deploy-solver.js && node scripts/testnet/deploy-solver.js --liquidity 25
-//   node scripts/testnet/fund.js --chain ethereumSepolia
+//   node scripts/testnet/fund.js --chain ethereumSepolia   （或所用的來源鏈，例如 --chain arbitrumSepolia；Solver 須已登記該鏈：deploy-solver.js --add-source）
 //   node scripts/testnet/setup-env.js
 //
 // 涵蓋：
@@ -18,19 +18,19 @@
 // 不會重新燒毀。要從頭再跑一輪，先刪除該檔。
 // 公開 RPC 由多個節點提供服務，剛上鏈的狀態不一定立刻讀得到：鏈上餘額的斷言一律以 eventually 輪詢。
 //
-//   node test/testnet/t02-crosschain.js
+//   node test/testnet/t02-crosschain.js [--source arbitrumSepolia]   （續跑紀錄與證據檔依來源鏈分開）
 
 "use strict";
 
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { setup, teardown, log, saveEvidence, sleep, j } = require("./env");
+const { setup, teardown, log, saveEvidence, evidenceName, stateName, sleep, j } = require("./env");
 
 const USDC = (n) => BigInt(Math.round(n * 1e6));
 const bps = (amount, rate) => (amount * BigInt(rate)) / 10000n;
 
-const STATE_FILE = path.join(__dirname, ".state", "t02.json");
+const STATE_FILE = path.join(__dirname, ".state", `${stateName("t02")}.json`);
 function loadState() {
   if (!fs.existsSync(STATE_FILE)) return { steps: [] };
   return JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
@@ -43,7 +43,7 @@ function saveState(state) {
 async function main() {
   const env = await setup();
   const state = loadState();
-  const ev = { destinationChainId: 84532, sourceChainId: 11155111, steps: state.steps };
+  const ev = { destinationChainId: 84532, sourceChainId: null, steps: state.steps };
   const step = (name, data = {}) => {
     if (state.steps.some((s) => s.name === name)) return; // 續跑時不重複記錄
     state.steps.push(JSON.parse(JSON.stringify({ name, at: new Date().toISOString(), ...data }, (_k, v) => (typeof v === "bigint" ? v.toString() : v))));
@@ -81,7 +81,9 @@ async function main() {
     assert.equal(cfg.status, 200, j(cfg.body));
     assert.equal(cfg.body.enabled, true);
     assert.equal(cfg.body.mockCctp, false);
-    assert.equal(cfg.body.sources[0].chainId, 11155111);
+    ev.sourceChainId = xc.sourceChainId;
+    const srcCfg = cfg.body.sources.find((s) => s.chainId === xc.sourceChainId);
+    assert.ok(srcCfg && srcCfg.status === "ok", j(cfg.body.sources));
     assert.equal(cfg.body.destination.domain, 6);
     const { platformFeeBps, solverSpreadBps } = cfg.body.fees;
     const role = await env.read.vault.ROLE_CROSS_CHAIN();
@@ -101,7 +103,7 @@ async function main() {
     const outlayA = userAmountA + bps(amountA, platformFeeBps);
     const a = await once("A", async () => {
       assert.equal(cfg.body.solver.available, true, j(cfg.body.solver));
-      const quote = (await env.api("GET", `/crosschain/quote?amount=${amountA}`)).body;
+      const quote = (await env.api("GET", `/crosschain/quote?amount=${amountA}&sourceChainId=${xc.sourceChainId}`)).body;
       assert.equal(quote.fronted.available, true, j(quote));
       assert.equal(quote.maxFee, "0");
       assert.equal(quote.fronted.userAmount, userAmountA.toString());
@@ -110,8 +112,8 @@ async function main() {
       const burn = await xc.burn("user", amountA);
       return { txHash: burn.txHash, block: burn.receipt.blockNumber, startedAt, before };
     });
-    step("A burn on Ethereum Sepolia (standard finality)", { tx: a.txHash, block: a.block, amount: amountA.toString() });
-    const regA = await env.api("POST", "/crosschain/deposits", { sourceChainId: 11155111, txHash: a.txHash });
+    step(`A burn on ${xc.sourceLabel} (standard finality)`, { tx: a.txHash, block: a.block, amount: amountA.toString() });
+    const regA = await env.api("POST", "/crosschain/deposits", { sourceChainId: xc.sourceChainId, txHash: a.txHash });
     assert.equal(regA.body.data.length, 1, j(regA.body));
     const idA = regA.body.data[0].id;
     assert.equal(regA.body.data[0].beneficiary, env.address("user"));
@@ -133,7 +135,7 @@ async function main() {
     // ── B：Circle 快速轉帳，不經 Solver ──
     const amountB = USDC(3);
     const b = await once("B", async () => {
-      const quote = (await env.api("GET", `/crosschain/quote?amount=${amountB}&mode=fast`)).body;
+      const quote = (await env.api("GET", `/crosschain/quote?amount=${amountB}&sourceChainId=${xc.sourceChainId}&mode=fast`)).body;
       assert.equal(quote.minFinalityThreshold, 1000);
       assert.equal(quote.fronted.available, false);
       const before = { chain: await env.chainBalance("user2") };
@@ -141,7 +143,7 @@ async function main() {
       const burn = await xc.burn("user2", amountB, { minFinalityThreshold: 1000, maxFee: BigInt(quote.maxFee) });
       return { txHash: burn.txHash, startedAt, before, maxFee: quote.maxFee, feeSource: quote.fees.cctpFeeSource };
     });
-    step("B burn on Ethereum Sepolia (fast transfer)", { tx: b.txHash, maxFee: b.maxFee, feeSource: b.feeSource });
+    step(`B burn on ${xc.sourceLabel} (fast transfer)`, { tx: b.txHash, maxFee: b.maxFee, feeSource: b.feeSource });
     const doneB = await xc.drive(async () => {
       const d = await xc.depositOf(b.txHash);
       return d && d.status === "COMPLETED" ? d : null;
@@ -162,13 +164,13 @@ async function main() {
     const c = await once("C", async () => {
       // B 的入帳先確定讀得到，C 的「之前」餘額才正確
       const chainBefore = await eventually(() => env.chainBalance("user2"), (v) => v - BigInt(b.before.chain) === expectedB, "direct deposit visible on-chain (B)");
-      const maxFee = BigInt((await env.api("GET", `/crosschain/quote?amount=${amountC}&mode=fast`)).body.maxFee);
+      const maxFee = BigInt((await env.api("GET", `/crosschain/quote?amount=${amountC}&sourceChainId=${xc.sourceChainId}&mode=fast`)).body.maxFee);
       const senderNonce = await env.provider.getTransactionCount(env.address("sender"));
       const burn = await xc.burn("user2", amountC, { minFinalityThreshold: 1000, maxFee });
       return { txHash: burn.txHash, startedAt: new Date().toISOString(), before: { chain: chainBefore, senderNonce } };
     });
     assert.equal(BigInt(c.before.chain) - BigInt(b.before.chain), expectedB, "minted amount minus the platform fee (B)");
-    step("C burn on Ethereum Sepolia (relayer stopped)", { tx: c.txHash });
+    step(`C burn on ${xc.sourceLabel} (relayer stopped)`, { tx: c.txHash });
     const selfTx = await once("C_settle", async () => {
       // 使用者直接向 Circle 取得訊息與證明（不經 Gateway），以自己的錢包送出
       let proof = null;
@@ -252,7 +254,7 @@ async function main() {
     ev.error = e.message;
     throw e;
   } finally {
-    const file = saveEvidence("t02-crosschain", ev);
+    const file = saveEvidence(evidenceName("t02-crosschain", env), ev);
     log("evidence written", { file });
     await teardown(env);
   }

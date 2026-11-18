@@ -26,7 +26,8 @@ import FlowSteps from '@/js/components/tx/FlowSteps'
 import TxActionButton from '@/js/components/tx/TxActionButton'
 import { depositText as text } from '@/lang/app'
 import { describeApiError, isNotFound } from '@/libs/api/errors'
-import { fetchRelayRequest, submitGaslessBurn, type RelayRequest } from '@/libs/api/funds'
+import { fetchRelayRequest, gaslessBurnFor, submitGaslessBurn, type RelayRequest } from '@/libs/api/funds'
+import { sourceFeatureEnabled } from '@/libs/api/validate'
 import type { CrossChainConfig, CrossChainMode, CrossChainSource } from '@/libs/api/types'
 import { chainDisplayName, explorerUrl, isLocalChain } from '@/libs/chains'
 import { appConfig } from '@/libs/config'
@@ -107,19 +108,22 @@ export default function CrossChainGaslessForm({
   const gate = useActionGate(c.env, c.account)
   const getSession = useWalletSession()
   const flow = useTxFlow(STEPS)
-  const enabled = c.meta?.features.gasless?.burn === true
+  // 這條來源鏈有沒有免 gas 燒毀：/meta 的 burnSourceChainIds 為準（舊版 Gateway 只有布林值，代表第一條來源鏈）
+  const gasless = c.meta?.features.gasless ?? null
+  const enabled = sourceFeatureEnabled(gasless?.burn, gasless?.burnSourceChainIds, source.chainId, config.sources[0]?.chainId === source.chainId)
   const configQuery = useGaslessConfig(c.scope, enabled)
-  const burn = configQuery.view.state === 'ready' ? configQuery.view.data.burn : null
+  // 只用這條來源鏈的那一筆（burns[]；舊版 Gateway 的單一 burn 也要 chainId 相符）
+  const burn = configQuery.view.state === 'ready' ? gaslessBurnFor(configQuery.view.data, source.chainId) : null
   const target: BurnTarget = useMemo(
     () => ({
-      source: { chainId: source.chainId, usdc: source.usdc, tokenMessenger: source.tokenMessenger },
+      source: { chainId: source.chainId, usdc: source.usdc, tokenMessenger: source.tokenMessenger, router: source.sourceRouter },
       destination: { chainId: config.destination.chainId, domain: config.destination.domain, solver: config.destination.solver },
     }),
     [source, config]
   )
   const problems = useMemo(
-    () => (burn ? [...gaslessBurnConfigProblems(burn, target), ...sourceRouterPinProblems(appConfig.deployment, { router: burn.router })] : []),
-    [burn, target]
+    () => (burn ? [...gaslessBurnConfigProblems(burn, target), ...sourceRouterPinProblems(appConfig.deployment, source.chainId, { router: burn.router })] : []),
+    [burn, target, source.chainId]
   )
 
   const [amountText, setAmountText] = useState('')
@@ -140,7 +144,7 @@ export default function CrossChainGaslessForm({
 
   // 報價依扣除手續費後實際燒毀的金額計算
   const netValid = net !== null && net > BigInt(0) && amountError === null
-  const quoteQuery = useCrossChainQuote(burn ? c.scope : null, netValid ? (net as bigint).toString() : null, mode)
+  const quoteQuery = useCrossChainQuote(burn ? c.scope : null, netValid ? (net as bigint).toString() : null, mode, source.chainId)
   const quote = quoteQuery.view.state === 'ready' && net !== null && BigInt(quoteQuery.view.data.amount) === net ? quoteQuery.view.data : null
   const termsProblems = useMemo(
     () => (quote && net !== null ? burnTermsProblems({ amount: net, maxFee: BigInt(quote.maxFee), minFinalityThreshold: quote.minFinalityThreshold, mode }) : []),
@@ -157,7 +161,7 @@ export default function CrossChainGaslessForm({
   const key = c.scope && c.address ? relayKey(c.scope, c.address) : null
 
   // 已交給跨鏈入金頁、但還沒達到 finality 的代送：繼續追蹤，被重組而重送時把新的雜湊交給跨鏈入金頁
-  const [watch, setWatch] = useState<{ id: string; txHash: string; key: string | null } | null>(null)
+  const [watch, setWatch] = useState<{ id: string; txHash: string; key: string | null; chainId: number } | null>(null)
   const [watchNotice, setWatchNotice] = useState<{ tone: 'warning' | 'error'; text: string } | null>(null)
   const handlersRef = useRef(handlers)
   handlersRef.current = handlers
@@ -171,7 +175,7 @@ export default function CrossChainGaslessForm({
         onUpdate: setRequest,
         onReplaced: async (txHash) => {
           setWatchNotice({ tone: 'warning', text: t("代送的燒毀交易在 finality 前被重組，Gateway 已用同一份授權重送；改追蹤新的交易 {0}…", txHash.slice(0, 10)) })
-          const result = await handlersRef.current.onBurned(txHash)
+          const result = await handlersRef.current.onBurned(txHash, watch.chainId)
           if (!result.ok) setWatchNotice({ tone: 'warning', text: t("代送已重送為新的交易 {0}…，但 Gateway 還沒登記：{1}。款項不會遺失，可在下方重試登記或自行入帳。", txHash.slice(0, 10), result.message) })
         },
         signal: controller.signal,
@@ -204,7 +208,8 @@ export default function CrossChainGaslessForm({
         const r = outcome.request
         if (!r.txHash) throw new FlowError(t("Gateway 回報代送已完成，卻沒有交易雜湊。請到下方最近的跨鏈入金查看。"))
         if (!r.finalized) ctx.detail('relay', t("已上鏈，等待 finality（被重組時 Gateway 會自動重送）"))
-        return { txHash: r.txHash, finalized: r.finalized }
+        // 請求所在的來源鏈（重新整理後接續的請求可能不是目前選的來源鏈）
+        return { txHash: r.txHash, finalized: r.finalized, chainId: r.chainId ?? source.chainId }
       }
       if (outcome.kind === 'failed') {
         const r = outcome.request
@@ -218,7 +223,7 @@ export default function CrossChainGaslessForm({
     setAmountText('')
     try {
       await ctx.step('register', async () => {
-        const result = await handlers.onBurned(confirmed.txHash)
+        const result = await handlers.onBurned(confirmed.txHash, confirmed.chainId)
         if (!result.ok) throw new FlowError(t("燒毀已上鏈，但 Gateway 還沒登記這筆入金：{0}。款項不會遺失，可在下方重試登記或自行入帳。", result.message))
       })
     } finally {
@@ -227,7 +232,7 @@ export default function CrossChainGaslessForm({
         if (storageKey) clearRelayId(storageKey, id)
       } else {
         setWatchNotice(null)
-        setWatch({ id, txHash: confirmed.txHash, key: storageKey })
+        setWatch({ id, txHash: confirmed.txHash, key: storageKey, chainId: confirmed.chainId })
       }
     }
   }
@@ -316,6 +321,7 @@ export default function CrossChainGaslessForm({
       )
       const accepted = await ctx.step('submit', async () => {
         const r = await submitGaslessBurn({
+          sourceChainId: source.chainId,
           chainId: source.chainId,
           from: session.account,
           beneficiary: session.account,
@@ -337,14 +343,14 @@ export default function CrossChainGaslessForm({
       await track(ctx, accepted.id, accepted, key)
     })
 
-  if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("此部署未啟用跨鏈的免 gas 入金。可改用錢包燒毀。")}</p>
+  if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("{0} 沒有啟用跨鏈的免 gas 入金。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>
 
   return (
     <div className="space-y-5">
       {!gate.ok && gate.notice}
       {configQuery.view.state === 'loading' && <div className="skeleton h-16 w-full" />}
       <QueryFootnote view={configQuery.view} retry={configQuery.retry} />
-      {configQuery.view.state === 'ready' && !burn && <p className="text-sm text-text-muted">{t("此部署未啟用跨鏈的免 gas 入金。可改用錢包燒毀。")}</p>}
+      {configQuery.view.state === 'ready' && !burn && <p className="text-sm text-text-muted">{t("{0} 沒有啟用跨鏈的免 gas 入金。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>}
       {problems.length > 0 && (
         <Notice tone="error" title={t("免 gas 燒毀的設定沒有通過核對，已停用")}>
           {problems.map((problem) => (
@@ -411,7 +417,7 @@ export default function CrossChainGaslessForm({
             disabled={!gate.ok || flow.busy || amount === null || amountError !== null || !quote || problems.length > 0 || termsProblems.length > 0}
           >
             {t("簽名並交給代送")}</TxActionButton>
-          {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={explorerUrl(source.chainId)} />}
+          {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={explorerUrl(request?.chainId ?? source.chainId)} />}
           {watchNotice && <Notice tone={watchNotice.tone}>{watchNotice.text}</Notice>}
           {request && <p className="break-all text-2xs text-text-muted">{t("請求編號")} {request.id}</p>}
         </>

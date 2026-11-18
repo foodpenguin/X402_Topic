@@ -10,7 +10,7 @@ import { t } from '@/libs/i18n'
  */
 import type { GaslessBurnConfig, ZapQuote } from '../api/funds'
 import type { CrossChainMode } from '../api/types'
-import type { PinnedDeployment } from '../config'
+import { pinnedSource, type PinnedDeployment } from '../config'
 import { BURN_TAG } from '../protocol'
 import { sameAddress } from '../relay'
 import { addressToBytes32 } from './index'
@@ -38,13 +38,20 @@ export function burnTermsProblems(args: { amount: bigint; maxFee: bigint; minFin
 }
 
 export interface BurnTarget {
-  source: { chainId: number; usdc: string; tokenMessenger: string }
+  /** router：`/crosschain/config` 回報的這條來源鏈的 SourceRouter（舊版 Gateway 沒有時省略） */
+  source: { chainId: number; usdc: string; tokenMessenger: string; router?: string | null }
   destination: { chainId: number; domain: number; solver: string }
+}
+
+/** 跨鏈設定有回報這條來源鏈的 SourceRouter 時，免 gas 與 Zap 設定的 Router 必須與它相同（同一個 Gateway 的兩份回應不一致就停用）。 */
+export function routerMatchesSource(router: string, target: BurnTarget): string[] {
+  const expected = target.source.router
+  return expected && !sameAddress(router, expected) ? [t("Router 與跨鏈設定回報的這條來源鏈的 SourceRouter 不同")] : []
 }
 
 /** Gateway 的 `/gasless/config` 的 burn 必須與已通過核對的跨鏈設定一致。 */
 export function gaslessBurnConfigProblems(config: GaslessBurnConfig, target: BurnTarget): string[] {
-  const problems: string[] = []
+  const problems: string[] = [...routerMatchesSource(config.router, target)]
   if (config.chainId !== target.source.chainId) problems.push(t("免 gas 燒毀設定的鏈與來源鏈不同"))
   if (!sameAddress(config.usdc, target.source.usdc)) problems.push(t("免 gas 燒毀設定的 USDC 與來源鏈的不同"))
   if (config.destinationChainId !== target.destination.chainId) problems.push(t("免 gas 燒毀設定的目標鏈與目前的部署不同"))
@@ -58,14 +65,21 @@ export function gaslessBurnConfigProblems(config: GaslessBurnConfig, target: Bur
   return problems
 }
 
-/** 有釘選時，Gateway 回報的 SourceRouter 與 QuoterV2 必須等於釘選值。沒有釘選時回傳空陣列（由畫面揭露信任 Gateway）。 */
-export function sourceRouterPinProblems(pin: PinnedDeployment | null, reported: { router: string | null | undefined; quoter?: string | null }): string[] {
+/**
+ * 有釘選時，Gateway 回報的這條來源鏈的 SourceRouter 與 QuoterV2 必須等於釘選值（逐條來源鏈比對）。
+ * 沒有釘選時回傳空陣列（由畫面揭露信任 Gateway）。
+ */
+export function sourceRouterPinProblems(
+  pin: PinnedDeployment | null,
+  sourceChainId: number,
+  reported: { router: string | null | undefined; quoter?: string | null }
+): string[] {
   if (!pin) return []
-  const pinned = pin.crosschain
-  if (!pinned?.sourceRouter) return [t("建置時沒有釘選 SourceRouter，無法核對 Gateway 回報的 Router")]
+  const pinned = pinnedSource(pin, sourceChainId)
+  if (!pinned?.router) return [t("建置時沒有釘選這條來源鏈的 SourceRouter，無法核對 Gateway 回報的 Router")]
   const problems: string[] = []
-  if (!sameAddress(reported.router, pinned.sourceRouter)) problems.push(t("Gateway 回報的 SourceRouter 與建置時釘選的不同"))
-  if (reported.quoter && pinned.sourceQuoter && !sameAddress(reported.quoter, pinned.sourceQuoter)) {
+  if (!sameAddress(reported.router, pinned.router)) problems.push(t("Gateway 回報的 SourceRouter 與建置時釘選的不同"))
+  if (reported.quoter && pinned.quoter && !sameAddress(reported.quoter, pinned.quoter)) {
     problems.push(t("Gateway 回報的來源鏈 QuoterV2 與建置時釘選的不同"))
   }
   return problems

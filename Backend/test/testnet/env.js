@@ -9,6 +9,10 @@
 //   - Gateway 的 RPC 經過本機的故障注入代理，可模擬回應遺失與 RPC 中斷；測試角色直接連 RPC。
 //
 // 會送出真實的測試網交易。只允許 chainId 84532。
+//
+// 跨鏈的來源鏈（規格 v3 §12.10）：以 --source <名稱或 chainId>（或環境變數 X402_TESTNET_SOURCE）指定，
+// 例如 `node test/testnet/t02-crosschain.js --source arbitrumSepolia`；省略時為 Backend/.env 設定的第一條來源鏈。
+// 指定的來源鏈必須在 Backend/.env 的跨鏈設定中（setup-env.js 會寫入 Solver 已登記的來源鏈）。
 
 "use strict";
 
@@ -29,6 +33,36 @@ function log(msg, extra) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 命令列或環境變數指定的來源鏈名稱（lib.js 的 CHAINS 鍵）；未指定時為 null */
+function requestedSource() {
+  const i = process.argv.indexOf("--source");
+  const v = i >= 0 ? process.argv[i + 1] : process.env.X402_TESTNET_SOURCE;
+  return v ? lib.chainByName(v) : null;
+}
+
+/** 本次使用的來源鏈：{ name, chainId, src（config.crosschain.sources 的一項）} */
+function pickSource(config) {
+  const name = requestedSource();
+  const list = config.crosschain.sources;
+  const src = name ? list.find((s) => s.chainId === lib.CHAINS[name].chainId) : list[0];
+  if (!src) throw new Error(`來源鏈 ${name} 不在 Backend/.env 的跨鏈設定中（已設定：${list.map((s) => s.chainId).join(", ")}）`);
+  const key = Object.keys(lib.CHAINS).find((k) => lib.CHAINS[k].chainId === src.chainId);
+  if (!key) throw new Error(`來源鏈 ${src.chainId} 不在 scripts/testnet/lib.js 的 CHAINS`);
+  return { name: key, chainId: src.chainId, src };
+}
+
+/** 續跑紀錄的名稱：以命令列指定了 Ethereum Sepolia 以外的來源鏈時加上 chainId，不與預設來源鏈的紀錄混用 */
+function stateName(base) {
+  const name = requestedSource();
+  return name && name !== "ethereumSepolia" ? `${base}-${lib.CHAINS[name].chainId}` : base;
+}
+
+/** 證據檔名：預設來源鏈（Ethereum Sepolia）沿用原本的名稱，其他來源鏈加上 chainId */
+function evidenceName(base, env) {
+  const chainId = env && env.xc ? env.xc.sourceChainId : null;
+  return chainId && chainId !== lib.CHAINS.ethereumSepolia.chainId ? `${base}-${chainId}` : base;
+}
 
 /**
  * 確保資料庫存在並已套用全部 migration（可重複執行）。
@@ -212,8 +246,10 @@ async function setup(opts = {}) {
   // ── 跨鏈入金（已部署 Solver 並在 .env 設定 CROSSCHAIN_MANIFEST 時）──
   if (config.crosschain.enabled) {
     const x = config.crosschain;
+    const picked = pickSource(config);
+    const s = picked.src; // 本次使用的來源鏈
     const cctp = require("../../src/crosschain/cctp");
-    const sourceProvider = lib.provider("ethereumSepolia");
+    const sourceProvider = lib.provider(picked.name);
     const srcWallet = (name) => new ethers.Wallet(keys[name], sourceProvider);
     const SRC_ERC20 = [
       "function balanceOf(address) view returns (uint256)",
@@ -221,8 +257,14 @@ async function setup(opts = {}) {
       "function allowance(address,address) view returns (uint256)",
     ];
     const solver32 = cctp.toBytes32(x.solver);
+    log("source chain", { chain: picked.name, chainId: s.chainId, domain: s.domain });
     env.xc = {
       config: x,
+      // 本次使用的來源鏈（config.crosschain.sources 的一項）；t02／t04／t05 依此送交易與查詢
+      source: s,
+      sourceName: picked.name,
+      sourceChainId: s.chainId,
+      sourceLabel: lib.CHAINS[picked.name].name,
       sourceProvider,
       solver: new ethers.Contract(x.solver, abis.SOLVER_ABI, provider),
       solverAs: (name) => new ethers.Contract(x.solver, abis.SOLVER_ABI, wallets[name]),
@@ -233,23 +275,23 @@ async function setup(opts = {}) {
         relayer: require("../../src/workers/cctpRelayer"),
       },
       srcWallet,
-      sourceBalance: (name) => new ethers.Contract(x.source.usdc, SRC_ERC20, sourceProvider).balanceOf(wallets[name].address),
-      /** 在來源鏈（Ethereum Sepolia）燒毀：使用者自己的錢包送出，受益人預設為自己 */
+      sourceBalance: (name) => new ethers.Contract(s.usdc, SRC_ERC20, sourceProvider).balanceOf(wallets[name].address),
+      /** 在來源鏈燒毀：使用者自己的錢包送出，受益人預設為自己 */
       async burn(name, amount, o = {}) {
         const w = srcWallet(name);
-        const usdc = new ethers.Contract(x.source.usdc, SRC_ERC20, w);
-        const messenger = new ethers.Contract(x.source.tokenMessenger, cctp.TOKEN_MESSENGER_ABI, w);
+        const usdc = new ethers.Contract(s.usdc, SRC_ERC20, w);
+        const messenger = new ethers.Contract(s.tokenMessenger, cctp.TOKEN_MESSENGER_ABI, w);
         const beneficiary = o.beneficiary || w.address;
         const salt = o.salt || ethers.hexlify(ethers.randomBytes(32));
-        if ((await usdc.allowance(w.address, x.source.tokenMessenger)) < amount) {
-          await dependent(() => usdc.approve(x.source.tokenMessenger, ethers.MaxUint256));
+        if ((await usdc.allowance(w.address, s.tokenMessenger)) < amount) {
+          await dependent(() => usdc.approve(s.tokenMessenger, ethers.MaxUint256));
         }
         const receipt = await dependent(() =>
           messenger.depositForBurnWithHook(
             amount,
             x.localDomain,
             solver32,
-            x.source.usdc,
+            s.usdc,
             solver32,
             o.maxFee ?? 0n,
             o.minFinalityThreshold ?? x.standardFinalityThreshold,
@@ -258,7 +300,7 @@ async function setup(opts = {}) {
         );
         return { receipt, txHash: receipt.hash.toLowerCase(), salt, beneficiary };
       },
-      depositOf: (txHash) => env.prisma.crossChainDeposit.findFirst({ where: { sourceTxHash: txHash.toLowerCase() } }),
+      depositOf: (txHash) => env.prisma.crossChainDeposit.findFirst({ where: { sourceChainId: s.chainId, sourceTxHash: txHash.toLowerCase() } }),
       /**
        * 驅動 Indexer 與跨鏈 worker，直到 predicate 回傳真值。
        * @param {() => Promise<any>} predicate
@@ -287,13 +329,15 @@ async function setup(opts = {}) {
   }
 
   // ── 周邊合約（已部署 Router 並在 .env 設定 manifest 時）──
-  if (config.routers.deposit || config.routers.source) {
+  // 來源鏈的 Router 是本次使用的來源鏈（env.xc.source）的那一個
+  const sourceRouterCfg = env.xc ? env.xc.source.router : null;
+  if (config.routers.deposit || sourceRouterCfg) {
     const r = config.routers;
     env.routers = {
       deposit: r.deposit,
-      source: r.source,
+      source: sourceRouterCfg,
       depositRouter: (runner) => new ethers.Contract(r.deposit.address, abis.DEPOSIT_ROUTER_ABI, runner || provider),
-      sourceRouter: (runner) => new ethers.Contract(r.source.address, abis.SOURCE_ROUTER_ABI, runner || env.xc.sourceProvider),
+      sourceRouter: (runner) => new ethers.Contract(sourceRouterCfg.address, abis.SOURCE_ROUTER_ABI, runner || env.xc.sourceProvider),
     };
     env.gaslessWorker = require("../../src/workers/gaslessRelayer");
   }
@@ -363,4 +407,4 @@ function saveEvidence(name, data) {
   return file;
 }
 
-module.exports = { setup, teardown, log, sleep, saveEvidence, j: harness.j };
+module.exports = { setup, teardown, log, sleep, saveEvidence, evidenceName, stateName, requestedSource, j: harness.j };

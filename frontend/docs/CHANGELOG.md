@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-11-18 · 跨鏈入金支援多條來源鏈（加入 Arbitrum Sepolia）
+
+分支 `worktree-agent-a236340fc40dd6b1d`（未 push、未合併）。依據：使用者 2026-11-18 的需求，來源鏈除 Ethereum Sepolia（11155111，CCTP domain 0）外加上 Arbitrum Sepolia（421614，domain 3），兩條同時可用；後端 API 的多來源鏈契約由後端同步實作（向下相容，舊欄位保留一個版本）。
+
+### 修改
+
+- **已知鏈**（`libs/chains.ts`）：加入 Arbitrum Sepolia 與 Circle 位址（USDC `0x75fa…AA4d`、TokenMessengerV2 與其他測試網相同）；Base Sepolia 的來源鏈改為 `[11155111, 421614]`，Privy 的 `supportedChains` 一併包含。本機加入第二條來源鏈 anvil 31339（`http://127.0.0.1:8547`，domain 3）。
+- **釘選格式**（`libs/config.ts`、`config/env.example`、`.env.example`）：跨鏈的來源鏈改寫在 `sources: [{chainId, domain, tokenMessenger, router?, quoter?}]`，順序即畫面順序。舊的單一欄位（`sourceChainId`、`sourceDomain`、`sourceTokenMessenger`、`sourceRouter`、`sourceQuoter`）仍可讀，解析成只有一筆的清單；**新舊並存時是阻擋性的設定錯誤**（不猜哪一份才對）。另擋下重複的 chainId 或 domain、來源鏈等於目標鏈、空的 `sources`。env 範例改用新格式，並有測試確認範例可解析。
+- **Gateway 回應**（`libs/api/crosschain.ts`、`funds.ts`、`validate.ts`）：解析每條來源鏈的 `available`、`status`、`reason`、`sourceRouter`、`cctpFees`（不認得的 `status` 視為不可用）；`/gasless/config` 的 `burns[]`、`/zap/config` 的 `sources[]`、`/meta` 的 `gasless.burnSourceChainIds`、`zap.sourceChainIds`。舊格式退回 `burn`、`source` 與布林值，且只用在第一條來源鏈（`chainId` 必須相符）。報價帶 `sourceChainId`，回應屬於別條來源鏈時視為無效；`POST /gasless/burn` 帶 `sourceChainId`（與 `chainId` 同值）。
+- **核對逐條來源鏈**（`libs/crosschain/index.ts`、`source-router.ts`）：整體核對只剩目標鏈、Vault 與 Solver；每條來源鏈各自核對 Gateway 回報的狀態、Circle 位址與釘選值，不符的只停用那一條。有釘選時，Gateway 回報了釘選中沒有的來源鏈就不提供（畫面另外說明）。SourceRouter 與 QuoterV2 依所選來源鏈的釘選值比對；跨鏈設定回報的 `sourceRouter` 另須與免 gas、Zap 設定的 Router 相同。
+- **入金頁**（`CrossChainDeposit.tsx`、`CrossChainGaslessForm.tsx`、`CrossChainZapForm.tsx`）：多條來源鏈時在「來源鏈」欄顯示選擇器（只有一條時維持只顯示名稱），預設第一條可用的。不可用的來源鏈顯示原因、不能送出。換來源鏈時清掉金額、手動雜湊與錯誤；免 gas 與 Zap 表單以來源鏈為 key 重新掛載；換到沒有該付款方式的鏈時回到錢包燒毀。已送出的交易（登記重試、進度、瀏覽器連結、重新整理後接續的代送）依交易本身的來源鏈，不依目前選的鏈。自行入帳依那筆交易的來源鏈取 CCTP domain，Gateway 停機時改用釘選的同一條來源鏈。Circle 費率提示改用所選來源鏈的費率來源。
+- **錯誤碼**（`libs/api/errors.ts`）：40055 `UNKNOWN_SOURCE_CHAIN`、40056 `SOURCE_CHAIN_REQUIRED`、50303 `SOURCE_CHAIN_UNAVAILABLE` 的中英文訊息；新增文字的英文在 `lang/en.ts`，移除不再使用的 9 個舊鍵。
+- STRUCTURE、DEPLOY-VERCEL、BACKLOG 的相關說明同步更新。
+
+### 驗證
+
+- `npm test` 293／293（新增 `crosschain-sources.test.mjs`，並補 `deployment`、`funds`、`source-router`、`crosschain` 的案例：釘選新格式、舊格式、新舊並存與錯誤；Gateway 新欄位與舊欄位退回；來源鏈選擇；逐條核對釘選）、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過。
+- 未驗證：沒有在測試網或本機雙來源 anvil 實際入金（Arbitrum Sepolia 的 SourceRouter 尚未部署，`NEXT_PUBLIC_DEPLOYMENT` 範例只有 Ethereum Sepolia）；沒有以瀏覽器實看選擇器與錢包切到 Arbitrum Sepolia；與後端新版 API 的實際串接（`npm run test:gateway`）未執行。
+
 ## 2026-11-17 · 首頁英文標題大寫、主控台側欄拿掉副標、資金頁加寬主欄
 
 分支 `feat/fe-layout-polish`。依據：使用者 2026-11-17 的三項回饋，先在瀏覽器以暫時樣式預覽後才修改。

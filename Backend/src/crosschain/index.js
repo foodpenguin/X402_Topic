@@ -13,33 +13,64 @@ const { config } = require("../core/config");
 const chain = require("../chain");
 const abis = require("../chain/abis");
 const cctp = require("./cctp");
+const { makeReadiness, SourceMismatch } = require("./readiness");
 
-let _sourceProvider = null;
+const _sourceProviders = new Map(); // chainId → provider
 let _solverWallet = null;
 
 function enabled() {
   return config.crosschain.enabled;
 }
 
-function getSourceProvider() {
-  const s = config.crosschain.source;
-  if (!s.rpcUrl) return null;
-  if (!_sourceProvider) {
-    _sourceProvider = new ethers.JsonRpcProvider(s.rpcUrl, s.chainId, {
-      staticNetwork: true,
-      cacheTimeout: config.chain.rpcCacheMs,
-      batchMaxCount: config.chain.rpcBatchMax,
-    });
+/** 設定的來源鏈清單（規格 v3 §12.10）；順序即設定順序 */
+function sources() {
+  return config.crosschain.sources;
+}
+
+/** 依 chainId 取來源鏈設定；不是已設定的來源鏈時為 null */
+function getSource(chainId) {
+  if (chainId === undefined || chainId === null || chainId === "") return null;
+  const id = Number(chainId);
+  return config.crosschain.sources.find((s) => s.chainId === id) || null;
+}
+
+/** 依 domain 取來源鏈設定 */
+function sourceByDomain(domain) {
+  return config.crosschain.sources.find((s) => s.domain === Number(domain)) || null;
+}
+
+/** chainId 省略時用第一條來源鏈（只有一條時的預設；舊呼叫端的相容） */
+function _src(chainId) {
+  if (chainId === undefined || chainId === null) return config.crosschain.sources[0] || null;
+  return getSource(chainId);
+}
+
+function getSourceProvider(chainId) {
+  const s = _src(chainId);
+  if (!s || !s.rpcUrl) return null;
+  if (!_sourceProviders.has(s.chainId)) {
+    // 單一請求設逾時：一條來源鏈的節點沒有回應時，不讓它把同一輪其他來源鏈的處理拖住太久
+    const req = new ethers.FetchRequest(s.rpcUrl);
+    req.timeout = config.crosschain.sourceRpcTimeoutMs;
+    _sourceProviders.set(
+      s.chainId,
+      new ethers.JsonRpcProvider(req, s.chainId, {
+        staticNetwork: true,
+        cacheTimeout: config.chain.rpcCacheMs,
+        batchMaxCount: config.chain.rpcBatchMax,
+      })
+    );
   }
-  return _sourceProvider;
+  return _sourceProviders.get(s.chainId);
 }
 
 /** 測試用：更換 RPC 或設定後重建連線 */
 function reset() {
-  if (_sourceProvider) _sourceProvider.destroy();
-  _sourceProvider = null;
+  for (const p of _sourceProviders.values()) p.destroy();
+  _sourceProviders.clear();
   _solverWallet = null;
   _fees = null;
+  readiness.reset();
   cctp.resetCaches();
 }
 
@@ -111,8 +142,54 @@ function getSolverInfo(address) {
 }
 
 /**
- * 啟動時核對跨鏈部署：Solver 合約的 Vault／USDC／Circle 合約參照、domain、來源鏈 RPC 與 TokenMessenger。
- * 任何不一致即拋錯。必須在 chain.verifyDeployment 之後呼叫。
+ * 一條來源鏈的鏈上核對（只讀該來源鏈的 RPC）：chainId、USDC 與 TokenMessenger 有合約、該鏈回報的 CCTP domain。
+ * 不一致時拋 SourceMismatch；RPC 錯誤直接拋出（由 readiness 記為 unverified 並稍後重試）。
+ */
+async function verifySourceChain(chainId) {
+  const s = getSource(chainId);
+  if (!s) throw new SourceMismatch([`來源鏈 ${chainId} 不在設定中`]);
+  const source = getSourceProvider(s.chainId);
+  const problems = [];
+  const rpcChainId = Number(await source.send("eth_chainId", []));
+  if (rpcChainId !== s.chainId) {
+    problems.push(`來源鏈 RPC（${s.envPrefix}RPC_URL）的 chainId (${rpcChainId}) 與設定 (${s.chainId}) 不一致`);
+  } else {
+    if ((await source.getCode(s.usdc)) === "0x") problems.push(`來源鏈 ${s.chainId} 的 USDC ${s.usdc} 沒有合約`);
+    if ((await source.getCode(s.tokenMessenger)) === "0x") {
+      problems.push(`來源鏈 ${s.chainId} 的 TokenMessenger ${s.tokenMessenger} 沒有合約`);
+    } else {
+      // Circle 的合約在各 EVM 鏈位址相同：只核對位址不足以確認「這條 RPC 就是設定所說的來源 domain」。
+      // 讀來源鏈自己回報的 domain；不符時 Solver 會以錯誤的 domain 墊付而拿不到報銷。
+      const tm = new ethers.Contract(s.tokenMessenger, ["function localMessageTransmitter() view returns (address)"], source);
+      const sourceMt = await tm.localMessageTransmitter();
+      const sourceDomain = Number(await new ethers.Contract(sourceMt, cctp.MESSAGE_TRANSMITTER_ABI, source).localDomain());
+      if (sourceDomain !== s.domain) problems.push(`來源鏈 RPC 回報的 CCTP domain 是 ${sourceDomain}（來源鏈 ${s.chainId}），設定的是 ${s.domain}`);
+    }
+  }
+  if (problems.length > 0) throw new SourceMismatch(problems);
+}
+
+const readiness = makeReadiness("crosschain", verifySourceChain, () => config.crosschain.sourceVerifyRetryMs);
+
+/** 該來源鏈目前可否使用（未核對過或 RPC 讀不到時先嘗試核對；見 readiness.js） */
+function ensureSource(chainId) {
+  if (!getSource(chainId)) return Promise.resolve(false);
+  return readiness.ensure(Number(chainId));
+}
+
+/** { status: 'ok'|'unverified'|'disabled', reason } */
+function sourceState(chainId) {
+  const s = readiness.state(Number(chainId));
+  return { status: s.status, reason: s.reason };
+}
+
+/**
+ * 啟動時核對跨鏈部署（規格 v3 §12.10）：
+ *   - 目標鏈：Solver 合約的 Vault／USDC／Circle 合約參照與 domain；**每一條**來源鏈的 domain 都必須已在 Solver 上登記、
+ *     且登記的 TokenMessenger 與設定相同（getRemoteTokenMessenger）。不符即拒絕啟動。
+ *   - 來源鏈：各自的 chainId、合約與 domain。不一致即拒絕啟動；RPC 讀不到時不擋啟動，
+ *     該來源鏈標為 unverified、暫不使用，之後由 ensureSource 重試核對。
+ * 必須在 chain.verifyDeployment 之後呼叫。
  */
 async function verifyDeployment() {
   if (!enabled()) return null;
@@ -123,58 +200,58 @@ async function verifyDeployment() {
 
   if ((await provider.getCode(x.solver)) === "0x") throw new Error(`Solver 地址 ${x.solver} 在 chainId ${config.chain.chainId} 上沒有合約`);
   const solver = getSolver();
-  const [vault, usdc, mt, tm, localDomain, remote] = await Promise.all([
+  const [vault, usdc, mt, tm, localDomain] = await Promise.all([
     solver.getVault(),
     solver.getUSDC(),
     solver.getMessageTransmitter(),
     solver.getTokenMessenger(),
     solver.localDomain(),
-    solver.getRemoteTokenMessenger(x.source.domain),
   ]);
   if (!eq(vault, config.chain.contracts.vault)) problems.push(`Solver 的 Vault (${vault}) 不是設定的 Vault`);
   if (!eq(usdc, config.chain.contracts.usdc)) problems.push(`Solver 的 USDC (${usdc}) 不是設定的 USDC`);
   if (!eq(mt, x.messageTransmitter)) problems.push(`Solver 的 MessageTransmitter (${mt}) 與 manifest 不同`);
   if (!eq(tm, x.tokenMessenger)) problems.push(`Solver 的 TokenMessenger (${tm}) 與 manifest 不同`);
   if (Number(localDomain) !== x.localDomain) problems.push(`Solver 的 localDomain (${localDomain}) 與 manifest (${x.localDomain}) 不同`);
-  if (remote.toLowerCase() !== cctp.toBytes32(x.source.tokenMessenger)) {
-    problems.push(`來源 domain ${x.source.domain} 在 Solver 合約上未啟用，或其 TokenMessenger 與 manifest 不同`);
+  for (const s of x.sources) {
+    const remote = await solver.getRemoteTokenMessenger(s.domain);
+    if (remote.toLowerCase() !== cctp.toBytes32(s.tokenMessenger)) {
+      problems.push(
+        BigInt(remote) === 0n
+          ? `來源鏈 ${s.chainId} 的 domain ${s.domain} 沒有在 Solver 合約上登記（owner 須先呼叫 setSourceDomain；見 scripts/testnet/deploy-solver.js --add-source）`
+          : `來源鏈 ${s.chainId} 的 domain ${s.domain} 在 Solver 合約上登記的 TokenMessenger (${remote}) 與設定 (${s.tokenMessenger}) 不同`
+      );
+    }
   }
   const mtDomain = await getMessageTransmitter().localDomain();
   if (Number(mtDomain) !== x.localDomain) problems.push(`MessageTransmitter 的 localDomain (${mtDomain}) 與 manifest 不同`);
-
-  const source = getSourceProvider();
-  const sourceChainId = Number(await source.send("eth_chainId", []));
-  if (sourceChainId !== x.source.chainId) {
-    problems.push(`來源鏈 RPC 的 chainId (${sourceChainId}) 與 CROSSCHAIN_SOURCE_CHAIN_ID (${x.source.chainId}) 不一致`);
-  } else {
-    if ((await source.getCode(x.source.usdc)) === "0x") problems.push(`來源鏈的 USDC ${x.source.usdc} 沒有合約`);
-    if ((await source.getCode(x.source.tokenMessenger)) === "0x") {
-      problems.push(`來源鏈的 TokenMessenger ${x.source.tokenMessenger} 沒有合約`);
-    } else {
-      // Circle 的合約在各 EVM 鏈位址相同：只核對位址不足以確認「這條 RPC 就是 manifest 所說的來源 domain」。
-      // 讀來源鏈自己回報的 domain；不符時 Solver 會以錯誤的 domain 墊付而拿不到報銷。
-      const tm = new ethers.Contract(x.source.tokenMessenger, ["function localMessageTransmitter() view returns (address)"], source);
-      const sourceMt = await tm.localMessageTransmitter();
-      const sourceDomain = Number(await new ethers.Contract(sourceMt, cctp.MESSAGE_TRANSMITTER_ABI, source).localDomain());
-      if (sourceDomain !== x.source.domain) {
-        problems.push(`來源鏈 RPC 回報的 CCTP domain 是 ${sourceDomain}，跨鏈 manifest 的來源 domain 是 ${x.source.domain}`);
-      }
-    }
-  }
 
   const solverAddress = getSolverAddress();
   if (solverAddress && !(await solver.isAuthorizedSolver(solverAddress))) {
     problems.push(`SOLVER_KEY 對應的地址 ${solverAddress} 不在 Solver 合約的白名單`);
   }
-
   if (problems.length > 0) throw new Error(`跨鏈部署核對失敗:\n  - ${problems.join("\n  - ")}`);
-  return { solver: x.solver, sourceChainId, localDomain: x.localDomain, referenceSolver: solverAddress };
+
+  // 來源鏈：各自核對；一條讀不到不影響其他條
+  const results = [];
+  const mismatches = [];
+  for (const s of x.sources) {
+    try {
+      const st = await readiness.check(s.chainId, { startup: true });
+      results.push({ chainId: s.chainId, domain: s.domain, status: st.status, reason: st.reason });
+    } catch (e) {
+      mismatches.push(...(e.problems || [e.message]));
+    }
+  }
+  if (mismatches.length > 0) throw new Error(`跨鏈部署核對失敗:\n  - ${mismatches.join("\n  - ")}`);
+  return { solver: x.solver, sourceChainId: x.sources[0].chainId, sources: results, localDomain: x.localDomain, referenceSolver: solverAddress };
 }
 
 // ── 資料寫入 ────────────────────────────────
 
-function cursorId() {
-  return `${config.crosschain.source.chainId}:${config.crosschain.solver.toLowerCase()}`;
+/** 來源鏈監看的游標：每條來源鏈各自一列（chainId 省略時為第一條） */
+function cursorId(chainId) {
+  const s = _src(chainId);
+  return `${s ? s.chainId : chainId}:${config.crosschain.solver.toLowerCase()}`;
 }
 
 /**
@@ -248,14 +325,16 @@ async function _upsertDeposit(prisma, d, timestamp) {
  * 以來源鏈交易雜湊登記入金：向來源鏈 RPC 取收據，解析其中指向本部署的燒毀。
  * @returns {Promise<{found:boolean, deposits:object[]}>} found=false 表示 RPC 尚未看到這筆交易（可稍後重試）
  */
-async function ingestTransaction(prisma, txHash) {
-  const source = getSourceProvider();
+async function ingestTransaction(prisma, txHash, chainId) {
+  const s = _src(chainId);
+  if (!s) throw new Error(`來源鏈 ${chainId} 不在設定中`);
+  const source = getSourceProvider(s.chainId);
   const receipt = await source.getTransactionReceipt(txHash);
   if (!receipt) return { found: false, deposits: [] };
   if (receipt.status !== 1) return { found: true, deposits: [] };
-  const parsed = receipt.logs.map((l) => cctp.parseDepositLog(l)).filter(Boolean);
+  const parsed = receipt.logs.map((l) => cctp.parseDepositLog(l, s)).filter(Boolean);
   if (parsed.length === 0) return { found: true, deposits: [] };
-  cctp.attachPayers(parsed, receipt.logs);
+  cctp.attachPayers(parsed, receipt.logs, s);
   const block = await source.getBlock(receipt.blockNumber);
   const deposits = [];
   for (const d of parsed) deposits.push(await upsertDeposit(prisma, d, block ? block.timestamp : null));
@@ -267,7 +346,8 @@ async function ingestTransaction(prisma, txHash) {
  * false 表示記錄的區塊已被重組掉。
  */
 async function isSourceCanonical(deposit) {
-  const source = getSourceProvider();
+  const source = getSource(deposit.sourceChainId) ? getSourceProvider(deposit.sourceChainId) : null;
+  if (!source) return null; // 該來源鏈已不在設定中：未知
   return _read("isSourceCanonical", async () => {
     const block = await source.getBlock(Number(deposit.sourceBlockNumber));
     if (!block) return null;
@@ -278,6 +358,12 @@ async function isSourceCanonical(deposit) {
 module.exports = {
   enabled,
   reset,
+  sources,
+  getSource,
+  sourceByDomain,
+  ensureSource,
+  sourceState,
+  verifySourceChain,
   getSourceProvider,
   getSolver,
   getMessageTransmitter,

@@ -9,8 +9,8 @@ import { t } from '@/libs/i18n'
  * 受益人只來自這筆已燒毀的訊息，Gateway、Solver 與代送交易的人都不能更改。
  */
 import { encodeAbiParameters, keccak256 } from 'viem'
-import type { CrossChainConfig, CrossChainDeposit, CrossChainPhase } from '../api/types'
-import { cctpPin, isLocalChain } from '../chains'
+import type { CrossChainConfig, CrossChainDeposit, CrossChainPhase, CrossChainSource } from '../api/types'
+import { cctpPin, chainDisplayName, getKnownChain, isLocalChain } from '../chains'
 import type { PinnedDeployment } from '../config'
 import { USDC_DECIMALS } from '../format'
 import { sameAddress } from '../relay'
@@ -164,6 +164,7 @@ export function crossChainConfigProblems(
   config: Extract<CrossChainConfig, { enabled: true }>,
   scope: { chainId: number; vault: string }
 ): string[] {
+  // 這裡只核對目標鏈（影響整個跨鏈入金）；每條來源鏈各自核對（sourceProblems），不符的只停用那一條
   const problems: string[] = []
   if (config.destination.chainId !== scope.chainId) problems.push(t("跨鏈設定的目標鏈與目前的部署不同"))
   if (!sameAddress(config.destination.vault, scope.vault)) problems.push(t("跨鏈設定的 Vault 與目前的部署不同"))
@@ -174,18 +175,19 @@ export function crossChainConfigProblems(
   } else if (!isLocalChain(config.destination.chainId)) {
     problems.push(t("前端沒有目標鏈的 Circle 合約位址可供核對"))
   }
-  for (const source of config.sources) {
-    const pin = cctpPin(source.chainId)
-    if (!pin) {
-      if (!isLocalChain(source.chainId)) problems.push(t("前端沒有來源鏈 {0} 的 Circle 合約位址可供核對", source.chainId))
-      continue
-    }
-    if (pin.domain !== source.domain) problems.push(t("來源鏈 {0} 的 CCTP domain 與 Circle 公布的不同", source.chainId))
-    if (!sameAddress(pin.tokenMessenger, source.tokenMessenger)) {
-      problems.push(t("來源鏈 {0} 的 TokenMessenger 位址與 Circle 公布的不同", source.chainId))
-    }
-    if (!sameAddress(pin.usdc, source.usdc)) problems.push(t("來源鏈 {0} 的 USDC 位址與 Circle 公布的不同", source.chainId))
+  return problems
+}
+
+/** 來源鏈的 TokenMessenger、USDC 與 CCTP domain 必須與前端固定的 Circle 位址一致（本機測試鏈除外）。 */
+export function sourceCircleProblems(source: CrossChainSource): string[] {
+  const pin = cctpPin(source.chainId)
+  if (!pin) return isLocalChain(source.chainId) ? [] : [t("前端沒有來源鏈 {0} 的 Circle 合約位址可供核對", source.chainId)]
+  const problems: string[] = []
+  if (pin.domain !== source.domain) problems.push(t("來源鏈 {0} 的 CCTP domain 與 Circle 公布的不同", source.chainId))
+  if (!sameAddress(pin.tokenMessenger, source.tokenMessenger)) {
+    problems.push(t("來源鏈 {0} 的 TokenMessenger 位址與 Circle 公布的不同", source.chainId))
   }
+  if (!sameAddress(pin.usdc, source.usdc)) problems.push(t("來源鏈 {0} 的 USDC 位址與 Circle 公布的不同", source.chainId))
   return problems
 }
 
@@ -193,6 +195,7 @@ export function crossChainConfigProblems(
  * 有釘選部署位址（NEXT_PUBLIC_DEPLOYMENT）時，Gateway 回報的跨鏈設定必須與釘選值一致。
  * 只在鏈上核對 Solver 指向的 Vault 不夠：假的 Solver 一樣能回報真的 Vault 與 Circle 合約，
  * 而燒毀的 USDC 會鑄給 mintRecipient（Solver）。沒有釘選時回傳空陣列（維持原行為並由畫面揭露）。
+ * 這裡只核對整個跨鏈入金共用的部分（目標鏈與 Solver）；每條來源鏈見 pinnedSourceProblems。
  */
 export function pinnedCrossChainProblems(config: Extract<CrossChainConfig, { enabled: true }>, pin: PinnedDeployment | null): string[] {
   if (!pin) return []
@@ -201,14 +204,104 @@ export function pinnedCrossChainProblems(config: Extract<CrossChainConfig, { ena
   const problems: string[] = []
   if (config.destination.chainId !== pin.chainId) problems.push(t("跨鏈設定的目標鏈與釘選的不同"))
   if (!sameAddress(config.destination.solver, x.solver)) problems.push(t("Gateway 回報的 Solver 與建置時釘選的不同"))
-  const source = config.sources[0]
-  if (!source) problems.push(t("Gateway 沒有回報來源鏈"))
-  else {
-    if (source.chainId !== x.sourceChainId) problems.push(t("來源鏈與建置時釘選的不同"))
-    if (source.domain !== x.sourceDomain) problems.push(t("來源鏈的 CCTP domain 與建置時釘選的不同"))
-    if (!sameAddress(source.tokenMessenger, x.sourceTokenMessenger)) problems.push(t("來源鏈的 TokenMessenger 與建置時釘選的不同"))
+  if (config.sources.length === 0) problems.push(t("Gateway 沒有回報來源鏈"))
+  return problems
+}
+
+/**
+ * 有釘選時，一條來源鏈必須在釘選清單裡，且 domain 與 TokenMessenger 等於釘選值。
+ * 回傳 null：Gateway 回報了釘選中沒有的來源鏈（不提供這條來源鏈）。沒有釘選時回傳空陣列。
+ */
+export function pinnedSourceProblems(source: CrossChainSource, pin: PinnedDeployment | null): string[] | null {
+  if (!pin) return []
+  const pinned = pin.crosschain?.sources.find((item) => item.chainId === source.chainId)
+  if (!pinned) return null
+  const problems: string[] = []
+  if (source.domain !== pinned.domain) problems.push(t("來源鏈 {0} 的 CCTP domain 與建置時釘選的不同", source.chainId))
+  if (!sameAddress(source.tokenMessenger, pinned.tokenMessenger)) problems.push(t("來源鏈 {0} 的 TokenMessenger 與建置時釘選的不同", source.chainId))
+  if (source.sourceRouter && pinned.router && !sameAddress(source.sourceRouter, pinned.router)) {
+    problems.push(t("來源鏈 {0} 的 SourceRouter 與建置時釘選的不同", source.chainId))
   }
   return problems
+}
+
+// ── 來源鏈選擇 ──────────────────────────────────────────────────────────────
+
+export interface SourceOption {
+  chainId: number
+  name: string
+  /** Gateway 回報的設定；Gateway 停機、只用釘選值自行入帳時為 null */
+  source: CrossChainSource | null
+  /** 可以在這條來源鏈送出燒毀（Gateway 回報可用、通過 Circle 與釘選核對、前端有這條鏈的參數） */
+  usable: boolean
+  /** 不可用的原因（畫面逐條顯示）；usable 為 true 時是空陣列 */
+  problems: string[]
+}
+
+/** Gateway 回報這條來源鏈不可用（status 不是 ok 或 available 為 false）的原因；可用或舊版 Gateway 沒有這些欄位時為 null。 */
+export function sourceStatusProblem(source: CrossChainSource): string | null {
+  const down = (source.status !== null && source.status !== 'ok') || source.available === false
+  if (!down) return null
+  const label = source.status === 'disabled' ? t("Gateway 已停用這條來源鏈") : t("Gateway 尚未通過這條來源鏈的 RPC 核對")
+  return source.reason ? t("{0}（{1}）", label, source.reason.slice(0, 160)) : label
+}
+
+/**
+ * 列出可選的來源鏈（順序同 Gateway 的設定，第一筆為預設）。
+ *   - Gateway 回報了釘選中沒有的來源鏈：不列出，放在 ignored（畫面另外說明）。
+ *   - Gateway 回報不可用、Circle 位址或釘選值不符、前端沒有這條鏈的參數：列出但不可用，附原因。
+ * Gateway 的設定拿不到（停機）時，改列釘選的來源鏈，只供自行入帳使用（usable 為 false）。
+ */
+export function crossChainSourceOptions(
+  config: Extract<CrossChainConfig, { enabled: true }> | null,
+  pin: PinnedDeployment | null
+): { options: SourceOption[]; ignored: number[] } {
+  if (!config) {
+    const options = (pin?.crosschain?.sources ?? []).map((pinned) => ({
+      chainId: pinned.chainId,
+      name: chainDisplayName(pinned.chainId),
+      source: null,
+      usable: false,
+      problems: [],
+    }))
+    return { options, ignored: [] }
+  }
+  const options: SourceOption[] = []
+  const ignored: number[] = []
+  for (const source of config.sources) {
+    const pinProblems = pinnedSourceProblems(source, pin)
+    if (pinProblems === null) {
+      ignored.push(source.chainId)
+      continue
+    }
+    const problems: string[] = []
+    const status = sourceStatusProblem(source)
+    if (status) problems.push(status)
+    problems.push(...sourceCircleProblems(source), ...pinProblems)
+    if (!getKnownChain(source.chainId)) problems.push(t("前端未內建 {0} 的鏈參數，無法代為送出交易", source.name))
+    options.push({ chainId: source.chainId, name: source.name, source, usable: problems.length === 0, problems })
+  }
+  return { options, ignored }
+}
+
+/**
+ * 決定目前的來源鏈：使用者選過且仍在清單裡就沿用（不可用也保留，讓畫面顯示原因）；
+ * 否則用第一條可用的；都不可用時用第一條；清單是空的回傳 null。
+ */
+export function selectSourceOption(options: SourceOption[], requested: number | null): SourceOption | null {
+  if (requested !== null) {
+    const chosen = options.find((option) => option.chainId === requested)
+    if (chosen) return chosen
+  }
+  return options.find((option) => option.usable) ?? options[0] ?? null
+}
+
+/** 這條來源鏈在 Circle 的費率來源；Gateway 回報每條來源鏈的費率時用它，否則退回頂層（舊版，等於第一條來源鏈）。 */
+export function sourceFeeSource(config: Extract<CrossChainConfig, { enabled: true }>, source: CrossChainSource | null): string | null {
+  if (source?.cctpFees) return source.cctpFees.source
+  // 舊版 Gateway 的頂層費率只屬於第一條來源鏈
+  if (!source || config.sources[0]?.chainId === source.chainId) return config.fees.cctpFeeSource
+  return null
 }
 
 // ── 自行送出入帳交易（Gateway 停機時的退路；FIX_PLAN FP-3、N-8）────────────────
@@ -234,16 +327,26 @@ export interface SelfSettleConfig {
 }
 
 /**
- * 自行入帳需要的參數。優先用 Gateway 的跨鏈設定（呼叫端須已確認它通過 crossChainConfigProblems 與
- * pinnedCrossChainProblems）；Gateway 停機或設定取不到時改用建置時釘選的值。兩者都沒有回傳 null。
+ * 自行入帳需要的參數。sourceChainId 是那筆燒毀交易所在的來源鏈（決定向 Circle 查詢的 domain）；null 表示用第一條。
+ * 優先用 Gateway 的跨鏈設定（呼叫端須已確認它通過 crossChainConfigProblems 與 pinnedCrossChainProblems；
+ * 有釘選時這條來源鏈另須在釘選清單裡且一致）；Gateway 停機或設定取不到時改用建置時釘選的值。
+ * 都沒有這條來源鏈時回傳 null（不拿別條來源鏈的 domain 去查證明）。
  */
 export function selfSettleConfig(
   gateway: Extract<CrossChainConfig, { enabled: true }> | null,
-  pin: PinnedDeployment | null
+  pin: PinnedDeployment | null,
+  sourceChainId: number | null = null
 ): SelfSettleConfig | null {
   const pinned = pin?.crosschain ?? null
-  const source = gateway?.sources[0] ?? null
-  if (gateway && source) {
+  const pick = <T extends { chainId: number }>(list: T[]): T | null =>
+    (sourceChainId === null ? list[0] : list.find((item) => item.chainId === sourceChainId)) ?? null
+  const source = gateway ? pick(gateway.sources) : null
+  // Gateway 回報的這條來源鏈要通過 Circle 位址與釘選的核對才用；否則退回釘選值
+  const sourcePinOk = source !== null && (() => {
+    const problems = pinnedSourceProblems(source, pin)
+    return problems !== null && problems.length === 0 && sourceCircleProblems(source).length === 0
+  })()
+  if (gateway && source && sourcePinOk) {
     return {
       destinationChainId: gateway.destination.chainId,
       solver: gateway.destination.solver,
@@ -253,12 +356,13 @@ export function selfSettleConfig(
       origin: 'gateway',
     }
   }
-  if (pin && pinned) {
+  const pinnedOne = pinned ? pick(pinned.sources) : null
+  if (pin && pinned && pinnedOne) {
     return {
       destinationChainId: pin.chainId,
       solver: pinned.solver,
-      sourceChainId: pinned.sourceChainId,
-      sourceDomain: pinned.sourceDomain,
+      sourceChainId: pinnedOne.chainId,
+      sourceDomain: pinnedOne.domain,
       attestationApi: pinned.irisUrl,
       origin: 'pinned',
     }

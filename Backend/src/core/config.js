@@ -77,7 +77,8 @@ function loadCrossChainManifest(core) {
 /**
  * 入金周邊合約的 manifest（foundry/script/DeployRouters.s.sol 產生；規格 v3 §13、§14）。
  *   DEPOSIT_ROUTER_MANIFEST  目標鏈的 DepositRouter（<chainId>.deposit-router.json）
- *   SOURCE_ROUTER_MANIFEST   來源鏈的 SourceRouter（<來源 chainId>.source-router.json；需要跨鏈已啟用）
+ *   來源鏈的 SourceRouter 是每條來源鏈各自的設定（舊格式 SOURCE_ROUTER_MANIFEST；新格式
+ *   CROSSCHAIN_SOURCE_<chainId>_ROUTER_MANIFEST），由 crosschainSources.js 讀取與核對。
  * 未設定即停用對應功能。位址與核心／跨鏈 manifest 不一致時啟動即失敗。
  */
 function loadRouterManifest(envName, key, required) {
@@ -92,27 +93,14 @@ function loadRouterManifest(envName, key, required) {
   return m;
 }
 
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-/** manifest 的 Uniswap 區塊；未部署 Zap（swapRouter 為零位址）時為 null */
-function dexOf(m) {
-  if (!m || !m.swapRouter || sameAddr(m.swapRouter, ZERO_ADDRESS)) return null;
-  const has = (a) => a && !sameAddr(a, ZERO_ADDRESS);
-  return {
-    swapRouter: m.swapRouter,
-    weth: m.weth,
-    quoter: has(m.quoter) ? m.quoter : "",
-    testToken: has(m.testToken) ? m.testToken : "",
-    mock: !!m.mockDex,
-  };
-}
+const { parseSources, missingFor: sourcesMissingFor, dexOf } = require("./crosschainSources");
 
 const NODE_ENV = optional("NODE_ENV", "development");
 const isProduction = NODE_ENV === "production";
 const manifest = loadManifest();
 const xManifest = loadCrossChainManifest(manifest);
 const depositRouterManifest = loadRouterManifest("DEPOSIT_ROUTER_MANIFEST", "depositRouter", ["vault"]);
-const sourceRouterManifest = loadRouterManifest("SOURCE_ROUTER_MANIFEST", "sourceRouter", ["tokenMessenger", "destinationDomain", "destinationSolver"]);
 if (depositRouterManifest) {
   if (!manifest) throw new Error("DEPOSIT_ROUTER_MANIFEST 需要同時設定 DEPLOYMENT_MANIFEST");
   if (Number(depositRouterManifest.chainId) !== Number(manifest.chainId)) {
@@ -122,24 +110,15 @@ if (depositRouterManifest) {
     throw new Error("DepositRouter manifest 的 Vault／USDC 與部署 manifest 不同：該 Router 屬於另一個部署");
   }
 }
-if (sourceRouterManifest) {
-  if (!xManifest) throw new Error("SOURCE_ROUTER_MANIFEST 需要同時設定 CROSSCHAIN_MANIFEST");
-  if (!sameAddr(sourceRouterManifest.destinationSolver, xManifest.contracts.solver)) {
-    throw new Error("SourceRouter manifest 的 destinationSolver 不是跨鏈 manifest 的 Solver 合約：該 Router 屬於另一個部署");
-  }
-  if (Number(sourceRouterManifest.destinationDomain) !== Number(xManifest.localDomain)) {
-    throw new Error("SourceRouter manifest 的 destinationDomain 與跨鏈 manifest 的 localDomain 不同");
-  }
-  if (!sameAddr(sourceRouterManifest.tokenMessenger, xManifest.source.tokenMessenger)) {
-    throw new Error("SourceRouter manifest 的 TokenMessenger 與跨鏈 manifest 的來源 TokenMessenger 不同");
-  }
-}
 const gaslessEnabled = optional("GASLESS_ENABLED", "false") === "true";
 
 const chainId = manifest ? Number(manifest.chainId) : int("CHAIN_ID", 84532); // 預設 Base Sepolia（D7）
 if (manifest && process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== chainId) {
   throw new Error(`CHAIN_ID (${process.env.CHAIN_ID}) 與部署 manifest 的 chainId (${chainId}) 不一致`);
 }
+
+// 跨鏈入金的來源鏈清單（規格 v3 §12.10）：舊的單一來源設定對應成只有一條的清單
+const { sources: xSources, legacy: xSourcesLegacy } = parseSources({ env: process.env, xManifest, destinationChainId: chainId });
 
 const contracts = manifest
   ? {
@@ -296,20 +275,17 @@ const config = {
     localDomain: xManifest ? Number(xManifest.localDomain) : null,
     deployBlock: xManifest ? Number(xManifest.deployBlock) : null,
     mockCctp: xManifest ? !!xManifest.mockCctp : false,
-    source: {
-      chainId: int("CROSSCHAIN_SOURCE_CHAIN_ID", 11155111), // Ethereum Sepolia
-      name: optional("CROSSCHAIN_SOURCE_NAME", "Ethereum Sepolia"),
-      domain: xManifest ? Number(xManifest.source.domain) : null,
-      tokenMessenger: xManifest ? xManifest.source.tokenMessenger : "",
-      usdc: optional("CROSSCHAIN_SOURCE_USDC", ""),
-      rpcUrl: optional("CROSSCHAIN_SOURCE_RPC_URL", ""),
-      // 來源鏈的燒毀達到此確認數後 Solver 才墊付。來源鏈重組的風險由 Solver 承擔。
-      confirmations: int("CROSSCHAIN_SOURCE_CONFIRMATIONS", 2),
-      // 起始區塊必須明確指定（與 Indexer 相同的原則）；較早的入金可用 POST /crosschain/deposits 以交易雜湊登記
-      startBlock: process.env.CROSSCHAIN_SOURCE_START_BLOCK ? int("CROSSCHAIN_SOURCE_START_BLOCK", 0) : null,
-      maxRange: int("CROSSCHAIN_SOURCE_MAX_RANGE", 2000),
-      explorerUrl: optional("CROSSCHAIN_SOURCE_EXPLORER", "https://sepolia.etherscan.io"),
-    },
+    // 來源鏈清單（規格 v3 §12.10；格式見 crosschainSources.js）。每條各自的 RPC、USDC、確認數、起始區塊、getLogs 範圍、
+    // 瀏覽器、SourceRouter 與代送 gas 上限。來源鏈的燒毀達到該鏈的確認數後 Solver 才墊付，來源鏈重組的風險由 Solver 承擔。
+    // 起始區塊必須明確指定（與 Indexer 相同的原則）；較早的入金可用 POST /crosschain/deposits 以交易雜湊登記
+    sources: xSources,
+    legacySourceConfig: xSourcesLegacy,
+    // deprecated：第一條來源鏈（只為尚未改寫的呼叫端保留；新程式一律依 chainId 取 sources 中的那一條）
+    source: xSources[0] || null,
+    // 來源鏈 RPC 單一請求的逾時：一條來源鏈的節點沒有回應時，不讓它把同一輪的其他來源鏈拖住太久
+    sourceRpcTimeoutMs: int("CROSSCHAIN_SOURCE_RPC_TIMEOUT_MS", 30000),
+    // 來源鏈 RPC 在啟動時無法核對（例如節點暫時無法連線）時，之後每隔這麼久重試一次核對；核對通過前不使用該來源鏈
+    sourceVerifyRetryMs: int("CROSSCHAIN_SOURCE_VERIFY_RETRY_MS", 30000),
     // Circle 證明服務（Iris）。測試網為 sandbox；主網為 https://iris-api.circle.com
     attestationApi: optional("CCTP_ATTESTATION_API", "https://iris-api-sandbox.circle.com"),
     attestationTimeoutMs: int("CCTP_ATTESTATION_TIMEOUT_MS", 10000),
@@ -345,15 +321,8 @@ const config = {
     deposit: depositRouterManifest
       ? { address: depositRouterManifest.depositRouter, deployBlock: Number(depositRouterManifest.deployBlock), dex: dexOf(depositRouterManifest) }
       : null,
-    source: sourceRouterManifest
-      ? {
-          address: sourceRouterManifest.sourceRouter,
-          chainId: Number(sourceRouterManifest.chainId),
-          usdc: sourceRouterManifest.usdc,
-          deployBlock: Number(sourceRouterManifest.deployBlock),
-          dex: dexOf(sourceRouterManifest),
-        }
-      : null,
+    // 來源鏈的 SourceRouter 在 crosschain.sources[i].router。deprecated：第一個有 Router 的來源鏈
+    source: (xSources.find((s) => s.router) || {}).router || null,
   },
 
   // Gasless（規格 v3 §13）：使用者只簽名，由代送者付 gas 送出交易。代送者沒有任何鏈上特權，
@@ -363,7 +332,7 @@ const config = {
   gasless: {
     enabled: gaslessEnabled,
     deposit: gaslessEnabled && !!depositRouterManifest,
-    burn: gaslessEnabled && !!sourceRouterManifest,
+    burn: gaslessEnabled && xSources.some((s) => s.router),
     withdraw: gaslessEnabled && optional("GASLESS_WITHDRAW_ENABLED", "true") === "true",
     depositMinFee: BigInt(optional("GASLESS_DEPOSIT_MIN_FEE", "10000")), // 0.01 USDC
     burnMinFee: BigInt(optional("GASLESS_BURN_MIN_FEE", "50000")), // 0.05 USDC（來源鏈的 gas 較貴）
@@ -456,17 +425,9 @@ function validate(role) {
   }
 
   if (config.crosschain.enabled) {
-    const x = config.crosschain;
-    const xMissing = [];
-    if (!x.source.rpcUrl) xMissing.push("CROSSCHAIN_SOURCE_RPC_URL");
-    if (!x.source.usdc) xMissing.push("CROSSCHAIN_SOURCE_USDC");
-    if (role === "worker" && x.source.startBlock === null) {
-      xMissing.push("CROSSCHAIN_SOURCE_START_BLOCK（不會自動從最新區塊開始）");
-    }
+    // 清單層級的一致性（chainId／domain 重複、等於目標鏈等）在解析時已檢查；這裡檢查各角色的必填設定
+    const xMissing = sourcesMissingFor(config.crosschain.sources, role);
     if (xMissing.length > 0) throw new Error(`[${role}] 跨鏈已啟用（CROSSCHAIN_MANIFEST），缺少設定: ${xMissing.join(", ")}`);
-    if (x.source.chainId === config.chain.chainId) throw new Error("CROSSCHAIN_SOURCE_CHAIN_ID 不得與目標鏈相同");
-    if (x.source.domain === x.localDomain) throw new Error("跨鏈 manifest 的來源 domain 與本鏈 domain 相同");
-    if (x.source.confirmations < 1) throw new Error("CROSSCHAIN_SOURCE_CONFIRMATIONS 至少為 1");
   }
 
   if (!["safe", "finalized", "latest"].includes(config.indexer.finality)) {
@@ -476,12 +437,6 @@ function validate(role) {
     throw new Error("生產環境不得使用 INDEXER_FINALITY=latest（D20）");
   }
 
-  if (config.routers.source && config.routers.source.chainId !== config.crosschain.source.chainId) {
-    throw new Error(`SourceRouter manifest 的 chainId (${config.routers.source.chainId}) 與 CROSSCHAIN_SOURCE_CHAIN_ID (${config.crosschain.source.chainId}) 不一致`);
-  }
-  if (config.routers.source && config.crosschain.source.usdc && !sameAddr(config.routers.source.usdc, config.crosschain.source.usdc)) {
-    throw new Error("SourceRouter manifest 的 USDC 與 CROSSCHAIN_SOURCE_USDC 不同");
-  }
   if (config.gasless.enabled) {
     const g = config.gasless;
     if (g.depositMinFee < 0n || g.burnMinFee < 0n || g.minAmount <= 0n) throw new Error("GASLESS_*_MIN_FEE 與 GASLESS_MIN_AMOUNT 必須為非負整數");

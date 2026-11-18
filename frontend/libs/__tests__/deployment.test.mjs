@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError } from '../api/errors.ts'
 import { parseMeta } from '../api/validate.ts'
-import { DEFAULT_API_BASE_URL, blockingIssues, parseAppConfig, parseDeploymentPin } from '../config.ts'
+import { DEFAULT_API_BASE_URL, blockingIssues, parseAppConfig, parseDeploymentPin, pinnedSource } from '../config.ts'
 import { chainDeployment, deriveEnvironment, featureAccess, routerPinProblems } from '../environment.ts'
 
 // foundry/deployments/84532*.json 與 11155111.source-router.json
@@ -51,13 +51,10 @@ test('NEXT_PUBLIC_DEPLOYMENT：合法的釘選值（含跨鏈欄位）', () => {
   assert.equal(deployment.weth, null)
   assert.equal(parseDeploymentPin(JSON.stringify({ ...PIN, weth: '0x4200000000000000000000000000000000000006' }), 84532).deployment.weth, '0x4200000000000000000000000000000000000006')
   assert.equal(parseDeploymentPin(JSON.stringify({ ...PIN, weth: '0x42' }), 84532).deployment, null)
+  // 舊格式（單一來源鏈的欄位）解析成只有一條的 sources 清單
   assert.deepEqual(deployment.crosschain, {
     solver: PIN.solver,
-    sourceChainId: 11155111,
-    sourceDomain: 0,
-    sourceTokenMessenger: PIN.sourceTokenMessenger,
-    sourceRouter: PIN.sourceRouter,
-    sourceQuoter: null,
+    sources: [{ chainId: 11155111, domain: 0, tokenMessenger: PIN.sourceTokenMessenger, router: PIN.sourceRouter, quoter: null }],
     irisUrl: 'https://iris-api-sandbox.circle.com',
   })
   // 沒有 Router 與跨鏈欄位的部署
@@ -93,6 +90,57 @@ test('NEXT_PUBLIC_DEPLOYMENT：寫錯時是阻擋性錯誤，不會默默退回�
   const typo = parseDeploymentPin(JSON.stringify({ ...PIN, quotter: PIN.quoter }), 84532)
   assert.equal(typo.issues[0].level, 'warning')
   assert.match(typo.issues[0].message, /quotter/)
+})
+
+// ── 多條來源鏈的釘選（sources[]）──────────────────────────────────────────
+
+const BASE_PIN = { chainId: 84532, vault: PIN.vault, exitManager: PIN.exitManager, registry: PIN.registry, dispute: PIN.dispute, solver: PIN.solver, irisUrl: PIN.irisUrl }
+const SEPOLIA_SOURCE = { chainId: 11155111, domain: 0, tokenMessenger: PIN.sourceTokenMessenger, router: PIN.sourceRouter, quoter: '0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3' }
+const ARB_SOURCE = { chainId: 421614, domain: 3, tokenMessenger: PIN.sourceTokenMessenger }
+
+test('NEXT_PUBLIC_DEPLOYMENT：新格式 sources[] 可列多條來源鏈，順序即釘選順序', () => {
+  const { deployment, issues } = parseDeploymentPin(JSON.stringify({ ...BASE_PIN, sources: [SEPOLIA_SOURCE, ARB_SOURCE] }), 84532)
+  assert.deepEqual(issues, [])
+  assert.deepEqual(deployment.crosschain.sources, [SEPOLIA_SOURCE, { ...ARB_SOURCE, router: null, quoter: null }])
+  assert.equal(pinnedSource(deployment, 421614).domain, 3)
+  assert.equal(pinnedSource(deployment, 1), null)
+  assert.equal(pinnedSource(null, 421614), null)
+  // 新舊格式解析出相同的結構
+  const legacy = parseDeploymentPin(JSON.stringify(PIN), 84532).deployment.crosschain.sources
+  const modern = parseDeploymentPin(JSON.stringify({ ...BASE_PIN, sources: [{ chainId: 11155111, domain: 0, tokenMessenger: PIN.sourceTokenMessenger, router: PIN.sourceRouter }] }), 84532)
+  assert.deepEqual(modern.deployment.crosschain.sources, legacy)
+  // sources[] 裡拼錯的欄位：警告
+  const typo = parseDeploymentPin(JSON.stringify({ ...BASE_PIN, sources: [{ ...ARB_SOURCE, routr: PIN.sourceRouter }] }), 84532)
+  assert.equal(typo.issues[0].level, 'warning')
+  assert.match(typo.issues[0].message, /sources\[0\]\.routr/)
+})
+
+test('NEXT_PUBLIC_DEPLOYMENT：新舊格式並存、sources 寫錯都是阻擋性錯誤', () => {
+  const bad = [
+    // 新舊並存：不猜哪一份才對
+    { ...BASE_PIN, sources: [SEPOLIA_SOURCE], sourceChainId: 11155111 },
+    { ...BASE_PIN, sources: [SEPOLIA_SOURCE], sourceRouter: PIN.sourceRouter },
+    { ...BASE_PIN, sources: [] },
+    { ...BASE_PIN, sources: {} },
+    { ...BASE_PIN, sources: ['x'] },
+    { ...BASE_PIN, sources: [{ ...ARB_SOURCE, chainId: 0 }] },
+    { ...BASE_PIN, sources: [{ ...ARB_SOURCE, domain: -1 }] },
+    { ...BASE_PIN, sources: [{ ...ARB_SOURCE, tokenMessenger: undefined }] },
+    { ...BASE_PIN, sources: [{ ...ARB_SOURCE, router: '0x1234' }] },
+    { ...BASE_PIN, sources: [{ ...ARB_SOURCE, quoter: '0x0000000000000000000000000000000000000000' }] },
+    // 重複的鏈或 domain、來源鏈等於目標鏈
+    { ...BASE_PIN, sources: [ARB_SOURCE, ARB_SOURCE] },
+    { ...BASE_PIN, sources: [SEPOLIA_SOURCE, { ...ARB_SOURCE, domain: 0 }] },
+    { ...BASE_PIN, sources: [{ ...ARB_SOURCE, chainId: 84532 }] },
+    // 有 sources 卻沒有 Solver
+    { ...BASE_PIN, solver: undefined, sources: [ARB_SOURCE] },
+  ]
+  for (const pin of bad) {
+    const config = configWith(pin)
+    assert.equal(config.deployment, null, JSON.stringify(pin))
+    assert.equal(blockingIssues(config)[0]?.key, 'NEXT_PUBLIC_DEPLOYMENT', JSON.stringify(pin))
+  }
+  assert.match(parseDeploymentPin(JSON.stringify(bad[0]), 84532).issues[0].message, /sourceChainId/)
 })
 
 test('環境：有釘選且 /meta 一致 → ready（標示已釘選）', () => {

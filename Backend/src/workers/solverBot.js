@@ -12,6 +12,9 @@
 // 重送安全：每一輪都先讀鏈上的 intent 狀態再決定動作。交易結果未知（逾時、回應遺失）時不改狀態，
 // 下一輪讀到 FRONTED 就補記，讀到 NONE 才會再送；合約以 intentId 去重，同一筆不會墊付兩次。
 // 未設定 SOLVER_KEY 時不啟動；入金仍會在 Circle 證明後由 cctpRelayer 直接入帳。
+//
+// 多條來源鏈（規格 v3 §12.10）：每條來源鏈各取一批、各自讀 head；一條來源鏈的 RPC 出錯只略過那一條的入金。
+// 墊付交易都在目標鏈、由同一把 SOLVER_KEY 送出，因此仍在同一個迴圈內依序送出（不會互搶 nonce）。
 
 "use strict";
 
@@ -99,8 +102,8 @@ async function processDeposit(prisma, d, ctx) {
   });
   if (older) return skip(prisma, d, "DUPLICATE_INTENT");
 
-  // 2. 來源鏈確認數與是否仍在主鏈
-  if (ctx.sourceHead - Number(d.sourceBlockNumber) < x.source.confirmations) return "waiting";
+  // 2. 來源鏈確認數與是否仍在主鏈（確認數依該筆的來源鏈）
+  if (ctx.sourceHead - Number(d.sourceBlockNumber) < ctx.src.confirmations) return "waiting";
   const canonical = await crosschain.isSourceCanonical(d);
   if (canonical === null) return note(prisma, d, "source chain state unknown");
   if (canonical === false) {
@@ -108,7 +111,7 @@ async function processDeposit(prisma, d, ctx) {
     // 否則標為 REORGED。之後若交易再次被納入，來源鏈監看或重新登記會把它恢復為 DETECTED。
     let r;
     try {
-      r = await crosschain.ingestTransaction(prisma, d.sourceTxHash);
+      r = await crosschain.ingestTransaction(prisma, d.sourceTxHash, d.sourceChainId);
     } catch (e) {
       return note(prisma, d, `source chain state unknown: ${e.shortMessage || e.message}`);
     }
@@ -193,29 +196,36 @@ async function runOnce() {
   if (!wallet) return { disabled: true, reason: "SOLVER_KEY not set" };
   const prisma = getPrisma();
   const out = { fronted: 0, skipped: 0, waiting: 0, recovered: 0, errors: 0 };
+  const sourceErrors = [];
 
-  const rows = await prisma.crossChainDeposit.findMany({
-    where: { status: "DETECTED", eligible: true, frontSkipReason: null },
-    orderBy: { createdAt: "asc" },
-    take: BATCH,
-  });
-  if (rows.length === 0) return out;
-
-  let sourceHead;
-  try {
-    sourceHead = await crosschain.getSourceProvider().getBlockNumber();
-  } catch (e) {
-    return { ...out, error: `source head unknown: ${e.shortMessage || e.message}` };
-  }
-
-  for (const d of rows) {
+  for (const src of crosschain.sources()) {
+    const rows = await prisma.crossChainDeposit.findMany({
+      where: { sourceChainId: src.chainId, status: "DETECTED", eligible: true, frontSkipReason: null },
+      orderBy: { createdAt: "asc" },
+      take: BATCH,
+    });
+    if (rows.length === 0) continue;
+    if (!(await crosschain.ensureSource(src.chainId))) {
+      sourceErrors.push(`${src.chainId}: source chain ${crosschain.sourceState(src.chainId).status}`);
+      continue;
+    }
+    let sourceHead;
     try {
-      out[await processDeposit(prisma, d, { wallet, sourceHead })]++;
+      sourceHead = await crosschain.getSourceProvider(src.chainId).getBlockNumber();
     } catch (e) {
-      out.errors++;
-      log("error", "solver-bot", "deposit processing failed", { id: d.id, error: e.message });
+      sourceErrors.push(`${src.chainId}: source head unknown: ${e.shortMessage || e.message}`);
+      continue; // 只略過這條來源鏈
+    }
+    for (const d of rows) {
+      try {
+        out[await processDeposit(prisma, d, { wallet, sourceHead, src })]++;
+      } catch (e) {
+        out.errors++;
+        log("error", "solver-bot", "deposit processing failed", { id: d.id, error: e.message });
+      }
     }
   }
+  if (sourceErrors.length > 0) out.error = sourceErrors.join("; ");
   return out;
 }
 

@@ -142,6 +142,23 @@ function parseIndexer(value: unknown, requestId: string | null): MetaIndexer {
   }
 }
 
+/** chainId 清單（多來源鏈版本的 /meta 欄位）；沒有或不是陣列時為 null，不合法的項目略過。 */
+function chainIdList(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null
+  return value.filter((id): id is number => isCount(id) && id > 0)
+}
+
+/**
+ * 某條來源鏈是否有這項周邊功能（免 gas 燒毀、跨鏈 Zap）。
+ * 布林值為 false 時一律停用；有 chainId 清單時以清單為準；舊版 Gateway 沒有清單時，布林值只代表第一條來源鏈
+ * （與舊版 Gateway 只有一條來源鏈的行為相同）。
+ */
+export function sourceFeatureEnabled(flag: boolean | undefined, chainIds: number[] | null | undefined, chainId: number, isFirstSource: boolean): boolean {
+  if (flag !== true) return false
+  if (Array.isArray(chainIds)) return chainIds.includes(chainId)
+  return isFirstSource
+}
+
 export function parseMeta(body: unknown, requestId: string | null = null): Meta {
   const rec = asRecord(body, 'meta', requestId)
   const chainId = rec.chainId
@@ -186,9 +203,14 @@ export function parseMeta(body: unknown, requestId: string | null = null): Meta 
     features: {
       crosschain: crosschain ? crosschain.enabled === true : null,
       gasless: gasless
-        ? { deposit: gasless.enabled === true && gasless.deposit === true, burn: gasless.enabled === true && gasless.burn === true, withdraw: gasless.enabled === true && gasless.withdraw === true }
+        ? {
+            deposit: gasless.enabled === true && gasless.deposit === true,
+            burn: gasless.enabled === true && gasless.burn === true,
+            withdraw: gasless.enabled === true && gasless.withdraw === true,
+            burnSourceChainIds: chainIdList(gasless.burnSourceChainIds),
+          }
         : null,
-      zap: zap ? { destination: zap.destination === true, source: zap.source === true } : null,
+      zap: zap ? { destination: zap.destination === true, source: zap.source === true, sourceChainIds: chainIdList(zap.sourceChainIds) } : null,
     },
     timelock: governance && typeof governance.timelock === 'boolean' ? governance.timelock : null,
     indexer: parseIndexer(rec.indexer, requestId),

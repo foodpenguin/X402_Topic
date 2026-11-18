@@ -63,7 +63,11 @@ function ownQueue(name) {
     return next;
   };
 }
-const queueOf = (kind) => (kind === KIND.BURN ? ownQueue("source") : gasless.hasDedicatedRelayer() ? ownQueue("destination") : withSender);
+// 來源鏈各自一條佇列（各鏈的代送者 nonce 互不相干；規格 v3 §12.10）
+const queueOf = (r) => (r.kind === KIND.BURN ? ownQueue(`source:${r.chainId}`) : gasless.hasDedicatedRelayer() ? ownQueue("destination") : withSender);
+
+/** 請求所屬的處理批次：出金、入金各一批，代送燒毀每條來源鏈一批 */
+const laneOf = (r) => (r.kind === KIND.BURN ? `${KIND.BURN}:${r.chainId}` : r.kind);
 
 // 錯誤訊息會經 API 對外顯示：去掉可能含金鑰的網址
 const errText = (e) => shortMessage(e).slice(0, 300);
@@ -104,7 +108,7 @@ const confirm = (prisma, r, d) =>
 /** 這筆請求在鏈上的「是否已使用」：true／false／null（未知） */
 function consumed(r, blockTag) {
   if (r.kind === KIND.WITHDRAW) return chain.isNonceUsed(r.account, Number(r.authNonce), blockTag);
-  return gasless.authorizationState(r.kind, r.account, r.authNonce, blockTag);
+  return gasless.authorizationState(r, r.account, r.authNonce, blockTag);
 }
 
 /**
@@ -295,7 +299,7 @@ const shouldWait = (r) => r.attempts > 0 && r.lastCheckedAt && Date.now() - r.la
 
 /** 授權已被使用：確認是哪一筆交易 */
 async function resolveConsumed(prisma, r) {
-  const t = gasless.target(r.kind);
+  const t = gasless.target(r);
   if (r.txHash) {
     try {
       const receipt = await t.provider.getTransactionReceipt(r.txHash);
@@ -304,9 +308,9 @@ async function resolveConsumed(prisma, r) {
       return "unknown";
     }
   }
-  const head = await gasless.latestBlock(r.kind);
+  const head = await gasless.latestBlock(r);
   if (!head) return "unknown";
-  const ev = await gasless.findRelayEvent(r.kind, r, head.number);
+  const ev = await gasless.findRelayEvent(r, r, head.number);
   if (ev === null) return "unknown";
   if (ev) {
     return confirm(prisma, r, {
@@ -314,7 +318,7 @@ async function resolveConsumed(prisma, r) {
       blockNumber: BigInt(ev.blockNumber),
       relayer: ev.relayer,
       rawTx: null,
-      external: ev.relayer !== gasless.relayerAddress(r.kind), // 上一輪結果未知的交易也是本服務送出的
+      external: ev.relayer !== gasless.relayerAddress(r), // 上一輪結果未知的交易也是本服務送出的
     });
   }
   // 授權已被使用，但 Router 沒有對應的事件：使用者在代幣合約上取消了授權（cancelAuthorization）。
@@ -329,16 +333,18 @@ async function resolveConsumed(prisma, r) {
 }
 
 async function processTransfer(prisma, r, parked) {
-  const t = gasless.target(r.kind);
+  const t = gasless.target(r);
   if (!t) return "skipped"; // 設定已移除該 Router
+  // 該來源鏈未通過核對（RPC 讀不到）或已停用：不讀也不送，等核對通過
+  if (r.kind === KIND.BURN && !(await gasless.ensureBurnRouter(r.chainId))) return "skipped";
   // 先取區塊，再以同一個區塊高度讀狀態：時間與狀態來自同一個視圖
-  const head = await gasless.latestBlock(r.kind);
+  const head = await gasless.latestBlock(r);
   if (!head) return "unknown";
   const used = await consumed(r, head.number);
   if (used === null) return "unknown";
   if (used) return resolveConsumed(prisma, r);
 
-  const relayer = gasless.getRelayer(r.kind);
+  const relayer = gasless.getRelayer(r);
   let sent = await settleSent(prisma, r, t.provider, relayer.address, head);
   if (sent === "replaced") {
     r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
@@ -350,15 +356,15 @@ async function processTransfer(prisma, r, parked) {
     return "expired";
   }
   if (shouldWait(r)) return "skipped";
-  if (parked[r.kind]) {
+  if (parked[laneOf(r)]) {
     await touch(prisma, r, { lastError: "gas price is above the configured limit; waiting" });
     return "skipped";
   }
 
-  const router = gasless.getRouter(r.kind, relayer);
+  const router = gasless.getRouter(r, relayer);
   const p = r.params;
   const auth = { from: r.account, amount: r.amount, validAfter: r.validAfter, validBefore: r.validBefore, v: p.v, r: p.r, s: p.s };
-  return queueOf(r.kind)(async () => {
+  return queueOf(r)(async () => {
     // 排隊期間可能已被別人送出，或另一個行程已經送出
     const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
     if (!fresh || fresh.status !== "QUEUED") return "skipped";
@@ -448,7 +454,7 @@ async function processWithdraw(prisma, r, parked) {
   const method = w.role === "provider" ? "providerWithdrawFor" : "userWithdrawFor";
   const deadline = Math.floor(w.deadline.getTime() / 1000);
   const p = r.params;
-  return queueOf(KIND.WITHDRAW)(async () => {
+  return queueOf({ kind: KIND.WITHDRAW })(async () => {
     const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
     if (!fresh || fresh.status !== "QUEUED") return "skipped";
     if ((await consumed(r)) !== false) return "unknown";
@@ -480,10 +486,12 @@ async function verifyFinality(prisma) {
       }
       continue;
     }
-    const chainKey = r.kind === KIND.BURN ? KIND.BURN : KIND.DEPOSIT;
-    if (finals[chainKey] === undefined) finals[chainKey] = await gasless.finalBlock(chainKey);
+    // 目標鏈（入金與出金）共用一個 finality 高度；來源鏈各自依該鏈的確認數
+    const chainKey = r.kind === KIND.BURN ? `${KIND.BURN}:${r.chainId}` : KIND.DEPOSIT;
+    if (r.kind === KIND.BURN && !gasless.target(r)) continue; // 設定已移除該來源鏈的 Router
+    if (finals[chainKey] === undefined) finals[chainKey] = await gasless.finalBlock(r.kind === KIND.BURN ? r : KIND.DEPOSIT);
     if (finals[chainKey] === null || BigInt(finals[chainKey]) < r.blockNumber) continue;
-    const provider = r.kind === KIND.WITHDRAW ? chain.getProvider() : gasless.target(r.kind).provider;
+    const provider = r.kind === KIND.WITHDRAW ? chain.getProvider() : gasless.target(r).provider;
     let receipt;
     try {
       receipt = await provider.getTransactionReceipt(r.txHash);
@@ -536,22 +544,30 @@ async function runOnce() {
 
   // gas 價格高於上限的鏈：這一輪不送新的交易（仍會結案已上鏈或過期的請求）
   const parked = {};
-  // 各種請求各取一批：某一條鏈的 RPC 出問題時，不會把另一條鏈的請求擋在後面
-  for (const kind of [KIND.WITHDRAW, KIND.DEPOSIT, KIND.BURN]) {
+  // 各批各取一批：出金、入金、每條來源鏈的燒毀。某一條鏈的 RPC 出問題時，不會把另一條鏈的請求擋在後面
+  const lanes = [
+    { key: KIND.WITHDRAW, where: { kind: KIND.WITHDRAW }, ref: KIND.WITHDRAW },
+    { key: KIND.DEPOSIT, where: { kind: KIND.DEPOSIT }, ref: KIND.DEPOSIT },
+  ];
+  // 代送燒毀：每條來源鏈一批（含設定已移除 Router 的舊請求所在的鏈，那些請求會被略過、不會被送出）
+  const burnChains = await prisma.relayRequest.findMany({ where: { kind: KIND.BURN, status: { in: OPEN } }, distinct: ["chainId"], select: { chainId: true } });
+  for (const { chainId } of burnChains) lanes.push({ key: `${KIND.BURN}:${chainId}`, where: { kind: KIND.BURN, chainId }, ref: { kind: KIND.BURN, chainId } });
+
+  for (const lane of lanes) {
     const rows = await prisma.relayRequest.findMany({
-      where: { kind, status: { in: OPEN } },
+      where: { ...lane.where, status: { in: OPEN } },
       orderBy: [{ lastCheckedAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
       take: BATCH,
     });
     if (rows.length === 0) continue;
-    parked[kind] = (await gasless.gasAboveLimit(kind)) !== false; // 未知時也先不送
+    parked[lane.key] = (await gasless.gasAboveLimit(lane.ref)) !== false; // 未知時也先不送
     for (const r of rows) {
       let result;
       try {
-        result = kind === KIND.WITHDRAW ? await processWithdraw(prisma, r, parked) : await processTransfer(prisma, r, parked);
+        result = r.kind === KIND.WITHDRAW ? await processWithdraw(prisma, r, parked) : await processTransfer(prisma, r, parked);
       } catch (e) {
         result = "errors";
-        log("error", "gasless-relayer", "request processing failed", { id: r.id, kind: r.kind, error: e.message });
+        log("error", "gasless-relayer", "request processing failed", { id: r.id, kind: r.kind, chainId: r.chainId, error: e.message });
       }
       out[result]++;
       // 沒有結果的請求也要更新檢查時間，讓佇列輪轉（否則一直排在最前面）

@@ -23,6 +23,7 @@ import {
   selfSettleConfig,
   selfSettleRequest,
   selfSettleTxHash,
+  sourceCircleProblems,
 } from '../crosschain/index.ts'
 import { parseDeploymentPin } from '../config.ts'
 import { fetchCircleProof } from '../crosschain/proof.ts'
@@ -291,31 +292,32 @@ test('crossChainConfigProblems：Gateway 回報的位址必須與前端固定的
   const scope = { chainId: 84532, vault: VAULT_ADDR.toLowerCase() }
   assert.deepEqual(crossChainConfigProblems(good(), scope), [])
 
-  // 被換掉的 TokenMessenger（使用者會對它 approve）或 USDC
-  const evilMessenger = good()
-  evilMessenger.sources[0].tokenMessenger = TOKEN
-  assert.equal(crossChainConfigProblems(evilMessenger, scope).length, 1)
-  const evilToken = good()
-  evilToken.sources[0].usdc = TOKEN
-  assert.equal(crossChainConfigProblems(evilToken, scope).length, 1)
-  const wrongDomain = good()
-  wrongDomain.sources[0].domain = 3
-  assert.equal(crossChainConfigProblems(wrongDomain, scope).length, 1)
+  // 被換掉的 TokenMessenger（使用者會對它 approve）或 USDC：只停用那一條來源鏈（每條來源鏈各自核對）
+  const source = () => good().sources[0]
+  assert.deepEqual(sourceCircleProblems(source()), [])
+  assert.equal(sourceCircleProblems({ ...source(), tokenMessenger: TOKEN }).length, 1)
+  assert.equal(sourceCircleProblems({ ...source(), usdc: TOKEN }).length, 1)
+  assert.equal(sourceCircleProblems({ ...source(), domain: 3 }).length, 1)
+  // Arbitrum Sepolia（domain 3）是已知的 Circle 來源鏈
+  assert.deepEqual(sourceCircleProblems({ ...source(), chainId: 421614, domain: 3, usdc: '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d' }), [])
+  assert.equal(sourceCircleProblems({ ...source(), chainId: 421614, domain: 0 }).length, 2, 'domain 與 USDC 都不符')
+  // 前端不認得的公開鏈：無法核對就不放行
+  assert.equal(sourceCircleProblems({ ...source(), chainId: 10 }).length, 1)
 
   // 設定屬於另一個部署
   assert.equal(crossChainConfigProblems(good(), { chainId: 84532, vault: TOKEN }).length, 1)
   assert.equal(crossChainConfigProblems(good(), { chainId: 8453, vault: VAULT_ADDR }).length, 1)
-
-  // 前端不認得的公開鏈：無法核對就不放行
-  const unknown = good()
-  unknown.sources[0].chainId = 421614
-  assert.equal(crossChainConfigProblems(unknown, scope).length, 1)
+  // 來源鏈的問題不影響整體核對
+  const evil = good()
+  evil.sources[0].tokenMessenger = TOKEN
+  assert.deepEqual(crossChainConfigProblems(evil, scope), [])
 
   // 本機測試鏈（每次重新部署的模擬合約）沒有固定位址，不比對
   const local = good()
   local.destination = { chainId: 31337, domain: 6, solver: SOLVER, vault: VAULT_ADDR, usdc: TOKEN }
-  local.sources[0] = { ...local.sources[0], chainId: 31338, usdc: TOKEN, tokenMessenger: TOKEN }
   assert.deepEqual(crossChainConfigProblems(local, { chainId: 31337, vault: VAULT_ADDR }), [])
+  assert.deepEqual(sourceCircleProblems({ ...source(), chainId: 31338, usdc: TOKEN, tokenMessenger: TOKEN }), [])
+  assert.deepEqual(sourceCircleProblems({ ...source(), chainId: 31339, domain: 3, usdc: TOKEN, tokenMessenger: TOKEN }), [])
 })
 
 // ── Gateway 停機時自行入帳（FIX_PLAN FP-3、N-8）──────────────────────────────

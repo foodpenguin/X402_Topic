@@ -1430,3 +1430,36 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 後端單元測試偶發失敗的調查（只回報，沒有改任何測試）：在 `Backend/` 連跑 10 次 `node --test "test/unit/*.test.js"`（Windows），8 次 199／199，2 次（第 2、7 次）各有 1 項失敗，都是同一項：`sdk.test.js` 的「FileStore（後續第 8 項）：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）」，錯誤是最後一個斷言 `no lock, breaker or moved file is left behind`：留下 `<憑證雜湊>.lock.break` 一個檔案（「同時只有一個進入臨界區」的斷言通過了）。兩次留下的是不同的雜湊，也就是 300 次迭代中不同的一次。這是 FileStore 的鎖壓力測試，與這次的改動無關（之前在這個分支也看到過一次 sdk.test.js 失敗 1 項，當時沒看是哪一項，很可能就是它）。原因沒有查，也沒有修。
 
 重跑的結果（本機，F3 之後）：Backend `npm test` 201／201；`x05-agent-loop` 12／12；`agent-mcp` `npm test` 71 通過、1 跳過（Windows 檔案權限）、`npm run test:int` 12／12；frontend `npm test` 258／258。
+
+## 18. 交付紀錄：跨鏈入金支援多條來源鏈（2026-11-18）
+
+範圍：使用者決定的方向——跨鏈入金除 Ethereum Sepolia（11155111，CCTP domain 0）外加上 Arbitrum Sepolia（421614，domain 3），兩條同時可用；目標鏈仍是 Base Sepolia。規則見[協議規格 §12.10](Backend/docs/Protocol_Spec_v3.md)。另依協調者回報的測試網部署問題修正 `deploy-routers.js`（gas 低估、模擬階段寫出的 manifest、Arbitrum 的 `block.number`）。
+
+```text
+任務 ID／負責人：TASK-XC-06（本節新增）／Claude
+狀態：本機已驗證；**測試網未驗證**（Arbitrum Sepolia 的入金、代送燒毀、跨鏈 Zap 都還沒有實跑）。未 push、未合併。
+基準 commit、既有未提交變更與執行環境：分支 worktree-agent-a236340fc40dd6b1d，基準 6509050；本機 Docker 測試容器（x402-mvp-test）、anvil（31337、31338、31339）
+相依任務完成證據：§14（TASK-XC-01～05）、§15（Gasless、Zap）
+API／ABI／簽名／schema 相容性：合約、ABI、簽名、DB schema 都不變；API 只新增欄位與選填參數，舊欄位保留一個版本並標為 deprecated；新增錯誤碼 40055、40056、50303
+歷史資料與未完成義務處理：CrossChainDeposit、CrossChainCursor、RelayRequest 原本就以來源鏈 chainId 為鍵，既有資料都屬於 11155111；舊游標 id（11155111:<solver>）在新格式下沿用；不需要 migration
+遷移／恢復演練結果：舊格式的設定不改即可啟動（x01～x05 以舊格式執行）；改成新格式後沿用同一個資料庫
+```
+
+| 項目 | 內容 | 狀態 | 證據 | 未完成／限制 |
+|------|------|------|------|------|
+| XC-06a | 設定：來源鏈清單（`CROSSCHAIN_SOURCES` ＋ `CROSSCHAIN_SOURCE_<chainId>_*`），舊格式對應成一條；啟動驗證 | 本機已驗證 | `Backend/src/core/crosschainSources.js`；`test/unit/crosschain-sources.test.js`（8 項：舊格式、新格式、各種錯誤） | — |
+| XC-06b | workers：每條來源鏈各自的游標、監看迴圈；Solver 墊付與代送燒毀依來源鏈分批；來源鏈 RPC 逾時；啟動時 RPC 讀不到的來源鏈暫停使用並重試 | 本機已驗證 | `x06-crosschain-multi-source.test.js`（4 項）：兩條來源鏈各燒一筆只入帳一次、游標分開、一條 RPC 停掉另一條照常、啟動時 RPC 讀不到不擋啟動、Solver 未登記 domain 拒絕啟動 | 代送燒毀與跨鏈 Zap 在第二條來源鏈沒有整合測試（harness 只在第一條部署 SourceRouter）；cctpRelayer 仍是單一迴圈（只在少數重組檢查讀來源鏈） |
+| XC-06c | API 與 OpenAPI：`sources[]` 的狀態與費率、`burns[]`、`zap.sources[]`、`/meta` 的來源鏈清單；`sourceChainId` | 本機已驗證 | `npm run openapi:check`；x06 的設定與錯誤碼測試；x01～x05 在舊格式下通過 | `Gateway_interface.yaml` 第 447 行有一個既有的 YAML 語法問題（flow mapping 內的 `{address}`），不是這次造成的，沒有修 |
+| XC-06d | 前端：入金頁選擇來源鏈、錢包切換到所選來源鏈、釘選多條來源鏈（舊格式仍可讀）、Arbitrum Sepolia | 本機已驗證（單元測試與建置） | `frontend`：`npm test` 293／293、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過；見 `frontend/docs/CHANGELOG.md` 2026-11-18 | 沒有瀏覽器實看、沒有錢包實測、沒有對新版 Gateway 執行 `npm run test:gateway` |
+| XC-06e | 腳本：`lib.js` 加 `arbitrumSepolia`；`deploy-routers.js --source`；`deploy-solver.js --add-source`；`setup-env.js` 產生多來源設定；`preflight.js`、`fund.js` 支援 Arbitrum Sepolia；`deploy.js` 封存每條來源鏈的 Router manifest | 未執行（只寫程式） | `node --check`；`test/unit/forge-deploy.test.js`（4 項） | **沒有執行任何會送交易的模式**；`deploy-solver.js --add-source arbitrumSepolia` 與 `deploy-routers.js --source arbitrumSepolia` 待協調者在測試網執行 |
+| XC-06f | 部署流程修正：forge 低估 gas → 以節點的 `eth_estimateGas` 算 `--gas-estimate-multiplier`（或 `--gas-multiplier`）；廣播後以收據確認合約有程式碼，`deployBlock` 改為收據的區塊號（L2），失敗即刪除 manifest；既有 manifest 指向沒有程式碼的位址時不略過 | 單元測試 | `Backend/scripts/testnet/forge-deploy.js`；`forge-deploy.test.js` | 沒有在測試網實跑；DeploySolver 的 manifest 仍用 `block.number`（只部署在 Base，L2 區塊號正確） |
+| XC-06g | testnet 驗收腳本 t02、t04、t05 可用 `--source arbitrumSepolia` 指定來源鏈（續跑紀錄與證據檔依來源鏈分開） | 未執行（只改程式） | `node --check` | soak.js 仍只用 Ethereum Sepolia |
+| XC-06h | 參考 SDK 的代送燒毀：依 `deployment.source.chainId` 取 `burns[]` 並送 `sourceChainId` | 未測 | — | 沒有測試涵蓋 SDK 的 gasless-burn |
+
+重跑的結果（本機）：Backend `npm test` 224／224（含 abis:check、openapi:check；新增單元測試 12 項）；`npm run test:int` 183／183（含 x01～x05 在舊的單一來源設定下全部通過，與新增的 x06 雙來源 4 項）；frontend `npm test` 293／293、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過；`forge build` 通過（只改了腳本註解）。x03 與 x04 各有一個 `/meta` 的 deepEqual 斷言因新增欄位（`burnSourceChainIds`、`sourceChainIds`）而更新。
+
+風險與待決定：
+
+- Arbitrum 的「確認數」：`setup-env.js` 寫 240（約 1 分鐘）。這是 Gateway 參考 Solver 的風控，不是最終性；排序器軟確認之後仍可能因 L1 重組改變，損失由墊付的 Solver 承擔。是否改用 `safe`／`finalized` 標籤（Arbitrum Sepolia 的 safe 落後約 12 分鐘）待決定。
+- 啟動驗證的選擇：設定錯誤與 Solver 未登記 domain 一律拒絕啟動；只有「來源鏈 RPC 讀不到」不擋啟動（該來源鏈 unverified、暫停使用、定期重試）。
+- `AGENTS.md` D11 仍寫「當前測試網路徑為 Ethereum Sepolia 到 Base Sepolia」；這次沒有改規範文件，需要時由使用者更新。

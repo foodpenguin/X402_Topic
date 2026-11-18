@@ -25,6 +25,28 @@ function assertEnabled() {
   if (!crosschain.enabled()) throw new ApiError("FEATURE_DISABLED", "Cross-chain deposits are not enabled on this deployment");
 }
 
+/**
+ * 請求指定的來源鏈（規格 v3 §12.10）。只有一條來源鏈時可省略；多條時必填。
+ * @returns {object} config.crosschain.sources 的一項
+ */
+function resolveSource(sourceChainId) {
+  const list = crosschain.sources();
+  if (sourceChainId === undefined || sourceChainId === null || sourceChainId === "") {
+    if (list.length === 1) return list[0];
+    throw new ApiError("SOURCE_CHAIN_REQUIRED", undefined, { sourceChainIds: list.map((s) => s.chainId) });
+  }
+  const src = /^[0-9]{1,15}$/.test(String(sourceChainId)) ? crosschain.getSource(Number(sourceChainId)) : null;
+  if (!src) throw new ApiError("UNKNOWN_SOURCE_CHAIN", undefined, { sourceChainIds: list.map((s) => s.chainId) });
+  return src;
+}
+
+/** 需要讀該來源鏈 RPC 的請求：來源鏈未通過核對時回 503（不改任何狀態） */
+async function assertSourceReady(src) {
+  if (await crosschain.ensureSource(src.chainId)) return;
+  const st = crosschain.sourceState(src.chainId);
+  throw new ApiError("SOURCE_CHAIN_UNAVAILABLE", undefined, { sourceChainId: src.chainId, status: st.status, reason: st.reason });
+}
+
 /** 參考 Solver 目前能否墊付（鏈上狀態；未知時 available=false 並標示原因） */
 async function solverStatus() {
   const x = config.crosschain;
@@ -53,7 +75,8 @@ async function solverStatus() {
 async function getConfig() {
   const x = config.crosschain;
   if (!x.enabled) return { enabled: false };
-  const [fees, rates, solver] = await Promise.all([crosschain.getFees(), cctp.getFeeRates(), solverStatus()]);
+  const [fees, solver, ...rates] = await Promise.all([crosschain.getFees(), solverStatus(), ...x.sources.map((s) => cctp.getFeeRates(s.domain))]);
+  const first = rates[0];
   return {
     enabled: true,
     destination: {
@@ -65,23 +88,32 @@ async function getConfig() {
       messageTransmitter: ethers.getAddress(x.messageTransmitter),
       tokenMessenger: ethers.getAddress(x.tokenMessenger),
     },
-    sources: [
-      {
-        chainId: x.source.chainId,
-        name: x.source.name,
-        domain: x.source.domain,
-        usdc: ethers.getAddress(x.source.usdc),
-        tokenMessenger: ethers.getAddress(x.source.tokenMessenger),
-        confirmations: x.source.confirmations,
-        explorerUrl: x.source.explorerUrl,
-      },
-    ],
+    // 每條來源鏈一筆（規格 v3 §12.10），順序即設定順序；只有一條時請求可省略 sourceChainId。
+    // status 不是 ok 的來源鏈暫不可用（RPC 未通過核對或已停用），reason 說明原因
+    sources: x.sources.map((s, i) => {
+      const st = crosschain.sourceState(s.chainId);
+      return {
+        chainId: s.chainId,
+        name: s.name,
+        domain: s.domain,
+        usdc: ethers.getAddress(s.usdc),
+        tokenMessenger: ethers.getAddress(s.tokenMessenger),
+        confirmations: s.confirmations,
+        explorerUrl: s.explorerUrl,
+        available: st.status === "ok",
+        status: st.status,
+        reason: st.status === "ok" ? null : st.reason,
+        sourceRouter: s.router ? ethers.getAddress(s.router.address) : null,
+        cctpFees: { fastFeeBps: rates[i].fastFeeBps, standardFeeBps: rates[i].standardFeeBps, source: rates[i].source },
+      };
+    }),
     fees: {
       platformFeeBps: fees ? fees.platformFeeBps : null,
       solverSpreadBps: fees ? fees.solverSpreadBps : null,
-      cctpFastFeeBps: rates.fastFeeBps,
-      cctpStandardFeeBps: rates.standardFeeBps,
-      cctpFeeSource: rates.source,
+      // deprecated：第一條來源鏈的 Circle 費率；多條來源鏈時請用 sources[].cctpFees
+      cctpFastFeeBps: first.fastFeeBps,
+      cctpStandardFeeBps: first.standardFeeBps,
+      cctpFeeSource: first.source,
     },
     finality: { fast: x.fastFinalityThreshold, standard: x.standardFinalityThreshold },
     solver,
@@ -99,13 +131,13 @@ async function getConfig() {
 async function getQuote({ amount, mode = "solver", sourceChainId }) {
   assertEnabled();
   const x = config.crosschain;
-  if (sourceChainId !== undefined && Number(sourceChainId) !== x.source.chainId) throw new ApiError("UNSUPPORTED_CHAIN");
+  const src = resolveSource(sourceChainId);
   if (!/^[0-9]+$/.test(String(amount || "")) || BigInt(amount) <= 0n) throw new ApiError("INVALID_AMOUNT");
   if (!["solver", "fast"].includes(mode)) throw new ApiError("BAD_REQUEST", "mode must be 'solver' or 'fast'");
   const a = BigInt(amount);
   if (a > 10n ** 15n) throw new ApiError("INVALID_AMOUNT");
 
-  const [fees, rates, solver] = await Promise.all([crosschain.getFees(), cctp.getFeeRates(), solverStatus()]);
+  const [fees, rates, solver] = await Promise.all([crosschain.getFees(), cctp.getFeeRates(src.domain), solverStatus()]);
   if (!fees) throw new ApiError("CHAIN_UNAVAILABLE");
 
   const fast = mode === "fast";
@@ -124,14 +156,13 @@ async function getQuote({ amount, mode = "solver", sourceChainId }) {
   else if (a > x.bot.maxAmount) reason = "ABOVE_MAX_AMOUNT";
   else if (q.userAmount + q.platformFee > BigInt(solver.maxOutlay)) reason = "INSUFFICIENT_LIQUIDITY";
 
-  const blockSec = Number(process.env.CROSSCHAIN_SOURCE_BLOCK_SECONDS || 12);
-  const frontSeconds = x.source.confirmations * blockSec + 20;
+  const frontSeconds = Math.ceil(src.confirmations * src.blockSeconds) + 20;
   const attestationSeconds = fast ? Number(process.env.CCTP_FAST_SECONDS || 30) : Number(process.env.CCTP_STANDARD_SECONDS || 1140);
 
   return {
     amount: a.toString(),
     mode,
-    sourceChainId: x.source.chainId,
+    sourceChainId: src.chainId,
     minFinalityThreshold,
     maxFee: maxFee.toString(),
     fees: {
@@ -163,8 +194,10 @@ async function getQuote({ amount, mode = "solver", sourceChainId }) {
 // ── 查詢 ────────────────────────────────────
 
 async function _context(prisma, rows) {
-  if (rows.length === 0) return { head: null, mirrors: new Map(), applied: new Set() };
-  const cursor = await prisma.crossChainCursor.findUnique({ where: { id: crosschain.cursorId() } });
+  if (rows.length === 0) return { heads: new Map(), mirrors: new Map(), applied: new Set() };
+  // 每條來源鏈各自的游標（head 用來算確認數）
+  const chainIds = [...new Set(rows.map((r) => r.sourceChainId))];
+  const cursors = await prisma.crossChainCursor.findMany({ where: { id: { in: chainIds.map((c) => crosschain.cursorId(c)) } } });
   const intentIds = [...new Set(rows.map((r) => r.intentId))];
   const events = await prisma.solverEvent.findMany({
     where: { chainId: config.chain.chainId, intentId: { in: intentIds } },
@@ -189,7 +222,8 @@ async function _context(prisma, rows) {
     });
     for (const t of txs) applied.add(`${t.txHash.toLowerCase()}:${t.userAddress}`);
   }
-  return { head: cursor && cursor.headBlock !== null ? Number(cursor.headBlock) : null, mirrors, applied };
+  const heads = new Map(cursors.filter((c) => c.headBlock !== null).map((c) => [c.sourceChainId, Number(c.headBlock)]));
+  return { heads, mirrors, applied };
 }
 
 /** 讓 Vault 入帳的那筆交易：墊付交易，或未經墊付時的 settle 交易 */
@@ -208,12 +242,14 @@ function _creditTx(r, mirror) {
 }
 
 function _serialize(r, ctx, { includeProof = false } = {}) {
-  const x = config.crosschain;
+  const src = crosschain.getSource(r.sourceChainId); // 已從設定移除的來源鏈：確認數未知
+  const required = src ? src.confirmations : null;
   const mirror = ctx.mirrors.get(r.intentId) || [];
   const fulfilled = mirror.find((e) => e.kind === "FULFILLED");
   const creditTx = _creditTx(r, mirror);
   const ledgerApplied = creditTx ? ctx.applied.has(`${creditTx.toLowerCase()}:${r.beneficiary}`) : false;
-  const confirmations = ctx.head === null ? null : Math.max(0, ctx.head - Number(r.sourceBlockNumber));
+  const head = ctx.heads.has(r.sourceChainId) ? ctx.heads.get(r.sourceChainId) : null;
+  const confirmations = head === null ? null : Math.max(0, head - Number(r.sourceBlockNumber));
   const fronted = r.status === "FRONTED" || r.outcome === "REIMBURSED";
 
   let phase;
@@ -221,7 +257,7 @@ function _serialize(r, ctx, { includeProof = false } = {}) {
   else if (r.outcome === "EXTERNAL") phase = "NEEDS_ATTENTION";
   else if (r.status === "COMPLETED") phase = ledgerApplied ? "COMPLETED" : "CREDITED_ON_CHAIN";
   else if (r.status === "FRONTED") phase = ledgerApplied ? "CREDITED" : "CREDITED_ON_CHAIN";
-  else phase = confirmations !== null && confirmations >= x.source.confirmations ? "SOURCE_CONFIRMED" : "SOURCE_PENDING";
+  else phase = confirmations !== null && required !== null && confirmations >= required ? "SOURCE_CONFIRMED" : "SOURCE_PENDING";
 
   const userAmount = r.userAmount ?? (fronted && fulfilled ? fulfilled.userAmount : null);
   const out = {
@@ -243,7 +279,7 @@ function _serialize(r, ctx, { includeProof = false } = {}) {
       blockNumber: Number(r.sourceBlockNumber),
       timestamp: _unix(r.sourceTimestamp),
       confirmations,
-      requiredConfirmations: x.source.confirmations,
+      requiredConfirmations: required,
     },
     fronting: {
       eligible: r.eligible,
@@ -292,12 +328,13 @@ async function serializeMany(prisma, rows, opts) {
  */
 async function registerDeposit({ sourceChainId, txHash }) {
   assertEnabled();
-  if (Number(sourceChainId) !== config.crosschain.source.chainId) throw new ApiError("UNSUPPORTED_CHAIN");
+  const src = resolveSource(sourceChainId);
   if (!TX_HASH_RE.test(String(txHash || ""))) throw new ApiError("BAD_REQUEST", "txHash must be a 32-byte hex string");
+  await assertSourceReady(src);
   const prisma = getPrisma();
   let r;
   try {
-    r = await crosschain.ingestTransaction(prisma, txHash.toLowerCase());
+    r = await crosschain.ingestTransaction(prisma, txHash.toLowerCase(), src.chainId);
   } catch (e) {
     throw new ApiError("CHAIN_UNAVAILABLE", "Source chain is temporarily unavailable");
   }
@@ -328,22 +365,29 @@ async function listDeposits(address, { skip, take }) {
 async function metaSection() {
   const x = config.crosschain;
   if (!x.enabled) return { enabled: false };
-  const cursor = await getPrisma().crossChainCursor.findUnique({ where: { id: crosschain.cursorId() } });
+  const cursors = await getPrisma().crossChainCursor.findMany({ where: { id: { in: x.sources.map((s) => crosschain.cursorId(s.chainId)) } } });
+  const watcherOf = (s) => {
+    const c = cursors.find((k) => k.id === crosschain.cursorId(s.chainId));
+    return c
+      ? { scannedBlock: Number(c.scannedBlock), headBlock: c.headBlock === null ? null : Number(c.headBlock), lastError: c.lastError, updatedAt: _unix(c.updatedAt) }
+      : null;
+  };
+  const first = x.sources[0];
   return {
     enabled: true,
     solver: ethers.getAddress(x.solver),
     localDomain: x.localDomain,
-    source: { chainId: x.source.chainId, name: x.source.name, domain: x.source.domain },
+    // 每條來源鏈各自的狀態與監看進度（規格 v3 §12.10）
+    sources: x.sources.map((s) => {
+      const st = crosschain.sourceState(s.chainId);
+      return { chainId: s.chainId, name: s.name, domain: s.domain, status: st.status, reason: st.status === "ok" ? null : st.reason, watcher: watcherOf(s) };
+    }),
+    // deprecated：第一條來源鏈（請改用 sources）
+    source: { chainId: first.chainId, name: first.name, domain: first.domain },
     referenceSolver: crosschain.getSolverAddress(),
-    watcher: cursor
-      ? {
-          scannedBlock: Number(cursor.scannedBlock),
-          headBlock: cursor.headBlock === null ? null : Number(cursor.headBlock),
-          lastError: cursor.lastError,
-          updatedAt: _unix(cursor.updatedAt),
-        }
-      : null,
+    // deprecated：第一條來源鏈的監看進度（請改用 sources[].watcher）
+    watcher: watcherOf(first),
   };
 }
 
-module.exports = { getConfig, getQuote, registerDeposit, getDeposit, listDeposits, metaSection, solverStatus, serializeMany };
+module.exports = { getConfig, getQuote, registerDeposit, getDeposit, listDeposits, metaSection, solverStatus, serializeMany, resolveSource, assertSourceReady };

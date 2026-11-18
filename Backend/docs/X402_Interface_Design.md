@@ -62,7 +62,7 @@ graph TD
         DR["DepositRouter（無 owner、不可升級）"]:::chain
     end
 
-    subgraph Src["來源鏈（Ethereum Sepolia）"]
+    subgraph Src["來源鏈（Ethereum Sepolia、Arbitrum Sepolia；每條各一）"]
         SR["SourceRouter（無 owner、不可升級）"]:::chain
         TM["Circle TokenMessengerV2"]:::ext
     end
@@ -147,7 +147,7 @@ graph TD
 
 ### 0.5 部署與信任假設
 
-- 測試網：目標鏈 Base Sepolia（`chainId=84532`，部署區塊 47719129），來源鏈 Ethereum Sepolia。**目前部署的合約早於 2026-10-27 的修正**（FIX_PLAN 階段 3：Exit 挑戰釋放、雙簽補償、代送同意防重放），要重新部署才會反映；見 FIX_PLAN §7.6。
+- 測試網：目標鏈 Base Sepolia（`chainId=84532`，部署區塊 47719129），來源鏈 Ethereum Sepolia（domain 0）與 Arbitrum Sepolia（domain 3；2026-11-18 起 Gateway 支援多條來源鏈，見規格 §12.10，Arbitrum Sepolia 尚未完成測試網驗收）。**目前部署的合約早於 2026-10-27 的修正**（FIX_PLAN 階段 3：Exit 挑戰釋放、雙簽補償、代送同意防重放），要重新部署才會反映；見 FIX_PLAN §7.6。
 - 治理：單一 EOA owner，沒有 timelock（D17：測試網不部署），未經第三方審計。owner 可以升級、改派角色、更換附署者，等同能影響結算與 Exit；主網門檻見 TODO（TASK-SC-08、TASK-SC-12）。
 - 主網：尚未部署，也沒有主網部署工具。
 
@@ -449,7 +449,7 @@ Events: SolverAdded／Removed、LiquidityDeposited／Withdrawn、IntentFulfilled
         SourceDomainUpdated、FeesUpdated、UnaccountedSwept
 ```
 
-費率上限各 3%（`MAX_PLATFORM_FEE_BPS`、`MAX_SOLVER_SPREAD_BPS` = 300）。Base Sepolia 部署的 `localDomain` 為 6、來源 domain 為 0（Ethereum Sepolia），
+費率上限各 3%（`MAX_PLATFORM_FEE_BPS`、`MAX_SOLVER_SPREAD_BPS` = 300）。Base Sepolia 部署的 `localDomain` 為 6、啟用的來源 domain 為 0（Ethereum Sepolia；Arbitrum Sepolia 的 domain 3 以 `setSourceDomain` 另行登記，見規格 §12.10），
 費率 `platformFeeBps` 10、`solverSpreadBps` 20（`foundry/deployments/84532.crosschain.json`）。
 v2 的「償付不變式 `Σ availableLiquidity <= 持有 USDC`」由 `SolverInvariant.t.sol` 的 `invariant_liquidityNeverExceedsHeldUSDC`、
 `invariant_pendingMatchesOutstandingFronting`、`invariant_vaultSolvency` 延續；另有 `SolverSecurity.t.sol`。
@@ -926,7 +926,7 @@ Gateway 不可用: 階段一（到期後 2 小時內）用保存的證據（含�
 
 > **狀態（2026-11-08 修訂）**：v2 的流程（`ISolver.fulfillIntent` → `ICrossChainSettlement.solverDeposit` → `IVault.creditUser`，見證者 `confirmReimbursement` 報銷）已移除。
 > 下圖為 D11（2026-10-04 修訂）後的 CCTP V2 ＋ 白名單 Solver 墊付流程；規則、費率、殘餘風險與推演檢查見 [規格 §12](./Protocol_Spec_v3.md)，
-> 合約見 [§2.5](#25-isolver--官方-solver-管理)，Gateway 的三個 worker 見 [§13.1](#131-進程拆分)。測試網路徑是 Ethereum Sepolia 到 Base Sepolia。
+> 合約見 [§2.5](#25-isolver--官方-solver-管理)，Gateway 的三個 worker 見 [§13.1](#131-進程拆分)。測試網路徑是 Ethereum Sepolia 與 Arbitrum Sepolia 到 Base Sepolia（多條來源鏈見規格 §12.10）。
 
 ```mermaid
 sequenceDiagram

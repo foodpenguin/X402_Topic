@@ -14,6 +14,7 @@ const { ApiError } = require("../core/errors");
 const chain = require("../chain");
 const abis = require("../chain/abis");
 const crosschain = require("../crosschain");
+const gasless = require("../gasless");
 const cctp = require("../crosschain/cctp");
 
 const UINT_RE = /^[0-9]{1,40}$/;
@@ -21,16 +22,21 @@ const UINT_RE = /^[0-9]{1,40}$/;
 const TWO_HOP_TIERS = 2;
 const QUOTE_GAS_LIMIT = 3_000_000n;
 
-/** 目標鏈（同鏈 Zap）與來源鏈（跨鏈 Zap）的設定；未部署 Zap 時為 null */
-function _side(which) {
-  if (which === "destination") {
-    const r = config.routers.deposit;
-    if (!r || !r.dex) return null;
-    return { which, chainId: config.chain.chainId, router: r.address, usdc: config.chain.contracts.usdc, dex: r.dex, provider: chain.getProvider(), method: "zapAndDeposit" };
-  }
-  const r = config.routers.source;
+/** 目標鏈（同鏈 Zap）的設定；未部署 Zap 時為 null */
+function _destination() {
+  const r = config.routers.deposit;
   if (!r || !r.dex) return null;
-  return { which, chainId: r.chainId, router: r.address, usdc: r.usdc, dex: r.dex, provider: crosschain.getSourceProvider(), method: "zapAndBurn" };
+  return { which: "destination", chainId: config.chain.chainId, router: r.address, usdc: config.chain.contracts.usdc, dex: r.dex, provider: chain.getProvider(), method: "zapAndDeposit" };
+}
+
+/** 一條來源鏈（跨鏈 Zap）的設定 */
+function _sourceSide(src) {
+  return { which: "source", chainId: src.chainId, router: src.router.address, usdc: src.usdc, dex: src.router.dex, provider: crosschain.getSourceProvider(src.chainId), method: "zapAndBurn" };
+}
+
+/** 有 Zap（SourceRouter 設有 Uniswap）的來源鏈，依設定順序（規格 v3 §12.10） */
+function _sources() {
+  return config.crosschain.sources.filter((s) => s.router && s.router.dex).map(_sourceSide);
 }
 
 function _sideView(s) {
@@ -58,9 +64,12 @@ function _sideView(s) {
 
 function getConfig() {
   const z = config.zap;
+  const sources = _sources().map(_sideView);
   return {
-    destination: _sideView(_side("destination")),
-    source: _sideView(_side("source")),
+    destination: _sideView(_destination()),
+    // 每條有 Zap 的來源鏈一筆；source 是 deprecated 的舊欄位（= sources[0]）
+    sources,
+    source: sources[0] || { enabled: false },
     feeTiers: z.feeTiers,
     defaultSlippageBps: z.defaultSlippageBps,
     maxSlippageBps: z.maxSlippageBps,
@@ -69,7 +78,8 @@ function getConfig() {
 }
 
 function metaSection() {
-  return { destination: !!_side("destination"), source: !!_side("source") };
+  const sources = _sources();
+  return { destination: !!_destination(), source: sources.length > 0, sourceChainIds: sources.map((s) => s.chainId) };
 }
 
 function _encodePath(tokens, fees) {
@@ -99,22 +109,42 @@ function _candidates(start, s) {
  * 報價。
  * @param {object} q
  * @param {string|number} q.chainId   目標鏈（同鏈 Zap）或來源鏈（跨鏈 Zap）
+ * @param {string|number} [q.sourceChainId]  跨鏈 Zap 的來源鏈（與 chainId 同義；兩者都給時必須相同）
  * @param {string} q.tokenIn          代幣位址；零位址或 "ETH" 表示原生代幣
  * @param {string} q.amountIn         最小單位字串
  * @param {string|number} [q.slippageBps]
  * @param {string} [q.mode]           跨鏈 Zap：solver（預設，標準 finality）或 fast（Circle 快速轉帳）
  */
-async function getQuote({ chainId, tokenIn, amountIn, slippageBps, mode = "solver" }) {
+async function getQuote({ chainId, sourceChainId, tokenIn, amountIn, slippageBps, mode = "solver" }) {
   const z = config.zap;
-  const id = Number(chainId);
-  const dest = _side("destination");
-  const src = _side("source");
-  const s = dest && id === dest.chainId ? dest : src && id === src.chainId ? src : null;
-  if (!s) {
-    if (id === config.chain.chainId || (config.crosschain.enabled && id === config.crosschain.source.chainId)) {
-      throw new ApiError("FEATURE_DISABLED", "Zap is not deployed on this chain");
+  const has = (v) => v !== undefined && v !== null && v !== "";
+  if (has(sourceChainId) && has(chainId) && Number(sourceChainId) !== Number(chainId)) {
+    throw new ApiError("BAD_REQUEST", "sourceChainId and chainId must be the same chain when both are given");
+  }
+  let s;
+  if (has(sourceChainId)) {
+    // 明確指定來源鏈：只找跨鏈 Zap
+    const id = Number(sourceChainId);
+    s = _sources().find((x) => x.chainId === id) || null;
+    if (!s) {
+      if (crosschain.getSource(id)) throw new ApiError("FEATURE_DISABLED", "Zap is not deployed on this source chain");
+      throw new ApiError("UNKNOWN_SOURCE_CHAIN");
     }
-    throw new ApiError("UNSUPPORTED_CHAIN");
+  } else {
+    const id = Number(chainId);
+    const dest = _destination();
+    s = dest && id === dest.chainId ? dest : _sources().find((x) => x.chainId === id) || null;
+    if (!s) {
+      if (id === config.chain.chainId || (config.crosschain.enabled && crosschain.getSource(id))) {
+        throw new ApiError("FEATURE_DISABLED", "Zap is not deployed on this chain");
+      }
+      throw new ApiError("UNSUPPORTED_CHAIN");
+    }
+  }
+  // 來源鏈未通過核對（RPC 讀不到或已停用）時不報價：Router 位址與報價都依賴該鏈
+  if (s.which === "source" && !(await gasless.ensureBurnRouter(s.chainId))) {
+    const st = gasless.burnRouterState(s.chainId);
+    throw new ApiError("SOURCE_CHAIN_UNAVAILABLE", undefined, { sourceChainId: s.chainId, status: st.status, reason: st.reason });
   }
   if (!s.dex.quoter) throw new ApiError("FEATURE_DISABLED", "No quoter is configured for this chain");
 
@@ -199,7 +229,7 @@ async function getQuote({ chainId, tokenIn, amountIn, slippageBps, mode = "solve
     // 費率與 /crosschain/quote 相同：快速與標準各用 Circle 回報的費率（標準目前為 0，此時上限為 0）
     const x = config.crosschain;
     const fast = mode === "fast";
-    const rates = await cctp.getFeeRates();
+    const rates = await cctp.getFeeRates(crosschain.getSource(s.chainId).domain);
     const base = cctp.feeFor(amountOut, fast ? rates.fastFeeBps : rates.standardFeeBps);
     const maxFee = base === 0n ? 0n : base + base / 50n + 1n;
     if (maxFee > 0n && maxFee >= minUsdcOut) throw new ApiError("INVALID_AMOUNT", "amountIn is too small to cover the CCTP fee");

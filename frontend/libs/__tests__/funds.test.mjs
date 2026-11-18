@@ -12,7 +12,7 @@ import {
   parseZapConfig,
   parseZapQuote,
 } from '../api/funds.ts'
-import { parseMeta } from '../api/validate.ts'
+import { parseMeta, sourceFeatureEnabled } from '../api/validate.ts'
 
 const USER = '0x1111111111111111111111111111111111111111'
 const PROV = '0x2222222222222222222222222222222222222222'
@@ -241,7 +241,8 @@ test('meta：周邊功能旗標與最低出金金額；未提供時為 null（�
     zap: { destination: true, source: false },
     governance: { timelock: false },
   })
-  assert.deepEqual(full.features.gasless, { deposit: true, burn: false, withdraw: true })
+  assert.deepEqual(full.features.gasless, { deposit: true, burn: false, withdraw: true, burnSourceChainIds: null })
+  assert.deepEqual(full.features.zap, { destination: true, source: false, sourceChainIds: null })
   assert.equal(full.features.crosschain, true)
   assert.equal(full.timelock, false)
   // 總開關關閉時，子項一律視為停用
@@ -249,5 +250,27 @@ test('meta：周邊功能旗標與最低出金金額；未提供時為 null（�
     deposit: false,
     burn: false,
     withdraw: false,
+    burnSourceChainIds: null,
   })
+})
+
+test('meta：多條來源鏈的免 gas 燒毀與跨鏈 Zap 依 chainId 清單判斷；舊版只有布林值時代表第一條來源鏈', () => {
+  const base = { chainId: 84532, caip2: 'eip155:84532', deployment: { contracts: { vault: VAULT } }, usdcDecimals: 6, indexer: { status: 'synced' } }
+  const meta = parseMeta({
+    ...base,
+    gasless: { enabled: true, burn: true, burnSourceChainIds: [11155111, 421614, 'x', -1] },
+    zap: { destination: false, source: true, sourceChainIds: [421614] },
+  })
+  assert.deepEqual(meta.features.gasless.burnSourceChainIds, [11155111, 421614], '不合法的項目略過')
+  assert.deepEqual(meta.features.zap.sourceChainIds, [421614])
+  const g = meta.features.gasless
+  const z = meta.features.zap
+  assert.equal(sourceFeatureEnabled(g.burn, g.burnSourceChainIds, 421614, false), true)
+  assert.equal(sourceFeatureEnabled(z.source, z.sourceChainIds, 11155111, true), false, '清單沒有這條鏈：即使是第一條也停用')
+  assert.equal(sourceFeatureEnabled(z.source, z.sourceChainIds, 421614, false), true)
+  // 布林值為 false 時一律停用
+  assert.equal(sourceFeatureEnabled(false, [421614], 421614, false), false)
+  // 舊版 Gateway：沒有清單，布林值只代表第一條來源鏈
+  assert.equal(sourceFeatureEnabled(true, null, 11155111, true), true)
+  assert.equal(sourceFeatureEnabled(true, null, 421614, false), false)
 })

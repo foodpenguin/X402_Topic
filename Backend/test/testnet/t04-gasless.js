@@ -1,27 +1,28 @@
 #!/usr/bin/env node
 // test/testnet/t04-gasless.js
-// Gasless 代送驗收（規格 v3 §13）：Base Sepolia 與 Ethereum Sepolia，使用 Circle 真實的 USDC（EIP-3009）與 CCTP V2。
+// Gasless 代送驗收（規格 v3 §13）：Base Sepolia 與來源鏈（預設 Ethereum Sepolia；--source arbitrumSepolia 可改用 Arbitrum Sepolia），
+// 使用 Circle 真實的 USDC（EIP-3009）與 CCTP V2。
 // 會送出兩條測試網的真實交易（全部由代送者送出；使用者帳戶只簽名）。約需 35～50 分鐘（含 Circle 標準 finality 的證明）。
 //
 // 前提：
 //   node scripts/testnet/deploy-routers.js && node scripts/testnet/setup-env.js
-//   node scripts/testnet/fund.js && node scripts/testnet/fund.js --chain ethereumSepolia   （代送者在兩條鏈都要有 gas）
+//   node scripts/testnet/fund.js && node scripts/testnet/fund.js --chain ethereumSepolia   （或所用的來源鏈；代送者在兩條鏈都要有 gas）
 //
 // 涵蓋：
 //   A  代送入金（Base Sepolia）：使用者簽 EIP-3009 授權 → 代送者送出 → Vault 入帳（扣手續費）→ Gateway 帳本同步
-//   B  代送跨鏈燒毀（Ethereum Sepolia）：同上，在來源鏈燒毀 → Solver 墊付 → Vault 入帳 → CCTP 報銷
+//   B  代送跨鏈燒毀（來源鏈）：同上，在來源鏈燒毀 → Solver 墊付 → Vault 入帳 → CCTP 報銷
 //   C  代送出金：帳戶簽出金請求 → Gateway 以 userWithdrawFor 送出 → 款項到帳戶錢包
 //   過程中確認：竄改手續費的請求被拒；使用者帳戶在兩條鏈上都沒有送出任何交易；手續費歸代送者。最後三方對帳。
 // 每一步的交易雜湊、區塊、金額與耗時寫入 test/testnet/evidence/t04-gasless.json。
 // 可續跑（test/testnet/.state/t04.json）。
 //
-//   node test/testnet/t04-gasless.js
+//   node test/testnet/t04-gasless.js [--source arbitrumSepolia]   （續跑紀錄與證據檔依來源鏈分開）
 
 "use strict";
 
 const assert = require("node:assert/strict");
 const { ethers } = require("ethers");
-const { setup, teardown, log, saveEvidence, sleep, j } = require("./env");
+const { setup, teardown, log, saveEvidence, evidenceName, stateName, sleep, j } = require("./env");
 const { runState, eventually, USDC } = require("./util");
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
@@ -29,16 +30,18 @@ const ERC20 = ["function balanceOf(address) view returns (uint256)"];
 
 async function main() {
   const env = await setup();
-  const R = runState("t04");
-  const ev = { destinationChainId: 84532, sourceChainId: 11155111, steps: R.steps };
+  const R = runState(stateName("t04"));
+  const ev = { destinationChainId: 84532, sourceChainId: env.xc ? env.xc.sourceChainId : null, steps: R.steps };
   try {
     assert.ok(env.routers && env.config.gasless.enabled, "gasless is not enabled in Backend/.env (deploy the routers, then run scripts/testnet/setup-env.js)");
     const xc = env.xc;
     const user = env.address("user");
     const relayer = env.address("sender");
-    const srcUsdc = new ethers.Contract(xc.config.source.usdc, ERC20, xc.sourceProvider);
+    const srcUsdc = new ethers.Contract(xc.source.usdc, ERC20, xc.sourceProvider);
 
     const cfg = (await env.api("GET", "/gasless/config")).body;
+    // 本次使用的來源鏈的代送燒毀設定（多條來源鏈時在 burns[]；舊版 Gateway 只有 burn）
+    cfg.burn = (cfg.burns || []).find((b) => b.chainId === xc.sourceChainId) || (cfg.burn && cfg.burn.chainId === xc.sourceChainId ? cfg.burn : { enabled: false });
     assert.equal(cfg.deposit.enabled && cfg.burn.enabled && cfg.withdraw.enabled, true, j(cfg));
     assert.equal(cfg.deposit.relayer, relayer);
     assert.equal(cfg.deposit.feeRecipient, relayer, "the fee recipient is bound into the signed nonce");
@@ -113,7 +116,7 @@ async function main() {
       const nonce = ethers.keccak256(
         coder.encode(d.nonce.types, [d.nonce.tag, d.chainId, d.router, user, feeB, d.feeRecipient, 0n, d.finality.standard, salt])
       );
-      const body = { from: user, beneficiary: user, amount: amountB.toString(), fee: feeB.toString(), validBefore: String(validBefore), salt, maxFee: "0", minFinalityThreshold: d.finality.standard, signature: await sign(d.usdcDomain, d.router, amountB, validBefore, nonce) };
+      const body = { sourceChainId: xc.sourceChainId, from: user, beneficiary: user, amount: amountB.toString(), fee: feeB.toString(), validBefore: String(validBefore), salt, maxFee: "0", minFinalityThreshold: d.finality.standard, signature: await sign(d.usdcDomain, d.router, amountB, validBefore, nonce) };
       const tampered = await env.api("POST", "/gasless/burn", { ...body, beneficiary: relayer });
       assert.deepEqual([tampered.status, tampered.body.code], [400, 40013], j(tampered.body));
       const submittedAt = new Date().toISOString();
@@ -122,12 +125,12 @@ async function main() {
       return { id: res.body.id, submittedAt };
     });
     const rb = await relay(b.id, "B");
-    R.step("B gasless burn confirmed on Ethereum Sepolia", { tx: rb.txHash, block: rb.blockNumber, amount: amountB.toString(), fee: feeB.toString(), relayer: rb.relayer, hookSalt: rb.burn.hookSalt });
+    R.step(`B gasless burn confirmed on ${xc.sourceLabel}`, { tx: rb.txHash, block: rb.blockNumber, amount: amountB.toString(), fee: feeB.toString(), relayer: rb.relayer, hookSalt: rb.burn.hookSalt });
     await eventually(() => srcUsdc.balanceOf(relayer), (v) => v === B(start.srcRelayerUsdc) + feeB, "source-chain relayer fee");
     await eventually(() => srcUsdc.balanceOf(user), (v) => v === B(start.srcWallet) - amountB, "source-chain wallet debit");
     assert.equal(await srcUsdc.balanceOf(cfg.burn.router), 0n, "the source router keeps nothing");
 
-    await env.api("POST", "/crosschain/deposits", { sourceChainId: 11155111, txHash: rb.txHash });
+    await env.api("POST", "/crosschain/deposits", { sourceChainId: xc.sourceChainId, txHash: rb.txHash });
     const fronted = await xc.drive(
       async () => {
         const d = await xc.depositOf(rb.txHash);
@@ -166,7 +169,7 @@ async function main() {
 
     // 使用者帳戶在兩條鏈上都沒有送出任何交易
     assert.equal(await env.provider.getTransactionCount(user), start.nonce, "no transaction from the user on Base Sepolia");
-    assert.equal(await xc.sourceProvider.getTransactionCount(user), start.srcNonce, "no transaction from the user on Ethereum Sepolia");
+    assert.equal(await xc.sourceProvider.getTransactionCount(user), start.srcNonce, `no transaction from the user on ${xc.sourceLabel}`);
     R.step("user sent no transaction on either chain", { baseNonce: start.nonce, sepoliaNonce: start.srcNonce });
 
     // ── B 的 CCTP 報銷（Circle 標準 finality 的證明約 15～20 分鐘）──
@@ -189,7 +192,7 @@ async function main() {
     const rec = await env.assertReconciled(assert);
     R.step("reconciled", { chainMismatches: rec.chainMismatches.length, available: acct.available.toString() });
 
-    const file = saveEvidence("t04-gasless", ev);
+    const file = saveEvidence(evidenceName("t04-gasless", env), ev);
     log("PASSED", { evidence: file });
   } finally {
     await teardown(env);
