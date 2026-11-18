@@ -14,6 +14,7 @@ const chain = require("../chain");
 const abis = require("../chain/abis");
 const cctp = require("./cctp");
 const { makeReadiness, SourceMismatch } = require("./readiness");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const _sourceProviders = new Map(); // chainId → provider
 let _solverWallet = null;
@@ -50,15 +51,26 @@ function getSourceProvider(chainId) {
   if (!s || !s.rpcUrl) return null;
   if (!_sourceProviders.has(s.chainId)) {
     // 單一請求設逾時：一條來源鏈的節點沒有回應時，不讓它把同一輪其他來源鏈的處理拖住太久
-    const req = new ethers.FetchRequest(s.rpcUrl);
-    req.timeout = config.crosschain.sourceRpcTimeoutMs;
-    _sourceProviders.set(
-      s.chainId,
-      new ethers.JsonRpcProvider(req, s.chainId, {
+    const one = (url) => {
+      const req = new ethers.FetchRequest(url);
+      req.timeout = config.crosschain.sourceRpcTimeoutMs;
+      return new ethers.JsonRpcProvider(req, s.chainId, {
         staticNetwork: true,
         cacheTimeout: config.chain.rpcCacheMs,
         batchMaxCount: config.chain.rpcBatchMax,
-      })
+      });
+    };
+    const urls = s.rpcUrls && s.rpcUrls.length ? s.rpcUrls : [s.rpcUrl];
+    // 多端點時 quorum 1 + 依設定順序的 priority：平常只打第一個，逾時或被節流才換下一個
+    _sourceProviders.set(
+      s.chainId,
+      urls.length === 1
+        ? one(urls[0])
+        : new ethers.FallbackProvider(
+            urls.map((u, i) => ({ provider: one(u), priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
+            s.chainId,
+            { quorum: 1 }
+          )
     );
   }
   return _sourceProviders.get(s.chainId);
@@ -101,7 +113,7 @@ async function _read(fn, call) {
   try {
     return await call();
   } catch (e) {
-    console.error(JSON.stringify({ level: "error", type: "crosschain_read_failed", fn, error: e.shortMessage || e.message }));
+    console.error(JSON.stringify({ level: "error", type: "crosschain_read_failed", fn, error: shortMessage(e) }));
     return null;
   }
 }

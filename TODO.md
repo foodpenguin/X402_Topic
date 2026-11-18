@@ -1497,3 +1497,144 @@ API／ABI／簽名／schema 相容性：合約、ABI、簽名、DB schema 都不
 Arbitrum 的情境 C：t02 向 Circle 查證明時 domain 寫死 0，Arbitrum 的證明查不到而逾時（已修正）。續跑時中間跑過 t04～t06，餘額差額的起點失效；Arbitrum 的 user2 已無 USDC，不能整輪重跑。因此以相同步驟單獨重現：Gateway 全停時燒毀 2 USDC（快速轉帳）→ 8 秒後直接向 Circle（domain 3）取得證明 → 使用者在 Base 自行送 `Solver.settle`（入帳 1,997,740 = 2 USDC − CCTP 手續費 260 − 平台費 2,000）→ 以 `soak.js start --no-driver` 啟動 Gateway，它從鏡像事件以 DIRECT 結案，`settleTxHash` 就是使用者的交易，relayer 沒有重送 → `/admin/reconcile` 鏈上 0 差異、Redis 0 差異、未知 0。上一輪的那筆 C 燒毀之後由 Gateway 的 relayer 以 DIRECT 結案，沒有遺留。資料庫中這次部署的 11 筆跨鏈入金全部 COMPLETED。
 
 未做：t03 定時情境（2 小時～1 天的真實時間）沒有在這次部署重跑，改由伺服器長時間運轉觀察；前端沒有對新部署以真實錢包實測；本機重跑單元與整合測試的結果見上方（Backend 224／224、整合 48／48 的 x06＋x01＋x03、frontend 293／293、`tsc` 0 錯誤）。
+
+## 19. 交付紀錄：RPC 可用性與錯誤訊息外洩（2026-11-18）
+
+起因：測試網 soak 運轉中 `GET /v1/health` 回 `degraded`，Indexer 停在原地，`ReconciliationHold`（`account='*'`、`kind=CHAIN_UNKNOWN`）以約每小時一次的頻率開啟並在約 10 分鐘後自解 —— 也就是簽發與出金被反覆暫停。追查時發現三件獨立的問題。
+
+### 19.1 根本原因（實測確認）
+
+| # | 問題 | 證據 |
+|---|---|---|
+| 1 | **Infura 免費額度用盡**：三條鏈全部回 `402 Payment Required`（`code -32005`）。先前看到的 `429 Too Many Requests` 是額度將盡時的節流，不是暫時尖峰 | 逐一端點探測：`base-sepolia`、`sepolia`、`arbitrum-sepolia` 的 `eth_blockNumber` 與 `safe` 標籤都失敗 |
+| 2 | **dRPC 免費方案不提供 `eth_getLogs`**：回 `code 30 Request timeout on the free plan, please upgrade to paid plan`，連查 1 個區塊或 `latest` 都一樣。`eth_blockNumber` 與 `safe` 可用 | 直接以 JSON-RPC 呼叫比對：`eth_blockNumber` → 200；`eth_getLogs`（10 區塊、1 區塊、`latest`）→ 408 |
+| 3 | **只有一個端點時沒有退路**：設定只收單一 `RPC_URL`，供應商失效即 Indexer 停擺，連帶 `blocksFundOps = true` | `src/indexer/status.js` 的 `indexerHealth()`；`src/core/config.js` 原本只有 `optional("RPC_URL")` |
+
+兩個放大問題的缺陷：
+
+| # | 缺陷 | 影響 |
+|---|---|---|
+| 4 | **鏈上唯讀呼叫沒有逾時**：`src/chain/index.js` 的 `_read()` 只有 catch，provider 也沒設 `FetchRequest.timeout`（ethers 預設 300 秒，且遇 429 會自行退避重試） | `GET /v1/meta` 實測超過 60 秒不回，而同時 `GET /v1/providers` 正常 200。`GET /v1/health` 走同一條路且**沒有驗證也沒有限流**，等於 RPC 壞掉時健康檢查也壞掉，並且可被少量請求佔住連線 |
+| 5 | **錯誤訊息把含 API key 的 RPC 網址寫出去**：ethers 的錯誤內嵌 `requestUrl`。`IndexerState.lastError` 原樣存入，再由 `GET /v1/health`、`GET /v1/meta` 的 `indexer.reason` 原樣回傳。`sdk/common/redact.js` 的 `redactUrls()` 早已存在，但只有 4 處在用 | 全系統約 45 處把 ethers 錯誤原文寫進日誌或資料庫。`CrossChainCursor.lastError` 同樣會由 `/v1/meta` 回傳。測試網腳本的失敗輸出與 `evidence/*.json`（會進版控）也在這條路上 |
+
+### 19.2 修正
+
+- **多端點**：`RPC_URL_FALLBACKS`（逗號分隔，依序嘗試）與每條來源鏈的 `CROSSCHAIN_SOURCE_<id>_RPC_URL_FALLBACKS`。有多個端點時 `src/chain/index.js` 與 `src/crosschain/index.js` 改用 `ethers.FallbackProvider`，`quorum: 1`、依設定順序的 `priority`、`stallTimeout` 由 `RPC_STALL_TIMEOUT_MS` 控制（預設 2500ms；ethers 預設 400ms 會讓每個稍慢的呼叫都去打備援端點，等於同時燒兩邊額度）。備援刻意放在另一個變數而不是讓 `RPC_URL` 收清單：`examples/` 與 `sdk/` 會把 `process.env.RPC_URL` 原樣交給 `JsonRpcProvider`。
+- **逾時**：`RPC_TIMEOUT_MS`（單一請求，預設 15000）、`CHAIN_READ_TIMEOUT_MS`（一次唯讀呼叫的總上限含重試，預設 20000）、`CHAIN_STATUS_READ_TIMEOUT_MS`（`/v1/health`、`/v1/meta` 內的鏈上探測，預設 2000）。逾時一律回 `null`（未知），維持 fail-closed：呼叫端停止資金動作，不會把逾時當成「餘額為 0」。
+- **遮蔽**：`src/indexer/index.js` 與 `src/workers/loop.js` 的 `log()` 整行套 `redactUrls()`（一處覆蓋 Indexer 與 10 個 worker 的所有日誌）；所有寫進資料庫的錯誤欄位改用 `redactUrls()`／`shortMessage()`（`IndexerState.lastError`、`CrossChainCursor.lastError`、`CrossChainDeposit.lastError`、`ExitRequest.lastError`、`ProcessedEvent.error`、`OutboxEvent.error`）；`indexer/status.js` 與 `crosschain/service.js` 在輸出端再遮一次，擋住修正前就寫下的舊資料列；`test/testnet/*` 與 `scripts/testnet/*` 的失敗輸出與 evidence 欄位一併改用共用規則（`forge-deploy.js` 原本只比對當次的 `rpcUrl`，改為再套 `redactUrls`，否則備援端點的網址會漏掉）。
+- **測試支援**：`test/integration/harness.js` 的 `startRpcProxy` 接受多個上游並在 429／逾時時依序改用下一個（測試網 soak 以外的情境測試走這個代理）；同一處明確清掉 `RPC_URL_FALLBACKS` 與 `CROSSCHAIN_SOURCE_*_RPC_URL_FALLBACKS`，避免殘留的環境變數把整合測試送到真實網路並繞過故障注入。`test/testnet/env.js` 把備援清單一起交給代理。
+
+### 19.3 端點盤點（2026-11-18 實測，唯讀）
+
+判準是 Gateway 真正需要的三件事：`eth_blockNumber`、`safe` 區塊標籤（D20 不接受降級為 `latest`）、`eth_getLogs` 2000 區塊（`INDEXER_MAX_RANGE`）。
+
+| 鏈 | 端點 | `safe` | `getLogs` 2000 | 採用 |
+|---|---|---|---|---|
+| Base Sepolia | `base-sepolia-rpc.publicnode.com` | ✓ | ✓ 303ms | **主要** |
+| Base Sepolia | `base-sepolia.gateway.tenderly.co` | ✓ | ✓ 326ms | 備援 1 |
+| Base Sepolia | `sepolia.base.org` | ✓ | ✗ 413 Payload Too Large | 未採用（2000 區塊超出上限） |
+| Base Sepolia | `1rpc.io/base-sepolia` | ✗ 400 | — | 未採用 |
+| Ethereum Sepolia | `ethereum-sepolia-rpc.publicnode.com` | ✓ | ✓ 22,761 筆／6.4s | **主要** |
+| Ethereum Sepolia | `rpc.sepolia.org` | ✗ 404 | — | 未採用 |
+| Ethereum Sepolia | `1rpc.io/sepolia` | ✓ | ✗ | 未採用 |
+| Arbitrum Sepolia | `sepolia-rollup.arbitrum.io/rpc` | ✓ | ✓ | **主要** |
+| Arbitrum Sepolia | `arbitrum-sepolia-rpc.publicnode.com` | ✓ | ✓ | 備援 1 |
+| Arbitrum Sepolia | `1rpc.io/arb-sepolia` | ✗ 400 | — | 未採用 |
+
+dRPC 與 Infura 留在各鏈的備援末端：它們仍能服務 `eth_call` 與 `getBlock`（API 的餘額與參數讀取），只是不能供 Indexer 掃描。
+
+### 19.4 未完成與殘留風險
+
+- **soak 需要重啟才會套用**：目前運轉的五個行程啟動於 17:00，讀的是舊設定。依第九節只能用 `soak.js stop` 停止，且要先確認沒有未結清憑證。
+- **已外洩的 Infura key 建議作廢**：`Backend/.soak/indexer.log` 有 55 行、`workers.log` 有 13 行含完整網址（兩者都被 git 忽略，未對外）。`IndexerState.lastError` 的舊值在重啟後會被覆寫，輸出端也已遮蔽。該額度已用盡，但金鑰本身仍應在 Infura 後台撤換。
+- **混用端點的 `safe` 落差**：不同供應商對 `safe` 的定義與落後程度不同（實測同一時間 `sepolia.base.org` 60423348 與 publicnode 60422371，差約 1000 區塊）。切換端點時 `safeBlock` 可能往回跳，Indexer 當輪變成 idle（`to < from`），不影響正確性但會讓進度曲線不平滑。重組偵測仍以保存的區塊 hash 為準。
+- **免費公開端點有共用流量限制**：`INDEXER_POLL_MS=3000` 沒有調整。`safe` 本身落後約 600～1100 區塊（約 20～37 分鐘），輪詢頻率對實際落後幾乎沒有影響，若再遇到節流可以直接調高。
+- **告警仍未接通**：`ALERT_WEBHOOK_URL` 沒有設定，所以這次資金操作被暫停三次都沒有任何通知送出（`src/core/alerts.js` 的機制本身可用）。對應 TASK-OPS-03，不在本次修正範圍。
+
+## 20. 完整生命週期的測試規劃（2026-11-18）
+
+這一節回答「完整的 lifecycle 要怎麼測」。現有資產已經不少（單元 224、整合 23 支、測試網情境 6 支、長跑 1 支），缺的是**把它們串成一個有順序、有時間預算、有證據要求的流程**，以及明確標出哪些階段只能人工。
+
+### 20.1 四個層級，各自回答不同的問題
+
+| 層級 | 環境 | 回答的問題 | 時間 | 入口 |
+|---|---|---|---|---|
+| **L1 單元** | 純函式，無 I/O | 規則算得對不對（時間窗、手續費、加價、簽名、設定解析） | 約 4 分 | `npm run test:unit` |
+| **L2 整合** | 真實 anvil ＋ PostgreSQL ＋ Redis ＋ Gateway，可注入 RPC 故障、可控出塊 | 跨層行為對不對：並行、重送、重組、缺口、Redis 遺失、Gateway 離線、pause、競態 | 約 30～60 分 | `npm run test:int` |
+| **L3 測試網情境** | 真實 Base Sepolia ＋ 真實 CCTP ＋ 真實 Uniswap ＋ 真錢 | 真實節點、真實外部服務與真實 gas 下走得通 | 每支 25～50 分 | `t01`～`t02`、`t04`～`t06` |
+| **L4 真實時間與長跑** | 同 L3，加上真實等待 | 必須等真實時間才會發生的邊界；以及連續運轉下的對帳與資源 | t03 最長 24 小時；soak 不限 | `t03 watch`、`soak` |
+
+L2 是唯一能在一次執行裡走完整條金流又能注入故障的層級；L3／L4 是「同樣的流程在真實世界也成立」的證據。兩者不能互相取代。
+
+### 20.2 生命週期階段 × 覆蓋矩陣
+
+| 階段 | L2 整合 | L3 測試網 | L4 時間／長跑 | 缺口 |
+|---|---|---|---|---|
+| 同鏈入金（錢包自送） | `e01` | `t01` | soak | — |
+| 同鏈入金（Gasless，EIP-3009 經 DepositRouter） | `x03` | `t04` | soak `gasless_deposit` | — |
+| 同鏈 Zap（其他代幣 → USDC） | `x04` | `t05` | — | 長跑未涵蓋 |
+| 跨鏈入金（CCTP：Solver 墊付／快速轉帳／使用者自行結算） | `x01`、`x06` | `t02` | soak `crosschain_deposit` | — |
+| 跨鏈 Gasless 燒毀、跨鏈 Zap | `x03`、`x04` | `t04`、`t05` | — | 長跑未涵蓋 |
+| 憑證簽發（prepare → 使用者簽名 → issue） | `e01`、`e13` | `t01`、`t06` | soak `agent_calls` | 前端真實錢包簽名未實測（`FE-ACC-02`） |
+| 代理呼叫供應商、供應商驗證憑證 | `x05` | `t06` | soak `agent_calls` | — |
+| 用量回報（含 0 元回報鏈下全額釋放，D15） | `e02` | `t01` | soak | — |
+| 圈存到期釋放 | `e02` | — | **t03 M2**（等 4 小時） | — |
+| 結算（每小時批次、兩階段附署，D14） | `e01`、`e04`、`e12` | `t01` | soak 每小時 | — |
+| 結算寬限期後供應商自行送出 | `e11`、`e12` | — | **t03 M1**（等 2 小時，須 4 小時內執行） | — |
+| 支付爭議（保證金、證據期、autoResolve） | `e09` | — | **t03 L2**（等 1 天） | 前端開爭議未實測 |
+| 雙簽罰沒與補償 | `e09` | — | — | 測試網未驗證；前端有入口但未實測 |
+| 出金（自送、代送、proof 逾期回收） | `e05`、`x03` | `t01`、`t04` | soak `relayed_withdraw`；**t03 S1**（等 10～15 分） | — |
+| Exit（發起、挑戰、finalize） | `e10` | — | **t03 L1**（等 12 小時） | 測試網未以真實錢包走過 |
+| 供應商質押／註冊／解質押冷卻 | `e13` | `t06` | — | `completeUnstake` 需等冷卻期；見 §18 的一次性工作 |
+| 三方對帳（鏈上／PG／Redis） | `e07`、`e13` | 各情境結尾 | soak 每 30 分 | — |
+| Indexer 缺口、死信、重組、finality | `e06`、`e08`、`rev01` | — | soak | — |
+| RPC 故障與額度耗盡 | `e08`、代理注入 | — | 2026-11-18 實戰（見 §19） | 多端點切換尚未納入自動測試 |
+| Gateway 離線期間的離線退路 | `e11`、`e12` | `t02` 情境 C | t03 的 start→check 之間 | — |
+| 遷移與切換 | `rel01` | — | — | 真實資料副本的演練未做（`REL-01`） |
+
+### 20.3 建議的執行順序
+
+- [ ] **L0 前置檢查（每次，約 5 分）**：`node scripts/testnet/preflight.js`（餘額、合約、`safe` 標籤、`getLogs` 範圍）＋ 端點盤點（§19.3 的三項判準）＋ `npm run abis:check && npm run openapi:check`。任一項失敗就停下，不要往後跑。
+- [ ] **L1＋L2 本機全流程（約 1 小時）**：`npm test` 然後 `npm run test:int`。這一步不花真錢、可重複、會注入故障，所以每次改動後先過這一關。
+- [ ] **L2 補強：互動式確認（視需要）**：`npm run test:env:up` 後 `node test/integration/dev-stack.js`，用它的控制端點手動推進與製造狀態（`/deposit`、`/issue`、`/report`、`/settle`、`/indexer?run=0`、`/mining?run=0`、`/gap`、`/rpc?down=0|1`、`/unstake`）。這是重現「RPC 掛掉」「Indexer 停住」「死信缺口」最快的方式，不必等真實網路。
+- [ ] **L3 測試網單輪（約 3 小時）**：依序 `t01` → `t02` → `t04` → `t05` → `t06`。每支之間確認餘額起點與 nonce，不要併發。
+- [ ] **L4a 定時邊界（最長 24 小時）**：`node test/testnet/t03-timed.js start` 建立五個起點，然後 `watch` 留在前景自動 check。**M1 必須在簽發後 2～4 小時之間執行**，趕不上用 `rearm-m1` 重新建立起點。這段期間電腦不能休眠。
+- [ ] **L4b 長跑（不限時）**：`node test/testnet/soak.js start`。driver 的四種動作、每小時結算與每 30 分對帳會持續產生生命週期事件；以第八節的監控項目定期回報。
+- [ ] **收尾**：每一輪把 evidence 檔、實際命令、通過／失敗／未執行與限制寫進交付紀錄。未驗證的項目明列，不以 build 通過或 mock 測試代替。
+
+### 20.4 排程限制（會互相破壞，不可同時）
+
+- **soak 運轉時不可跑 t01～t06**：共用同一個資料庫、Indexer 進度與送交易的 nonce。要跑 L3 必須先 `soak.js stop`（並先確認沒有未結清憑證）。
+- **t03 的 start 與 check 之間需要 Gateway 停機**：M1 的情境定義就是「Gateway 不在線時供應商自行結算」。
+- **L2 不會影響 soak**：整合測試用自己的 anvil、自己的資料庫（`x402_it_*`）與 Redis DB 1～14，soak 用 DB 15；但兩者共用同一個 Docker 容器與 CPU，長跑期間一起跑會讓時間相關的斷言變得不穩。
+- **L3 與 L4 都會花掉測試網的真錢**：排程前先確認三條鏈的 ETH 與 USDC（特別是 sender 在 Arbitrum Sepolia 的 ETH）。
+
+### 20.5 已知缺口（規劃本身不能掩蓋）
+
+- **前端沒有任何一筆真實的錢包簽名或交易**（`FE-ACC-01`～`04`）。所有需要簽名的頁面只驗證到畫面與鏈上讀取。這是目前離「完整生命週期」最遠的一塊。
+- **沒有端對端自動測試**（`FE-ACC-05`）：畫面互動靠人工與假 Gateway。
+- **雙簽罰沒與補償**在測試網沒有實際發生過（`e09` 有整合測試；`claimEquivocationCompensation` 的前端入口受阻於部署）。
+- **Exit 在測試網沒有以真實錢包走完**（`e10` 有整合測試，`t03 L1` 是腳本驅動）。
+- **FallbackProvider 本身的切換沒有自動測試**：代理層的切換已有回歸測試（`test/unit/rpc-proxy-failover.test.js`，含 402／429／全失敗／故障注入優先），設定解析與逾時也有（`test/unit/rpc-fallback-and-redaction.test.js`）。尚缺的是「ethers 的 FallbackProvider 在主要端點回 402 時改用備援」這一層 —— 它需要兩個可控的假節點回應完整的鏈資訊，目前只有一次人工端點盤點（§19.3）。
+- **遷移演練（`REL-01`）** 沒有以帶歷史資料與未完成交易的副本做過。
+
+### 19.5 驗證（2026-11-18，本機；FP 分支未提交的程式）
+
+實際執行的命令與結果：
+
+| 命令 | 結果 |
+|---|---|
+| `cd foundry && forge build --force` | 成功。原本 `foundry/out` 是過時產物（缺 `claimEquivocationCompensation`、`finalizeExitWithRelease`、`getChallengedIds`、`isRelayConsentUsed` 等現有介面），導致 `abis:check` 失敗；重新編譯後一致 |
+| `cd Backend && npm test`（`abis:check` ＋ `openapi:check` ＋ 224 單元） | **全部通過** |
+| `node --test test/unit/rpc-fallback-and-redaction.test.js` | **10／10**（備援清單解析、`validate` 缺 RPC_URL、來源鏈 fallback、逾時回 null、逾時不含網址、`redactUrls`／`shortMessage`、`getStatus` 的 reason 遮蔽） |
+| `node --test test/unit/rpc-proxy-failover.test.js` | **7／7**（主要上游 402／429 時切換、字串與陣列等價、全失敗時原樣回傳狀態碼、單一上游行為不變、故障注入優先於轉送、空清單立即拒絕） |
+| `npm run test:int` | **183 項，182 通過，0 fail，1 cancelled**；耗時 20 分鐘 |
+| 真實鏈上讀取（新端點，唯讀） | `getFinalityBlocks` 以 `safe` 標籤成功（head 60423950／final 60423348）；`getLogs` 2000 區塊成功；`getSettlementFeeBps` = 0 bps；`getUserBalance(user2)` = 11,368,850 |
+
+那 1 個 cancelled 是 `h01-harness-cleanup.test.js` 的「測試執行器因逾時結束測試檔：它啟動的 anvil 一併結束」，卡在自己的 `{ timeout: 120_000 }`，錯誤內容只有 `test timed out after 120000ms`（沒有任何斷言失敗，表示嵌套的測試執行本身沒跑完）。**以 `git show HEAD:` 的原始 `harness.js` 重跑一樣失敗（120008ms vs 120014ms），確認是既有問題，與本次修改無關。** 成因推測是這台機器上 `setup()` 單次約 37～40 秒（同檔其他三項分別 39.8s／40.2s／37.8s），而這支測試只給嵌套執行 120 秒。待獨立處理，不在本次修正範圍。
+
+**未驗證**：
+
+- 修正後的程式**還沒在測試網實際運轉**。目前 soak 的五個行程啟動於 17:00，讀的是舊設定（仍連著已 402 的 Infura），必須 `soak.js stop` 後重啟才會套用。
+- FallbackProvider 在「主要端點回 402 時自動改用備援」這條路徑只有人工端點盤點（§19.3），沒有自動測試（見 §20.5）。
+- 新的公開端點在長時間高頻輪詢下是否會被節流，沒有長跑資料。

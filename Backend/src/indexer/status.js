@@ -8,6 +8,7 @@
 "use strict";
 
 const { config } = require("../core/config");
+const { redactUrls } = require("../../sdk/common/redact");
 
 function stateId() {
   return `${config.chain.chainId}:${config.chain.contracts.vault.toLowerCase()}`;
@@ -23,7 +24,9 @@ function stateId() {
 function indexerHealth(state, nowMs = Date.now()) {
   if (!state) return { stale: true, error: null, rpcDown: false, blocksFundOps: true, reason: "indexer has not reported any progress" };
   const stale = nowMs - state.updatedAt.getTime() > config.indexer.staleMs;
-  const error = state.lastError || null;
+  // 寫入端已經遮蔽（indexer/index.js），這裡再遮一次是為了 lastError 修正前就寫下的舊資料列：
+  // reason 會由 GET /v1/health（無驗證、無限流）與 GET /v1/meta 回傳出去
+  const error = state.lastError ? redactUrls(state.lastError) : null;
   const rpcDown = !!error && /^(finality|rpc|reorg)/.test(error);
   const reason = error || (stale ? "indexer progress is stale" : null);
   return { stale, error, rpcDown, blocksFundOps: stale || !!error, reason };

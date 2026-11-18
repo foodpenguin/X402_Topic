@@ -35,6 +35,16 @@ const path = require("path");
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
+// 來源鏈的 RPC 端點，依序嘗試：_RPC_URL 是主要端點，_RPC_URL_FALLBACKS 是逗號分隔的備援。
+// 與目標鏈的 RPC_URL／RPC_URL_FALLBACKS 同一個規則；少了備援端點，單一供應商的額度就是跨鏈監看的單點故障。
+const urlList = (primary, fallbacks) => [
+  ...new Set(
+    [primary, ...String(fallbacks || "").split(",")]
+      .map((s) => String(s || "").trim())
+      .filter(Boolean)
+  ),
+];
+
 // 已知鏈的預設值。domain 取自 Circle 文件，啟動時另以來源鏈 MessageTransmitter.localDomain() 核對
 const KNOWN = {
   1: { name: "Ethereum", domain: 0, explorer: "https://etherscan.io", blockSeconds: 12 },
@@ -47,6 +57,7 @@ const LEGACY_VARS = [
   "CROSSCHAIN_SOURCE_CHAIN_ID",
   "CROSSCHAIN_SOURCE_NAME",
   "CROSSCHAIN_SOURCE_RPC_URL",
+  "CROSSCHAIN_SOURCE_RPC_URL_FALLBACKS",
   "CROSSCHAIN_SOURCE_USDC",
   "CROSSCHAIN_SOURCE_START_BLOCK",
   "CROSSCHAIN_SOURCE_CONFIRMATIONS",
@@ -164,7 +175,8 @@ function parseSources({ env, xManifest, destinationChainId, readJson = defaultRe
       domain: Number(xManifest.source.domain),
       tokenMessenger: xManifest.source.tokenMessenger,
       usdc: r.get("CROSSCHAIN_SOURCE_USDC", ""),
-      rpcUrl: r.get("CROSSCHAIN_SOURCE_RPC_URL", ""),
+      rpcUrl: r.get("CROSSCHAIN_SOURCE_RPC_URL", ""), // 主要端點
+      rpcUrls: urlList(r.get("CROSSCHAIN_SOURCE_RPC_URL", ""), r.get("CROSSCHAIN_SOURCE_RPC_URL_FALLBACKS", "")), // 連線用
       confirmations: r.int("CROSSCHAIN_SOURCE_CONFIRMATIONS", 2),
       startBlock: r.get("CROSSCHAIN_SOURCE_START_BLOCK", "") === "" ? null : r.int("CROSSCHAIN_SOURCE_START_BLOCK", 0),
       maxRange: r.int("CROSSCHAIN_SOURCE_MAX_RANGE", 2000),
@@ -207,7 +219,8 @@ function parseSources({ env, xManifest, destinationChainId, readJson = defaultRe
         domain,
         tokenMessenger,
         usdc: r.get(`${p}USDC`, ""),
-        rpcUrl: r.get(`${p}RPC_URL`, ""),
+        rpcUrl: r.get(`${p}RPC_URL`, ""), // 主要端點
+        rpcUrls: urlList(r.get(`${p}RPC_URL`, ""), r.get(`${p}RPC_URL_FALLBACKS`, "")), // 連線用
         confirmations: r.int(`${p}CONFIRMATIONS`, 2),
         startBlock: r.get(`${p}START_BLOCK`, "") === "" ? null : r.int(`${p}START_BLOCK`, 0),
         maxRange: r.int(`${p}MAX_RANGE`, 2000),

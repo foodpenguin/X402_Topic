@@ -17,6 +17,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { FOUNDRY, CHAINS, SOURCE_CHAINS, loadRoleKeys, addressesOf, rpcUrl, provider, manifestPath } = require("./lib");
+const { shortMessage } = require("../../sdk/common/redact");
 
 async function main() {
   const chain = CHAINS.baseSepolia;
@@ -125,6 +126,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

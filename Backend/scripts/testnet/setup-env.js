@@ -21,6 +21,7 @@ const crypto = require("crypto");
 const dotenv = require("dotenv");
 const { ethers } = require("ethers");
 const { BACKEND, FOUNDRY, CHAINS, SOURCE_CHAINS, loadRoleKeys, addressesOf, loadFoundryEnv, rpcUrl, provider } = require("./lib");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const SOLVER_ABI = ["function getRemoteTokenMessenger(uint32) view returns (bytes32)"];
 
@@ -206,6 +207,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

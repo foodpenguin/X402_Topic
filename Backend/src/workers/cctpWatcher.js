@@ -13,6 +13,7 @@
 const { config } = require("../core/config");
 const { getPrisma } = require("../core/db");
 const { makeLoop, log } = require("./loop");
+const { shortMessage } = require("../../sdk/common/redact");
 const crosschain = require("../crosschain");
 const cctp = require("../crosschain/cctp");
 
@@ -44,8 +45,9 @@ async function runSource(src) {
   try {
     head = await provider.getBlockNumber();
   } catch (e) {
-    await prisma.crossChainCursor.update({ where: { id: cursor.id }, data: { lastError: String(e.shortMessage || e.message).slice(0, 500) } });
-    return { ...out, error: e.shortMessage || e.message };
+    // lastError 會由 GET /v1/meta 的 crosschain.sources[].watcher 原樣回傳：寫入前先遮蔽網址
+    await prisma.crossChainCursor.update({ where: { id: cursor.id }, data: { lastError: shortMessage(e).slice(0, 500) } });
+    return { ...out, error: shortMessage(e) };
   }
   out.head = head;
   const target = head - src.confirmations;
@@ -97,10 +99,10 @@ async function runSource(src) {
   } catch (e) {
     await prisma.crossChainCursor.update({
       where: { id: cursor.id },
-      data: { scannedBlock: BigInt(scanned), headBlock: BigInt(head), lastError: String(e.shortMessage || e.message).slice(0, 500) },
+      data: { scannedBlock: BigInt(scanned), headBlock: BigInt(head), lastError: shortMessage(e).slice(0, 500) },
     });
-    log("error", "cctp-watcher", "source scan failed; will retry", { chainId: src.chainId, from: scanned + 1, error: e.shortMessage || e.message });
-    return { ...out, scannedTo: scanned, error: e.shortMessage || e.message };
+    log("error", "cctp-watcher", "source scan failed; will retry", { chainId: src.chainId, from: scanned + 1, error: shortMessage(e) });
+    return { ...out, scannedTo: scanned, error: shortMessage(e) };
   }
   out.scannedTo = scanned;
   if (out.found > 0) log("info", "cctp-watcher", "burns detected", { chainId: src.chainId, count: out.found, scannedTo: scanned });

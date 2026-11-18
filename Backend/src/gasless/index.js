@@ -20,6 +20,7 @@ const { ethers } = require("ethers");
 const { config } = require("../core/config");
 const chain = require("../chain");
 const abis = require("../chain/abis");
+const { shortMessage } = require("../../sdk/common/redact");
 const crosschain = require("../crosschain");
 const { makeReadiness, SourceMismatch } = require("../crosschain/readiness");
 
@@ -140,7 +141,7 @@ async function _read(fn, call) {
   try {
     return await call();
   } catch (e) {
-    console.error(JSON.stringify({ level: "error", type: "gasless_read_failed", fn, error: e.shortMessage || e.message }));
+    console.error(JSON.stringify({ level: "error", type: "gasless_read_failed", fn, error: shortMessage(e) }));
     return null;
   }
 }

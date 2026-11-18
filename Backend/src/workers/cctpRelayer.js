@@ -24,6 +24,7 @@ const { ethers } = require("ethers");
 const { config } = require("../core/config");
 const { getPrisma } = require("../core/db");
 const { makeLoop, withSender, log } = require("./loop");
+const { redactUrls, shortMessage } = require("../../sdk/common/redact");
 const chain = require("../chain");
 const signer = require("../signer");
 const crosschain = require("../crosschain");
@@ -80,7 +81,7 @@ async function fetchAttestation(prisma, d) {
   try {
     messages = await cctp.fetchMessages(d.sourceDomain, d.sourceTxHash);
   } catch (e) {
-    await touch(prisma, d, { lastError: `attestation service: ${e.message}`.slice(0, 500) });
+    await touch(prisma, d, { lastError: redactUrls(`attestation service: ${e.message}`).slice(0, 500) });
     return null;
   }
   // 同一交易內容相同的多筆燒毀：依 nonce 分配，避免兩列取到同一則訊息
@@ -244,8 +245,8 @@ async function processDeposit(prisma, d) {
       tx = await solver.settle(d.message, d.attestation);
     } catch (e) {
       // 估算時即 revert：交易沒有送出。其他錯誤（廣播回應遺失等）：結果未知，留給下一輪以 usedNonces 判斷
-      if (e.code === "CALL_EXCEPTION") return settleRejected(prisma, d, e.shortMessage || e.message);
-      await touch(prisma, d, { lastError: `settle outcome unknown: ${e.shortMessage || e.message}`.slice(0, 500) });
+      if (e.code === "CALL_EXCEPTION") return settleRejected(prisma, d, shortMessage(e));
+      await touch(prisma, d, { lastError: `settle outcome unknown: ${shortMessage(e)}`.slice(0, 500) });
       return "unknown";
     }
     let receipt;

@@ -26,6 +26,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const { setup, teardown, log, saveEvidence, evidenceName, stateName, sleep, j } = require("./env");
+const { shortMessage, redactUrls } = require("../../sdk/common/redact");
 
 const USDC = (n) => BigInt(Math.round(n * 1e6));
 const bps = (amount, rate) => (amount * BigInt(rate)) / 10000n;
@@ -251,7 +252,7 @@ async function main() {
     ev.result = "passed";
   } catch (e) {
     ev.result = "failed";
-    ev.error = e.message;
+    ev.error = shortMessage(e);
     throw e;
   } finally {
     const file = saveEvidence(evidenceName("t02-crosschain", env), ev);
@@ -266,7 +267,7 @@ main().then(
     process.exit(0);
   },
   (e) => {
-    console.error("T02 FAILED:", e.stack || e.message);
+    console.error("T02 FAILED:", redactUrls(e.stack || e.message));
     process.exit(1);
   }
 );

@@ -5,9 +5,12 @@
 
 const { serializeBigInt } = require("../core/db");
 const alerts = require("../core/alerts");
+const { redactUrls } = require("../../sdk/common/redact");
 
 function log(level, component, msg, extra = {}) {
-  const line = JSON.stringify(serializeBigInt({ level, component, msg, ...extra }));
+  // 整行遮蔽網址：ethers 的錯誤訊息內嵌 requestUrl，而 RPC 網址帶有 API key。
+  // 在這裡做一次就覆蓋所有用這個 logger 的 worker，不必在每個 catch 各自處理。
+  const line = redactUrls(JSON.stringify(serializeBigInt({ level, component, msg, ...extra })));
   if (level === "error" || level === "alert") console.error(line);
   else console.log(line);
   // 告警另外送到 ALERT_WEBHOOK_URL（有設定時；同一類節流）；不等待，不影響呼叫端

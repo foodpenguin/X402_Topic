@@ -26,6 +26,7 @@ const signer = require("../signer");
 const chain = require("../chain");
 const settlementPoster = require("./settlementPoster");
 const { makeLoop, withSender, log } = require("./loop");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const CHUNK = 20;
 const PAGE = 200;
@@ -73,7 +74,7 @@ async function challengeAccount(prisma, exit, nowSec) {
         out.invalid++;
         log("info", "exit-challenger", "authorization not challengeable", {
           macaroonId: t.macaroonId,
-          reason: e.revert?.name || e.shortMessage || e.message,
+          reason: e.revert?.name || shortMessage(e),
         });
       }
     }
@@ -130,7 +131,7 @@ async function runOnce() {
       out.errors++;
       await prisma.exitRequest.update({
         where: { id: exit.id },
-        data: { lastCheckedAt: new Date(), lastError: String(e.shortMessage || e.message).slice(0, 500) },
+        data: { lastCheckedAt: new Date(), lastError: shortMessage(e).slice(0, 500) },
       });
       log("alert", "exit-challenger", "challenge failed; will retry next round", { account: exit.account, error: e.message });
     }

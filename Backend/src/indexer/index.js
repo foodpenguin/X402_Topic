@@ -19,6 +19,7 @@ const chain = require("../chain");
 const handlers = require("./handlers");
 const { assertLedgerMatchesDeployment } = require("../core/deployment");
 const alerts = require("../core/alerts");
+const { redactUrls } = require("../../sdk/common/redact");
 
 const TX_OPTS = { timeout: 30000, maxWait: 10000 };
 
@@ -27,7 +28,9 @@ function stateId() {
 }
 
 function log(level, msg, extra = {}) {
-  const line = JSON.stringify(serializeBigInt({ level, component: "indexer", msg, ...extra }));
+  // 整行遮蔽網址：ethers 的錯誤訊息內嵌 requestUrl，而 RPC 網址帶有 API key。
+  // 在這裡做一次就覆蓋這個元件的所有日誌，不必在每個 catch 各自處理。
+  const line = redactUrls(JSON.stringify(serializeBigInt({ level, component: "indexer", msg, ...extra })));
   if (level === "error" || level === "alert") console.error(line);
   else console.log(line);
   if (level === "alert") alerts.notify(`indexer:${msg}`, { level, component: "indexer", msg, ...extra }); // BP-6；不等待
@@ -225,7 +228,8 @@ async function tick() {
   try {
     fin = await chain.getFinalityBlocks();
   } catch (e) {
-    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: `finality: ${e.message}`.slice(0, 500) } });
+    // lastError 會由 GET /v1/health 與 GET /v1/meta 原樣回傳，所以寫入前就遮蔽網址，不是只在輸出端補
+    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: redactUrls(`finality: ${e.message}`).slice(0, 500) } });
     log("error", "finality block unavailable", { error: e.message });
     return { idle: true, error: e.message };
   }
@@ -236,7 +240,7 @@ async function tick() {
   } catch (e) {
     // 拿不到區塊是 RPC 的問題（下一輪再試）；其餘是重組處理本身失敗（例如深度超過保存範圍），需要人工處理
     const rpc = /^rpc: /.test(e.message);
-    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: (rpc ? e.message : `reorg: ${e.message}`).slice(0, 500) } });
+    await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: redactUrls(rpc ? e.message : `reorg: ${e.message}`).slice(0, 500) } });
     log(rpc ? "error" : "alert", rpc ? "block unavailable during reorg check; retrying next round" : "reorg handling failed", { error: e.message });
     return { idle: true, error: e.message };
   }
@@ -264,7 +268,7 @@ async function tick() {
       if (headers.get(l.blockNumber).hash !== l.blockHash) throw new Error(`block ${l.blockNumber} changed during scan`);
     }
   } catch (e) {
-    await prisma.indexerState.update({ where: { id: state.id }, data: { ...progress, lastError: `rpc: ${e.message}`.slice(0, 500) } });
+    await prisma.indexerState.update({ where: { id: state.id }, data: { ...progress, lastError: redactUrls(`rpc: ${e.message}`).slice(0, 500) } });
     log("error", "log fetch failed", { from, to, error: e.message });
     return { idle: true, error: e.message };
   }
@@ -365,9 +369,9 @@ async function retryDead(id) {
   } catch (e) {
     await prisma.processedEvent.update({
       where: { id: row.id },
-      data: { error: String(e.message).slice(0, 2000), attempts: { increment: 1 } },
+      data: { error: redactUrls(e.message).slice(0, 2000), attempts: { increment: 1 } },
     });
-    return { ok: false, error: e.message };
+    return { ok: false, error: redactUrls(e.message) };
   }
 }
 

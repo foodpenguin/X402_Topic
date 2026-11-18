@@ -26,6 +26,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { ethers } = require("ethers");
 const { FOUNDRY, CHAINS, SOURCE_CHAINS, chainByName, loadRoleKeys, addressesOf, rpcUrl, provider, manifestPath } = require("./lib");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const CCTP = {
   tokenMessenger: "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA", // TokenMessengerV2（兩條測試網位址相同）
@@ -270,6 +271,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

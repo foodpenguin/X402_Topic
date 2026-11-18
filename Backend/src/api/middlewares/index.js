@@ -13,6 +13,7 @@ const { ApiError } = require("../../core/errors");
 const clock = require("../../core/clock");
 const eip712 = require("../../core/eip712");
 const redis = require("../../redis");
+const { redactUrls } = require("../../../sdk/common/redact");
 
 const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
 const ALLOWED_HEADERS = "Content-Type, X-Request-Id, X-Auth-Account, X-Auth-Timestamp, X-Auth-Signature";
@@ -95,7 +96,7 @@ function rateLimit(routeId, options = {}) {
         result = await redis.rateLimiter.checkLimit(routeId, ipKey);
       }
     } catch (e) {
-      console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: e.message }));
+      console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: redactUrls(e.message) }));
       if (req.method === "GET") return next();
       return next(new ApiError("REDIS_UNAVAILABLE", "Rate limiter unavailable; write operations are paused"));
     }

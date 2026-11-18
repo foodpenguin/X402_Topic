@@ -24,6 +24,7 @@ const assert = require("node:assert/strict");
 const { ethers } = require("ethers");
 const { setup, teardown, log, saveEvidence, evidenceName, stateName, sleep, j } = require("./env");
 const { runState, eventually, USDC } = require("./util");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
 const ERC20 = ["function balanceOf(address) view returns (uint256)"];
@@ -200,7 +201,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error("[t04] FAILED:", e.shortMessage || e.message);
+  console.error("[t04] FAILED:", shortMessage(e));
   if (process.env.DEBUG) console.error(e);
   process.exit(1);
 });

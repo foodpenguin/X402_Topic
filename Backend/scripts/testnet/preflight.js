@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const dotenv = require("dotenv");
 const { ethers } = require("ethers");
+const { shortMessage } = require("../../sdk/common/redact");
 
 const USDC = {
   84532: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", // Base Sepolia
@@ -55,7 +56,7 @@ async function logsRangeLimit(provider, head) {
       await provider.getLogs({ address: probe, fromBlock: Math.max(0, head - range + 1), toBlock: head });
       return { accepted: range };
     } catch (e) {
-      if (range === 10) return { accepted: 0, error: (e.shortMessage || e.message).slice(0, 160) };
+      if (range === 10) return { accepted: 0, error: shortMessage(e).slice(0, 160) };
     }
   }
   return { accepted: 0 };
@@ -76,7 +77,7 @@ async function checkChain(label, url, expectedChainId, addresses) {
         const b = await provider.getBlock(tag);
         out[tag] = b ? { number: b.number, lagBlocks: head.number - b.number, lagSec: head.timestamp - b.timestamp } : { supported: false };
       } catch (e) {
-        out[tag] = { supported: false, error: (e.shortMessage || e.message).slice(0, 120) };
+        out[tag] = { supported: false, error: shortMessage(e).slice(0, 120) };
       }
     }
     out.getLogsMaxRange = await logsRangeLimit(provider, head.number);
@@ -94,7 +95,7 @@ async function checkChain(label, url, expectedChainId, addresses) {
       out.accounts[name] = { address: a, eth: ethers.formatEther(eth), usdc: ethers.formatUnits(bal, 6) };
     }
   } catch (e) {
-    out.error = (e.shortMessage || e.message).slice(0, 200);
+    out.error = shortMessage(e).slice(0, 200);
   } finally {
     provider.destroy();
   }
@@ -126,6 +127,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(JSON.stringify({ error: e.shortMessage || e.message }));
+  console.error(JSON.stringify({ error: shortMessage(e) }));
   process.exit(1);
 });

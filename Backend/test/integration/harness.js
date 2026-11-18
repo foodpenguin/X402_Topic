@@ -217,15 +217,36 @@ async function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod
 //          "error"              不轉送，回傳 JSON-RPC 錯誤（rule.code、rule.message；真實節點的字串見 test/fixtures/node-errors.js）
 //          "null"               不轉送，回傳 result: null（例如節點不支援某區塊標籤）
 //          "result"             不轉送，回傳 rule.result（值，或以 params 計算的函式）：模擬節點回傳特定的鏈上狀態
+/**
+ * @param {string|string[]} targetUrl 上游端點。可給陣列或逗號分隔的字串（主要的在前）：
+ *   前面的端點被節流（429）或逾時時依序改用後面的，與產品端 RPC_URL 的多端點規則一致。
+ *   測試網 soak 走這個代理，所以備援端點必須在這裡也成立，否則整個清單會被當成一個網址。
+ */
 async function startRpcProxy(targetUrl) {
+  const targets = (Array.isArray(targetUrl) ? targetUrl : String(targetUrl).split(","))
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  if (targets.length === 0) throw new Error("startRpcProxy 需要至少一個上游端點");
   const faults = { down: false, rules: [], log: [] };
   // 上游回應非 200（公開 RPC 節流時的 429 等）時拋出，由外層把同樣的狀態碼回給用戶端：
   // ethers 依 HTTP 狀態碼退避重試；若包成 200 的 JSON-RPC 回應，用戶端只會看到格式不符而直接失敗。
-  const forward = async (payload) => {
+  const forwardTo = async (url, payload) => {
     // 有上限：anvil 沒有回應時中斷連線（與 drop 相同），不讓 Gateway 的請求無限等待
-    const r = await fetch(targetUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(30_000) });
+    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(30_000) });
     if (r.status !== 200) throw Object.assign(new Error("upstream status " + r.status), { upstreamStatus: r.status, upstreamBody: await r.text() });
     return r.json();
+  };
+  const forward = async (payload) => {
+    let last = null;
+    for (const url of targets) {
+      try {
+        return await forwardTo(url, payload);
+      } catch (e) {
+        // 最後一個也失敗時把原錯誤往外拋，保留 upstreamStatus，故障注入測試的語意不變
+        last = e;
+      }
+    }
+    throw last;
   };
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -470,6 +491,12 @@ async function _setup(opts, undo) {
     ...(opts.env || {}),
   });
   delete process.env.CHAIN_ID;
+  // 備援 RPC 端點：整合測試只能連 anvil 與故障注入代理。殘留在環境裡的備援端點會把測試送到真實網路，
+  // 故障注入也會被繞過（代理回 429 時改打真的節點），所以明確清掉。
+  delete process.env.RPC_URL_FALLBACKS;
+  for (const k of Object.keys(process.env)) {
+    if (/^CROSSCHAIN_SOURCE_.*_RPC_URL_FALLBACKS$/.test(k)) delete process.env[k];
+  }
 
   const { config, validate } = require("../../src/core/config");
   validate("api");
