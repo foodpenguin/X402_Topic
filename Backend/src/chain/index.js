@@ -13,7 +13,22 @@ const { config } = require("../core/config");
 const { shortMessage } = require("../../sdk/common/redact");
 const abis = require("./abis");
 
+// 兩種 provider，用途刻意分開（2026-11-18 的設計，見 TODO §19.6）：
+//
+//   getProvider()      單一 JsonRpcProvider，固定在主要端點（RPC_URL）。
+//                      送交易與一切資金判斷都用它：txpool 的規則（nonce、收據、交易池、加價）
+//                      依「同一個節點的一致視角」設計與測試，交易池與 pending nonce 是節點各自的。
+//
+//   getReadProvider()  有備援端點時是 ethers.FallbackProvider；只給 Indexer 與跨鏈監看的區塊掃描。
+//                      FallbackProvider 每次呼叫會在多個節點間切換或同時送出，對掃描是安全的
+//                      （safe 標籤＋log 與區塊標頭的 blockHash 一致性核對，節點不一致只會變成重試），
+//                      但不能放在送交易的路徑上：廣播會同時送給所有節點、全部失敗時只挑其中一個
+//                      錯誤拋出，交易池查詢也可能問到從沒看過這筆交易的節點。
 let _provider = null;
+let _readProvider = null;
+// 每個端點各自的 JsonRpcProvider。_endpoints[0].provider 就是 _provider；
+// 核對 chainId 時逐一問節點（FallbackProvider 沒有 send()，而且只會問到其中一個端點）
+let _endpoints = [];
 const _contracts = {};
 
 /** 單一端點的 provider；每個請求都有網路逾時（ethers 預設 300 秒會讓讀鏈的 HTTP 請求整個卡住） */
@@ -28,32 +43,97 @@ function _one(url) {
   });
 }
 
+function _ensureEndpoints() {
+  if (_endpoints.length === 0) _endpoints = config.chain.rpcUrls.map((url) => ({ url, provider: _one(url) }));
+  return _endpoints;
+}
+
+/** 主要端點的單一 JsonRpcProvider：送交易與所有資金判斷用這個（見檔頭的說明） */
 function getProvider() {
-  const urls = config.chain.rpcUrls;
-  if (urls.length === 0) return null;
-  if (!_provider) {
-    if (urls.length === 1) {
-      _provider = _one(urls[0]);
-    } else {
-      // 多端點：quorum 1 + 依設定順序的 priority，所以平常只打第一個，逾時或被節流才換下一個。
-      // 注意這表示連續兩次讀取可能來自不同節點，彼此的區塊視角會有落差；Indexer 已經會核對
-      // log 與區塊標頭的 blockHash 是否一致（不一致就放棄本輪重掃），所以這只會變成重試，
-      // 不會讓錯誤的資料被套用。D20 的 safe 標籤與重組偵測也維持不變。
-      _provider = new ethers.FallbackProvider(
-        urls.map((u, i) => ({ provider: _one(u), priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
-        config.chain.chainId,
-        { quorum: 1 }
-      );
-    }
-  }
+  if (config.chain.rpcUrls.length === 0) return null;
+  if (!_provider) _provider = _ensureEndpoints()[0].provider;
   return _provider;
+}
+
+/**
+ * 區塊掃描用：有備援端點時是 FallbackProvider（quorum 1、依設定順序的 priority，平常只打主要端點，
+ * 逾時或被節流才換下一個）；只有一個端點時就是 getProvider() 本身。只能用在唯讀掃描（見檔頭的說明）。
+ */
+function getReadProvider() {
+  if (config.chain.rpcUrls.length === 0) return null;
+  if (!_readProvider) {
+    const eps = _ensureEndpoints();
+    _readProvider =
+      eps.length === 1
+        ? getProvider()
+        : new ethers.FallbackProvider(
+            eps.map((e, i) => ({ provider: e.provider, priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
+            config.chain.chainId,
+            { quorum: 1 }
+          );
+  }
+  return _readProvider;
+}
+
+/** 目前設定的每個端點：[{ url, provider }]。provider 是該端點自己的 JsonRpcProvider */
+function getEndpoints() {
+  return config.chain.rpcUrls.length === 0 ? [] : _ensureEndpoints();
 }
 
 /** 測試用：更換 RPC（例如切到故障注入代理）後重建連線 */
 function resetProvider() {
-  if (_provider) _provider.destroy();
+  // 每個端點各自銷毀；FallbackProvider 也銷毀（它會再銷毀一次底下的端點，重複呼叫無害）
+  for (const e of _endpoints) e.provider.destroy();
+  if (_readProvider) _readProvider.destroy();
   _provider = null;
+  _readProvider = null;
+  _endpoints = [];
   for (const k of Object.keys(_contracts)) delete _contracts[k];
+}
+
+/** 端點的顯示名稱：只有主機名（網址的路徑與 query 帶有 API key） */
+function endpointLabel(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "(無法解析的網址)";
+  }
+}
+
+/**
+ * 逐一問每個端點的節點：「你實際上是哪條鏈」（原始 eth_chainId）。
+ *
+ * 不能改用 provider.getNetwork()：provider 設了 staticNetwork，它直接回傳設定值、不會問節點，
+ * 核對會變成恆真。也不能只問 FallbackProvider：它沒有 send()，而且只會問到其中一個端點。
+ *
+ * 多端點時每一個都要核對 —— 備援清單裡混進錯鏈的網址，平常用不到所以不會被發現，
+ * 主要端點一掛就會在不知情的情況下開始讀錯的鏈。
+ *
+ * @param {{url:string, provider:{send:Function}}[]} endpoints
+ * @param {number} expected
+ * @returns {Promise<{results:object[], ok:object[], wrong:object[], unreachable:object[]}>}
+ *   results 與 endpoints 同順序（results[0] 就是主要端點）；每一項
+ *   { index, label, chainId, error, status }：label 只有主機名，error 已遮蔽網址，
+ *   status 是 "ok"／"wrong"／"unreachable"
+ */
+async function checkEndpointChainIds(endpoints, expected) {
+  const results = await Promise.all(
+    endpoints.map(async (e, index) => {
+      const label = endpointLabel(e.url);
+      try {
+        const chainId = Number(await e.provider.send("eth_chainId", []));
+        return { index, label, chainId, error: null, status: chainId === expected ? "ok" : "wrong" };
+      } catch (err) {
+        return { index, label, chainId: null, error: shortMessage(err), status: "unreachable" };
+      }
+    })
+  );
+  return {
+    results,
+    ok: results.filter((r) => r.status === "ok"),
+    wrong: results.filter((r) => r.status === "wrong"),
+    unreachable: results.filter((r) => r.status === "unreachable"),
+  };
 }
 
 function _contract(name, address, abi, runner) {
@@ -154,8 +234,9 @@ function getSettlementFeeBps(opts) {
  * latest 只在明確設定 INDEXER_FINALITY=latest 時使用。
  * @returns {Promise<{head:number, final:number}>}
  */
-async function getFinalityBlocks() {
-  const provider = getProvider();
+async function getFinalityBlocks(provider = getProvider()) {
+  // provider 預設是主要端點（gasless 用它判斷代送的 finality，屬於資金判斷）；
+  // Indexer 的掃描傳入 getReadProvider()
   if (!provider) throw new Error("RPC 未設定");
   const head = await provider.getBlockNumber();
   const tag = config.indexer.finality;
@@ -189,10 +270,25 @@ async function verifyDeployment(signers = {}) {
   const provider = getProvider();
   if (!provider) throw new Error("RPC 未設定，無法核對部署");
 
-  const rpcChainId = Number((await provider.send("eth_chainId", [])));
-  if (rpcChainId !== config.chain.chainId) {
-    throw new Error(`RPC 的 chainId (${rpcChainId}) 與設定 (${config.chain.chainId}) 不一致`);
+  // 每個端點都要回報正確的 chainId。規則：
+  //   - 主要端點（RPC_URL）讀不到或是錯的鏈 → 拒絕啟動。它是送交易與資金判斷的唯一節點，
+  //     與修改前只有單一端點時的行為相同
+  //   - 任何備援端點讀得到但是錯的鏈 → 拒絕啟動（fail-closed）：它會在主要端點逾時時餵資料給 Indexer
+  //   - 備援端點讀不到 → 只記警告、不擋：額度用盡的備援不該讓整個服務起不來
+  const ids = await checkEndpointChainIds(getEndpoints(), config.chain.chainId);
+  if (ids.wrong.length > 0) {
+    throw new Error(
+      `RPC 端點回報的 chainId 與設定 (${config.chain.chainId}) 不一致：${ids.wrong.map((r) => `${r.label}=${r.chainId}`).join("、")}`
+    );
   }
+  const primary = ids.results[0];
+  if (primary.status !== "ok") {
+    throw new Error(`主要 RPC 端點（RPC_URL：${primary.label}）無法使用：${primary.error}。它是送交易的唯一節點，必須可用`);
+  }
+  for (const r of ids.unreachable) {
+    console.error(JSON.stringify({ level: "warn", type: "rpc_fallback_unreachable_at_startup", endpoint: r.label, error: r.error }));
+  }
+  const rpcChainId = config.chain.chainId;
 
   const c = config.chain.contracts;
   for (const [name, address] of Object.entries(c)) {
@@ -288,6 +384,10 @@ function getParams() {
 
 module.exports = {
   getProvider,
+  getReadProvider,
+  getEndpoints,
+  checkEndpointChainIds,
+  endpointLabel,
   resetProvider,
   getVault,
   getDispute,

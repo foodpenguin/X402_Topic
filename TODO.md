@@ -1638,3 +1638,118 @@ L2 是唯一能在一次執行裡走完整條金流又能注入故障的層級�
 - 修正後的程式**還沒在測試網實際運轉**。目前 soak 的五個行程啟動於 17:00，讀的是舊設定（仍連著已 402 的 Infura），必須 `soak.js stop` 後重啟才會套用。
 - FallbackProvider 在「主要端點回 402 時自動改用備援」這條路徑只有人工端點盤點（§19.3），沒有自動測試（見 §20.5）。
 - 新的公開端點在長時間高頻輪詢下是否會被節流，沒有長跑資料。
+
+### 19.6 第二輪修正：provider 分工（2026-11-18 22:22 之後）
+
+**第一輪的錯誤**：commit `f3361ac` 把 `ethers.FallbackProvider` 當成全系統共用的 provider。soak 以修正後的程式重啟時，Gateway 三個行程（api、indexer、workers）全部在啟動的部署核對 fatal 退出：`verifyDeployment` 以 `provider.send("eth_chainId", [])` 核對節點實際上是哪條鏈，而 `FallbackProvider` 沒有 `send()`。§19.5 的驗證漏掉了它：真實鏈上讀取只測了 `getFinalityBlocks`、`getLogs`、`getSettlementFeeBps`、`getUserBalance`，沒有測啟動時才跑的 `verifyDeployment`；單元與整合測試都只給單一端點（走 `JsonRpcProvider`），所以沒有測到多端點的路徑。
+
+追查時發現更深的**設計缺陷**：`FallbackProvider` 的模型是每次呼叫在多個節點間切換或同時送出。這對唯讀掃描無害，但不能放在送交易的路徑上 —— `sdk/common/txpool.js` 的規則（規則 1～7、T-6、U-5、V-5）依「同一個節點的一致視角」設計與測試，而交易池與 pending nonce 是節點各自的：
+
+- `broadcastTransaction` 會同時送給所有節點；全部失敗時以 quorum 從各節點的錯誤中**挑一個**拋出（ethers 原始碼註解自己就提到節點會回 already seen、NONCE_EXPIRED、REPLACEMENT_UNDERPRICED 這類誤導性的錯誤），`classifyBroadcastError` 的分類依據跟著改變。
+- `inPool`（`getTransaction(hash)`）可能問到從沒看過這筆交易的節點而得到 null，被判讀成交易已離開交易池。
+
+**修正後的分工**（`src/chain/index.js`、`src/crosschain/index.js` 的檔頭有完整說明）：
+
+| 用途 | provider | 理由 |
+|---|---|---|
+| 送交易與一切資金判斷：結算、Gasless 代送、Exit 挑戰、Solver、API 的餘額與 nonce 檢查、gasless 的 finality 判斷 | `getProvider()`／`getSourceProvider()`：**主要端點的單一 `JsonRpcProvider`** | 語意與修改前只有單一端點時完全相同 |
+| Indexer 的區塊掃描（finality、`getLogs`、區塊標頭、重組偵測、死信重放的正規鏈核對）、跨鏈監看（`cctpWatcher`） | `getReadProvider()`／`getSourceReadProvider()`：有備援時是 `FallbackProvider` | 這正是 §19.1 停擺的元件；安全前提是 `safe` 標籤與 log／區塊標頭的 blockHash 一致性核對，節點不一致只會變成重試 |
+
+採「選擇加入」而非「選擇排除」：只有逐一審查過的掃描路徑改用 read provider，其餘全部維持單一節點。沒審查到的地方保持修改前已測過的行為。
+
+**啟動核對**（`checkEndpointChainIds`）：逐一對每個端點送原始 `eth_chainId`（不能用 `getNetwork()`：設了 `staticNetwork` 時它直接回傳設定值、不會問節點，核對會變成恆真）。結果依輸入順序回傳，主要端點就是 `results[0]`（不以主機名比對：兩把不同金鑰的 `lb.drpc.live` 主機名相同）。
+
+- 主要端點讀不到或是錯的鏈 → 目標鏈拒絕啟動；來源鏈記為 unverified 並稍後重試（兩者都與修改前相同）
+- 任何備援讀得到但是錯的鏈 → 拒絕（它會在主要端點逾時時餵資料給 Indexer）
+- 備援讀不到 → 只記警告、不擋（額度用盡的備援不該讓整個服務起不來）
+
+**取捨**：主要端點在執行期間掛掉時，送交易會失敗並被歸類為「結果未知、下一輪重試」（安全的方向），API 的資金相關讀取回 null（fail-closed）；Indexer 與跨鏈監看則會改用備援繼續前進。送交易路徑的自動切換需要另外設計（一次只用一個節點、只在硬性失敗時才整體切換，等同於「節點重啟」這個 txpool 本來就要承受的情境），並以 txpool 的既有測試驗證，不在本次範圍。
+
+**驗證（第二輪）**：
+
+| 命令 | 結果 |
+|---|---|
+| `node --test test/unit/rpc-provider-roles.test.js`（新增） | **4／4**：有備援時 `getProvider()` 仍是 `JsonRpcProvider` 且只打主要端點；`getReadProvider()` 是 `FallbackProvider`、單一端點時與 `getProvider()` 是同一物件；`checkEndpointChainIds` 真的問節點、依順序回傳、不洩漏金鑰；同主機的兩個端點不會被混淆 |
+| `npm test`（abis＋openapi＋單元） | **245／245** |
+| `require('./src/api/server').init()`，真實 `.env`、真實端點（只核對、不綁埠） | **成功，12.4 秒**。這正是崩潰的那條路徑。三個 402 的 Infura 記為警告、不擋啟動，警告只有主機名；兩條來源鏈的跨鏈與 gasless 核對都是 `ok` |
+| `node --test` e01、e06、e08、x01、x03、x06（Indexer 掃描、重組與 finality、跨鏈監看、Gasless 代送 —— 這次改動直接涉及的整合測試） | **58／58**，耗時 4.5 分鐘 |
+
+整合測試只給單一端點，所以 `getReadProvider()` 與 `getProvider()` 是同一個物件，驗證的是「單一端點時行為與修改前完全相同」；多端點的切換由上面的單元測試與真實端點的 `server.init()` 涵蓋。
+
+### 19.7 以修正後的程式重啟 soak，並開放前端與 API（2026-11-18 22:49）
+
+`restart_soak.ps1`（`soak.js stop` → `soak.js start --no-driver`）以系統管理員身分執行。四個行程（indexer、api、workers、provider）啟動後存活，`/v1/health` 回 `healthy`、`indexer=synced`、`blockchain=up`，回應中沒有網址。
+
+重啟前後（資料庫實測）：
+
+| 項目 | 重啟前（22:15） | 重啟後（22:52） |
+|---|---|---|
+| Indexer | scanned 60398115，落後 9,522，`rpc:` 錯誤，凍結 | scanned 60457152 = safe，落後 0，無錯誤（約 2.5 分鐘掃過約 59,000 區塊） |
+| 跨鏈監看（兩條來源鏈） | 逾時錯誤 | 最新、無錯誤 |
+| `ReconciliationHold` 未解除 | 1（`*`／`CHAIN_UNKNOWN`） | 0 |
+| 已套用事件／死信 | 90／0 | 95／0 |
+| LOCKED 憑證 | 3 | 1（driver 20:35 簽發的那張，`settleDeadline` 01:00，依協議等到期限才釋放） |
+| QUEUED → POSTED | 2 → — | 0，POSTED 8 → 10 |
+
+t03 的 M1、M2 憑證在 22:49:46～47 由到期流程釋放為 EXPIRED，正是 M2 情境要驗證的行為。
+
+更正：§19 之前把 4 筆 `SettlementTx` 的 `MINED` 說成「等 Indexer 確認」，是錯的。這個 enum 只有 `PENDING → SENDING → MINED → DROPPED`，`MINED` 就是成功的終態；那 4 筆是 13:37、15:59、18:15、19:39 已完成的每小時結算。
+
+**對外路由**（`C:\Users\USER\.cloudflared\config.yml`，同一個主機名依路徑分流，不需要新的 DNS 記錄，前端與 API 同源）：
+
+| 路徑 | 去向 |
+|---|---|
+| `/v1/admin/*` | 404（營運端點只留本機直連） |
+| `/v1/*` | `localhost:3001`（測試網 Gateway） |
+| 其餘 | `localhost:3000`（前端） |
+| 其他主機名 | 404 |
+
+22:01～22:53 之間 `/v1` 曾暫時關閉：接上通道後實測，當時運轉的 17:00 版 Gateway（遮蔽修正之前的程式）的 `/v1/health` 與 `/v1/meta` 會回傳含 Infura API key 的完整網址，暴露約 2.5 分鐘（22:00:30～22:03）後關閉。使用者決定不撤換該金鑰（額度已用盡）。
+
+Gateway 設定同時更新：`CORS_ORIGINS` 加入 `https://x402.foodpenguin.space`；`TRUST_PROXY=loopback`（cloudflared 從 127.0.0.1 連入，只信任 loopback 才能從 `X-Forwarded-For` 取得真正的用戶端 IP）；`PUBLIC_URL=https://x402.foodpenguin.space`。
+
+**前端**（`frontend/.env.local`，被 git 忽略）：`NEXT_PUBLIC_CHAIN_ID=84532`、`NEXT_PUBLIC_API_BASE_URL=https://x402.foodpenguin.space/v1`、`NEXT_PUBLIC_DEPLOYMENT`（由 `foundry/deployments/` 以程式組出並核對三份 manifest 的 Vault 一致）、`NEXT_PUBLIC_PRIVY_APP_ID`（使用者提供；原本放在 `frontend/.env`，但 `.env.local` 的空值會蓋掉它）。
+
+**驗證**：
+
+| 項目 | 結果 |
+|---|---|
+| 公開端點掃描（`/v1/health`、`/meta`、`/providers`、`/crosschain/config`、`/gasless/config`、`/zap/config` 等，經通道） | 全部沒有網址或金鑰 |
+| `/v1/admin/metrics`、`/v1/admin/reconcile` 經通道 | 404，回應大小 0（cloudflared 的 404，請求沒有到達 Gateway） |
+| 限流是否區分用戶端（經通道與直連本機交錯呼叫 `/v1/meta`） | 兩個獨立的桶，各自只減 1：`TRUST_PROXY` 生效 |
+| 前端 `/providers`（真實瀏覽器） | 顯示兩個已質押的供應商與累計收益；「合約位址已與建置時的釘選值核對」；「已同步 · 已套用區塊 = safe 區塊」 |
+| Privy | 主控台出現「錢包登入」「Email 登入」，登入視窗正常開啟。使用者已在 Privy 後台加入允許網域；尚未以真實帳號完成一次登入（`FE-ACC-02`） |
+
+`/v1` 關閉期間，前端顯示「Gateway 停機中：只開放不需要 Gateway 的鏈上操作」並列出仍可用的鏈上退路——這驗證了釘選部署與降級狀態的行為。
+
+### 19.8 第二條 RPC 設定路徑：測試網腳本（2026-11-18 22:56）
+
+§19 只修了 Gateway 讀的 `Backend/.env`。測試網腳本走另一條路徑：`scripts/testnet/lib.js` 的 `rpcUrl()`／`provider()` 從 **`foundry/.env`** 的 `BASE_SEPOLIA`、`ETHEREUM_SEPOLIA`、`ARBITRUM_SEPOLIA` 讀取，三個都還是 402 的 Infura。使用者：
+
+- `test/testnet/env.js`（t01～t06、t03 的環境）
+- **soak 的 driver**（`soak.js:277-278, 394`）—— 若直接以完整模式重啟 soak，driver 的每個動作都會因 402 失敗。§19.7 先以 `--no-driver` 排空，剛好擋住了這個問題
+- t03 的 M1（`t03-timed.js:54` 把 `lib.rpcUrl("baseSepolia")` 交給 `provider-settle.js`）
+
+發現經過：以修正後的 Gateway 執行 `t03 check` 與 `rearm-m1`，兩者都在 `environment ready` 之後第一次讀鏈就以 402 失敗；`t03.json` 沒有被修改（`check` 的第一步 `env.sync()` 就失敗了）。
+
+修正：只改 `foundry/.env` 的這三個變數，指向與 `Backend/.env` 相同的主要端點（publicnode／Arbitrum 官方）；使用者自己加的 `*_2`（dRPC）不動，原值留在 `foundry/.env.bak-before-rpc-fix`（被 git 忽略）。其餘每一行（含私鑰與主網設定）以 diff 核對與備份相同。
+
+刻意**不**在 `lib.js` 加「`Backend/.env` 優先」的規則：`lib.js` 檔頭與 `setup-env.js` 都以 `foundry/.env` 為來源，加一條優先順序會讓使用者之後改 `foundry/.env` 的 RPC 時被默默忽略。代價是現在兩個檔案各自記一份測試網的主要端點，換供應商時要兩邊一起改。`lib.provider()` 維持單一 `JsonRpcProvider`（測試錢包會送交易，與 §19.6 的分工一致）。
+
+驗證：以 `lib.provider()` 讀取三條鏈上五個角色的 ETH 與 USDC 餘額全部成功。sender 在 Arbitrum Sepolia 為 0.01000 ETH（高於 0.005 的回報門檻）。
+
+### 19.9 t03 的檢查與重建（2026-11-18 23:12）
+
+以外部 Gateway 模式（`X402_EXTERNAL_GATEWAY=1`）執行 `check` 與 `rearm-m1`：
+
+| 情境 | 結果 |
+|---|---|
+| S1 出金 proof 逾期回收 | **通過**：`RECLAIMED`，finality 區塊 60460868 |
+| M1 寬限期後供應商自行結算 | 原起點錯過 `mustRunBefore`（21:03，RPC 中斷期間）→ 依設計記為 missed；`rearm-m1` 以新憑證 `971d043f…` 重建，執行時段 **11/19 01:07～03:06（台北）** |
+| M2 未回報圈存到期釋放 | **通過**（修正檢查方法後）：由 soak 常駐的到期 worker 於 22:49:47 釋放，晚於 `settleDeadline` 21:03；剛好 1,000,000；`expire:5f9b37d7…` 一筆 |
+| L1 Exit finalize | 等待，11/19 06:02 |
+| L2 爭議自動結案 | 等待，11/19 17:02 |
+
+**M2 的檢查方法修正**（`test/testnet/t03-timed.js`）：舊版要求「這一輪自己跑到期流程、親眼看到 LOCKED → EXPIRED」，再以使用者前後餘額差計算釋放量。外部 Gateway 模式下兩者都不可靠：常駐 worker 會先釋放（實際發生：重啟後立刻釋放，比 check 早 13 分鐘），driver 的並行流量也會混入餘額差。更嚴重的是 `check` 依序處理 S1→M1→M2→L1→L2、在 M2 拋錯即中止，M2 沒有存下結果，所以之後每次 `check` 都會卡在 M2，L1 與 L2 永遠不會被檢查。
+
+新的檢查以帳本操作為準（不論由誰釋放）：這張憑證恰好一筆 `lock` 與一筆 `expire` 操作（`<kind>:<macaroonId>` 為唯一鍵，保證不會重複釋放）、沒有被撤銷；`expire` 的分錄只動使用者自己的 LOCKED −cap／AVAILABLE +cap，並與 `lock` 互相抵銷；釋放時間不早於 `settleDeadline`；鏈上 `isSettled` 為 false。舊版的餘額差斷言保留，只在「這一輪自己釋放且沒有常駐 Gateway 並行」時執行。這比舊版嚴格：舊版只看總額，不看分錄的對象、次數與時間。

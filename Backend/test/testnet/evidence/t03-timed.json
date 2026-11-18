@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-11-18T09:03:30.633Z",
+  "recordedAt": "2026-11-18T15:12:25.994Z",
   "startedAt": "2026-11-18T09:02:15.858Z",
   "params": {
     "settlementGrace": 7200,
@@ -10,7 +10,16 @@
     "challengePeriod": 43200
   },
   "finalReconciliation": null,
-  "superseded": [],
+  "superseded": [
+    {
+      "case": "M1",
+      "macaroonId": "84487efc-2454-4ca7-ad60-96988121703c",
+      "macaroonIdHash": "0x1fa1eb5849a183f06faf9f9736d72d046aa35868181517c9cf9058cf3f9cf137",
+      "mustRunBefore": "2026-11-18T13:03:16.000Z",
+      "reason": "self-settle window could not be attended; re-armed",
+      "at": "2026-11-18T15:05:50.748Z"
+    }
+  ],
   "cases": {
     "S1": {
       "what": "withdraw proof left unused, reclaimed after expiry",
@@ -20,24 +29,38 @@
       "method": "userWithdraw",
       "availableBefore": "41301261",
       "withdrawPendingBefore": "0",
-      "dueAt": "2026-11-18T09:07:15.000Z"
+      "dueAt": "2026-11-18T09:07:15.000Z",
+      "result": {
+        "checkedAt": "2026-11-18T15:02:45.166Z",
+        "reclaimedAtFinalityBlock": 60460868,
+        "withdrawalStatus": "RECLAIMED"
+      }
     },
     "M1": {
       "what": "provider self-settles after the grace period without any Gateway process running",
-      "macaroonId": "84487efc-2454-4ca7-ad60-96988121703c",
-      "macaroonIdHash": "0x1fa1eb5849a183f06faf9f9736d72d046aa35868181517c9cf9058cf3f9cf137",
-      "expiresAt": 1794992596,
+      "macaroonId": "971d043f-b370-4b90-a947-ccac9f9496e2",
+      "macaroonIdHash": "0x0c3fb438dc051eacd896cb89cec78bb4fad7726433dfa091ce927796dcb23bd1",
+      "expiresAt": 1795014410,
       "amount": "400000",
-      "phaseOneDryRun": "needs Gateway settlement attestation until 1794999796 (now 1794992538); retry after that",
-      "dueAt": "2026-11-18T11:03:46.000Z",
-      "mustRunBefore": 1795006996
+      "phaseOneDryRun": "needs Gateway settlement attestation until 1795021610 (now 1795014352); retry after that",
+      "dueAt": "2026-11-18T17:07:20.000Z",
+      "mustRunBefore": 1795028810
     },
     "M2": {
       "what": "unreported lock released after the settlement deadline",
       "macaroonId": "5f9b37d7-2e22-4158-ad5d-0f57c277f44a",
       "macaroonIdHash": "0xf64045e45eda635b2aaf7466dd67a2d5c87e4f4a849fec27fdb4b7d870d7eee4",
       "expiresAt": 1794992599,
-      "dueAt": "2026-11-18T13:03:49.000Z"
+      "dueAt": "2026-11-18T13:03:49.000Z",
+      "result": {
+        "checkedAt": "2026-11-18T15:12:25.203Z",
+        "ticketStatus": "EXPIRED",
+        "released": "1000000",
+        "releasedBy": "the resident Gateway's expiry worker",
+        "releasedAt": "2026-11-18T14:49:47.160Z",
+        "settleDeadline": "2026-11-18T13:03:19.000Z",
+        "ledgerOp": "expire:5f9b37d7-2e22-4158-ad5d-0f57c277f44a"
+      }
     },
     "L1": {
       "what": "exit finalized after the challenge period",

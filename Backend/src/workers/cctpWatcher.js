@@ -37,7 +37,8 @@ async function runSource(src) {
     const st = crosschain.sourceState(src.chainId);
     return { chainId: src.chainId, skipped: true, status: st.status, error: st.reason, found: 0 };
   }
-  const provider = crosschain.getSourceProvider(src.chainId);
+  // 純掃描（區塊高度、getLogs、區塊時間）：用 read provider，有備援端點時主要端點逾時或被節流會改問下一個
+  const provider = crosschain.getSourceReadProvider(src.chainId);
   const cursor = await ensureCursor(prisma, src);
   const out = { chainId: src.chainId, scannedTo: Number(cursor.scannedBlock), found: 0, head: null };
 

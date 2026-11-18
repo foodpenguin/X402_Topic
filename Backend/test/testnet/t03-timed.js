@@ -237,25 +237,68 @@ const CHECKS = {
   },
 
   async M2(env, c, _fin, state) {
-    // 同一輪到期流程也會釋放其他已過結算期限、從未回報的憑證（被取代的 M1）：釋放的總額以實際由 LOCKED 轉為 EXPIRED 的憑證計算
+    // 驗證「從未回報的圈存在結算期限後被完整釋放、只釋放一次」，以帳本的操作紀錄為準，
+    // 不論是誰執行了釋放（2026-11-18 修正）：
+    //
+    // 舊版要求「這一輪自己跑到期流程、親眼看到 LOCKED → EXPIRED」，再用前後餘額差計算釋放量。
+    // X402_EXTERNAL_GATEWAY=1 時這兩件事都不可靠：soak 常駐的到期 worker 可能先釋放（實際發生：
+    // Gateway 重啟後立刻釋放，比 check 早 13 分鐘，斷言 "released in this run" 失敗並擋住後面的 L1、L2），
+    // 而 driver 的並行流量也會讓使用者的餘額差混入別的憑證。帳本的操作以 `<kind>:<macaroonId>` 為唯一鍵，
+    // 直接核對這張憑證的那一筆 expire 操作，比餘額差更精確，也不受並行影響。
+    const external = process.env.X402_EXTERNAL_GATEWAY === "1";
     const ids = [c.macaroonId, ...((state && state.superseded) || []).map((x) => x.macaroonId)];
     const lockedBefore = new Set();
     for (const id of ids) if ((await env.ticket(id)).status === "LOCKED") lockedBefore.add(id);
+    const releasedHere = lockedBefore.has(c.macaroonId);
     const before = await env.account("user");
-    const r = await env.workers.expiry.runOnce();
+    const r = await env.workers.expiry.runOnce(); // 還是 LOCKED 時由這一輪釋放；已釋放時是無害的空轉
     const t = await env.ticket(c.macaroonId);
     assert.equal(t.status, "EXPIRED", j({ expiry: r, status: t.status }));
-    let released = 0n;
-    for (const id of lockedBefore) {
-      const x = await env.ticket(id);
-      if (x.status === "EXPIRED") released += x.maxCapAmount;
-    }
-    assert.ok(lockedBefore.has(c.macaroonId) && released >= t.maxCapAmount, "M2 itself was released in this run");
-    const after = await env.account("user");
-    assert.equal(before.locked - after.locked, released, "the full lock is released");
-    assert.equal(after.available - before.available, released);
+
+    // 帳本：這張憑證恰好一筆 lock、恰好一筆 expire（唯一鍵保證不會重複釋放），沒有被撤銷
+    const ops = await env.prisma.ledgerOp.findMany({ where: { refType: "MacaroonTicket", refId: c.macaroonId } });
+    const byKind = (k) => ops.filter((o) => o.kind === k);
+    assert.equal(byKind("lock").length, 1, j({ ops: ops.map((o) => o.opKey) }));
+    assert.equal(byKind("expire").length, 1, j({ ops: ops.map((o) => o.opKey) }));
+    assert.ok(!ops.some((o) => o.revertOf), "no ledger operation of this credential was reverted");
+    const expireOp = byKind("expire")[0];
+
+    // 分錄：只動使用者自己的 LOCKED 與 AVAILABLE，金額剛好是 maxCapAmount，且與 lock 互相抵銷
+    const user = env.address("user").toLowerCase();
+    const entriesOf = (opKey) => env.prisma.ledgerEntry.findMany({ where: { opKey } });
+    const sum = (entries, bucket) => entries.filter((e) => e.address.toLowerCase() === user && e.bucket === bucket).reduce((a, e) => a + e.delta, 0n);
+    const ex = await entriesOf(expireOp.opKey);
+    assert.ok(ex.every((e) => e.address.toLowerCase() === user), "the release touches only the user's own buckets");
+    assert.equal(sum(ex, "LOCKED"), -t.maxCapAmount, "the full lock is released");
+    assert.equal(sum(ex, "AVAILABLE"), t.maxCapAmount, "the full amount returns to available");
+    const lk = await entriesOf(byKind("lock")[0].opKey);
+    assert.equal(sum(lk, "LOCKED") + sum(ex, "LOCKED"), 0n, "lock and release cancel out");
+
+    // 時間：在結算期限之後才釋放（期限前釋放會讓供應商失去自行結算的權利）
+    assert.ok(t.settleDeadline, "the credential has a settlement deadline");
+    assert.ok(expireOp.createdAt.getTime() >= t.settleDeadline.getTime(), j({ released: expireOp.createdAt, settleDeadline: t.settleDeadline }));
+    // 鏈上沒有被結算
     assert.equal(await env.read.vault.isSettled(c.macaroonIdHash), false);
-    return { ticketStatus: t.status, released: t.maxCapAmount.toString() };
+
+    // 餘額差只在「這一輪自己釋放、而且沒有常駐 Gateway 並行」時才有意義（舊版的斷言，保留）
+    if (releasedHere && !external) {
+      let released = 0n;
+      for (const id of lockedBefore) {
+        const x = await env.ticket(id);
+        if (x.status === "EXPIRED") released += x.maxCapAmount;
+      }
+      const after = await env.account("user");
+      assert.equal(before.locked - after.locked, released, "the full lock is released (balance delta)");
+      assert.equal(after.available - before.available, released);
+    }
+    return {
+      ticketStatus: t.status,
+      released: t.maxCapAmount.toString(),
+      releasedBy: releasedHere ? "this check" : "the resident Gateway's expiry worker",
+      releasedAt: expireOp.createdAt.toISOString(),
+      settleDeadline: t.settleDeadline.toISOString(),
+      ledgerOp: expireOp.opKey,
+    };
   },
 
   async L1(env, c) {

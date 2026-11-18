@@ -221,12 +221,15 @@ async function handleReorg(prisma, provider) {
  */
 async function tick() {
   const prisma = getPrisma();
-  const provider = chain.getProvider();
+  // 掃描用 read provider：有備援端點時主要端點逾時或被節流會改問下一個。安全前提是下面兩道核對：
+  // finality 用 safe 標籤（D20），以及 log 與區塊標頭的 blockHash 必須一致（不一致就放棄本輪重掃）。
+  // 事件處理（processLog）若需要讀鏈，仍走 chain.* 的主要端點。
+  const provider = chain.getReadProvider();
   let state = await ensureState(prisma);
 
   let fin;
   try {
-    fin = await chain.getFinalityBlocks();
+    fin = await chain.getFinalityBlocks(provider);
   } catch (e) {
     // lastError 會由 GET /v1/health 與 GET /v1/meta 原樣回傳，所以寫入前就遮蔽網址，不是只在輸出端補
     await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: redactUrls(`finality: ${e.message}`).slice(0, 500) } });
@@ -331,7 +334,8 @@ async function retryDead(id) {
   };
   const decoded = handlers.decode(rawLog);
   if (!decoded) return { ok: false, error: "still undecodable" };
-  const header = await chain.getProvider().getBlock(Number(row.blockNumber));
+  // 只是核對這個區塊仍是正規鏈的一部分（比對 blockHash），屬於掃描類讀取
+  const header = await chain.getReadProvider().getBlock(Number(row.blockNumber));
   if (!header || header.hash !== row.blockHash) return { ok: false, error: "block no longer canonical" };
 
   try {
