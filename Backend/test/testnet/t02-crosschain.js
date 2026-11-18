@@ -176,7 +176,7 @@ async function main() {
       let proof = null;
       const t0 = Date.now();
       while (!proof) {
-        const list = await cctp.fetchMessages(0, c.txHash).catch(() => []);
+        const list = await cctp.fetchMessages(xc.source.domain, c.txHash).catch(() => []);
         proof = list.find((m) => m.complete) || null;
         if (!proof) {
           if (Date.now() - t0 > 20 * 60 * 1000) throw new Error("timeout waiting for Circle attestation (C)");

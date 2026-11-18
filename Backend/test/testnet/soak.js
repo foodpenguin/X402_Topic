@@ -17,7 +17,7 @@
 // 流量（每 10 分鐘一輪）：
 //   每輪       無頭代理對示範供應商做 3 次 E2EE 呼叫（會話約 25 分鐘換一次 → 供應商回報 → 每小時的批次結算上鏈）
 //   每 1 小時   Gasless 入金 0.2 USDC
-//   每 3 小時   跨鏈入金 0.2 USDC（Ethereum Sepolia 燒毀 → Solver 墊付 → CCTP 報銷）
+//   每 3 小時   跨鏈入金 0.2 USDC（輪流使用 Solver 已登記的來源鏈燒毀 → Solver 墊付 → CCTP 報銷）
 //   每 6 小時   代送出金 1 USDC
 // 公開 RPC 有流量與每日額度的限制：常駐行程以較長的輪詢間隔啟動（見 SOAK_ENV）。
 
@@ -386,23 +386,30 @@ async function drive() {
       return { id: res.body.relay.requestId, tx: done.txHash, confirmMs: Date.now() - t0 };
     });
 
+  // 跨鏈入金輪流使用 Solver 已登記、且 foundry/.env 有 RPC 的來源鏈（規格 §12.10）
+  const crossSources = (xManifest.sources || [{ chainId: 11155111, tokenMessenger: xManifest.source.tokenMessenger }])
+    .map((s) => ({ ...s, name: Object.keys(lib.CHAINS).find((n) => lib.CHAINS[n].chainId === Number(s.chainId)) }))
+    .filter((s) => s.name && lib.loadFoundryEnv()[lib.CHAINS[s.name].rpcVar]);
+  const sourceProviders = Object.fromEntries(crossSources.map((s) => [s.name, s.name === "ethereumSepolia" ? sepolia : lib.provider(s.name)]));
+  let crossRound = 0;
   const crossChain = () =>
     act("crosschain_deposit", async () => {
-      const w = new ethers.Wallet(keys.user, sepolia);
+      const src = crossSources[crossRound++ % crossSources.length];
+      const w = new ethers.Wallet(keys.user, sourceProviders[src.name]);
       const solver32 = ethers.zeroPadValue(xManifest.contracts.solver, 32);
-      const messenger = new ethers.Contract(xManifest.source.tokenMessenger, cctp.abi, w);
+      const messenger = new ethers.Contract(src.tokenMessenger, cctp.abi, w);
       const salt = ethers.hexlify(ethers.randomBytes(32));
-      const tx = await messenger.depositForBurnWithHook(USDC(0.2), xManifest.localDomain, solver32, lib.CHAINS.ethereumSepolia.usdc, solver32, 0, 2000, coder.encode(["address", "bytes32"], [w.address, salt]));
+      const tx = await messenger.depositForBurnWithHook(USDC(0.2), xManifest.localDomain, solver32, lib.CHAINS[src.name].usdc, solver32, 0, 2000, coder.encode(["address", "bytes32"], [w.address, salt]));
       const receipt = await tx.wait(1);
       const t0 = Date.now();
-      const reg = await api("POST", "/crosschain/deposits", { sourceChainId: 11155111, txHash: receipt.hash });
+      const reg = await api("POST", "/crosschain/deposits", { sourceChainId: Number(src.chainId), txHash: receipt.hash });
       const id = reg.body && reg.body.data && reg.body.data[0] && reg.body.data[0].id;
       if (!id) throw new Error(`register failed: ${reg.status}`);
       const credited = await until("vault credit", async () => {
         const v = (await api("GET", `/crosschain/deposits/${id}`)).body;
         return v.credit && v.credit.onChain ? v : null;
       }, 40 * 60 * 1000);
-      return { id, burnTx: receipt.hash, path: credited.path, creditMs: Date.now() - t0 };
+      return { id, sourceChainId: Number(src.chainId), burnTx: receipt.hash, path: credited.path, creditMs: Date.now() - t0 };
     });
 
   const monitor = async (withReconcile) => {

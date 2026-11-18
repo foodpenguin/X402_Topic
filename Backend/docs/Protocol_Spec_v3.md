@@ -443,7 +443,7 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 ### 12.10 多條來源鏈
 
 > 2026-11-18 新增。目前的測試網來源鏈為 Ethereum Sepolia（chainId 11155111，domain 0）與 Arbitrum Sepolia（421614，domain 3），
-> 目標鏈仍是 Base Sepolia（84532，domain 6）。**Arbitrum Sepolia 尚未在測試網完成入金驗收**（見 TODO.md）。
+> 目標鏈仍是 Base Sepolia（84532，domain 6）。兩條來源鏈都已在測試網完成入金、代送燒毀與跨鏈 Zap 的驗收（2026-11-18，見 TODO.md §18）。
 
 合約不需要修改：`Solver` 以 mapping 記錄每個啟用的來源 domain 與其 TokenMessenger（owner 的 `setSourceDomain`），
 `intentId` 含 `sourceDomain`；`SourceRouter` 每條來源鏈部署一份（`foundry/deployments/<來源 chainId>.source-router.json`）。
@@ -483,7 +483,7 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 不需要 migration；既有資料都屬於 11155111，舊的游標 id 也是 `11155111:<solver>`，換成新格式後沿用。
 
 **限制**：來源鏈的「確認數」是 Gateway 的風控，不是最終性；Arbitrum 約 0.25 秒一個區塊，2 個確認不到 1 秒，測試網腳本設為 240（約 1 分鐘）。
-排序器的軟確認之後仍可能因 L1 重組而改變，損失由墊付的 Solver 承擔（§12.8）。Circle 的費率依來源 domain 不同，報價與 `cctpFees` 各自查詢。
+排序器的軟確認之後仍可能因 L1 重組而改變，損失由墊付的 Solver 承擔（§12.8）。2026-11-18 使用者決定維持此設計：不改等 `safe`／`finalized` 標籤，墊付速度優先，重組風險由 Solver 承擔。Circle 的費率依來源 domain 不同，報價與 `cctpFees` 各自查詢。
 
 ---
 

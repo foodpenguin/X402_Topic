@@ -1437,7 +1437,7 @@ API／ABI／簽名／schema 相容性：沒有修改 foundry/、Backend/src/、B
 
 ```text
 任務 ID／負責人：TASK-XC-06（本節新增）／Claude
-狀態：本機已驗證；**測試網未驗證**（Arbitrum Sepolia 的入金、代送燒毀、跨鏈 Zap 都還沒有實跑）。未 push、未合併。
+狀態：本機已驗證；測試網已實跑（2026-11-18，Arbitrum Sepolia 的入金、代送燒毀、跨鏈 Zap 都通過，見本節末「測試網部署與驗收」）。a4a0b31 已 commit，未 push、未合併。
 基準 commit、既有未提交變更與執行環境：分支 worktree-agent-a236340fc40dd6b1d，基準 6509050；本機 Docker 測試容器（x402-mvp-test）、anvil（31337、31338、31339）
 相依任務完成證據：§14（TASK-XC-01～05）、§15（Gasless、Zap）
 API／ABI／簽名／schema 相容性：合約、ABI、簽名、DB schema 都不變；API 只新增欄位與選填參數，舊欄位保留一個版本並標為 deprecated；新增錯誤碼 40055、40056、50303
@@ -1451,15 +1451,49 @@ API／ABI／簽名／schema 相容性：合約、ABI、簽名、DB schema 都不
 | XC-06b | workers：每條來源鏈各自的游標、監看迴圈；Solver 墊付與代送燒毀依來源鏈分批；來源鏈 RPC 逾時；啟動時 RPC 讀不到的來源鏈暫停使用並重試 | 本機已驗證 | `x06-crosschain-multi-source.test.js`（4 項）：兩條來源鏈各燒一筆只入帳一次、游標分開、一條 RPC 停掉另一條照常、啟動時 RPC 讀不到不擋啟動、Solver 未登記 domain 拒絕啟動 | 代送燒毀與跨鏈 Zap 在第二條來源鏈沒有整合測試（harness 只在第一條部署 SourceRouter）；cctpRelayer 仍是單一迴圈（只在少數重組檢查讀來源鏈） |
 | XC-06c | API 與 OpenAPI：`sources[]` 的狀態與費率、`burns[]`、`zap.sources[]`、`/meta` 的來源鏈清單；`sourceChainId` | 本機已驗證 | `npm run openapi:check`；x06 的設定與錯誤碼測試；x01～x05 在舊格式下通過 | `Gateway_interface.yaml` 第 447 行有一個既有的 YAML 語法問題（flow mapping 內的 `{address}`），不是這次造成的，沒有修 |
 | XC-06d | 前端：入金頁選擇來源鏈、錢包切換到所選來源鏈、釘選多條來源鏈（舊格式仍可讀）、Arbitrum Sepolia | 本機已驗證（單元測試與建置） | `frontend`：`npm test` 293／293、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過；見 `frontend/docs/CHANGELOG.md` 2026-11-18 | 沒有瀏覽器實看、沒有錢包實測、沒有對新版 Gateway 執行 `npm run test:gateway` |
-| XC-06e | 腳本：`lib.js` 加 `arbitrumSepolia`；`deploy-routers.js --source`；`deploy-solver.js --add-source`；`setup-env.js` 產生多來源設定；`preflight.js`、`fund.js` 支援 Arbitrum Sepolia；`deploy.js` 封存每條來源鏈的 Router manifest | 未執行（只寫程式） | `node --check`；`test/unit/forge-deploy.test.js`（4 項） | **沒有執行任何會送交易的模式**；`deploy-solver.js --add-source arbitrumSepolia` 與 `deploy-routers.js --source arbitrumSepolia` 待協調者在測試網執行 |
+| XC-06e | 腳本：`lib.js` 加 `arbitrumSepolia`；`deploy-routers.js --source`；`deploy-solver.js --add-source`；`setup-env.js` 產生多來源設定；`preflight.js`、`fund.js` 支援 Arbitrum Sepolia；`deploy.js` 封存每條來源鏈的 Router manifest | 部分實跑 | `node --check`；`test/unit/forge-deploy.test.js`（4 項）；2026-11-18 的部署用了 `deploy.js`、`setup-env.js --new-deployment`、`preflight.js` | Arbitrum 的 Solver 登記與 SourceRouter 部署，是協調者以等效的臨時腳本（相同的 forge 指令與 `setSourceDomain` 呼叫）在子代理的修正合入前完成的；repo 中 `deploy-solver.js --add-source` 與 `deploy-routers.js --source arbitrumSepolia` 的送交易模式本身仍未實跑 |
 | XC-06f | 部署流程修正：forge 低估 gas → 以節點的 `eth_estimateGas` 算 `--gas-estimate-multiplier`（或 `--gas-multiplier`）；廣播後以收據確認合約有程式碼，`deployBlock` 改為收據的區塊號（L2），失敗即刪除 manifest；既有 manifest 指向沒有程式碼的位址時不略過 | 單元測試 | `Backend/scripts/testnet/forge-deploy.js`；`forge-deploy.test.js` | 沒有在測試網實跑；DeploySolver 的 manifest 仍用 `block.number`（只部署在 Base，L2 區塊號正確） |
-| XC-06g | testnet 驗收腳本 t02、t04、t05 可用 `--source arbitrumSepolia` 指定來源鏈（續跑紀錄與證據檔依來源鏈分開） | 未執行（只改程式） | `node --check` | soak.js 仍只用 Ethereum Sepolia |
+| XC-06g | testnet 驗收腳本 t02、t04、t05 可用 `--source arbitrumSepolia` 指定來源鏈（續跑紀錄與證據檔依來源鏈分開） | 測試網已驗證 | 2026-11-18：t02、t04、t05 在兩條來源鏈都通過（t02 的 Arbitrum 情境 C 見本節末）；`soak.js` 改為跨鏈入金輪流使用 Solver 已登記的來源鏈 | t02 情境 C 原本向 Circle 查證明時 domain 寫死 0，Arbitrum 必定逾時；已改用 `xc.source.domain`。t02 的續跑以餘額差額斷言，中間跑過其他驗收腳本後不能續跑（只能重新跑一輪） |
 | XC-06h | 參考 SDK 的代送燒毀：依 `deployment.source.chainId` 取 `burns[]` 並送 `sourceChainId` | 未測 | — | 沒有測試涵蓋 SDK 的 gasless-burn |
 
 重跑的結果（本機）：Backend `npm test` 224／224（含 abis:check、openapi:check；新增單元測試 12 項）；`npm run test:int` 183／183（含 x01～x05 在舊的單一來源設定下全部通過，與新增的 x06 雙來源 4 項）；frontend `npm test` 293／293、`npx tsc --noEmit` 0 錯誤、`npm run build` 通過；`forge build` 通過（只改了腳本註解）。x03 與 x04 各有一個 `/meta` 的 deepEqual 斷言因新增欄位（`burnSourceChainIds`、`sourceChainIds`）而更新。
 
 風險與待決定：
 
-- Arbitrum 的「確認數」：`setup-env.js` 寫 240（約 1 分鐘）。這是 Gateway 參考 Solver 的風控，不是最終性；排序器軟確認之後仍可能因 L1 重組改變，損失由墊付的 Solver 承擔。是否改用 `safe`／`finalized` 標籤（Arbitrum Sepolia 的 safe 落後約 12 分鐘）待決定。
+- Arbitrum 的「確認數」：`setup-env.js` 寫 240（約 1 分鐘）。這是 Gateway 參考 Solver 的風控，不是最終性；排序器軟確認之後仍可能因 L1 重組改變，損失由墊付的 Solver 承擔。**已決定（2026-11-18，使用者）**：維持 240 個確認，不改用 `safe`／`finalized` 標籤（Arbitrum Sepolia 的 safe 落後約 12 分鐘）；來源鏈重組造成的墊付損失由 Solver 承擔，使用者與 Vault 不受影響。
 - 啟動驗證的選擇：設定錯誤與 Solver 未登記 domain 一律拒絕啟動；只有「來源鏈 RPC 讀不到」不擋啟動（該來源鏈 unverified、暫停使用、定期重試）。
-- `AGENTS.md` D11 仍寫「當前測試網路徑為 Ethereum Sepolia 到 Base Sepolia」；這次沒有改規範文件，需要時由使用者更新。
+- `AGENTS.md` D11 的測試網路徑已補上 Arbitrum Sepolia（2026-11-18，使用者決定 Arbitrum Sepolia 作為額外的來源鏈）。
+
+### 測試網部署與驗收（2026-11-18）
+
+使用者授權在 Base Sepolia（84532）、Ethereum Sepolia（11155111）、Arbitrum Sepolia（421614）部署與送交易（主網不使用）。Arbitrum 的 gas 由 Ethereum Sepolia 經官方 Inbox 轉入。
+
+舊部署（核心 deployBlock 47719129）的收尾：Gateway 停止後，以出金簽署者簽的 WithdrawProof 讓每個帳戶自行 `userWithdraw`；Vault、Solver 流動性、國庫都歸零。兩個 provider 的質押各 10 USDC 在 7 天解除質押冷卻中，**2026-11-25 之後要 `completeUnstake`**（未完成）。證據 `Backend/test/testnet/evidence/deploy-47719129/winddown.json`；舊 manifest 在 `foundry/deployments/archive/*.47719129.json`，舊證據與續跑狀態在 `evidence/deploy-47719129/`、`.state/deploy-47719129/`。
+
+新部署：
+
+| 合約 | 鏈 | 位址 | 部署區塊 |
+|------|----|------|----------|
+| Vault（核心，含 Registry、Dispute、ExitManager） | Base Sepolia | `0x831B232fd3f854Df82911b45BA5C001816bEf71C` | 60264519 |
+| Solver（登記 domain 0、3） | Base Sepolia | `0x1a567862cee3DEbE98b9c291258af1b5bF1348ab` | 60264823 |
+| DepositRouter | Base Sepolia | `0xA991cB8c8Fb84534f352144dA0e68C2c088831F7` | 60265047 |
+| SourceRouter | Ethereum Sepolia | `0xe226fd1Da75Cd5fEf2a555f58511F6995BcBd37A` | 12159027 |
+| SourceRouter | Arbitrum Sepolia | `0x4B03cE5BcD1A399aBef09b29D50D6A201337E3CA` | 330305883（L2 區塊號） |
+
+完整位址見 `foundry/deployments/`。資料庫 `x402_base_sepolia_60264519`（本機測試容器）。
+
+部署時遇到的問題（已修正或繞過）：Ethereum Sepolia 的 SourceRouter 建立合約實際用了約 9.85M gas，forge 估 1.4M，前兩次 gas 用盡；以 `--gas-estimate-multiplier 800` 重新部署成功（之後 XC-06f 改為由節點的 `eth_estimateGas` 算倍數）。失敗的部署曾寫出指向沒有程式碼位址的 manifest，已手動刪除。Arbitrum 的 manifest deployBlock 一度寫成 `block.number`（L1 區塊號），已改為收據的 L2 區塊號。
+
+驗收結果（證據在 `Backend/test/testnet/evidence/`）：
+
+| 驗收 | Ethereum Sepolia 來源 | Arbitrum Sepolia 來源 |
+|------|------|------|
+| t01 核心（E1～E4、E6～E8，對帳無差異） | 通過（`t01-core.json`） | — |
+| t02 跨鏈入金 A 墊付後報銷／B 快速轉帳直接入帳／C 轉送者停止、使用者自行結算 | 通過（`t02-crosschain.json`） | A、B 通過；C 見下（`t02-crosschain-421614.json` 記錄的是失敗的那一輪；`t02-crosschain-421614-scenario-c.json`） |
+| t04 Gasless 入金與代送燒毀 | 通過（`t04-gasless.json`） | 通過（`t04-gasless-421614.json`） |
+| t05 Zap（同鏈與跨鏈） | 通過（`t05-zap.json`） | 通過（`t05-zap-421614.json`） |
+| t06 無頭代理與 E2EE 示範 | 通過（`t06-agent.json`） | — |
+
+Arbitrum 的情境 C：t02 向 Circle 查證明時 domain 寫死 0，Arbitrum 的證明查不到而逾時（已修正）。續跑時中間跑過 t04～t06，餘額差額的起點失效；Arbitrum 的 user2 已無 USDC，不能整輪重跑。因此以相同步驟單獨重現：Gateway 全停時燒毀 2 USDC（快速轉帳）→ 8 秒後直接向 Circle（domain 3）取得證明 → 使用者在 Base 自行送 `Solver.settle`（入帳 1,997,740 = 2 USDC − CCTP 手續費 260 − 平台費 2,000）→ 以 `soak.js start --no-driver` 啟動 Gateway，它從鏡像事件以 DIRECT 結案，`settleTxHash` 就是使用者的交易，relayer 沒有重送 → `/admin/reconcile` 鏈上 0 差異、Redis 0 差異、未知 0。上一輪的那筆 C 燒毀之後由 Gateway 的 relayer 以 DIRECT 結案，沒有遺留。資料庫中這次部署的 11 筆跨鏈入金全部 COMPLETED。
+
+未做：t03 定時情境（2 小時～1 天的真實時間）沒有在這次部署重跑，改由伺服器長時間運轉觀察；前端沒有對新部署以真實錢包實測；本機重跑單元與整合測試的結果見上方（Backend 224／224、整合 48／48 的 x06＋x01＋x03、frontend 293／293、`tsc` 0 錯誤）。

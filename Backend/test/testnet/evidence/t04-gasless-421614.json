@@ -1,0 +1,100 @@
+{
+  "recordedAt": "2026-11-18T07:06:03.343Z",
+  "destinationChainId": 84532,
+  "sourceChainId": 421614,
+  "steps": [
+    {
+      "name": "config",
+      "at": "2026-11-18T06:46:25.835Z",
+      "deposit": {
+        "router": "0xA991cB8c8Fb84534f352144dA0e68C2c088831F7",
+        "minFee": "10000",
+        "usdcDomain": {
+          "name": "USDC",
+          "version": "2",
+          "chainId": 84532,
+          "verifyingContract": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+        }
+      },
+      "burn": {
+        "router": "0x4B03cE5BcD1A399aBef09b29D50D6A201337E3CA",
+        "minFee": "50000",
+        "usdcDomain": {
+          "name": "USD Coin",
+          "version": "2",
+          "chainId": 421614,
+          "verifyingContract": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"
+        }
+      },
+      "relayer": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d"
+    },
+    {
+      "name": "A gasless deposit confirmed on Base Sepolia",
+      "at": "2026-11-18T06:49:04.802Z",
+      "tx": "0x3f7f36a8444a51a9bf2c6aa73e86ced801fab740eb30913d1ecbb8fa86015ef4",
+      "block": 60313379,
+      "amount": "2000000",
+      "fee": "10000",
+      "relayer": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d",
+      "secondsFromSubmit": 5
+    },
+    {
+      "name": "B gasless burn confirmed on Arbitrum Sepolia",
+      "at": "2026-11-18T06:49:15.607Z",
+      "tx": "0x81d3ef729d38b4dc33dda70041a2207fa876b29cf0f315f2905542b2c0664d06",
+      "block": 330341826,
+      "amount": "3000000",
+      "fee": "50000",
+      "relayer": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d",
+      "hookSalt": "0x53153e70086d9fe2401bbaf0199ee95c3727717d8d0e6c3dc7f256ba8f7c6bea"
+    },
+    {
+      "name": "B credited in the Vault",
+      "at": "2026-11-18T06:50:28.916Z",
+      "depositId": "923b087d-86d1-4d6f-94e5-86033bb0834c",
+      "path": "SOLVER",
+      "creditTx": "0xef3323eebae2426f83ed2362df5ce3ab06aaa1c86ac0a7b1d60e1dcf5e7f6714",
+      "userAmount": "2941150",
+      "secondsFromSubmit": 82
+    },
+    {
+      "name": "ledger synced",
+      "at": "2026-11-18T06:52:26.806Z",
+      "available": "34332300"
+    },
+    {
+      "name": "C relayed withdrawal confirmed",
+      "at": "2026-11-18T06:52:37.569Z",
+      "tx": "0x493b808916c84e0a2513bf2d30b99c4e0aeee30a26dfdaea37f13ef0c028ed05",
+      "block": 60314421,
+      "amount": "1000000",
+      "relayer": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d",
+      "secondsFromSubmit": 10
+    },
+    {
+      "name": "user sent no transaction on either chain",
+      "at": "2026-11-18T06:52:39.413Z",
+      "baseNonce": 17,
+      "sepoliaNonce": 2
+    },
+    {
+      "name": "B settled by CCTP",
+      "at": "2026-11-18T07:04:27.371Z",
+      "outcome": "REIMBURSED",
+      "settleTx": "0x3a3a3da434947a9d89edd7e40b093db86874a6977d07c9662a49354af5242966",
+      "secondsFromSubmit": 921
+    },
+    {
+      "name": "reconciled",
+      "at": "2026-11-18T07:06:03.342Z",
+      "chainMismatches": 0,
+      "available": "33332300"
+    }
+  ],
+  "contracts": {
+    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
+    "depositRouter": "0xA991cB8c8Fb84534f352144dA0e68C2c088831F7",
+    "sourceRouter": "0x4B03cE5BcD1A399aBef09b29D50D6A201337E3CA",
+    "solver": "0x1a567862cee3DEbE98b9c291258af1b5bF1348ab"
+  }
+}

@@ -1,17 +1,18 @@
 {
+  "abiVersion": "0xba44bf82a967898f4a345e9bd8d6132b4e722b05cb4a01dc95692d540d6379a7",
   "chainId": 84532,
   "contracts": {
-    "dispute": "0x5cE7d5D4d939096D96A6f7Cbc2AbE25d7fD3706D",
-    "disputeImplementation": "0xc4896aCbA7323c652540e30bA6A7A4096d084eA1",
-    "exitManager": "0x36317f633D2c500c1cD0F2be7C3Cc3dD6c2916A3",
-    "exitManagerImplementation": "0x8F3fbFac23429Ba44D40e7E679d5425963706BB4",
-    "registry": "0x1dbd73643d4F0874F8Bca92c89e133583b0CB5F6",
-    "registryImplementation": "0x98f6eE3551dE47288Cd29A3A7f0eF0b9553f3823",
+    "dispute": "0x59E2eb5C3D89e457Cfd5b7aEa44F312c542432e6",
+    "disputeImplementation": "0x26F5Bc2364A4296F05d9EF12ed3f244AA54cf0AA",
+    "exitManager": "0xf4945e440a0b2FF34CC0D45f0cF205c238D2E6eE",
+    "exitManagerImplementation": "0xC4BAeB065d4a7cD286287Ff743bdaCD9f05ADFC0",
+    "registry": "0x5cB043E6d1E5042DB4b701b5c00f88673cA8C8e8",
+    "registryImplementation": "0xc972D854a9f793f13A58B74447BdAfb00bdd0ce9",
     "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-    "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
-    "vaultImplementation": "0xee2B830E0E75a3cA7d0C4e5Ae2Deb7CCaeeD859d"
+    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
+    "vaultImplementation": "0xa40C271789B178502C4DC4F3CE71FAA83eC7C1b3"
   },
-  "deployBlock": 47719129,
+  "deployBlock": 60264519,
   "deployer": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
   "params": {
     "arbitrationPeriod": 604800,
@@ -30,8 +31,8 @@
     "attestationSigner": "0x5CC4180b4a3a8a41cEc5FA1D228589B44Ca96df3",
     "owner": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
     "roleCrossChain": "0x0000000000000000000000000000000000000000",
-    "roleDispute": "0x5cE7d5D4d939096D96A6f7Cbc2AbE25d7fD3706D",
-    "roleExit": "0x36317f633D2c500c1cD0F2be7C3Cc3dD6c2916A3",
+    "roleDispute": "0x59E2eb5C3D89e457Cfd5b7aEa44F312c542432e6",
+    "roleExit": "0xf4945e440a0b2FF34CC0D45f0cF205c238D2E6eE",
     "rolePaymentGateway": "0x0000000000000000000000000000000000000000",
     "withdrawSigner": "0x5a79cB498837265534996869C54E0fF2a02BE746"
   },
