@@ -16,7 +16,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { FOUNDRY, CHAINS, loadRoleKeys, addressesOf, rpcUrl, provider, manifestPath } = require("./lib");
+const { FOUNDRY, CHAINS, SOURCE_CHAINS, loadRoleKeys, addressesOf, rpcUrl, provider, manifestPath } = require("./lib");
 
 async function main() {
   const chain = CHAINS.baseSepolia;
@@ -40,7 +40,8 @@ async function main() {
     const tag = String(old.deployBlock);
     fs.copyFileSync(file, path.join(dir, `${chain.chainId}.${tag}.json`));
     archived.push(`archive/${chain.chainId}.${tag}.json`);
-    for (const name of [`${chain.chainId}.crosschain.json`, `${chain.chainId}.deposit-router.json`, `${CHAINS.ethereumSepolia.chainId}.source-router.json`]) {
+    // 每條來源鏈的 SourceRouter 都屬於舊的 Solver，一併封存
+    for (const name of [`${chain.chainId}.crosschain.json`, `${chain.chainId}.deposit-router.json`, ...SOURCE_CHAINS.map((n) => `${CHAINS[n].chainId}.source-router.json`)]) {
       const src = path.join(FOUNDRY, "deployments", name);
       if (!fs.existsSync(src)) continue;
       const dst = name.replace(/\.json$/, `.${tag}.json`);

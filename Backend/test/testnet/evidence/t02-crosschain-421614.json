@@ -1,0 +1,72 @@
+{
+  "recordedAt": "2026-11-18T08:05:26.184Z",
+  "destinationChainId": 84532,
+  "sourceChainId": 421614,
+  "steps": [
+    {
+      "name": "config",
+      "at": "2026-11-18T06:03:50.628Z",
+      "fees": {
+        "platformFeeBps": 10,
+        "solverSpreadBps": 20,
+        "cctpFastFeeBps": 1,
+        "cctpStandardFeeBps": 0,
+        "cctpFeeSource": "circle"
+      },
+      "solver": {
+        "address": "0x83993919a629F8AFADb4327617F2b926B82DEDF4",
+        "minAmount": "100000",
+        "maxAmount": "10000000",
+        "frontsFastTransfers": false,
+        "available": true,
+        "reason": null,
+        "liquidity": "25010000",
+        "pending": "0",
+        "maxOutlay": "25000000"
+      },
+      "mockCctp": false
+    },
+    {
+      "name": "A burn on Arbitrum Sepolia (standard finality)",
+      "at": "2026-11-18T06:03:57.392Z",
+      "tx": "0x1a898c44cf29cf354b6edb86538d7aac5756286fdf2f8c13794cb03d2bf4748a",
+      "block": 330331456,
+      "amount": "5000000"
+    },
+    {
+      "name": "A fronted by the solver: Vault credited on-chain",
+      "at": "2026-11-18T06:05:17.936Z",
+      "tx": "0xe107f9a2ebe9a578bff397814965cc24d20737ca53c777ad5a36ac3b30669b19",
+      "block": 60300236,
+      "userAmount": "4985000",
+      "secondsFromBurnStart": 85
+    },
+    {
+      "name": "B burn on Arbitrum Sepolia (fast transfer)",
+      "at": "2026-11-18T06:05:23.612Z",
+      "tx": "0x50827da00a56116a35c818fa96a5b1abb6160afe706841b11b10d2ba2ba1f203",
+      "maxFee": "390",
+      "feeSource": "circle"
+    },
+    {
+      "name": "B settled by the Gateway relayer: direct deposit",
+      "at": "2026-11-18T06:06:32.791Z",
+      "tx": "0x1c8946c0339a6202d8aeedb96aea736af917c2a83994cd4dd2c55084685201ca",
+      "cctpFee": "390",
+      "credited": "2996610",
+      "secondsFromBurnStartToSettle": 74
+    },
+    {
+      "name": "C burn on Arbitrum Sepolia (relayer stopped)",
+      "at": "2026-11-18T06:06:37.156Z",
+      "tx": "0x6a3d9f616365e30ae08437c79c381a6f25684982a30e1e2ffcc6b4bdad2765fd"
+    }
+  ],
+  "contracts": {
+    "solver": "0x1a567862cee3DEbE98b9c291258af1b5bF1348ab",
+    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
+    "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
+  },
+  "result": "failed",
+  "error": "timeout waiting for Vault credited on-chain by the solver (A): last value \"39303521\""
+}

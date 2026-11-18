@@ -1,9 +1,12 @@
 // src/workers/cctpWatcher.js
-// 來源鏈監看（規格 v3 §12）：掃描來源鏈 TokenMessengerV2 的 DepositForBurn，
+// 來源鏈監看（規格 v3 §12、§12.10）：掃描每條來源鏈 TokenMessengerV2 的 DepositForBurn，
 // 把指向本部署 Solver 合約的燒毀寫入 CrossChainDeposit。
 //
-// 只掃到 head − 確認數：未達確認數的燒毀由 POST /crosschain/deposits 以交易雜湊登記（同一個唯一鍵，不會重複）。
+// 每條來源鏈各自一個迴圈、各自一個游標（CrossChainCursor 的 id 為 "<來源 chainId>:<solver>"）：
+// 一條來源鏈的 RPC 出錯或沒有回應時，只有那一條停在原地，其他來源鏈照常掃描。
+// 只掃到 head − 該鏈的確認數：未達確認數的燒毀由 POST /crosschain/deposits 以交易雜湊登記（同一個唯一鍵，不會重複）。
 // 這裡不動帳本，也不送任何交易。來源鏈 RPC 失敗時進度停在原地，下一輪重試。
+// 啟動時沒有通過核對的來源鏈（RPC 讀不到；見 crosschain/readiness.js）在核對通過前不掃描。
 
 "use strict";
 
@@ -15,24 +18,27 @@ const cctp = require("../crosschain/cctp");
 
 const MAX_RANGES_PER_RUN = 20;
 
-async function ensureCursor(prisma) {
-  const id = crosschain.cursorId();
+async function ensureCursor(prisma, src) {
+  const id = crosschain.cursorId(src.chainId);
   const existing = await prisma.crossChainCursor.findUnique({ where: { id } });
   if (existing) return existing;
-  const start = config.crosschain.source.startBlock;
-  if (start === null || start === undefined) throw new Error("CROSSCHAIN_SOURCE_START_BLOCK 未設定");
+  const start = src.startBlock;
+  if (start === null || start === undefined) throw new Error(`${src.envPrefix}START_BLOCK 未設定`);
   return prisma.crossChainCursor.create({
-    data: { id, sourceChainId: config.crosschain.source.chainId, startBlock: BigInt(start), scannedBlock: BigInt(start) - 1n },
+    data: { id, sourceChainId: src.chainId, startBlock: BigInt(start), scannedBlock: BigInt(start) - 1n },
   });
 }
 
-async function runOnce() {
-  if (!crosschain.enabled()) return { disabled: true };
+/** 掃描一條來源鏈 */
+async function runSource(src) {
   const prisma = getPrisma();
-  const src = config.crosschain.source;
-  const provider = crosschain.getSourceProvider();
-  const cursor = await ensureCursor(prisma);
-  const out = { scannedTo: Number(cursor.scannedBlock), found: 0, head: null };
+  if (!(await crosschain.ensureSource(src.chainId))) {
+    const st = crosschain.sourceState(src.chainId);
+    return { chainId: src.chainId, skipped: true, status: st.status, error: st.reason, found: 0 };
+  }
+  const provider = crosschain.getSourceProvider(src.chainId);
+  const cursor = await ensureCursor(prisma, src);
+  const out = { chainId: src.chainId, scannedTo: Number(cursor.scannedBlock), found: 0, head: null };
 
   let head;
   try {
@@ -55,16 +61,16 @@ async function runOnce() {
         fromBlock: from,
         toBlock: to,
       });
-      const parsed = logs.map((l) => cctp.parseDepositLog(l));
+      const parsed = logs.map((l) => cctp.parseDepositLog(l, src));
       // 經 SourceRouter 的燒毀：同一段區塊內 Router 的 Burned 事件帶有實際付款人
-      if (config.routers.source && parsed.some(Boolean)) {
+      if (src.router && parsed.some(Boolean)) {
         const routerLogs = await provider.getLogs({
-          address: config.routers.source.address,
+          address: src.router.address,
           topics: [cctp.ROUTER_BURNED_TOPIC],
           fromBlock: from,
           toBlock: to,
         });
-        cctp.attachPayers(parsed.filter(Boolean), routerLogs);
+        cctp.attachPayers(parsed.filter(Boolean), routerLogs, src);
       }
       const timestamps = new Map();
       for (let k = 0; k < logs.length; k++) {
@@ -93,14 +99,54 @@ async function runOnce() {
       where: { id: cursor.id },
       data: { scannedBlock: BigInt(scanned), headBlock: BigInt(head), lastError: String(e.shortMessage || e.message).slice(0, 500) },
     });
-    log("error", "cctp-watcher", "source scan failed; will retry", { from: scanned + 1, error: e.shortMessage || e.message });
+    log("error", "cctp-watcher", "source scan failed; will retry", { chainId: src.chainId, from: scanned + 1, error: e.shortMessage || e.message });
     return { ...out, scannedTo: scanned, error: e.shortMessage || e.message };
   }
   out.scannedTo = scanned;
-  if (out.found > 0) log("info", "cctp-watcher", "burns detected", { count: out.found, scannedTo: scanned });
+  if (out.found > 0) log("info", "cctp-watcher", "burns detected", { chainId: src.chainId, count: out.found, scannedTo: scanned });
   return out;
 }
 
-const loop = makeLoop("cctpWatcher", () => config.crosschain.watcherPollMs, runOnce);
+/**
+ * 掃描全部來源鏈一輪（各自獨立；一條拋錯不影響其他條）。
+ * 回傳：只有一條來源鏈時為該條的結果（與單一來源時的格式相同）；多條時 found 為合計、
+ * error 為各條錯誤的摘要（沒有錯誤時不出現），各條的結果在 bySource。
+ */
+async function runOnce() {
+  if (!crosschain.enabled()) return { disabled: true };
+  const list = crosschain.sources();
+  const results = await Promise.all(
+    list.map((src) =>
+      runSource(src).catch((e) => {
+        log("error", "cctp-watcher", "run failed", { chainId: src.chainId, error: e.message });
+        return { chainId: src.chainId, found: 0, error: e.message };
+      })
+    )
+  );
+  const bySource = Object.fromEntries(results.map((r) => [r.chainId, r]));
+  if (results.length === 1) return { ...results[0], bySource };
+  const errors = results.filter((r) => r.error).map((r) => `${r.chainId}: ${r.error}`);
+  return { found: results.reduce((n, r) => n + (r.found || 0), 0), ...(errors.length ? { error: errors.join("; ") } : {}), bySource };
+}
 
-module.exports = { ...loop, runOnce };
+// 每條來源鏈一個迴圈：一條的 RPC 沒有回應時，不會延後其他條的下一輪
+function _loops() {
+  if (!_loops.cache) {
+    _loops.cache = crosschain.enabled()
+      ? crosschain.sources().map((src) => makeLoop(`cctpWatcher:${src.chainId}`, () => config.crosschain.watcherPollMs, () => runSource(src)))
+      : [];
+  }
+  return _loops.cache;
+}
+
+module.exports = {
+  name: "cctpWatcher",
+  runOnce,
+  runSource,
+  async start(opts) {
+    await Promise.all(_loops().map((l) => l.start(opts)));
+  },
+  async stop() {
+    await Promise.all(_loops().map((l) => l.stop()));
+  },
+};

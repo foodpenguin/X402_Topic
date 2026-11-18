@@ -7,7 +7,10 @@
 //     它讀來源鏈的 MessageSent 事件，填入 nonce 與實際費用後，以測試用的簽署者金鑰簽名。
 //     可由測試控制：暫不出證明（hold）、服務不可用（down）。
 //
-//   - 周邊合約（opts.routers）：目標鏈的 DepositRouter 與來源鏈的 SourceRouter（script/DeployRouters.s.sol），
+//   - 第二條來源鏈（opts.secondSource；規格 v3 §12.10）：第三個 anvil（chainId 31339、CCTP domain 3），同樣部署模擬的 CCTP 合約。
+//     Solver 合約以 setSourceDomain 登記 domain 3（與測試網的 deploy-solver.js --add-source 相同的動作），
+//     Gateway 以新格式（CROSSCHAIN_SOURCES）設定兩條來源鏈。未設定時沿用舊的單一來源設定（CROSSCHAIN_SOURCE_*）。
+//   - 周邊合約（opts.routers）：目標鏈的 DepositRouter 與（第一條）來源鏈的 SourceRouter（script/DeployRouters.s.sol），
 //     各自搭配固定匯率的模擬 Uniswap（1 WETH = 2,000 USDC；1 TKN = 2 USDC）。與真實 Uniswap 的相容性由 fork 測試驗證。
 //
 // Gateway 的程式沒有任何 mock：worker 連的是真實的 RPC（經故障注入代理）與這個 HTTP 服務。
@@ -24,6 +27,8 @@ const harness = require("./harness");
 const { KEYS, ROLE, FOUNDRY } = harness;
 const SOURCE_CHAIN_ID = 31338;
 const SOURCE_DOMAIN = 0;
+const SOURCE2_CHAIN_ID = 31339;
+const SOURCE2_DOMAIN = 3;
 const LOCAL_DOMAIN = 6;
 const TMP = path.join(__dirname, ".tmp");
 
@@ -41,6 +46,7 @@ const MOCK_TOKEN_MESSENGER_ABI = [
   "function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData)",
   "function depositForBurn(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold)",
 ];
+const SOLVER_ADMIN_ABI = ["function setSourceDomain(uint32 sourceDomain, bytes32 remoteTokenMessenger)"];
 const MOCK_TRANSMITTER_ABI = [
   "event MessageSent(bytes message)",
   "function receiveMessage(bytes message, bytes attestation) returns (bool)",
@@ -58,8 +64,11 @@ function forgeScript(target, rpcUrl, env) {
 
 const b32 = (address) => ethers.zeroPadValue(address, 32);
 
-/** 模擬的 Circle 證明服務 */
-async function startAttestationService({ sourceProvider, sourceTransmitter }) {
+/**
+ * 模擬的 Circle 證明服務。
+ * @param {{domain:number, provider:object, transmitter:string}[]} chains  各來源鏈（/v2/messages/{domain} 依 domain 選擇）
+ */
+async function startAttestationService({ chains }) {
   const state = {
     down: false, // 服務不可用（503）
     hold: false, // 證明尚未完成（status = pending_confirmations）
@@ -90,12 +99,14 @@ async function startAttestationService({ sourceProvider, sourceTransmitter }) {
     return { message, attestation: (state.stale ? wrongKey : signingKey).sign(ethers.keccak256(message)).serialized };
   }
 
-  async function messagesOf(txHash) {
-    const receipt = await sourceProvider.getTransactionReceipt(txHash);
+  async function messagesOf(txHash, domain = chains[0].domain) {
+    const c = chains.find((x) => x.domain === Number(domain));
+    if (!c) return null;
+    const receipt = await c.provider.getTransactionReceipt(txHash);
     if (!receipt) return null;
     const out = [];
     for (const l of receipt.logs) {
-      if (l.address.toLowerCase() !== sourceTransmitter.toLowerCase()) continue;
+      if (l.address.toLowerCase() !== c.transmitter.toLowerCase()) continue;
       let ev;
       try {
         ev = transmitterIface.parseLog({ topics: [...l.topics], data: l.data });
@@ -132,7 +143,7 @@ async function startAttestationService({ sourceProvider, sourceTransmitter }) {
       const m = /^\/v2\/messages\/(\d+)$/.exec(url.pathname);
       if (!m) return send(404, { code: 404, error: "not found" });
       const txHash = url.searchParams.get("transactionHash");
-      const messages = txHash ? await messagesOf(txHash) : null;
+      const messages = txHash ? await messagesOf(txHash, Number(m[1])) : null;
       if (!messages || messages.length === 0) return send(404, { code: 404, error: "Message not found" });
       return send(200, { messages });
     } catch (e) {
@@ -179,7 +190,26 @@ async function _setup(opts, undo) {
   const src = JSON.parse(fs.readFileSync(path.join(FOUNDRY, "deployments", `${SOURCE_CHAIN_ID}.cctp-source.json`), "utf8"));
   const sourceProxy = await harness.step("start source rpc proxy", () => harness.startRpcProxy(source.rpcUrl), 10_000);
   undo.push(() => harness.closeServer(sourceProxy.server));
-  const iris = await harness.step("start attestation service", () => startAttestationService({ sourceProvider: source.provider, sourceTransmitter: src.messageTransmitter }), 10_000);
+
+  // 第二條來源鏈（opts.secondSource）
+  let source2 = null;
+  let src2 = null;
+  let source2Proxy = null;
+  if (opts.secondSource) {
+    source2 = await harness.step("start second source anvil", () => harness.startAnvil(SOURCE2_CHAIN_ID), 30_000);
+    undo.push(() => harness.stopProc(source2.proc));
+    await forgeScript("script/DeploySolver.s.sol:DeployMockCctpSource", source2.rpcUrl, {
+      CCTP_ATTESTER: attester,
+      SOURCE_DOMAIN: String(SOURCE2_DOMAIN),
+    });
+    src2 = JSON.parse(fs.readFileSync(path.join(FOUNDRY, "deployments", `${SOURCE2_CHAIN_ID}.cctp-source.json`), "utf8"));
+    source2Proxy = await harness.step("start second source rpc proxy", () => harness.startRpcProxy(source2.rpcUrl), 10_000);
+    undo.push(() => harness.closeServer(source2Proxy.server));
+  }
+
+  const irisChains = [{ domain: SOURCE_DOMAIN, provider: source.provider, transmitter: src.messageTransmitter }];
+  if (source2) irisChains.push({ domain: SOURCE2_DOMAIN, provider: source2.provider, transmitter: src2.messageTransmitter });
+  const iris = await harness.step("start attestation service", () => startAttestationService({ chains: irisChains }), 10_000);
   undo.push(() => harness.closeServer(iris.server));
 
   fs.mkdirSync(TMP, { recursive: true });
@@ -203,6 +233,20 @@ async function _setup(opts, undo) {
         SOLVER_SPREAD_BPS: "20",
       });
       fs.copyFileSync(path.join(FOUNDRY, "deployments", "31337.crosschain.json"), xManifestFile);
+      if (source2) {
+        // 對既有的 Solver 登記第二條來源鏈（測試網為 deploy-solver.js --add-source）；模擬的目標鏈 TokenMessenger 也要知道對端
+        const deployed = JSON.parse(fs.readFileSync(xManifestFile, "utf8"));
+        const owner = new ethers.Wallet(KEYS[ROLE.owner], anvil.provider);
+        const solverAdmin = new ethers.Contract(deployed.contracts.solver, SOLVER_ADMIN_ABI, owner);
+        await (await solverAdmin.setSourceDomain(SOURCE2_DOMAIN, b32(src2.tokenMessenger))).wait();
+        const dstMessenger = new ethers.Contract(deployed.contracts.tokenMessenger, MOCK_TOKEN_MESSENGER_ABI, owner);
+        await (await dstMessenger.setRemoteTokenMessenger(SOURCE2_DOMAIN, b32(src2.tokenMessenger))).wait();
+        deployed.sources = [
+          { chainId: SOURCE_CHAIN_ID, domain: SOURCE_DOMAIN, tokenMessenger: src.tokenMessenger },
+          { chainId: SOURCE2_CHAIN_ID, domain: SOURCE2_DOMAIN, tokenMessenger: src2.tokenMessenger },
+        ];
+        fs.writeFileSync(xManifestFile, JSON.stringify(deployed, null, 2));
+      }
       if (!opts.routers) return;
       const solver = JSON.parse(fs.readFileSync(xManifestFile, "utf8")).contracts.solver;
       await forgeScript("script/DeployRouters.s.sol:DeployDepositRouter", anvil.rpcUrl, { VAULT: manifest.contracts.vault });
@@ -217,12 +261,35 @@ async function _setup(opts, undo) {
     },
     env: {
       CROSSCHAIN_MANIFEST: xManifestFile,
-      CROSSCHAIN_SOURCE_CHAIN_ID: String(SOURCE_CHAIN_ID),
-      CROSSCHAIN_SOURCE_NAME: "Source Anvil",
-      CROSSCHAIN_SOURCE_RPC_URL: sourceProxy.url,
-      CROSSCHAIN_SOURCE_USDC: src.usdc,
-      CROSSCHAIN_SOURCE_START_BLOCK: "0",
-      CROSSCHAIN_SOURCE_CONFIRMATIONS: "2",
+      ...(source2
+        ? {
+            // 新格式（多條來源鏈；規格 v3 §12.10）
+            CROSSCHAIN_SOURCES: `${SOURCE_CHAIN_ID},${SOURCE2_CHAIN_ID}`,
+            [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_NAME`]: "Source Anvil",
+            [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_DOMAIN`]: String(SOURCE_DOMAIN),
+            [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_RPC_URL`]: sourceProxy.url,
+            [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_USDC`]: src.usdc,
+            [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_START_BLOCK`]: "0",
+            [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_CONFIRMATIONS`]: "2",
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_NAME`]: "Source Anvil 2",
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_DOMAIN`]: String(SOURCE2_DOMAIN),
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_TOKEN_MESSENGER`]: src2.tokenMessenger,
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_RPC_URL`]: source2Proxy.url,
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_USDC`]: src2.usdc,
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_START_BLOCK`]: "0",
+            [`CROSSCHAIN_SOURCE_${SOURCE2_CHAIN_ID}_CONFIRMATIONS`]: "3",
+            CROSSCHAIN_SOURCE_RPC_TIMEOUT_MS: "5000",
+            CROSSCHAIN_SOURCE_VERIFY_RETRY_MS: "0",
+          }
+        : {
+            // 舊格式（單一來源鏈）：x01～x04 以此驗證舊設定仍可用
+            CROSSCHAIN_SOURCE_CHAIN_ID: String(SOURCE_CHAIN_ID),
+            CROSSCHAIN_SOURCE_NAME: "Source Anvil",
+            CROSSCHAIN_SOURCE_RPC_URL: sourceProxy.url,
+            CROSSCHAIN_SOURCE_USDC: src.usdc,
+            CROSSCHAIN_SOURCE_START_BLOCK: "0",
+            CROSSCHAIN_SOURCE_CONFIRMATIONS: "2",
+          }),
       CCTP_ATTESTATION_API: iris.url,
       CROSSCHAIN_TX_TIMEOUT_MS: "15000",
       CROSSCHAIN_RELAY_RETRY_BASE_MS: "0", // 測試不等待重試間隔
@@ -230,7 +297,7 @@ async function _setup(opts, undo) {
       ...(opts.routers
         ? {
             DEPOSIT_ROUTER_MANIFEST: depositRouterFile,
-            SOURCE_ROUTER_MANIFEST: sourceRouterFile,
+            ...(source2 ? { [`CROSSCHAIN_SOURCE_${SOURCE_CHAIN_ID}_ROUTER_MANIFEST`]: sourceRouterFile } : { SOURCE_ROUTER_MANIFEST: sourceRouterFile }),
             GASLESS_ENABLED: "true",
             GASLESS_TX_TIMEOUT_MS: "15000",
             GASLESS_RETRY_BASE_MS: "0", // 測試不等待重試間隔
@@ -252,6 +319,56 @@ async function _setup(opts, undo) {
 
   // 來源鏈的 TokenMessenger 需要知道目標鏈的對應合約才能燒毀
   await env.send(srcMessenger(srcWallet("owner")).setRemoteTokenMessenger(LOCAL_DOMAIN, b32(xManifest.contracts.tokenMessenger)));
+
+  /** 某條來源鏈的操作（第一條與第二條共用同一套） */
+  function sourceHelpers(chain, info, proxy, chainId, domain) {
+    const wallet = (name) => new ethers.Wallet(KEYS[ROLE[name]], chain.provider);
+    const usdcOf = (runner) => new ethers.Contract(info.usdc, MOCK_USDC_ABI, runner);
+    const messengerOf = (runner) => new ethers.Contract(info.tokenMessenger, MOCK_TOKEN_MESSENGER_ABI, runner);
+    return {
+      chainId,
+      domain,
+      chain,
+      info,
+      proxy,
+      faults: proxy.faults,
+      wallet,
+      usdc: usdcOf(chain.provider),
+      async mine(n = 1) {
+        await chain.provider.send("anvil_mine", [ethers.toQuantity(n)]);
+      },
+      /** 在這條來源鏈燒毀（使用者的動作）；選項同 xc.burn */
+      async burn(name, amount, o = {}) {
+        const w = wallet(name);
+        const beneficiary = o.beneficiary || env.address(name);
+        const salt = o.salt || ethers.hexlify(crypto.randomBytes(32));
+        const maxFee = o.maxFee ?? 0n;
+        const destinationCaller = o.destinationCaller === undefined ? b32(xManifest.contracts.solver) : o.destinationCaller;
+        const hookData = o.hookData ?? ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes32"], [beneficiary, salt]);
+        await env.send(usdcOf(wallet("owner")).mint(w.address, amount));
+        await env.send(usdcOf(w).approve(info.tokenMessenger, amount));
+        const receipt = await env.send(
+          messengerOf(w).depositForBurnWithHook(
+            amount,
+            LOCAL_DOMAIN,
+            o.mintRecipient || b32(xManifest.contracts.solver),
+            info.usdc,
+            destinationCaller,
+            maxFee,
+            o.minFinalityThreshold ?? 2000,
+            hookData
+          )
+        );
+        return { receipt, txHash: receipt.hash.toLowerCase(), salt, beneficiary, amount, maxFee, sourceChainId: chainId };
+      },
+    };
+  }
+  const sources = [sourceHelpers(source, src, sourceProxy, SOURCE_CHAIN_ID, SOURCE_DOMAIN)];
+  if (source2) {
+    const s2 = sourceHelpers(source2, src2, source2Proxy, SOURCE2_CHAIN_ID, SOURCE2_DOMAIN);
+    await env.send(new ethers.Contract(src2.tokenMessenger, MOCK_TOKEN_MESSENGER_ABI, s2.wallet("owner")).setRemoteTokenMessenger(LOCAL_DOMAIN, b32(xManifest.contracts.tokenMessenger)));
+    sources.push(s2);
+  }
 
   const workers = {
     watcher: require("../../src/workers/cctpWatcher"),
@@ -295,11 +412,15 @@ async function _setup(opts, undo) {
     srcUsdc: srcUsdc(source.provider),
     srcUsdcAs: (name) => srcUsdc(srcWallet(name)),
     srcMessengerAs: (name) => srcMessenger(srcWallet(name)),
+    // 每條來源鏈的操作（sources[0] 即 source；opts.secondSource 時 sources[1] 是 31339）
+    sources,
     solver: solverContract(env.provider),
     solverAs: (name) => solverContract(env.wallets[name]),
     transmitter: new ethers.Contract(xManifest.contracts.messageTransmitter, MOCK_TRANSMITTER_ABI, env.provider),
     SOURCE_CHAIN_ID,
     SOURCE_DOMAIN,
+    SOURCE2_CHAIN_ID,
+    SOURCE2_DOMAIN,
     LOCAL_DOMAIN,
 
     async mineSource(n = 1) {
@@ -352,9 +473,9 @@ async function _setup(opts, undo) {
     deposits: () => env.prisma.crossChainDeposit.findMany({ orderBy: { createdAt: "asc" } }),
     depositOf: (txHash) => env.prisma.crossChainDeposit.findFirst({ where: { sourceTxHash: txHash.toLowerCase() } }),
 
-    /** Circle 的訊息與證明（使用者在 Gateway 停機時自行取得的資料） */
-    async attested(txHash) {
-      const list = await iris.messagesOf(txHash);
+    /** Circle 的訊息與證明（使用者在 Gateway 停機時自行取得的資料）；domain 省略時為第一條來源鏈 */
+    async attested(txHash, domain) {
+      const list = await iris.messagesOf(txHash, domain);
       return list && list[0];
     },
 
@@ -367,6 +488,12 @@ async function _setup(opts, undo) {
       require("../../src/gasless").reset();
       source.provider.destroy();
       await harness.stopProc(source.proc);
+      if (source2) {
+        source2Proxy.server.closeAllConnections?.();
+        await new Promise((r) => source2Proxy.server.close(r));
+        source2.provider.destroy();
+        await harness.stopProc(source2.proc);
+      }
       for (const f of [xManifestFile, depositRouterFile, sourceRouterFile]) {
         try {
           fs.unlinkSync(f);
@@ -386,4 +513,4 @@ async function teardown(env, opts) {
   await harness.teardown(env, opts);
 }
 
-module.exports = { setup, teardown, SOLVER_KEY, ATTESTER_KEY, SOURCE_CHAIN_ID, SOURCE_DOMAIN, LOCAL_DOMAIN, b32 };
+module.exports = { setup, teardown, SOLVER_KEY, ATTESTER_KEY, SOURCE_CHAIN_ID, SOURCE_DOMAIN, SOURCE2_CHAIN_ID, SOURCE2_DOMAIN, LOCAL_DOMAIN, b32 };

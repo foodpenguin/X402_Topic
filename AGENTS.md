@@ -40,7 +40,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 | D8 | PostgreSQL 是鏈下帳本的權威來源；Redis 是可重建的投影。鏈上資產與已確認合約狀態仍以鏈上為準。 |
 | D9 | 只支援 USDC，金額使用 6 位小數的整數最小單位。 |
 | D10 | （2026-10-05 修訂）`PaymentGateway` 合約與 `ROLE_PAYMENT_GATEWAY` 維持停用、不授予。Gasless 改以「使用者簽名授權＋沒有鏈上特權的代送者」實作：入金與跨鏈燒毀經周邊合約（`DepositRouter`、`SourceRouter`）使用 USDC 的 EIP-3009，手續費由使用者簽名同意並從金額扣除；出金由 Gateway 免費代送既有的 `WithdrawProof`（`Vault.*WithdrawFor`，Vault 另驗證帳戶本人對出金請求的簽名）。周邊合約不持有任何 Vault 角色、不可升級、沒有 owner。不採用 ERC-4337 與第三方 Paymaster（D12）。規則見[協議規格 §13](Backend/docs/Protocol_Spec_v3.md)。 |
-| D11 | （2026-10-04 修訂）跨鏈入金以 Circle CCTP V2 加白名單 Solver 墊付重啟：Solver 合約不持有任何 Vault 角色，`ROLE_CROSS_CHAIN` 維持不授予，入帳一律經 `Vault.depositFor`。舊版 `CrossChainSettlement` 與見證者回報的報銷流程已移除。當前測試網路徑為 Ethereum Sepolia 到 Base Sepolia。規則見[協議規格 §12](Backend/docs/Protocol_Spec_v3.md)。 |
+| D11 | （2026-10-04 修訂）跨鏈入金以 Circle CCTP V2 加白名單 Solver 墊付重啟：Solver 合約不持有任何 Vault 角色，`ROLE_CROSS_CHAIN` 維持不授予，入帳一律經 `Vault.depositFor`。舊版 `CrossChainSettlement` 與見證者回報的報銷流程已移除。當前測試網路徑為 Ethereum Sepolia 或 Arbitrum Sepolia 到 Base Sepolia（2026-11-18 加入 Arbitrum Sepolia 作為額外的來源鏈，§12.10）。規則見[協議規格 §12](Backend/docs/Protocol_Spec_v3.md)。 |
 | D12 | 本階段只支援 EOA，不支援 ERC-1271 智慧合約錢包。 |
 | D13 | 以 `macaroonId` 為鍵保存鏈上逐筆結算紀錄，支援防重放、Exit 與爭議查證，不採每批 Merkle 證明方案。 |
 | D14 | 兩階段結算：寬限期前須額外 Gateway 結算附署，之後允許供應商自行送出；供應商衝突雙簽可作為罰沒證據。自行送出仍須原使用者授權、Gateway 圈存附署及供應商簽名。 |

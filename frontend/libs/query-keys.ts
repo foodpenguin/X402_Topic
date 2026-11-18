@@ -54,8 +54,8 @@ export const queryKeys = {
 
   /** 跨鏈入金（公開資料）：設定、報價、單筆進度。 */
   crossChainConfig: (scope: DeploymentScope) => [ROOT, 'public', ...scopeParts(scope), 'crosschain-config'] as const,
-  crossChainQuote: (scope: DeploymentScope, amount: string, mode: string) =>
-    [ROOT, 'public', ...scopeParts(scope), 'crosschain-quote', amount, mode] as const,
+  crossChainQuote: (scope: DeploymentScope, amount: string, mode: string, sourceChainId: number | null = null) =>
+    [ROOT, 'public', ...scopeParts(scope), 'crosschain-quote', amount, mode, sourceChainId] as const,
   crossChainDeposit: (scope: DeploymentScope, id: string) =>
     [ROOT, 'public', ...scopeParts(scope), 'crosschain-deposit', id] as const,
   /** 帳戶的跨鏈入金清單。 */

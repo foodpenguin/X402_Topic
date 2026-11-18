@@ -1,0 +1,30 @@
+{
+  "chainId": 84532,
+  "contracts": {
+    "messageTransmitter": "0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275",
+    "solver": "0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23",
+    "solverImplementation": "0x1b036C1c1721006Bb47C1dA0fde32a8F46d0b38A",
+    "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA",
+    "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5"
+  },
+  "deployBlock": 47719158,
+  "deployer": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
+  "localDomain": 6,
+  "mockCctp": false,
+  "owner": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
+  "params": {
+    "maxPlatformFeeBps": 300,
+    "maxSolverSpreadBps": 300,
+    "platformFeeBps": 10,
+    "solverSpreadBps": 20
+  },
+  "protocolVersion": "v3",
+  "solvers": [
+    "0x83993919a629F8AFADb4327617F2b926B82DEDF4"
+  ],
+  "source": {
+    "domain": 0,
+    "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
+  }
+}

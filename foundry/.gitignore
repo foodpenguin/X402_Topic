@@ -10,6 +10,7 @@ out/
 !/broadcast
 /broadcast/*/31337/
 /broadcast/*/31338/
+/broadcast/*/31339/
 /broadcast/**/dry-run/
 
 # Docs
@@ -26,5 +27,7 @@ docs/
 /deployments/31337.json
 /deployments/31337.crosschain.json
 /deployments/31338.cctp-source.json
+/deployments/31339.cctp-source.json
 /deployments/31337.deposit-router.json
 /deployments/31338.source-router.json
+/deployments/31339.source-router.json

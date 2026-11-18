@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { encodeFunctionData } from 'viem'
-import { parseGaslessConfig, parseRelayRequest, parseZapConfig, parseZapQuote } from '../api/funds.ts'
+import { gaslessBurnFor, parseGaslessConfig, parseRelayRequest, parseZapConfig, parseZapQuote, submitGaslessBurn, zapSourceFor } from '../api/funds.ts'
 import { parseDeploymentPin } from '../config.ts'
 import { SOURCE_ROUTER_ABI } from '../contracts.ts'
 import {
@@ -13,6 +13,7 @@ import {
   burnTermsProblems,
   finalityFor,
   gaslessBurnConfigProblems,
+  routerMatchesSource,
   sourceRouterChainProblems,
   sourceRouterPinProblems,
   zapBurnQuoteProblems,
@@ -168,13 +169,22 @@ test('SourceRouter：釘選值與鏈上設定', () => {
     }),
     84532
   )
-  assert.equal(deployment.crosschain.sourceQuoter, QUOTER)
-  assert.deepEqual(sourceRouterPinProblems(null, { router: OTHER }), [], '沒有釘選時由畫面揭露信任 Gateway')
-  assert.deepEqual(sourceRouterPinProblems(deployment, { router: ROUTER.toLowerCase(), quoter: QUOTER }), [])
-  assert.equal(sourceRouterPinProblems(deployment, { router: OTHER }).length, 1)
-  assert.equal(sourceRouterPinProblems(deployment, { router: ROUTER, quoter: OTHER }).length, 1)
-  const noRouter = { ...deployment, crosschain: { ...deployment.crosschain, sourceRouter: null } }
-  assert.equal(sourceRouterPinProblems(noRouter, { router: ROUTER }).length, 1)
+  assert.equal(deployment.crosschain.sources[0].quoter, QUOTER)
+  assert.deepEqual(sourceRouterPinProblems(null, 11155111, { router: OTHER }), [], '沒有釘選時由畫面揭露信任 Gateway')
+  assert.deepEqual(sourceRouterPinProblems(deployment, 11155111, { router: ROUTER.toLowerCase(), quoter: QUOTER }), [])
+  assert.equal(sourceRouterPinProblems(deployment, 11155111, { router: OTHER }).length, 1)
+  assert.equal(sourceRouterPinProblems(deployment, 11155111, { router: ROUTER, quoter: OTHER }).length, 1)
+  const noRouter = { ...deployment, crosschain: { ...deployment.crosschain, sources: [{ ...deployment.crosschain.sources[0], router: null }] } }
+  assert.equal(sourceRouterPinProblems(noRouter, 11155111, { router: ROUTER }).length, 1)
+  // 逐條來源鏈比對：釘選中沒有的來源鏈不能借用別條的 Router
+  assert.equal(sourceRouterPinProblems(deployment, 421614, { router: ROUTER }).length, 1)
+
+  // 跨鏈設定回報的這條來源鏈的 SourceRouter 與免 gas／Zap 設定的 Router 必須相同
+  assert.deepEqual(routerMatchesSource(ROUTER, TARGET), [], '舊版 Gateway 沒有回報時不比對')
+  const withRouter = { ...TARGET, source: { ...TARGET.source, router: ROUTER.toLowerCase() } }
+  assert.deepEqual(routerMatchesSource(ROUTER, withRouter), [])
+  assert.equal(routerMatchesSource(OTHER, withRouter).length, 1)
+  assert.equal(gaslessBurnConfigProblems({ ...parseGaslessConfig(BURN_CONFIG).burn, router: OTHER }, withRouter).length, 1)
 
   const read = { usdc: USDC, tokenMessenger: MESSENGER, destinationDomain: 6, destinationSolver: `0x${'0'.repeat(24)}${SOLVER.slice(2).toLowerCase()}` }
   assert.deepEqual(sourceRouterChainProblems(read, TARGET), [])
@@ -233,6 +243,57 @@ test('/zap/config 的 source 與 destination 分開解析', () => {
   assert.equal(parsed.destination, null)
   assert.equal(parsed.source.router, ROUTER)
   assert.equal(parsed.source.tokens[0].symbol, 'WETH')
+  // 舊版 Gateway：只有 source，sources 退回 [source]
+  assert.equal(parsed.sources.length, 1)
+  assert.equal(zapSourceFor(parsed, 11155111).router, ROUTER)
+  assert.equal(zapSourceFor(parsed, 421614), null, '不拿 A 鏈的 Zap 設定用在 B 鏈')
+})
+
+const ARB = { chainId: 421614, usdc: '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d', router: '0x3333333333333333333333333333333333333333' }
+
+test('多條來源鏈：/zap/config 的 sources[] 與 /gasless/config 的 burns[] 依 chainId 選用；source／burn 為第一筆', () => {
+  const side = (chainId, usdc, router) => ({ enabled: true, quotable: true, chainId, router, usdc, weth: WETH, quoter: QUOTER, tokens: [] })
+  const zap = parseZapConfig({
+    destination: { enabled: false },
+    source: side(11155111, USDC, ROUTER),
+    sources: [side(11155111, USDC, ROUTER), side(ARB.chainId, ARB.usdc, ARB.router), { enabled: false }],
+  })
+  assert.equal(zap.sources.length, 2, '停用的項目略過')
+  assert.equal(zap.source.chainId, 11155111)
+  assert.equal(zapSourceFor(zap, ARB.chainId).router, ARB.router)
+  // 新格式有 sources 時以它為準；空陣列表示沒有任何來源鏈有 Zap
+  assert.equal(parseZapConfig({ source: side(11155111, USDC, ROUTER), sources: [] }).source.chainId, 11155111)
+  assert.equal(parseZapConfig({ source: side(11155111, USDC, ROUTER), sources: [] }).sources.length, 0)
+
+  const legacy = parseGaslessConfig(BURN_CONFIG)
+  assert.equal(legacy.burns.length, 1)
+  assert.equal(gaslessBurnFor(legacy, 11155111).router, ROUTER)
+  assert.equal(gaslessBurnFor(legacy, ARB.chainId), null)
+  const arbBurn = { ...BURN_CONFIG.burn, chainId: ARB.chainId, router: ARB.router, usdc: ARB.usdc, usdcDomain: { name: 'USD Coin', version: '2', chainId: ARB.chainId, verifyingContract: ARB.usdc } }
+  const multi = parseGaslessConfig({ ...BURN_CONFIG, burns: [BURN_CONFIG.burn, arbBurn] })
+  assert.equal(multi.burns.length, 2)
+  assert.equal(multi.burn.chainId, 11155111)
+  const arb = gaslessBurnFor(multi, ARB.chainId)
+  assert.equal(arb.router, ARB.router)
+  const arbTarget = { source: { chainId: ARB.chainId, usdc: ARB.usdc, tokenMessenger: MESSENGER, router: ARB.router }, destination: TARGET.destination }
+  assert.deepEqual(gaslessBurnConfigProblems(arb, arbTarget), [])
+  // 拿 Sepolia 的燒毀設定配 Arbitrum 的來源鏈：鏈、USDC、domain 與 Router 都不符
+  assert.ok(gaslessBurnConfigProblems(multi.burns[0], arbTarget).length >= 3)
+  // 沒有 burns 的新格式：burn 仍可讀（deprecated）
+  assert.equal(parseGaslessConfig({ ...BURN_CONFIG, burns: [] }).burn.chainId, 11155111)
+})
+
+test('POST /gasless/burn：sourceChainId 與 chainId 不同時不送出', async () => {
+  let called = false
+  const fetchImpl = async () => {
+    called = true
+    return new Response('{}', { status: 200 })
+  }
+  await assert.rejects(
+    submitGaslessBurn({ sourceChainId: 421614, chainId: 11155111 }, { baseUrl: 'http://x/v1', fetchImpl }),
+    /來源鏈與簽名的鏈不同/
+  )
+  assert.equal(called, false)
 })
 
 test('獨立估價：沒有釘選時只比內部一致性；有釘選時 Gateway 灌低最少收到會被擋下', async () => {

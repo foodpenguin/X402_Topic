@@ -484,7 +484,10 @@ export interface GaslessBurnConfig {
 export interface GaslessConfig {
   enabled: boolean
   deposit: GaslessDepositConfig | null
+  /** @deprecated 等於 burns[0]（舊版 Gateway 的單一 burn）；依來源鏈選用時改用 gaslessBurnFor */
   burn: GaslessBurnConfig | null
+  /** 每條有 SourceRouter 的來源鏈一筆；舊版 Gateway 只有 burn 時為 [burn] */
+  burns: GaslessBurnConfig[]
   withdraw: { enabled: boolean; dailyLimit: number | null }
   maxPendingPerAccount: number | null
 }
@@ -501,6 +504,33 @@ function parseUsdcDomain(value: unknown, field: string, requestId: string | null
   }
   if (!Number.isSafeInteger(domain.chainId)) check.invalid(`${field}.usdcDomain.chainId`, requestId)
   return domain
+}
+
+function parseBurnConfig(value: unknown, field: string, requestId: string | null): GaslessBurnConfig | null {
+  const b = value as Rec | undefined
+  if (!b || typeof b !== 'object' || b.enabled !== true) return null
+  const nonce = check.asRecord(b.nonce, `${field}.nonce`, requestId)
+  if (typeof nonce.tag !== 'string' || !BYTES32_RE.test(nonce.tag)) check.invalid(`${field}.nonce.tag`, requestId)
+  return {
+    chainId: check.reqCount(b, 'chainId', requestId),
+    router: reqAddress(b, 'router', requestId),
+    usdc: reqAddress(b, 'usdc', requestId),
+    destinationChainId: check.reqCount(b, 'destinationChainId', requestId),
+    destinationDomain: check.reqCount(b, 'destinationDomain', requestId),
+    solver: reqAddress(b, 'solver', requestId),
+    minFee: check.reqAmount(b, 'minFee', requestId),
+    minAmount: check.reqAmount(b, 'minAmount', requestId),
+    maxAmount: check.reqAmount(b, 'maxAmount', requestId),
+    minValiditySeconds: check.reqCount(b, 'minValiditySeconds', requestId),
+    usdcDomain: parseUsdcDomain(b.usdcDomain, field, requestId),
+    feeRecipient: reqAddress(b, 'feeRecipient', requestId),
+    nonceTag: nonce.tag as string,
+  }
+}
+
+/** 這條來源鏈的免 gas 燒毀設定；沒有時回傳 null。只比對 chainId，不因為只有一筆就拿來用在別條鏈。 */
+export function gaslessBurnFor(config: GaslessConfig, sourceChainId: number): GaslessBurnConfig | null {
+  return config.burns.find((burn) => burn.chainId === sourceChainId) ?? null
 }
 
 export function parseGaslessConfig(body: unknown, requestId: string | null = null): GaslessConfig {
@@ -525,32 +555,21 @@ export function parseGaslessConfig(body: unknown, requestId: string | null = nul
       nonceTag: nonce.tag as string,
     }
   }
-  let burn: GaslessBurnConfig | null = null
-  const b = rec.burn as Rec | undefined
-  if (b && typeof b === 'object' && b.enabled === true) {
-    const nonce = check.asRecord(b.nonce, 'burn.nonce', requestId)
-    if (typeof nonce.tag !== 'string' || !BYTES32_RE.test(nonce.tag)) check.invalid('burn.nonce.tag', requestId)
-    burn = {
-      chainId: check.reqCount(b, 'chainId', requestId),
-      router: reqAddress(b, 'router', requestId),
-      usdc: reqAddress(b, 'usdc', requestId),
-      destinationChainId: check.reqCount(b, 'destinationChainId', requestId),
-      destinationDomain: check.reqCount(b, 'destinationDomain', requestId),
-      solver: reqAddress(b, 'solver', requestId),
-      minFee: check.reqAmount(b, 'minFee', requestId),
-      minAmount: check.reqAmount(b, 'minAmount', requestId),
-      maxAmount: check.reqAmount(b, 'maxAmount', requestId),
-      minValiditySeconds: check.reqCount(b, 'minValiditySeconds', requestId),
-      usdcDomain: parseUsdcDomain(b.usdcDomain, 'burn', requestId),
-      feeRecipient: reqAddress(b, 'feeRecipient', requestId),
-      nonceTag: nonce.tag as string,
-    }
-  }
+  // 多來源鏈版本：burns[] 每條有 SourceRouter 的來源鏈一筆；舊版 Gateway 只有單一的 burn
+  const burns: GaslessBurnConfig[] = Array.isArray(rec.burns)
+    ? (rec.burns as unknown[]).flatMap((item, i) => {
+        const parsed = parseBurnConfig(item, `burns[${i}]`, requestId)
+        return parsed ? [parsed] : []
+      })
+    : []
+  const legacyBurn = parseBurnConfig(rec.burn, 'burn', requestId)
+  if (!Array.isArray(rec.burns) && legacyBurn) burns.push(legacyBurn)
   const w = (rec.withdraw ?? {}) as Rec
   return {
     enabled: rec.enabled === true,
     deposit,
-    burn,
+    burn: burns[0] ?? legacyBurn,
+    burns,
     withdraw: { enabled: w.enabled === true, dailyLimit: typeof w.dailyLimit === 'number' ? w.dailyLimit : null },
     maxPendingPerAccount: typeof rec.maxPendingPerAccount === 'number' ? rec.maxPendingPerAccount : null,
   }
@@ -642,12 +661,16 @@ export async function submitGaslessDeposit(payload: GaslessDepositSubmission, op
 }
 
 export interface GaslessBurnSubmission extends GaslessDepositSubmission {
+  /** 簽名所在的來源鏈（多來源鏈版本新增）；chainId 仍送出同一個值，給舊版 Gateway 使用 */
+  sourceChainId: number
   maxFee: string
   minFinalityThreshold: number
 }
 
 /** `POST /gasless/burn`：來源鏈的代送燒毀。同一份簽名重送時回傳同一筆請求（replay=true）。 */
 export async function submitGaslessBurn(payload: GaslessBurnSubmission, options: FetchOptions = {}): Promise<RelayRequest> {
+  // 兩個欄位不同時 Gateway 回 40001；在這裡先擋下，請求不送出
+  if (payload.sourceChainId !== payload.chainId) throw new ApiError({ kind: 'config', message: t("來源鏈與簽名的鏈不同，請求未送出") })
   const { body, requestId } = await apiPost('/gasless/burn', payload, options)
   return parseRelayRequest(body, requestId)
 }
@@ -708,7 +731,10 @@ export interface ZapSide {
 
 export interface ZapConfig {
   destination: ZapSide | null
+  /** @deprecated 等於 sources[0]（舊版 Gateway 的單一 source）；依來源鏈選用時改用 zapSourceFor */
   source: ZapSide | null
+  /** 每條有跨鏈 Zap 的來源鏈一筆；舊版 Gateway 只有 source 時為 [source] */
+  sources: ZapSide[]
   defaultSlippageBps: number
   maxSlippageBps: number
   deadlineSeconds: number
@@ -742,13 +768,28 @@ function parseZapSide(value: unknown, field: string, requestId: string | null): 
 export function parseZapConfig(body: unknown, requestId: string | null = null): ZapConfig {
   const rec = check.asRecord(body, 'zap', requestId)
   const num = (key: string, fallback: number) => (typeof rec[key] === 'number' ? (rec[key] as number) : fallback)
+  // 多來源鏈版本：sources[] 每條有 Zap 的來源鏈一筆；舊版 Gateway 只有單一的 source
+  const sources: ZapSide[] = Array.isArray(rec.sources)
+    ? (rec.sources as unknown[]).flatMap((item, i) => {
+        const side = parseZapSide(item, `sources[${i}]`, requestId)
+        return side ? [side] : []
+      })
+    : []
+  const legacySource = parseZapSide(rec.source, 'source', requestId)
+  if (!Array.isArray(rec.sources) && legacySource) sources.push(legacySource)
   return {
     destination: parseZapSide(rec.destination, 'destination', requestId),
-    source: parseZapSide(rec.source, 'source', requestId),
+    source: sources[0] ?? legacySource,
+    sources,
     defaultSlippageBps: num('defaultSlippageBps', 50),
     maxSlippageBps: num('maxSlippageBps', 500),
     deadlineSeconds: num('deadlineSeconds', 600),
   }
+}
+
+/** 這條來源鏈的跨鏈 Zap 設定；沒有時回傳 null。 */
+export function zapSourceFor(config: ZapConfig, sourceChainId: number): ZapSide | null {
+  return config.sources.find((side) => side.chainId === sourceChainId) ?? null
 }
 
 export async function fetchZapConfig(options: FetchOptions = {}): Promise<ZapConfig> {

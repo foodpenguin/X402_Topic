@@ -9,6 +9,8 @@
 // （多行程不會造成重複扣款，但會互搶 nonce 而降低效率）。
 // solverBot 使用 SOLVER_KEY（參考 Solver 自己的流動性）；未設定時不墊付，入金走標準路徑。
 // gaslessRelayer（規格 v3 §13）在目標鏈同樣使用送出者金鑰；來源鏈的代送可另設 GASLESS_SOURCE_RELAYER_KEY。
+// 多條來源鏈（規格 v3 §12.10）：cctpWatcher 每條來源鏈各一個迴圈；solverBot、gaslessRelayer 在同一個迴圈內依來源鏈分批，
+// 一條來源鏈的 RPC 出錯只略過那一條。cctpRelayer 主要讀目標鏈與 Circle，來源鏈只用於少數的重組檢查（讀不到時不改狀態）。
 
 "use strict";
 

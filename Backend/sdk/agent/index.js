@@ -266,7 +266,10 @@ class Agent {
    */
   async _topUpGasless(kind, shortfall) {
     const tp = this.policy.topUp;
-    const cfg = (await this._api("GET", "/gasless/config"))[kind];
+    const all = await this._api("GET", "/gasless/config");
+    // 多條來源鏈的 Gateway（規格 v3 §12.10）：代送燒毀的設定在 burns[]，依設定的來源鏈取；舊版 Gateway 只有 burn
+    const srcChainId = kind === "burn" && this.deployment.source ? Number(this.deployment.source.chainId) : null;
+    const cfg = kind === "burn" && Array.isArray(all.burns) ? all.burns.find((b) => Number(b.chainId) === srcChainId) || all.burn : all[kind];
     if (!cfg || !cfg.enabled) throw new AgentError("TOPUP_UNAVAILABLE", `gasless ${kind} is not enabled on this deployment`);
 
     let router;
@@ -303,6 +306,7 @@ class Agent {
     const body = { from: this.address, beneficiary: this.address, amount, fee, feeRecipient, validAfter: 0, validBefore, salt };
     let nonce;
     if (kind === "burn") {
+      body.sourceChainId = chainId; // 多條來源鏈時必填；只有一條時 Gateway 也接受
       body.maxFee = 0n;
       body.minFinalityThreshold = FINALITY_STANDARD;
       nonce = ethers.keccak256(

@@ -17,6 +17,7 @@ import type {
   CrossChainQuote,
   CrossChainRegisterResult,
   CrossChainSource,
+  CrossChainSourceStatus,
 } from './types'
 import { isAddress, isAmountString, parsePagination } from './validate'
 
@@ -62,6 +63,38 @@ const reqAddress = (v: unknown, field: string, requestId: string | null): string
   return v as string
 }
 
+const SOURCE_STATUSES: readonly CrossChainSourceStatus[] = ['ok', 'unverified', 'disabled']
+
+/**
+ * 多來源鏈版本新增的每條來源鏈欄位（available、status、reason、sourceRouter、cctpFees）。
+ * 舊版 Gateway 沒有這些欄位時一律為 null；有欄位但格式不對時視為回應無效（不能把壞掉的狀態當成可用）。
+ */
+function parseSourceStatus(
+  s: Rec,
+  i: number,
+  requestId: string | null
+): Pick<CrossChainSource, 'available' | 'status' | 'reason' | 'sourceRouter' | 'cctpFees'> {
+  let status: CrossChainSourceStatus | null = null
+  if (s.status !== undefined && s.status !== null) {
+    if (typeof s.status !== 'string') invalid(`sources[${i}].status`, requestId)
+    // 不認得的狀態不可被當成可用
+    status = (SOURCE_STATUSES as readonly string[]).includes(s.status as string) ? (s.status as CrossChainSourceStatus) : 'unverified'
+  }
+  const sourceRouter = s.sourceRouter === undefined || s.sourceRouter === null ? null : reqAddress(s.sourceRouter, `sources[${i}].sourceRouter`, requestId)
+  let cctpFees: CrossChainSource['cctpFees'] = null
+  if (s.cctpFees !== undefined && s.cctpFees !== null) {
+    const f = rec(s.cctpFees, `sources[${i}].cctpFees`, requestId)
+    cctpFees = { fastFeeBps: num(f.fastFeeBps), standardFeeBps: num(f.standardFeeBps), source: str(f.source) }
+  }
+  return {
+    available: typeof s.available === 'boolean' ? s.available : null,
+    status,
+    reason: str(s.reason),
+    sourceRouter,
+    cctpFees,
+  }
+}
+
 export function parseCrossChainConfig(body: unknown, requestId: string | null = null): CrossChainConfig {
   const r = rec(body, 'crosschain', requestId)
   if (r.enabled !== true) return { enabled: false }
@@ -80,6 +113,7 @@ export function parseCrossChainConfig(body: unknown, requestId: string | null = 
       tokenMessenger: reqAddress(s.tokenMessenger, `sources[${i}].tokenMessenger`, requestId),
       confirmations: count(s.confirmations) ?? 0,
       explorerUrl: str(s.explorerUrl),
+      ...parseSourceStatus(s, i, requestId),
     }
   })
   const fees = rec(r.fees ?? {}, 'fees', requestId)
@@ -122,6 +156,7 @@ export function parseCrossChainQuote(body: unknown, requestId: string | null = n
   const threshold = count(r.minFinalityThreshold)
   if (threshold === null) invalid('minFinalityThreshold', requestId)
   return {
+    sourceChainId: count(r.sourceChainId),
     amount: reqAmount(r.amount, 'amount', requestId),
     mode: r.mode as CrossChainMode,
     minFinalityThreshold: threshold as number,
@@ -214,14 +249,23 @@ export async function fetchCrossChainConfig(options: FetchOptions = {}): Promise
   return parseCrossChainConfig(body, requestId)
 }
 
+/**
+ * `GET /crosschain/quote`。sourceChainId 是所選的來源鏈（多條來源鏈時 Gateway 要求必填；只有一條時可省略）。
+ * 回應的 sourceChainId 與請求不同時視為回應無效：報價的 Circle 費率依來源 domain 而不同，不能拿 A 鏈的報價去 B 鏈燒毀。
+ */
 export async function fetchCrossChainQuote(
   amount: string,
   mode: CrossChainMode,
-  options: FetchOptions = {}
+  options: FetchOptions & { sourceChainId?: number | null } = {}
 ): Promise<CrossChainQuote> {
   if (!/^[1-9]\d{0,20}$/.test(amount)) throw new ApiError({ kind: 'config', message: t("金額格式錯誤，請求未送出") })
-  const { body, requestId } = await apiGet('/crosschain/quote', { ...options, query: { amount, mode } })
-  return parseCrossChainQuote(body, requestId)
+  const { sourceChainId, ...rest } = options
+  const query: Record<string, string | number> = { amount, mode }
+  if (typeof sourceChainId === 'number') query.sourceChainId = sourceChainId
+  const { body, requestId } = await apiGet('/crosschain/quote', { ...rest, query })
+  const quote = parseCrossChainQuote(body, requestId)
+  if (typeof sourceChainId === 'number' && quote.sourceChainId !== null && quote.sourceChainId !== sourceChainId) invalid('sourceChainId', requestId)
+  return quote
 }
 
 export async function registerCrossChainDeposit(

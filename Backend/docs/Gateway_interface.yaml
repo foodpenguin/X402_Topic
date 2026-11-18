@@ -644,6 +644,10 @@ paths:
     get:
       tags: [crosschain]
       summary: 跨鏈入金設定（合約位址、來源鏈、費率、參考 Solver 的可用流動性）
+      description: |
+        `sources` 列出每條來源鏈（規格 v3 §12.10），順序即設定順序；只有一條時，需要指定來源鏈的請求可省略 `sourceChainId`。
+        `status` 不是 `ok` 的來源鏈暫不可用：`unverified` 是 RPC 尚未通過核對（之後自動重試）、`disabled` 是核對發現設定與鏈上不一致。
+        各來源鏈的 Circle 費率在 `sources[].cctpFees`；頂層 `fees.cctp*` 已 deprecated（等於第一條來源鏈），保留一個版本。
       responses:
         "200":
           description: OK
@@ -664,14 +668,14 @@ paths:
       parameters:
         - { name: amount, in: query, required: true, schema: { $ref: "#/components/schemas/Amount" } }
         - { name: mode, in: query, schema: { type: string, enum: [solver, fast], default: solver } }
-        - { name: sourceChainId, in: query, schema: { type: integer } }
+        - { name: sourceChainId, in: query, schema: { type: integer }, description: 來源鏈。只有一條來源鏈時可省略；多條時必填 }
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CrossChainQuote" }
-        "400": { $ref: "#/components/responses/Error" }
+        "400": { description: "多條來源鏈時未指定 sourceChainId（40056 SOURCE_CHAIN_REQUIRED）、不是已設定的來源鏈（40055 UNKNOWN_SOURCE_CHAIN）；金額或參數無效（40011、40001）" }
         "501": { description: FEATURE_DISABLED（50003）：此部署未啟用跨鏈 }
         "503": { description: CHAIN_UNAVAILABLE（50301）：費率暫時無法讀取 }
 
@@ -689,9 +693,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sourceChainId, txHash]
+              required: [txHash]
               properties:
-                sourceChainId: { type: integer }
+                sourceChainId: { type: integer, description: 交易所在的來源鏈。只有一條來源鏈時可省略；多條時必填 }
                 txHash: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
       responses:
         "200":
@@ -703,10 +707,10 @@ paths:
                 properties:
                   found: { type: boolean }
                   data: { type: array, items: { $ref: "#/components/schemas/CrossChainDeposit" } }
-        "400": { $ref: "#/components/responses/Error" }
+        "400": { description: "多條來源鏈時未指定 sourceChainId（40056 SOURCE_CHAIN_REQUIRED）、不是已設定的來源鏈（40055 UNKNOWN_SOURCE_CHAIN）；txHash 格式（40001）" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "501": { description: FEATURE_DISABLED（50003） }
-        "503": { description: CHAIN_UNAVAILABLE（50301）：來源鏈 RPC 不可用 }
+        "503": { description: CHAIN_UNAVAILABLE（50301）：來源鏈 RPC 不可用；SOURCE_CHAIN_UNAVAILABLE（50303）：該來源鏈未通過啟動核對或已停用 }
 
   /crosschain/deposits/{id}:
     get:
@@ -748,6 +752,7 @@ paths:
       description: |
         各類代送是否啟用、Router 位址、手續費下限，以及使用者簽名所需的資料（USDC 的 EIP-712 domain、
         `ReceiveWithAuthorization` 型別、nonce 的組成）。未啟用的項目只回 `{ enabled: false }`。
+        代送燒毀每條有 SourceRouter 的來源鏈一筆，在 `burns`（規格 v3 §12.10）；`burn` 已 deprecated（等於 `burns[0]`），保留一個版本。
       responses:
         "200":
           description: OK
@@ -794,6 +799,7 @@ paths:
         `keccak256(abi.encode(tag, chainId, router, beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold, salt))`。
         Router 扣除 `fee` 後以 CCTP 燒毀，之後與一般跨鏈入金相同（`burn.crossChainDepositId` 出現後以
         `GET /crosschain/deposits/{id}` 追蹤）。目標鏈看到的 salt 為 `burn.hookSalt = keccak256(abi.encode(from, salt))`。
+        `sourceChainId` 指定簽名所在的來源鏈（`chainId` 為同義的舊欄位；兩者都給時必須相同）；只有一條有 SourceRouter 的來源鏈時可省略。
       requestBody:
         required: true
         content:
@@ -805,12 +811,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RelayRequest" }
-        "400": { description: 同 /gasless/deposit；另有 maxFee 不小於扣費後金額（40011）、minFinalityThreshold 不是 1000 或 2000（40001） }
+        "400": { description: "同 /gasless/deposit；另有 maxFee 不小於扣費後金額（40011）、minFinalityThreshold 不是 1000 或 2000（40001）、sourceChainId 與 chainId 不同（40001）、多條來源鏈時未指定 sourceChainId（40056 SOURCE_CHAIN_REQUIRED）、不是已設定的來源鏈（40055 UNKNOWN_SOURCE_CHAIN）" }
         "402": { description: 錢包的 USDC 少於授權金額（40053） }
         "409": { description: 授權已被使用或取消（40018） }
         "429": { description: 限流（42901）或此帳戶排隊中的請求已達上限（42902） }
-        "501": { description: FEATURE_DISABLED（50003） }
-        "503": { description: CHAIN_UNAVAILABLE（50301） }
+        "501": { description: FEATURE_DISABLED（50003）：未啟用，或該來源鏈沒有 SourceRouter }
+        "503": { description: CHAIN_UNAVAILABLE（50301）；SOURCE_CHAIN_UNAVAILABLE（50303）：該來源鏈或其 SourceRouter 未通過核對 }
 
   /gasless/requests/{id}:
     get:
@@ -850,7 +856,8 @@ paths:
       tags: [zap]
       summary: Zap 的設定
       description: |
-        `destination` 為同鏈 Zap（DepositRouter.zapAndDeposit），`source` 為跨鏈 Zap（SourceRouter.zapAndBurn）。
+        `destination` 為同鏈 Zap（DepositRouter.zapAndDeposit），`sources` 為各來源鏈的跨鏈 Zap（SourceRouter.zapAndBurn；規格 v3 §12.10）。
+        `source` 已 deprecated（等於 `sources[0]`），保留一個版本。
         未部署的一側回 `{ enabled: false }`。`tokens` 只是常用清單；任何與 WETH 或 USDC 有 Uniswap v3 池的 ERC-20 都能報價。
       responses:
         "200":
@@ -869,6 +876,7 @@ paths:
         ERC-20 輸入需先依 `approval` 授權 Router。報價只是試算，實際成交量以鏈上為準，低於 `minUsdcOut` 時整筆 revert。
       parameters:
         - { name: chainId, in: query, schema: { type: integer }, description: 目標鏈（同鏈 Zap，預設）或來源鏈（跨鏈 Zap） }
+        - { name: sourceChainId, in: query, schema: { type: integer }, description: 跨鏈 Zap 的來源鏈（與 chainId 同義；兩者都給時必須相同）。不是已設定的來源鏈時 40055 }
         - { name: tokenIn, in: query, schema: { type: string, default: ETH }, description: 代幣位址；ETH 或零位址表示原生代幣 }
         - { name: amountIn, in: query, required: true, schema: { type: string }, description: 輸入代幣的最小單位 }
         - { name: slippageBps, in: query, schema: { type: integer } }
@@ -879,9 +887,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ZapQuote" }
-        "400": { description: 沒有可用的路徑（40054）、金額無效（40011）、位址無效（40010）、不支援的鏈（40016）、參數格式（40001） }
+        "400": { description: 沒有可用的路徑（40054）、金額無效（40011）、位址無效（40010）、不支援的鏈（40016）、未知的來源鏈（40055）、參數格式（40001） }
         "501": { description: FEATURE_DISABLED（50003）：該鏈未部署 Zap 或沒有設定 Quoter }
-        "503": { description: CHAIN_UNAVAILABLE（50301） }
+        "503": { description: CHAIN_UNAVAILABLE（50301）；SOURCE_CHAIN_UNAVAILABLE（50303）：該來源鏈或其 SourceRouter 未通過核對 }
 
   /health:
     get:
@@ -1209,9 +1217,21 @@ components:
             enabled: { type: boolean }
             solver: { $ref: "#/components/schemas/Address" }
             localDomain: { type: integer }
-            source: { type: object, properties: { chainId: { type: integer }, name: { type: string }, domain: { type: integer } } }
+            sources:
+              type: array
+              description: 每條來源鏈的狀態與掃描進度（規格 v3 §12.10）
+              items:
+                type: object
+                properties:
+                  chainId: { type: integer }
+                  name: { type: string }
+                  domain: { type: integer }
+                  status: { type: string, enum: [ok, unverified, disabled] }
+                  reason: { type: string, nullable: true }
+                  watcher: { type: object, nullable: true, description: "掃描進度（scannedBlock、headBlock、lastError、updatedAt）" }
+            source: { type: object, deprecated: true, description: 第一條來源鏈（請改用 sources）, properties: { chainId: { type: integer }, name: { type: string }, domain: { type: integer } } }
             referenceSolver: { type: string, nullable: true }
-            watcher: { type: object, nullable: true, description: "來源鏈掃描進度（scannedBlock、headBlock、lastError、updatedAt）" }
+            watcher: { type: object, nullable: true, deprecated: true, description: "第一條來源鏈的掃描進度（請改用 sources[].watcher）" }
         indexer:
           type: object
           properties:
@@ -1252,15 +1272,26 @@ components:
               tokenMessenger: { $ref: "#/components/schemas/Address" }
               confirmations: { type: integer, description: Solver 墊付前要求的來源鏈確認數 }
               explorerUrl: { type: string }
+              available: { type: boolean, description: status 為 ok }
+              status: { type: string, enum: [ok, unverified, disabled] }
+              reason: { type: string, nullable: true, description: 不可用的原因 }
+              sourceRouter: { type: string, nullable: true, description: 該來源鏈的 SourceRouter（代送燒毀與跨鏈 Zap）；沒有時為 null }
+              cctpFees:
+                type: object
+                description: 該來源 domain 的 Circle 費率（bps）；source 為 circle 或 fallback
+                properties:
+                  fastFeeBps: { type: number }
+                  standardFeeBps: { type: number }
+                  source: { type: string, enum: [circle, fallback] }
         fees:
           type: object
-          description: bps；鏈上費率在 RPC 不可用時為 null。cctpFeeSource 為 circle 或 fallback（查不到時使用設定的預設值）
+          description: bps；鏈上費率在 RPC 不可用時為 null。cctp* 已 deprecated（第一條來源鏈；請改用 sources[].cctpFees）
           properties:
             platformFeeBps: { type: integer, nullable: true }
             solverSpreadBps: { type: integer, nullable: true }
-            cctpFastFeeBps: { type: number }
-            cctpStandardFeeBps: { type: number }
-            cctpFeeSource: { type: string, enum: [circle, fallback] }
+            cctpFastFeeBps: { type: number, deprecated: true }
+            cctpStandardFeeBps: { type: number, deprecated: true }
+            cctpFeeSource: { type: string, enum: [circle, fallback], deprecated: true }
         finality: { type: object, properties: { fast: { type: integer }, standard: { type: integer } } }
         solver:
           type: object
@@ -1403,31 +1434,14 @@ components:
                 tag: { type: string }
                 fields: { type: array, items: { type: string } }
                 types: { type: array, items: { type: string } }
+        burns:
+          type: array
+          description: 每條有 SourceRouter 的來源鏈一筆（規格 v3 §12.10），形狀同 GaslessBurnConfig
+          items: { $ref: "#/components/schemas/GaslessBurnConfig" }
         burn:
-          type: object
-          description: 同 deposit，另有目標鏈與 finality 門檻
-          properties:
-            enabled: { type: boolean }
-            chainId: { type: integer }
-            router: { $ref: "#/components/schemas/Address" }
-            usdc: { $ref: "#/components/schemas/Address" }
-            destinationChainId: { type: integer }
-            destinationDomain: { type: integer }
-            solver: { $ref: "#/components/schemas/Address" }
-            minFee: { $ref: "#/components/schemas/Amount" }
-            minAmount: { type: string }
-            maxAmount: { type: string }
-            minValiditySeconds: { type: integer }
-            finality: { type: object, properties: { fast: { type: integer }, standard: { type: integer } } }
-            usdcDomain: { allOf: [{ $ref: "#/components/schemas/Eip712Domain" }], nullable: true }
-            feeRecipient: { type: string, nullable: true }
-            relayer: { type: string, nullable: true }
-            nonce:
-              type: object
-              properties:
-                tag: { type: string }
-                fields: { type: array, items: { type: string } }
-                types: { type: array, items: { type: string } }
+          allOf: [{ $ref: "#/components/schemas/GaslessBurnConfig" }]
+          deprecated: true
+          description: 第一條有 SourceRouter 的來源鏈（= burns[0]）；未啟用時只有 enabled=false
         withdraw:
           type: object
           properties:
@@ -1440,6 +1454,34 @@ components:
             primaryType: { type: string }
             types: { type: object }
         maxPendingPerAccount: { type: integer }
+    GaslessBurnConfig:
+      type: object
+      description: 一條來源鏈的代送燒毀設定。同 deposit，另有目標鏈與 finality 門檻；chainId 是來源鏈。status 不是 ok 時暫不受理
+      properties:
+        enabled: { type: boolean }
+        available: { type: boolean }
+        status: { type: string, enum: [ok, unverified, disabled] }
+        reason: { type: string, nullable: true }
+        chainId: { type: integer }
+        router: { $ref: "#/components/schemas/Address" }
+        usdc: { $ref: "#/components/schemas/Address" }
+        destinationChainId: { type: integer }
+        destinationDomain: { type: integer }
+        solver: { $ref: "#/components/schemas/Address" }
+        minFee: { $ref: "#/components/schemas/Amount" }
+        minAmount: { type: string }
+        maxAmount: { type: string }
+        minValiditySeconds: { type: integer }
+        finality: { type: object, properties: { fast: { type: integer }, standard: { type: integer } } }
+        usdcDomain: { allOf: [{ $ref: "#/components/schemas/Eip712Domain" }], nullable: true }
+        feeRecipient: { type: string, nullable: true }
+        relayer: { type: string, nullable: true }
+        nonce:
+          type: object
+          properties:
+            tag: { type: string }
+            fields: { type: array, items: { type: string } }
+            types: { type: array, items: { type: string } }
     GaslessDepositRequest:
       type: object
       required: [from, amount, fee, validBefore, salt, signature]
@@ -1461,6 +1503,7 @@ components:
           properties:
             maxFee: { type: string, default: "0", description: 允許 Circle 收取的最高費用 }
             minFinalityThreshold: { type: integer, enum: [1000, 2000], default: 2000 }
+            sourceChainId: { type: integer, description: 簽名所在的來源鏈（與 chainId 同義）。只有一條有 SourceRouter 的來源鏈時可省略 }
     RelayRequest:
       type: object
       description: |
@@ -1538,7 +1581,8 @@ components:
       type: object
       properties:
         destination: { $ref: "#/components/schemas/ZapSide" }
-        source: { $ref: "#/components/schemas/ZapSide" }
+        sources: { type: array, items: { $ref: "#/components/schemas/ZapSide" }, description: 每條有 Zap 的來源鏈一筆（規格 v3 §12.10） }
+        source: { allOf: [{ $ref: "#/components/schemas/ZapSide" }], deprecated: true, description: "= sources[0]；沒有時 enabled=false" }
         feeTiers: { type: array, items: { type: integer } }
         defaultSlippageBps: { type: integer }
         maxSlippageBps: { type: integer }

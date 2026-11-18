@@ -74,15 +74,19 @@ export function useCrossChainConfig(scope: DeploymentScope | null): CrossChainQu
   })
 }
 
-/** amount 為 USDC 最小單位的十進位字串；null 表示尚未輸入有效金額（不送出請求）。 */
+/**
+ * amount 為 USDC 最小單位的十進位字串；null 表示尚未輸入有效金額（不送出請求）。
+ * sourceChainId 是所選的來源鏈（Circle 費率依來源鏈而不同，快取鍵也分開）。
+ */
 export function useCrossChainQuote(
   scope: DeploymentScope | null,
   amount: string | null,
-  mode: CrossChainMode
+  mode: CrossChainMode,
+  sourceChainId: number | null
 ): CrossChainQuery<CrossChainQuote> {
   return useCrossChainQuery({
-    queryKey: scope && amount ? queryKeys.crossChainQuote(scope, amount, mode) : null,
-    fetcher: (signal) => fetchCrossChainQuote(amount as string, mode, { signal }),
+    queryKey: scope && amount ? queryKeys.crossChainQuote(scope, amount, mode, sourceChainId) : null,
+    fetcher: (signal) => fetchCrossChainQuote(amount as string, mode, { signal, sourceChainId }),
     intervalMs: () => POLL_INTERVAL_MS.crossChainConfig,
   })
 }

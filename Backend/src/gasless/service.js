@@ -92,12 +92,19 @@ async function getConfig() {
       },
     };
   }
-  if (g.burn) {
-    const t = gasless.target(KIND.BURN);
+  // 代送燒毀：每條有 SourceRouter 的來源鏈一筆（規格 v3 §12.10）。burn 是 deprecated 的舊欄位（= burns[0]）
+  out.burns = [];
+  for (const src of g.burn ? gasless.burnSources() : []) {
+    const ref = { kind: KIND.BURN, chainId: src.chainId };
+    const t = gasless.target(ref);
     const x = config.crosschain;
-    out.burn = {
+    const st = gasless.burnRouterState(src.chainId);
+    out.burns.push({
       enabled: true,
       chainId: t.chainId,
+      available: st.status === "ok",
+      status: st.status,
+      reason: st.status === "ok" ? null : st.reason,
       router: ethers.getAddress(t.router),
       usdc: ethers.getAddress(t.usdc),
       destinationChainId: config.chain.chainId,
@@ -106,17 +113,18 @@ async function getConfig() {
       minFee: g.burnMinFee.toString(),
       ...limits,
       finality: { fast: x.fastFinalityThreshold, standard: x.standardFinalityThreshold },
-      usdcDomain: _usdcDomainView(await gasless.getUsdcDomain(KIND.BURN)),
-      feeRecipient: gasless.relayerAddress(KIND.BURN),
-      relayer: gasless.relayerAddress(KIND.BURN),
+      usdcDomain: _usdcDomainView(st.status === "ok" ? await gasless.getUsdcDomain(ref) : null),
+      feeRecipient: gasless.relayerAddress(ref),
+      relayer: gasless.relayerAddress(ref),
       // nonce = keccak256(abi.encode(tag, chainId, router, beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold, salt))
       nonce: {
         tag: ethers.id("x402.SourceRouter.burnWithAuthorization"),
         fields: ["tag", "chainId", "router", "beneficiary", "fee", "feeRecipient", "maxFee", "minFinalityThreshold", "salt"],
         types: ["bytes32", "uint256", "address", "address", "uint256", "address", "uint256", "uint32", "bytes32"],
       },
-    };
+    });
   }
+  if (out.burns.length > 0) out.burn = out.burns[0];
   return out;
 }
 
@@ -133,11 +141,12 @@ async function _serializeMany(prisma, rows) {
           select: { txHash: true, userAddress: true },
         })
       : [],
-    burnTxs.length ? prisma.crossChainDeposit.findMany({ where: { sourceTxHash: { in: burnTxs } }, select: { id: true, sourceTxHash: true } }) : [],
+    burnTxs.length ? prisma.crossChainDeposit.findMany({ where: { sourceTxHash: { in: burnTxs } }, select: { id: true, sourceTxHash: true, sourceChainId: true } }) : [],
     withdrawalIds.length ? prisma.withdrawal.findMany({ where: { id: { in: withdrawalIds } }, select: { id: true, status: true, txHash: true } }) : [],
   ]);
   const appliedSet = new Set(applied.map((t) => `${t.txHash.toLowerCase()}:${t.userAddress}`));
-  const crossByTx = new Map(crossDeposits.map((d) => [d.sourceTxHash, d.id]));
+  // 以（來源鏈, 交易雜湊）對應：代送燒毀的 chainId 就是來源鏈
+  const crossByTx = new Map(crossDeposits.map((d) => [`${d.sourceChainId}:${d.sourceTxHash}`, d.id]));
   const withdrawalById = new Map(withdrawals.map((w) => [w.id, w]));
 
   return rows.map((r) => {
@@ -178,7 +187,7 @@ async function _serializeMany(prisma, rows) {
         minFinalityThreshold: r.params.minFinalityThreshold,
         hookSalt: gasless.hookSaltOf(r.account, r.params.salt),
         // 燒毀確認後由來源鏈監看建立的跨鏈入金；進度見 GET /crosschain/deposits/{id}
-        crossChainDepositId: r.txHash ? crossByTx.get(r.txHash) || null : null,
+        crossChainDepositId: r.txHash ? crossByTx.get(`${r.chainId}:${r.txHash}`) || null : null,
       };
     } else {
       const w = withdrawalById.get(r.withdrawalId);
@@ -208,11 +217,39 @@ async function listRequests(address, { skip, take }) {
 
 // ── 受理：入金與跨鏈燒毀 ────────────────────
 
+/**
+ * 代送燒毀的來源鏈（規格 v3 §12.10）：sourceChainId（chainId 為舊的同義欄位）。只有一條有 SourceRouter 的來源鏈時可省略。
+ * @returns {{kind:string, chainId:number}}
+ */
+function _burnRef(b) {
+  const has = (v) => v !== undefined && v !== null && v !== "";
+  if (has(b.sourceChainId) && has(b.chainId) && Number(b.sourceChainId) !== Number(b.chainId)) {
+    throw new ApiError("BAD_REQUEST", "sourceChainId and chainId must be the same chain when both are given");
+  }
+  const given = has(b.sourceChainId) ? b.sourceChainId : b.chainId;
+  const list = gasless.burnSources();
+  if (!has(given)) {
+    if (list.length === 1) return { kind: KIND.BURN, chainId: list[0].chainId };
+    throw new ApiError("SOURCE_CHAIN_REQUIRED", undefined, { sourceChainIds: list.map((s) => s.chainId) });
+  }
+  const id = /^[0-9]{1,15}$/.test(String(given)) ? Number(given) : NaN;
+  if (!gasless.burnSource(id)) {
+    // 已設定的來源鏈但沒有 SourceRouter：該鏈不提供代送燒毀
+    if (Number.isFinite(id) && config.crosschain.sources.some((s) => s.chainId === id)) {
+      throw new ApiError("FEATURE_DISABLED", "Gasless burns are not available on this source chain (no SourceRouter)");
+    }
+    throw new ApiError("UNKNOWN_SOURCE_CHAIN", undefined, { sourceChainIds: list.map((s) => s.chainId) });
+  }
+  return { kind: KIND.BURN, chainId: id };
+}
+
 async function _submitTransfer(kind, body, requestId) {
   if (!gasless.enabled(kind)) throw new ApiError("FEATURE_DISABLED", `Gasless ${kind.toLowerCase()} is not enabled on this deployment`);
   const g = config.gasless;
-  const t = gasless.target(kind);
   const b = body || {};
+  // 入金在目標鏈；燒毀在請求指定的來源鏈
+  const ref = kind === KIND.BURN ? _burnRef(b) : kind;
+  const t = gasless.target(ref);
 
   const from = _addr(b.from, "from");
   const beneficiary = b.beneficiary === undefined || b.beneficiary === null ? from : _addr(b.beneficiary, "beneficiary");
@@ -222,7 +259,7 @@ async function _submitTransfer(kind, body, requestId) {
   const validBefore = _uint(b.validBefore, "validBefore");
   if (validAfter >= MAX_TIME || validBefore >= MAX_TIME) throw new ApiError("BAD_REQUEST", "validAfter/validBefore out of range");
   // 手續費的收款人固定為本服務的代送者：它是簽名的一部分（綁在 nonce 裡），別人抄走交易也拿不到手續費
-  const feeRecipient = gasless.relayerAddress(kind);
+  const feeRecipient = gasless.relayerAddress(ref);
   if (!feeRecipient) throw new ApiError("FEATURE_DISABLED", "No relayer is configured on this deployment");
   if (b.feeRecipient !== undefined && b.feeRecipient !== null && (typeof b.feeRecipient !== "string" || !ethers.isAddress(b.feeRecipient) || ethers.getAddress(b.feeRecipient) !== feeRecipient)) {
     throw new ApiError("BAD_REQUEST", "feeRecipient must be this gateway's relayer address (see GET /gasless/config)", { feeRecipient });
@@ -230,7 +267,11 @@ async function _submitTransfer(kind, body, requestId) {
   if (typeof b.salt !== "string" || !BYTES32_RE.test(b.salt)) throw new ApiError("BAD_REQUEST", "salt must be a 32-byte hex string");
   const salt = b.salt.toLowerCase();
   const signature = _signature(b.signature);
-  if (chainIdMismatch(b.chainId, t.chainId)) throw new ApiError("UNSUPPORTED_CHAIN");
+  if (kind !== KIND.BURN && chainIdMismatch(b.chainId, t.chainId)) throw new ApiError("UNSUPPORTED_CHAIN");
+  if (kind === KIND.BURN && !(await gasless.ensureBurnRouter(t.chainId))) {
+    const st = gasless.burnRouterState(t.chainId);
+    throw new ApiError("SOURCE_CHAIN_UNAVAILABLE", undefined, { sourceChainId: t.chainId, status: st.status, reason: st.reason });
+  }
 
   const minFee = kind === KIND.BURN ? g.burnMinFee : g.depositMinFee;
   if (fee < minFee) throw new ApiError("FEE_TOO_LOW", undefined, { minFee: minFee.toString() });
@@ -251,7 +292,7 @@ async function _submitTransfer(kind, body, requestId) {
     if (maxFee >= net) throw new ApiError("INVALID_AMOUNT", "maxFee must be lower than the amount after the relay fee");
     params.maxFee = maxFee.toString();
     params.minFinalityThreshold = threshold;
-    nonce = gasless.burnNonce({ beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold: threshold, salt });
+    nonce = gasless.burnNonce({ beneficiary, fee, feeRecipient, maxFee, minFinalityThreshold: threshold, salt }, t.chainId);
   } else {
     nonce = gasless.depositNonce({ beneficiary, fee, feeRecipient, salt });
   }
@@ -261,7 +302,7 @@ async function _submitTransfer(kind, body, requestId) {
   let recovered;
   try {
     sig = ethers.Signature.from(signature);
-    recovered = await gasless.recoverAuthorizer(kind, { from, amount, validAfter, validBefore, nonce }, sig);
+    recovered = await gasless.recoverAuthorizer(ref, { from, amount, validAfter, validBefore, nonce }, sig);
   } catch {
     throw new ApiError("INVALID_SIGNATURE");
   }
@@ -278,16 +319,16 @@ async function _submitTransfer(kind, body, requestId) {
   if (existing && existing.status !== "FAILED") return { ...(await _serializeMany(prisma, [existing]))[0], replay: true };
 
   // 時間以該鏈最新區塊為準（合約以 block.timestamp 判斷）
-  const head = await gasless.latestBlock(kind);
+  const head = await gasless.latestBlock(ref);
   if (!head) throw new ApiError("CHAIN_UNAVAILABLE");
   if (validAfter >= BigInt(head.timestamp) || validBefore <= BigInt(head.timestamp + g.minValiditySeconds)) {
     throw new ApiError("AUTHORIZATION_WINDOW", undefined, { chainTime: head.timestamp, minValiditySeconds: g.minValiditySeconds });
   }
 
-  const used = await gasless.authorizationState(kind, from, nonce);
+  const used = await gasless.authorizationState(ref, from, nonce);
   if (used === null) throw new ApiError("CHAIN_UNAVAILABLE");
   if (used) throw new ApiError("REPLAYED_REQUEST", "This authorization has already been used or cancelled");
-  const balance = await gasless.walletBalance(kind, from);
+  const balance = await gasless.walletBalance(ref, from);
   if (balance === null) throw new ApiError("CHAIN_UNAVAILABLE");
   if (balance < amount) throw new ApiError("INSUFFICIENT_WALLET_BALANCE", undefined, { balance: balance.toString() });
 
@@ -454,7 +495,7 @@ function relayView(row) {
 /** /meta 的精簡區塊 */
 function metaSection() {
   const g = config.gasless;
-  return { enabled: g.enabled, deposit: g.deposit, burn: g.burn, withdraw: g.withdraw };
+  return { enabled: g.enabled, deposit: g.deposit, burn: g.burn, withdraw: g.withdraw, burnSourceChainIds: g.burn ? gasless.burnSources().map((s) => s.chainId) : [] };
 }
 
 module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection, refundBudget, _test: { signature: _signature } };

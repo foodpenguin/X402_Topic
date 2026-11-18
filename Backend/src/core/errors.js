@@ -39,6 +39,9 @@ const ERRORS = {
   AUTHORIZATION_WINDOW:   { code: 40052, status: 400, message: "Authorization is not yet valid or expires too soon to be relayed" },
   INSUFFICIENT_WALLET_BALANCE: { code: 40053, status: 402, message: "Wallet USDC balance is lower than the authorized amount" },
   NO_ROUTE:               { code: 40054, status: 400, message: "No swap route to USDC was found for this token" },
+  // 跨鏈入金的來源鏈（規格 v3 §12.10）：設定了多條來源鏈時，需要指定來源鏈的請求必須帶 sourceChainId
+  UNKNOWN_SOURCE_CHAIN:   { code: 40055, status: 400, message: "sourceChainId is not a configured cross-chain source chain" },
+  SOURCE_CHAIN_REQUIRED:  { code: 40056, status: 400, message: "sourceChainId is required: this deployment has more than one source chain" },
 
   // ── 供應商 / 爭議 ──
   PROVIDER_INACTIVE:      { code: 40020, status: 403, message: "Provider not registered or inactive" },
@@ -71,6 +74,7 @@ const ERRORS = {
   FEATURE_DISABLED:       { code: 50003, status: 501, message: "Feature disabled" },
   CHAIN_UNAVAILABLE:      { code: 50301, status: 503, message: "On-chain state is temporarily unavailable; fund operations are paused" },
   SYNC_DEGRADED:          { code: 50302, status: 503, message: "Indexer has unresolved gaps affecting this account; fund operations are paused" },
+  SOURCE_CHAIN_UNAVAILABLE: { code: 50303, status: 503, message: "This source chain is not available (its RPC could not be verified, or it was disabled at startup)" },
   INTERNAL:               { code: 50000, status: 500, message: "Internal server error" },
 };
 

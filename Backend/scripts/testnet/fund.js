@@ -5,6 +5,7 @@
 //
 //   node scripts/testnet/fund.js                 Base Sepolia：sender、solver、user、provider、user2
 //   node scripts/testnet/fund.js --chain ethereumSepolia   來源鏈：user、user2（跨鏈入金用）、sender（Gasless 跨鏈燒毀的代送者，只需 ETH）
+//   node scripts/testnet/fund.js --chain arbitrumSepolia   同上（第二條來源鏈；部署者在該鏈要有 ETH 與 USDC）
 //   node scripts/testnet/fund.js --dry-run       只顯示將撥出的金額
 
 "use strict";
@@ -28,6 +29,12 @@ const TARGETS = {
     user: { eth: "0.3", usdc: "25" }, // 跨鏈實驗（EXP-2）要送數十筆燒毀
     user2: { eth: "0.05", usdc: "10" },
   },
+  // Arbitrum Sepolia 的 gas 很便宜：ETH 目標值較低
+  arbitrumSepolia: {
+    sender: { eth: "0.01", usdc: "0" },
+    user: { eth: "0.02", usdc: "15" },
+    user2: { eth: "0.01", usdc: "5" },
+  },
 };
 
 function arg(name, fallback) {
@@ -39,7 +46,7 @@ async function main() {
   const chainName = arg("--chain", "baseSepolia");
   const dryRun = process.argv.includes("--dry-run");
   const chain = CHAINS[chainName];
-  if (!chain) throw new Error(`unknown chain ${chainName}`);
+  if (!chain || !TARGETS[chainName]) throw new Error(`unknown chain ${chainName}（可用：${Object.keys(TARGETS).join(", ")}）`);
 
   const keys = loadRoleKeys();
   const addrs = addressesOf(keys);

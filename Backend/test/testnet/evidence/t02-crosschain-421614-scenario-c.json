@@ -1,0 +1,48 @@
+{
+  "recordedAt": "2026-11-18T08:13:25.515Z",
+  "sourceChainId": 421614,
+  "destinationChainId": 84532,
+  "scenario": "C (relayer offline, user self-settles)",
+  "note": "t02-crosschain.js --source arbitrumSepolia 的情境 C 因腳本向 Circle 查證明時 domain 寫死為 0 而逾時（已修正為 xc.source.domain）；續跑又因中間跑過 t04～t06、餘額差額的起點失效而無法沿用。Arbitrum 的 user2 已無 USDC，無法整輪重跑，因此以相同步驟單獨重現情境 C：Gateway 全部停止時燒毀 2 USDC（快速轉帳），由使用者直接向 Circle（domain 3）取得證明並在 Base Sepolia 自行送 Solver.settle；之後以 soak.js start --no-driver 啟動 Gateway，確認它從鏡像事件結案且不重送。上一輪 t02 的 A（REIMBURSED）、B（DIRECT）與那筆 C 燒毀（之後由 Gateway 的 relayer 以 DIRECT 結案）見 t02-crosschain-421614.json 與資料庫。",
+  "steps": [
+    {
+      "step": "burn on Arbitrum Sepolia (fast, maxFee 400, Gateway offline)",
+      "tx": "0xb73dd00e237036ae477958933b92e5097c94a821c939e7349eaf89984772884a",
+      "block": 330359877,
+      "amount": "2000000",
+      "beneficiary": "0x07b2ef9DcD309385A637cC117CF77c092c3E4464"
+    },
+    {
+      "step": "Circle attestation fetched directly (domain 3)",
+      "secondsFromBurn": 8,
+      "feeExecuted": "260"
+    },
+    {
+      "step": "user submitted Solver.settle on Base Sepolia",
+      "tx": "0x38158d7d645fa49a6e1cea0a99a5bd83a17fc7aae102c70b70d39e42d2a74a64",
+      "block": 60337249,
+      "gasUsed": "279265"
+    },
+    {
+      "step": "Vault credited exactly once",
+      "credited": "1997740",
+      "expected": "2000000 - 260 (CCTP fee) - 2000 (platform 10 bps) = 1997740",
+      "vaultBalanceBefore": "39303521"
+    },
+    {
+      "step": "Gateway (soak.js start --no-driver) closed the deposit from the mirrored event",
+      "status": "COMPLETED",
+      "outcome": "DIRECT",
+      "settleTxHash": "0x38158d7d645fa49a6e1cea0a99a5bd83a17fc7aae102c70b70d39e42d2a74a64",
+      "sameAsUserTx": true,
+      "relayerAttempts": 0
+    },
+    {
+      "step": "reconcile (POST /admin/reconcile)",
+      "chainMismatches": 0,
+      "chainUnknown": 0,
+      "redisMismatches": 0,
+      "accounts": 4
+    }
+  ]
+}

@@ -77,7 +77,7 @@ test("設定：兩條鏈的 Router 與 Uniswap 位址；列出的代幣只是常
   assert.equal(cfg.defaultSlippageBps, 50);
 
   const meta = (await env.api("GET", "/meta")).body;
-  assert.deepEqual(meta.zap, { destination: true, source: true });
+  assert.deepEqual(meta.zap, { destination: true, source: true, sourceChainIds: [xc.SOURCE_CHAIN_ID] });
   // Router 的不可變參數與設定一致（啟動時也核對過）
   assert.equal(await xc.routers.depositRouter().vault(), ethers.getAddress(env.manifest.contracts.vault));
   assert.equal(await xc.routers.sourceRouter().destinationSolver(), ethers.zeroPadValue(xc.manifest.contracts.solver, 32).toLowerCase());

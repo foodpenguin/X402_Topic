@@ -130,7 +130,7 @@ test("設定：兩條鏈的 Router、USDC 的簽名 domain 與費用下限；Vau
   assert.equal(cfg.authorization.primaryType, "ReceiveWithAuthorization");
 
   const meta = (await env.api("GET", "/meta")).body;
-  assert.deepEqual(meta.gasless, { enabled: true, deposit: true, burn: true, withdraw: true });
+  assert.deepEqual(meta.gasless, { enabled: true, deposit: true, burn: true, withdraw: true, burnSourceChainIds: [xc.SOURCE_CHAIN_ID] });
 
   // D10：代送不使用 ROLE_PAYMENT_GATEWAY；周邊合約沒有任何 Vault 角色
   const vault = env.read.vault;

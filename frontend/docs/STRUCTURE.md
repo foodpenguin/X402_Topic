@@ -121,7 +121,7 @@ frontend/
 
 | 位置 | 內容 |
 |------|------|
-| `libs/crosschain/index.ts` | 純函式：金額解析、hookData 編碼、intentId、進度步驟、合約 ABI |
+| `libs/crosschain/index.ts` | 純函式：金額解析、hookData 編碼、intentId、進度步驟、合約 ABI；來源鏈清單與選擇（`crossChainSourceOptions`、`selectSourceOption`）、每條來源鏈的核對（`sourceCircleProblems`、`pinnedSourceProblems`） |
 | `libs/crosschain/proof.ts` | 直接向 Circle 的證明服務取得訊息與證明（Gateway 停機時的退路） |
 | `libs/crosschain/source-router.ts` | 純函式：經 SourceRouter 的燒毀條件、設定與報價核對 |
 | `libs/crosschain/verify.ts` | 送出前在鏈上核對 Solver 與 SourceRouter、等待燒毀交易的收據 |
@@ -133,6 +133,13 @@ frontend/
 | `js/components/deposit/ZapFields.tsx` | 同鏈與跨鏈 Zap 共用的表單狀態、報價核對與欄位 |
 
 規則與狀態語意見 `Backend/docs/Protocol_Spec_v3.md` §12 與 `Backend/docs/API_v3_Frontend_Contract.md`。
+
+### 多條來源鏈（2026-11-18）
+
+- 目前的來源鏈：Ethereum Sepolia（11155111，CCTP domain 0）與 Arbitrum Sepolia（421614，domain 3），目標鏈 Base Sepolia。本機為 anvil 31338（domain 0）與 31339（domain 3）。前端已知的來源鏈與 Circle 位址在 `libs/chains.ts` 的 `SOURCE_CHAINS`、`CCTP_PINS`；Privy 的 `supportedChains` 由 `crossChainSourceChains` 產生。
+- 釘選（`NEXT_PUBLIC_DEPLOYMENT`）的來源鏈寫在 `sources[]`，解析成 `PinnedCrossChain.sources`；舊的單一欄位仍可讀，與 `sources` 並存時為設定錯誤（`libs/config.ts`）。
+- 入金頁預設第一條可用的來源鏈，多條時顯示選擇器。所選的來源鏈決定錢包切換的鏈、approve／燒毀的合約、報價與登記的 `sourceChainId`、`/gasless/config` 的 `burns[]` 與 `/zap/config` 的 `sources[]` 中用哪一筆（`gaslessBurnFor`、`zapSourceFor`）。`/meta` 的 `gasless.burnSourceChainIds`、`zap.sourceChainIds` 決定每條來源鏈能不能用免 gas 與 Zap（`sourceFeatureEnabled`）。
+- 每條來源鏈各自核對，不符的只停用那一條；Gateway 回報了釘選中沒有的來源鏈時不提供。後端回舊格式（沒有 `burns`、`sources`、每條來源鏈的狀態與費率）時退回舊欄位，舊欄位只代表第一條來源鏈。
 
 ## 代理錢包（2026-11-08 新增）
 

@@ -1,0 +1,81 @@
+{
+  "deployment": {
+    "chainId": 84532,
+    "deployBlock": 47719129,
+    "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5",
+    "solver": "0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23"
+  },
+  "date": "2026-11-18",
+  "before": {
+    "vaultUsdc": "37.154003",
+    "solverLiquidity": "25.0299",
+    "treasury": "0.02395",
+    "providerStakes": {
+      "TESTNET_PROVIDER": "10.0",
+      "TESTNET_USER2": "10.0"
+    }
+  },
+  "after": {
+    "vaultUsdc": "0.0",
+    "solverLiquidity": "0.0",
+    "treasury": "0.0",
+    "providerStakes": "in 7-day unstake cooldown; completeUnstake after 2026-11-25"
+  },
+  "method": "Gateway already stopped; WithdrawProof signed by the withdraw signer, each account sent its own userWithdraw/providerWithdraw (funds only to the account itself)",
+  "steps": [
+    {
+      "role": "TESTNET_SOLVER",
+      "action": "Solver.withdrawLiquidity 25.0299",
+      "tx": "0x303dd95a74932a98c556374d194fa7b2f7b27a3c3751b5cb53b4172f280b9a8e",
+      "status": 1
+    },
+    {
+      "role": "TESTNET_USER",
+      "action": "userWithdraw 36.126053 (nonce 18446744091659294806)",
+      "tx": "0x1eec2a9e9b470999730d2324844122797f00567ab2753d2d73860ba8784acea8",
+      "status": 1
+    },
+    {
+      "role": "TESTNET_PROVIDER",
+      "action": "providerWithdraw 0.2 (nonce 18446744091659294817)",
+      "tx": "0xa82e0e584106cd83ddcd1e7c48f1bc30b70808ed4fe6fa86006429587ef0caa1",
+      "status": 1
+    },
+    {
+      "role": "TESTNET_USER2",
+      "action": "providerWithdraw 0.264 (nonce 18446744091659294828)",
+      "tx": "0x98433a59d5a5c8f7fcbe008e79641b50f25addc8099f5c7a514331e624616b99",
+      "status": 1
+    },
+    {
+      "role": "TESTNET_PROVIDER",
+      "action": "Registry.initiateUnstake (stake 10.0)",
+      "tx": "0x49352e6f39e8dbba7bbd3df5d1fa4d4266384459da5cd4a90d5442c1eff3aec3",
+      "status": 1
+    },
+    {
+      "role": "TESTNET_USER2",
+      "action": "Registry.initiateUnstake (stake 10.0)",
+      "tx": "0x873a08ba0cf339b0b2d60af978fa4d1f83f4adedeb65c8841126ab6678b76f53",
+      "status": 1
+    },
+    {
+      "role": "PRIVATE_KEY_SHOOL_1",
+      "action": "Vault.withdrawTreasury 0.02395 -> owner",
+      "tx": "0x9ac3e20f825393a16ef851b848fee3471e869a0239be677328f6c7417f90bf97",
+      "status": 1
+    },
+    {
+      "role": "PRIVATE_KEY_SHOOL_1",
+      "action": "gas top-up 0.004 ETH for T06_AGENT",
+      "tx": "0x85e1e4f532cd549c5009b513086f688c6302f932042ee124269d69553ef3cef9",
+      "status": 1
+    },
+    {
+      "role": "T06_AGENT",
+      "action": "userWithdraw 0.54 (nonce 18446744091659295786)",
+      "tx": "0x230f8b30cd08d5d5643db537962a8fa4cffdd14feda7ed1a621da493a6622879",
+      "status": 1
+    }
+  ]
+}

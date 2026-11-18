@@ -2,13 +2,13 @@
   "chainId": 84532,
   "contracts": {
     "messageTransmitter": "0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275",
-    "solver": "0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23",
-    "solverImplementation": "0x1b036C1c1721006Bb47C1dA0fde32a8F46d0b38A",
+    "solver": "0x1a567862cee3DEbE98b9c291258af1b5bF1348ab",
+    "solverImplementation": "0x680aeDE1CFc8fB71418d30461B0fd83c66FfBe40",
     "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA",
     "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-    "vault": "0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5"
+    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C"
   },
-  "deployBlock": 47719158,
+  "deployBlock": 60264823,
   "deployer": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
   "localDomain": 6,
   "mockCctp": false,
@@ -26,5 +26,17 @@
   "source": {
     "domain": 0,
     "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
-  }
+  },
+  "sources": [
+    {
+      "chainId": 11155111,
+      "domain": 0,
+      "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
+    },
+    {
+      "chainId": 421614,
+      "domain": 3,
+      "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA"
+    }
+  ]
 }

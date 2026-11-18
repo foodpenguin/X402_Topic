@@ -61,7 +61,7 @@ async function checkSourceCanonical(prisma, d) {
   if (canonical !== false) return false;
   let r;
   try {
-    r = await crosschain.ingestTransaction(prisma, d.sourceTxHash);
+    r = await crosschain.ingestTransaction(prisma, d.sourceTxHash, d.sourceChainId);
   } catch {
     return false; // 來源鏈狀態未知：不改狀態
   }

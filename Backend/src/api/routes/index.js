@@ -1021,7 +1021,9 @@ router.get(
   asyncRoute(async (req, res) => {
     res.json(
       await zapService.getQuote({
-        chainId: req.query.chainId === undefined ? config.chain.chainId : req.query.chainId,
+        // 跨鏈 Zap 可用 sourceChainId 指定來源鏈（與 chainId 同義）；都沒給時為目標鏈的同鏈 Zap
+        chainId: req.query.chainId === undefined && req.query.sourceChainId === undefined ? config.chain.chainId : req.query.chainId,
+        sourceChainId: req.query.sourceChainId,
         tokenIn: req.query.tokenIn === undefined ? "ETH" : String(req.query.tokenIn),
         amountIn: req.query.amountIn,
         slippageBps: req.query.slippageBps,

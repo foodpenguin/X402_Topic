@@ -57,14 +57,18 @@ export async function verifySourceRouter(reader: PublicClient, router: string, t
 /** 憑雜湊向 Gateway 登記跨鏈入金的結果；失敗時款項不會遺失，跨鏈入金頁另提供重試與自行入帳 */
 export type RegisterResult = { ok: true } | { ok: false; message: string }
 
-/** 經 SourceRouter 的燒毀（免 gas、跨鏈 Zap）交給跨鏈入金頁追蹤的介面。 */
+/**
+ * 經 SourceRouter 的燒毀（免 gas、跨鏈 Zap）交給跨鏈入金頁追蹤的介面。
+ * sourceChainId 是交易所在的來源鏈：登記入金、自行入帳與瀏覽器連結都依它，不依畫面上目前選的來源鏈
+ * （重新整理後接續的代送可能屬於另一條來源鏈）。
+ */
 export interface BurnHandlers {
   /** 交易已送出：記下雜湊，之後任何一步失敗都能憑它接續 */
-  onBroadcast: (txHash: string) => void
+  onBroadcast: (txHash: string, sourceChainId: number) => void
   /** 交易確定沒有生效（revert 或被取代）：清掉記下的雜湊 */
   onCancelled: () => void
   /** 燒毀已上鏈（或結果未知）：憑雜湊向 Gateway 登記並開始追蹤。登記失敗時回傳 ok: false（不拋出） */
-  onBurned: (txHash: string) => Promise<RegisterResult>
+  onBurned: (txHash: string, sourceChainId: number) => Promise<RegisterResult>
 }
 
 export type BurnReceipt = { status: 'mined'; txHash: string } | { status: 'reverted' } | { status: 'replaced' }

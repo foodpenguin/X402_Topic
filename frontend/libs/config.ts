@@ -32,20 +32,38 @@ export interface RawEnv {
   deployment?: string | undefined
 }
 
-/** 跨鏈入金（規格 v3 §12）的釘選值；值取自 foundry/deployments/{chainId}.crosschain.json 與 {來源鏈}.source-router.json。 */
+/** 一條跨鏈入金來源鏈的釘選值；值取自 foundry/deployments/{來源鏈}.source-router.json 與 {chainId}.crosschain.json。 */
+export interface PinnedSource {
+  chainId: number
+  /** 來源鏈的 CCTP domain（向 Circle 查詢證明時使用） */
+  domain: number
+  tokenMessenger: string
+  /** 來源鏈的 SourceRouter（跨鏈 Gasless 與 Zap）：有釘選時 Gateway 回報的必須相同；沒有這個值就不提供這兩種方式 */
+  router: string | null
+  /** 來源鏈的 Uniswap QuoterV2：跨鏈 Zap 在瀏覽器獨立估價用；沒有時正式建置停用這條來源鏈的跨鏈 Zap */
+  quoter: string | null
+}
+
+/**
+ * 跨鏈入金（規格 v3 §12）的釘選值。
+ *
+ * 來源鏈有兩種寫法，解析後一律是 sources 清單（順序即釘選順序）：
+ *   新格式  "sources": [{ "chainId", "domain", "tokenMessenger", "router"?, "quoter"? }, …]
+ *   舊格式  sourceChainId、sourceDomain、sourceTokenMessenger、sourceRouter?、sourceQuoter?（只有一條來源鏈）
+ * 兩種寫法同時出現時視為格式錯誤（阻擋性），不猜哪一份才對：兩份不一致時任選一份都可能放行錯的合約。
+ */
 export interface PinnedCrossChain {
   /** 目標鏈（＝ chainId）的 Solver 合約：燒毀的 mintRecipient 與自行入帳的 settle 對象 */
   solver: string
-  sourceChainId: number
-  /** 來源鏈的 CCTP domain（向 Circle 查詢證明時使用） */
-  sourceDomain: number
-  sourceTokenMessenger: string
-  /** 來源鏈的 SourceRouter（跨鏈 Gasless 與 Zap）：有釘選時 Gateway 回報的必須相同；沒有這個值就不提供這兩種方式 */
-  sourceRouter: string | null
-  /** 來源鏈的 Uniswap QuoterV2：跨鏈 Zap 在瀏覽器獨立估價用；沒有時正式建置停用跨鏈 Zap */
-  sourceQuoter: string | null
+  /** 至少一條；chainId 與 domain 各不重複，也不可等於目標鏈 */
+  sources: PinnedSource[]
   /** Circle 證明服務（Iris）；未設定為 null（Gateway 停機時改用指令列取得證明） */
   irisUrl: string | null
+}
+
+/** 釘選中這條來源鏈的值；沒有釘選或釘選中沒有這條來源鏈時回傳 null。 */
+export function pinnedSource(pin: PinnedDeployment | null, chainId: number): PinnedSource | null {
+  return pin?.crosschain?.sources.find((source) => source.chainId === chainId) ?? null
 }
 
 /** 建置時釘選的部署位址（NEXT_PUBLIC_DEPLOYMENT）。 */
@@ -100,9 +118,35 @@ const DEPLOYMENT_FIELDS = [
   'sourceTokenMessenger',
   'sourceRouter',
   'sourceQuoter',
+  'sources',
   'irisUrl',
 ]
-const CROSSCHAIN_FIELDS = ['solver', 'sourceChainId', 'sourceDomain', 'sourceTokenMessenger', 'sourceRouter', 'sourceQuoter', 'irisUrl']
+/** 舊格式的單一來源鏈欄位（仍可讀；與 sources 同時出現時拒絕） */
+const LEGACY_SOURCE_FIELDS = ['sourceChainId', 'sourceDomain', 'sourceTokenMessenger', 'sourceRouter', 'sourceQuoter']
+const CROSSCHAIN_FIELDS = ['solver', 'sources', 'irisUrl', ...LEGACY_SOURCE_FIELDS]
+const SOURCE_FIELDS = ['chainId', 'domain', 'tokenMessenger', 'router', 'quoter']
+const present = (v: unknown): boolean => v !== undefined && v !== null
+
+type AddressCheck = (value: unknown, label: string, mandatory: boolean) => string | null
+
+/** 解析一條來源鏈（新格式的 sources[i]，或把舊格式的單一欄位改名後傳入）；有問題時記入 problems 並回傳 null。 */
+function parseSource(
+  entry: Record<string, unknown>,
+  names: Record<'chainId' | 'domain' | 'tokenMessenger' | 'router' | 'quoter', string>,
+  problems: string[],
+  address: AddressCheck
+): PinnedSource | null {
+  const before = problems.length
+  const chainId = entry.chainId
+  if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) problems.push(t("{0} 必須是正整數", names.chainId))
+  const domain = entry.domain
+  if (typeof domain !== 'number' || !Number.isSafeInteger(domain) || domain < 0) problems.push(t("{0} 必須是非負整數", names.domain))
+  const tokenMessenger = address(entry.tokenMessenger, names.tokenMessenger, true)
+  const router = address(entry.router, names.router, false)
+  const quoter = address(entry.quoter, names.quoter, false)
+  if (problems.length > before || tokenMessenger === null) return null
+  return { chainId: chainId as number, domain: domain as number, tokenMessenger, router, quoter }
+}
 
 /**
  * 解析 NEXT_PUBLIC_DEPLOYMENT。未設定回傳 null 且沒有 issue；格式錯誤回傳 null 與阻擋性錯誤
@@ -154,18 +198,55 @@ export function parseDeploymentPin(
   const weth = optional('weth')
 
   let crosschain: PinnedCrossChain | null = null
-  if (CROSSCHAIN_FIELDS.some((key) => rec[key] !== undefined && rec[key] !== null)) {
+  const unknownSourceFields: string[] = []
+  if (CROSSCHAIN_FIELDS.some((key) => present(rec[key]))) {
     const solver = required('solver')
-    const sourceTokenMessenger = required('sourceTokenMessenger')
-    const sourceRouter = optional('sourceRouter')
-    const sourceQuoter = optional('sourceQuoter')
-    const sourceChainId = rec.sourceChainId
-    if (typeof sourceChainId !== 'number' || !Number.isSafeInteger(sourceChainId) || sourceChainId <= 0) {
-      problems.push(t("sourceChainId 必須是正整數"))
+    const address: AddressCheck = (v, label, mandatory) => {
+      if (!mandatory && (v === undefined || v === null || v === '')) return null
+      if (typeof v !== 'string' || !ADDRESS_RE.test(v) || ZERO_ADDRESS_RE.test(v)) {
+        problems.push(mandatory ? t("{0} 必須是非零的合約地址", label) : t("{0} 必須是非零的合約地址或省略", label))
+        return null
+      }
+      return v
     }
-    const sourceDomain = rec.sourceDomain
-    if (typeof sourceDomain !== 'number' || !Number.isSafeInteger(sourceDomain) || sourceDomain < 0) {
-      problems.push(t("sourceDomain 必須是非負整數"))
+    const sources: PinnedSource[] = []
+    const legacy = LEGACY_SOURCE_FIELDS.filter((key) => present(rec[key]))
+    if (present(rec.sources) && legacy.length > 0) {
+      problems.push(t("sources 與舊的單一來源鏈欄位（{0}）不可同時設定，請只留 sources", legacy.join(t("、"))))
+    } else if (present(rec.sources)) {
+      if (!Array.isArray(rec.sources) || rec.sources.length === 0) problems.push(t("sources 必須是至少一筆的陣列"))
+      else {
+        ;(rec.sources as unknown[]).forEach((item, i) => {
+          const label = `sources[${i}]`
+          if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+            problems.push(t("{0} 必須是 JSON 物件", label))
+            return
+          }
+          const entry = item as Record<string, unknown>
+          for (const key of Object.keys(entry)) if (!SOURCE_FIELDS.includes(key)) unknownSourceFields.push(`${label}.${key}`)
+          const names = { chainId: `${label}.chainId`, domain: `${label}.domain`, tokenMessenger: `${label}.tokenMessenger`, router: `${label}.router`, quoter: `${label}.quoter` }
+          const source = parseSource(entry, names, problems, address)
+          if (source) sources.push(source)
+        })
+      }
+    } else {
+      // 舊格式：只有一條來源鏈
+      const source = parseSource(
+        { chainId: rec.sourceChainId, domain: rec.sourceDomain, tokenMessenger: rec.sourceTokenMessenger, router: rec.sourceRouter, quoter: rec.sourceQuoter },
+        { chainId: 'sourceChainId', domain: 'sourceDomain', tokenMessenger: 'sourceTokenMessenger', router: 'sourceRouter', quoter: 'sourceQuoter' },
+        problems,
+        address
+      )
+      if (source) sources.push(source)
+    }
+    const chainIds = new Set<number>()
+    const domains = new Set<number>()
+    for (const source of sources) {
+      if (chainIds.has(source.chainId)) problems.push(t("來源鏈 {0} 重複", source.chainId))
+      if (domains.has(source.domain)) problems.push(t("來源鏈的 CCTP domain {0} 重複", source.domain))
+      if (source.chainId === chainId) problems.push(t("來源鏈 {0} 不可與目標鏈相同", source.chainId))
+      chainIds.add(source.chainId)
+      domains.add(source.domain)
     }
     let irisUrl: string | null = null
     if (rec.irisUrl !== undefined && rec.irisUrl !== null && rec.irisUrl !== '') {
@@ -182,19 +263,11 @@ export function parseDeploymentPin(
         irisUrl = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
       }
     }
-    crosschain = {
-      solver,
-      sourceChainId: sourceChainId as number,
-      sourceDomain: sourceDomain as number,
-      sourceTokenMessenger,
-      sourceRouter,
-      sourceQuoter,
-      irisUrl,
-    }
+    crosschain = { solver, sources, irisUrl }
   }
 
   if (problems.length > 0) return fail(t("格式錯誤：{0}。", problems.join(t("；"))))
-  const unknown = Object.keys(rec).filter((key) => !DEPLOYMENT_FIELDS.includes(key))
+  const unknown = [...Object.keys(rec).filter((key) => !DEPLOYMENT_FIELDS.includes(key)), ...unknownSourceFields]
   const issues: ConfigIssue[] =
     unknown.length > 0
       ? [{ level: 'warning', key: DEPLOYMENT_KEY, message: t("{0} 有無法辨識的欄位（{1}），已忽略；請確認沒有拼錯。", DEPLOYMENT_KEY, unknown.join(t("、"))) }]

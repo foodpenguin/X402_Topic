@@ -20,11 +20,12 @@
 //   POST /unstake                      供應商 provider2 發起解質押
 //   POST /rpc?down=0|1                 讓 Gateway 的 RPC 中斷／恢復
 // 跨鏈入金（DEV_STACK_CROSSCHAIN=1 時啟用：另起一條來源鏈的 anvil 與模擬的 Circle 證明服務）：
-//   POST /xc/burn?who=user&amount=N&mode=solver|fast   在來源鏈燒毀（使用者的動作），回傳來源鏈交易雜湊
+//   DEV_STACK_CROSSCHAIN_SOURCES=2 時另起第二條來源鏈（31339、CCTP domain 3），Gateway 以多來源鏈格式設定（規格 v3 §12.10）
+//   POST /xc/burn?who=user&amount=N&mode=solver|fast[&source=31339]   在來源鏈燒毀（使用者的動作），回傳來源鏈交易雜湊
 //   POST /xc/attest?hold=0|1           讓模擬的 Circle 證明服務暫不／恢復出證明
 //   POST /xc/attest?down=0|1           讓證明服務不可用／恢復
 //   POST /xc/workers?run=0|1           暫停／恢復跨鏈 worker（來源鏈監看、Solver 墊付、轉送）
-//   POST /xc/settle?tx=0x…             以使用者的錢包自行送出 settle（Gateway 轉送者停機時的退路）
+//   POST /xc/settle?tx=0x…[&source=31339]  以使用者的錢包自行送出 settle（Gateway 轉送者停機時的退路）
 //   POST /shutdown                     乾淨結束
 // 結束：Ctrl+C 或 POST /shutdown（會停止 anvil 並刪除本次建立的資料庫）
 
@@ -36,6 +37,7 @@ const crosschainHarness = require("./crosschain-harness");
 const { j } = harness;
 
 const CROSSCHAIN = process.env.DEV_STACK_CROSSCHAIN === "1";
+const SECOND_SOURCE = CROSSCHAIN && process.env.DEV_STACK_CROSSCHAIN_SOURCES === "2";
 const { setup, teardown } = CROSSCHAIN ? crosschainHarness : harness;
 
 const API_PORT = Number(process.env.DEV_STACK_PORT || 3001);
@@ -44,6 +46,7 @@ const CTRL_PORT = Number(process.env.DEV_STACK_CTRL_PORT || 3999);
 async function main() {
   const env = await setup({
     port: API_PORT,
+    ...(SECOND_SOURCE ? { secondSource: true } : {}),
     env: {
       CORS_ORIGINS: process.env.CORS_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000",
       // 預設與正式相同的限流；自動化檢查會密集輪詢，可用 DEV_STACK_RATE_LIMIT_MULTIPLIER 調高
@@ -85,7 +88,7 @@ async function main() {
       if (flags.indexer) await env.indexer.tick();
       await env.workers.outbox.runOnce();
       if (CROSSCHAIN) {
-        if (flags.mining) await env.xc.mineSource(1);
+        if (flags.mining) for (const s of env.xc.sources) await s.mine(1);
         if (flags.crosschain) {
           await env.xc.workers.watcher.runOnce();
           await env.xc.workers.bot.runOnce();
@@ -167,6 +170,7 @@ async function main() {
       sourceChainId: xc.SOURCE_CHAIN_ID,
       sourceRpc: xc.source.rpcUrl,
       source: xc.src,
+      sources: xc.sources.map((s) => ({ chainId: s.chainId, domain: s.domain, rpc: s.chain.rpcUrl, contracts: s.info })),
       solver: xc.manifest.contracts.solver,
       referenceSolver: xc.solverAddress,
       attestation: { url: xc.iris.url, hold: xc.iris.state.hold, down: xc.iris.state.down },
@@ -176,11 +180,13 @@ async function main() {
     actions["POST /xc/burn"] = async (q) => {
       const fast = q.get("mode") === "fast";
       const amount = BigInt(q.get("amount") || "10000000");
-      const b = await xc.burn(q.get("who") || "user", amount, {
+      const s = xc.sources.find((x) => String(x.chainId) === (q.get("source") || String(xc.SOURCE_CHAIN_ID)));
+      if (!s) return { error: "unknown source chain" };
+      const b = await s.burn(q.get("who") || "user", amount, {
         minFinalityThreshold: fast ? 1000 : 2000,
         maxFee: fast ? (amount + 9999n) / 10000n : 0n,
       });
-      return { txHash: b.txHash, sourceChainId: xc.SOURCE_CHAIN_ID, beneficiary: b.beneficiary, amount: amount.toString() };
+      return { txHash: b.txHash, sourceChainId: s.chainId, beneficiary: b.beneficiary, amount: amount.toString() };
     };
     actions["POST /xc/attest"] = async (q) => {
       if (q.has("hold")) xc.iris.state.hold = q.get("hold") === "1";
@@ -189,7 +195,9 @@ async function main() {
     };
     actions["POST /xc/workers"] = async (q) => ((flags.crosschain = q.get("run") !== "0"), flags);
     actions["POST /xc/settle"] = async (q) => {
-      const proof = await xc.attested(q.get("tx"));
+      const s = xc.sources.find((x) => String(x.chainId) === (q.get("source") || String(xc.SOURCE_CHAIN_ID)));
+      if (!s) return { settled: false, reason: "unknown source chain" };
+      const proof = await xc.attested(q.get("tx"), s.domain);
       if (!proof || proof.status !== "complete") return { settled: false, reason: "attestation not ready" };
       const r = await env.send(xc.solverAs(q.get("who") || "user").settle(proof.message, proof.attestation));
       return { settled: true, txHash: r.hash };

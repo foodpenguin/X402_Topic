@@ -6,27 +6,27 @@
 // 前提：同 t04（已部署周邊合約並寫入 Backend/.env）。
 //
 // 涵蓋：
-//   A  跨鏈 Zap（Ethereum Sepolia）：一筆交易把 ETH 換成 USDC 並經 CCTP 燒毀 → Solver 墊付 → Base Sepolia 的 Vault 入帳 → 報銷
+//   A  跨鏈 Zap（來源鏈；預設 Ethereum Sepolia，--source arbitrumSepolia 可改用 Arbitrum Sepolia）：一筆交易把 ETH 換成 USDC 並經 CCTP 燒毀 → Solver 墊付 → Base Sepolia 的 Vault 入帳 → 報銷
 //   B  同鏈 Zap（Base Sepolia）：一筆交易把 ETH 換成 USDC 並存入 Vault
 //   過程中確認：報價來自鏈上的 QuoterV2，成交量不低於 minUsdcOut；Router 不留任何代幣；Vault 只收到 USDC。最後三方對帳。
 // 測試網的池子價格是任意的，金額依報價換算成約 2 USDC（跨鏈）與約 1 USDC（同鏈）。
 // 每一步的交易雜湊、區塊、金額與耗時寫入 test/testnet/evidence/t05-zap.json。可續跑（test/testnet/.state/t05.json）。
 //
-//   node test/testnet/t05-zap.js
+//   node test/testnet/t05-zap.js [--source arbitrumSepolia]   （續跑紀錄與證據檔依來源鏈分開）
 
 "use strict";
 
 const assert = require("node:assert/strict");
 const { ethers } = require("ethers");
-const { setup, teardown, log, saveEvidence, j } = require("./env");
+const { setup, teardown, log, saveEvidence, evidenceName, stateName, j } = require("./env");
 const { runState, eventually, USDC } = require("./util");
 
 const ERC20 = ["function balanceOf(address) view returns (uint256)"];
 
 async function main() {
   const env = await setup();
-  const R = runState("t05");
-  const ev = { destinationChainId: 84532, sourceChainId: 11155111, steps: R.steps };
+  const R = runState(stateName("t05"));
+  const ev = { destinationChainId: 84532, sourceChainId: env.xc ? env.xc.sourceChainId : null, steps: R.steps };
   try {
     assert.ok(env.routers && env.routers.deposit && env.routers.source, "routers are not configured in Backend/.env");
     const xc = env.xc;
@@ -34,13 +34,15 @@ async function main() {
     const B = (v) => BigInt(v);
 
     const cfg = (await env.api("GET", "/zap/config")).body;
+    // 本次使用的來源鏈的跨鏈 Zap（多條來源鏈時在 sources[]；舊版 Gateway 只有 source）
+    cfg.source = (cfg.sources || []).find((s) => s.chainId === xc.sourceChainId) || (cfg.source && cfg.source.chainId === xc.sourceChainId ? cfg.source : { enabled: false });
     assert.equal(cfg.destination.enabled && cfg.source.enabled, true, j(cfg));
     assert.equal(cfg.destination.mockDex || cfg.source.mockDex, false, "real Uniswap contracts");
     ev.contracts = {
       vault: env.manifest.contracts.vault,
       depositRouter: cfg.destination.router,
       sourceRouter: cfg.source.router,
-      uniswap: { baseSepolia: { swapRouter: cfg.destination.swapRouter, quoter: cfg.destination.quoter }, ethereumSepolia: { swapRouter: cfg.source.swapRouter, quoter: cfg.source.quoter } },
+      uniswap: { baseSepolia: { swapRouter: cfg.destination.swapRouter, quoter: cfg.destination.quoter }, [xc.sourceName]: { swapRouter: cfg.source.swapRouter, quoter: cfg.source.quoter } },
     };
     R.step("config", ev.contracts);
 
@@ -60,9 +62,9 @@ async function main() {
     const start = await R.once("start", async () => ({ vault: await env.chainBalance("user"), ledger: (await env.account("user")).available }));
 
     // ── A：跨鏈 Zap ──
-    const srcUsdc = new ethers.Contract(xc.config.source.usdc, ERC20, xc.sourceProvider);
+    const srcUsdc = new ethers.Contract(xc.source.usdc, ERC20, xc.sourceProvider);
     const a = await R.once("A", async () => {
-      const q = await quoteFor(11155111, USDC(2), ethers.parseEther("0.02"));
+      const q = await quoteFor(xc.sourceChainId, USDC(2), ethers.parseEther("0.02"));
       assert.equal(q.method, "zapAndBurn");
       assert.deepEqual([q.burn.mode, q.burn.maxFee], ["solver", "0"]);
       const salt = ethers.hexlify(ethers.randomBytes(32));
@@ -73,7 +75,7 @@ async function main() {
       );
       return { quote: q, txHash: receipt.hash.toLowerCase(), block: receipt.blockNumber, gasUsed: receipt.gasUsed.toString(), startedAt, salt };
     });
-    R.step("A zapAndBurn on Ethereum Sepolia (ETH → USDC → CCTP burn, one transaction)", {
+    R.step(`A zapAndBurn on ${xc.sourceLabel} (ETH → USDC → CCTP burn, one transaction)`, {
       tx: a.txHash,
       block: a.block,
       gasUsed: a.gasUsed,
@@ -84,7 +86,7 @@ async function main() {
     });
     assert.equal(await srcUsdc.balanceOf(cfg.source.router), 0n, "the source router keeps no USDC");
 
-    await env.api("POST", "/crosschain/deposits", { sourceChainId: 11155111, txHash: a.txHash });
+    await env.api("POST", "/crosschain/deposits", { sourceChainId: xc.sourceChainId, txHash: a.txHash });
     const fronted = await xc.drive(
       async () => {
         const d = await xc.depositOf(a.txHash);
@@ -148,7 +150,7 @@ async function main() {
     await env.sync();
     const rec = await env.assertReconciled(assert);
     R.step("reconciled", { chainMismatches: rec.chainMismatches.length });
-    const file = saveEvidence("t05-zap", ev);
+    const file = saveEvidence(evidenceName("t05-zap", env), ev);
     log("PASSED", { evidence: file });
   } finally {
     await teardown(env);
