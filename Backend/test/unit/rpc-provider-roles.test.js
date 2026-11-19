@@ -8,7 +8,8 @@
 //   2. 設計缺陷：送交易的路徑（txpool 的 nonce、收據、交易池、廣播）依「同一個節點的一致視角」設計，
 //      FallbackProvider 每次呼叫會在多個節點間切換或同時送出，交易池是節點各自的。
 //
-// 修正後的分工：getProvider() 固定是主要端點的單一 JsonRpcProvider；只有區塊掃描用 getReadProvider()。
+// 修正後的分工：getProvider() 固定是主要端點的單一 JsonRpcProvider；區塊掃描以 pickScanEndpoint() 每輪挑一個端點
+// （2026-11-19 起不再用 FallbackProvider，見 src/chain/scanEndpoints.js 與 test/unit/rpc-scan-endpoints.test.js）。
 // 這裡用本機的假 JSON-RPC 伺服器驗證，不需要 anvil 或網路。
 
 "use strict";
@@ -78,20 +79,21 @@ test("有備援端點時，共用的 getProvider() 仍是單一 JsonRpcProvider�
   }
 });
 
-test("有備援端點時 getReadProvider() 是 FallbackProvider；只有一個端點時就是 getProvider() 本身", async () => {
+test("有備援端點時，區塊掃描每輪挑一個端點自己的 JsonRpcProvider；平常是主要端點，只有一個端點時就是 getProvider()", async () => {
   const a = await fakeNode();
   const b = await fakeNode();
   const multi = loadChain({ RPC_URL: a.url, RPC_URL_FALLBACKS: b.url });
   try {
-    assert.ok(multi.getReadProvider() instanceof ethers.FallbackProvider);
-    assert.notEqual(multi.getReadProvider(), multi.getProvider());
+    const picked = multi.pickScanEndpoint();
+    assert.equal(picked.index, 0);
+    assert.equal(picked.provider, multi.getEndpoints()[0].provider, "掃描用的是端點自己的 provider，不是會逐請求切換節點的 FallbackProvider");
+    assert.ok(!(picked.provider instanceof ethers.FallbackProvider));
   } finally {
     multi.resetProvider();
   }
   const single = loadChain({ RPC_URL: a.url });
   try {
-    assert.equal(single.getReadProvider(), single.getProvider(), "單一端點時兩種用途是同一個物件，行為與修改前完全相同");
-    assert.ok(single.getProvider() instanceof ethers.JsonRpcProvider);
+    assert.equal(single.pickScanEndpoint().provider, single.getProvider(), "單一端點時掃描與送交易用同一個物件，行為與修改前完全相同");
   } finally {
     single.resetProvider();
     await close(a.server);

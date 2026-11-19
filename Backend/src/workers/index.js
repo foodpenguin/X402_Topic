@@ -47,7 +47,7 @@ const ALL = {
   cctpWatcher,
   solverBot,
   cctpRelayer,
-  // Gasless 代送（規格 v3 §13）；未設定 GASLESS_ENABLED=true 時不啟動
+  // Gasless 代送（規格 v3 §13）與 x402 exact 的代送（D23）；GASLESS_ENABLED、X402_EXACT_ENABLED 都沒開時不啟動
   gaslessRelayer,
 };
 const CROSSCHAIN_WORKERS = ["cctpWatcher", "solverBot", "cctpRelayer"];
@@ -63,7 +63,7 @@ async function start() {
   await gasless.verifyDeployment();
 
   const defaults = Object.keys(ALL).filter(
-    (n) => (config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n)) && (config.gasless.enabled || n !== "gaslessRelayer")
+    (n) => (config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n)) && (config.gasless.enabled || config.x402.exact.enabled || n !== "gaslessRelayer")
   );
   const selected = (process.env.WORKERS || defaults.join(","))
     .split(",")

@@ -221,19 +221,21 @@ async function handleReorg(prisma, provider) {
  */
 async function tick() {
   const prisma = getPrisma();
-  // 掃描用 read provider：有備援端點時主要端點逾時或被節流會改問下一個。安全前提是下面兩道核對：
-  // finality 用 safe 標籤（D20），以及 log 與區塊標頭的 blockHash 必須一致（不一致就放棄本輪重掃）。
-  // 事件處理（processLog）若需要讀鏈，仍走 chain.* 的主要端點。
-  const provider = chain.getReadProvider();
+  // 這一輪的掃描端點：finality、重組檢查、getLogs、區塊標頭全部問同一個節點，
+  // 所以範圍上限 `to` 不會超過這個節點自己的 safe，節點不會被要求回答它還沒有的區塊（src/chain/scanEndpoints.js）。
+  // 這個端點在本輪出 RPC 錯誤就冷卻，下一輪改用下一個端點。事件處理（processLog）若需要讀鏈，仍走 chain.* 的主要端點。
+  const scan = chain.pickScanEndpoint();
+  const provider = scan ? scan.provider : null;
   let state = await ensureState(prisma);
 
   let fin;
   try {
     fin = await chain.getFinalityBlocks(provider);
   } catch (e) {
+    chain.markScanFailure(scan);
     // lastError 會由 GET /v1/health 與 GET /v1/meta 原樣回傳，所以寫入前就遮蔽網址，不是只在輸出端補
     await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: redactUrls(`finality: ${e.message}`).slice(0, 500) } });
-    log("error", "finality block unavailable", { error: e.message });
+    log("error", "finality block unavailable", { endpoint: scan ? scan.index : null, error: e.message });
     return { idle: true, error: e.message };
   }
 
@@ -243,6 +245,7 @@ async function tick() {
   } catch (e) {
     // 拿不到區塊是 RPC 的問題（下一輪再試）；其餘是重組處理本身失敗（例如深度超過保存範圍），需要人工處理
     const rpc = /^rpc: /.test(e.message);
+    if (rpc) chain.markScanFailure(scan);
     await prisma.indexerState.update({ where: { id: state.id }, data: { lastError: redactUrls(rpc ? e.message : `reorg: ${e.message}`).slice(0, 500) } });
     log(rpc ? "error" : "alert", rpc ? "block unavailable during reorg check; retrying next round" : "reorg handling failed", { error: e.message });
     return { idle: true, error: e.message };
@@ -268,11 +271,15 @@ async function tick() {
     }
     // log 與區塊標頭必須屬於同一條鏈（兩次 RPC 之間發生重組時放棄本輪）
     for (const l of logs) {
-      if (headers.get(l.blockNumber).hash !== l.blockHash) throw new Error(`block ${l.blockNumber} changed during scan`);
+      if (headers.get(l.blockNumber).hash !== l.blockHash) {
+        throw Object.assign(new Error(`block ${l.blockNumber} changed during scan`), { changedDuringScan: true });
+      }
     }
   } catch (e) {
+    // 兩次讀取之間的重組（blockHash 不一致）不是端點的問題，不冷卻；其餘都是這個端點的 RPC 錯誤
+    if (!e.changedDuringScan) chain.markScanFailure(scan);
     await prisma.indexerState.update({ where: { id: state.id }, data: { ...progress, lastError: redactUrls(`rpc: ${e.message}`).slice(0, 500) } });
-    log("error", "log fetch failed", { from, to, error: e.message });
+    log("error", "log fetch failed", { from, to, endpoint: scan ? scan.index : null, error: e.message });
     return { idle: true, error: e.message };
   }
 
@@ -334,8 +341,8 @@ async function retryDead(id) {
   };
   const decoded = handlers.decode(rawLog);
   if (!decoded) return { ok: false, error: "still undecodable" };
-  // 只是核對這個區塊仍是正規鏈的一部分（比對 blockHash），屬於掃描類讀取
-  const header = await chain.getReadProvider().getBlock(Number(row.blockNumber));
+  // 核對這個區塊仍是正規鏈的一部分（比對 blockHash）。營運工具、低頻：直接問主要端點
+  const header = await chain.getProvider().getBlock(Number(row.blockNumber));
   if (!header || header.hash !== row.blockHash) return { ok: false, error: "block no longer canonical" };
 
   try {

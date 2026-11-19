@@ -19,8 +19,13 @@ info:
 
     **金額**：一律為 USDC 最小單位（6 位小數）的十進位**字串**。`null` 代表未知（例如 RPC 不可用），不是 0。
 
-    **x402**：`batch-settlement` scheme 的 capital-backed 綁定。`/x402/settle` 不廣播交易，而是由 Gateway
-    圈存並附署；價值在之後的逐筆結算上鏈時移轉。不支援 `exact` scheme。
+    **x402**（D23）：採用 x402 v2 的傳輸格式與 facilitator 介面（`/x402/supported`、`/x402/verify`、`/x402/settle`），
+    依 `paymentRequirements.scheme` 分流：
+    - `settle402-batch`（本專案的 scheme；舊名 `batch-settlement` 在過渡期仍接受）：Vault 帳戶加鏈下圈存。
+      `/x402/settle` 不廣播交易，而是由 Gateway 圈存並附署；價值在之後的逐筆結算上鏈時移轉。scheme 規格見
+      `docs/x402_scheme_settle402_batch.md`。
+    - `exact`（x402 標準，EIP-3009；`X402_EXACT_ENABLED=true` 時才提供）：Gateway 的代送者送出付款人簽名的
+      `USDC.transferWithAuthorization` 並付 gas，款項直接轉給 `payTo`，不經過 Vault。只支援 `assetTransferMethod = eip3009`。
 
     **跨鏈入金**（`/crosschain/*`，規格 §12）：Circle CCTP V2 ＋ 白名單 Solver 墊付。這些端點不經手資金、不要求簽名；
     入帳只來自 Vault 的 `Deposit` 事件。部署未設定跨鏈時 `/crosschain/config` 回 `{ enabled: false }`，其餘回 501。
@@ -444,7 +449,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WithdrawProof" }
-        "400": { description: 同 /user/{address}/withdraw（含代送出金的時間戳上限 40052） }
+        "400": { description: "同 /user/{address}/withdraw（含代送出金的時間戳上限 40052）" }
         "402": { description: 可提領額不足（已扣除爭議保留額與尚未上鏈的收益） }
 
   /provider/{address}/macaroons:
@@ -572,7 +577,11 @@ paths:
   /x402/supported:
     get:
       tags: [x402]
-      summary: 支援的 scheme／network 與有效附署者
+      summary: 支援的 scheme／network 與簽名者
+      description: |
+        `kinds` 一定包含 `settle402-batch`；開啟 exact 時另有 `{ x402Version: 2, scheme: "exact", network }`。
+        `signers[network]` 是 Gateway 的附署者（settle402-batch；供應商也可直接讀 `Vault.isValidAttestationSigner`）
+        與 exact 的代送者地址（送出 `transferWithAuthorization` 的地址）。
       responses:
         "200":
           description: OK
@@ -588,8 +597,13 @@ paths:
   /x402/verify:
     post:
       tags: [x402]
-      summary: 驗證 PaymentPayload 是否滿足供應商的 paymentRequirements
-      description: 以請求中的 `paymentRequirements` 為準，不採信 payload 自述的 `accepted`。
+      summary: 驗證 PaymentPayload 是否滿足供應商的 paymentRequirements（只讀）
+      description: |
+        以請求中的 `paymentRequirements` 為準，不採信 payload 自述的 `accepted`。
+        - `settle402-batch`：`amount` 是單次價格，圈存上限（`maxCap`）必須涵蓋它；已簽發的憑證另回 `extra.commitmentId`。
+        - `exact`：驗簽（`from`）、`to == payTo`、`value >= amount`、金額在 `X402_EXACT_MIN/MAX_AMOUNT` 之內、
+          以鏈上時間檢查 `validAfter`／`validBefore`、授權尚未使用、餘額足夠，最後以代送者身分模擬
+          `transferWithAuthorization`。鏈上讀取失敗時回 `invalidReason: chain_unavailable`（不當成通過）。
       requestBody:
         required: true
         content:
@@ -604,14 +618,35 @@ paths:
                 type: object
                 properties:
                   isValid: { type: boolean }
-                  invalidReason: { type: string }
+                  invalidReason:
+                    type: string
+                    description: |
+                      snake_case 原因。exact 的可能值：unsupported_scheme、unsupported_network、unsupported_asset、
+                      unsupported_asset_transfer_method、invalid_payment_requirements、accepted_mismatch、malformed_payload、
+                      invalid_signature、asset_domain_mismatch、recipient_mismatch、insufficient_amount、amount_out_of_range、
+                      authorization_not_yet_valid、authorization_expired、authorization_used、insufficient_funds、
+                      simulation_failed、facilitator_unavailable、chain_unavailable；本服務的狀態：authorization_used
+                      （鏈上已使用，或本服務已受理這份授權）、payer_pending_limit、facilitator_budget_exhausted
                   payer: { $ref: "#/components/schemas/Address" }
-                  commitmentId: { type: string }
+                  extra:
+                    type: object
+                    description: settle402-batch 已簽發的憑證：`{ commitmentId }`（憑證 UUID）。2026-11-19 以前在頂層
 
   /x402/settle:
     post:
       tags: [x402]
-      summary: 圈存並附署（不廣播交易；冪等）
+      summary: settle402-batch：圈存並附署（不廣播交易）；exact：代送轉帳並等待確認（皆冪等）
+      description: |
+        - `settle402-batch`：`transaction` 恆為空字串；不回 `amount`（價值在之後的批次結算上鏈時移轉），
+          圈存額在 `extensions.lockedAmount`。已附署的憑證再次 settle 回傳同一結果。
+        - `exact`：通過 verify 後以（付款人, EIP-3009 nonce）建立唯一的一筆代送請求，等待最多 `X402_EXACT_SETTLE_WAIT_MS`：
+          已確認回 `success: true`、`transaction`、`amount`（= 授權的 value）；已廣播未確認回 `errorReason: settlement_pending`
+          並附 `transaction`；尚未廣播回 `settlement_queued`。結案失敗的原因：settlement_failed、authorization_expired、authorization_cancelled。
+          一份授權只換一次交付：只有建立代送請求的那次 settle 回報結果；同一份授權的其他 settle（重送或並行）回
+          `errorReason: duplicate_settlement`（附該筆的 `transaction`，尚未廣播時為空字串），不會送出第二筆交易。
+          結算逾時（settlement_pending／settlement_queued）時資源伺服器不交付內容；客戶端要取得內容必須簽新的授權。
+          付款人排隊上限與每日預算在 verify 就檢查（payer_pending_limit、facilitator_budget_exhausted）；
+          另以驗證後的付款人限流（每分鐘 10 次），超過時回 429。
       requestBody:
         required: true
         content:
@@ -628,17 +663,12 @@ paths:
                   success: { type: boolean }
                   errorReason: { type: string }
                   payer: { $ref: "#/components/schemas/Address" }
-                  transaction: { type: string, description: 恆為空字串 }
+                  transaction: { type: string, description: settle402-batch 恆為空字串；exact 為交易雜湊（尚未廣播時為空字串） }
                   network: { type: string }
-                  amount: { $ref: "#/components/schemas/Amount" }
-                  extensions: { type: object }
-
-  /x402/external-pay:
-    post:
-      tags: [x402]
-      summary: 不支援（exact scheme）
-      responses:
-        "501": { description: FEATURE_DISABLED（50003） }
+                  amount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: 只有 exact 成功時回傳 }
+                  extensions:
+                    type: object
+                    description: settle402-batch：`{ commitmentId, lockedAmount, gatewayAttestation, paymentPayload, settleDeadline }`
 
   /crosschain/config:
     get:
@@ -1185,12 +1215,14 @@ components:
       properties:
         paymentPayload:
           type: object
-          description: x402 v2 PaymentPayload；`payload = { authorization, signature, gatewayAttestation? }`
+          description: |
+            x402 v2 PaymentPayload。settle402-batch：`payload = { authorization（LockAuthorization）, signature, gatewayAttestation? }`；
+            exact：`payload = { authorization: { from, to, value, validAfter, validBefore, nonce }, signature }`
         paymentRequirements:
           type: object
           required: [scheme, network, payTo, asset, amount]
           properties:
-            scheme: { type: string, enum: [batch-settlement] }
+            scheme: { type: string, enum: [settle402-batch, batch-settlement, exact], description: batch-settlement 是 settle402-batch 的舊名（過渡期） }
             network: { type: string, example: "eip155:84532" }
             payTo: { $ref: "#/components/schemas/Address" }
             asset: { $ref: "#/components/schemas/Address" }
@@ -1207,8 +1239,25 @@ components:
             deployBlock: { type: integer, nullable: true }
             contracts: { type: object, additionalProperties: { $ref: "#/components/schemas/Address" } }
         usdcDecimals: { type: integer }
-        params: { type: object, description: 協議參數（秒或 bps）；settlementFeeBps 在 RPC 不可用時為 null }
-        signers: { type: object }
+        params:
+          type: object
+          description: 協議參數（時間為秒）。附合約名稱的項目在啟動時由鏈上讀取，其餘是 Gateway 設定；settlementFeeBps 每次請求讀鏈，RPC 不可用或逾時時為 null
+          properties:
+            maxMacaroonTtl: { type: integer, description: Vault.MAX_MACAROON_TTL }
+            reportGrace: { type: integer, description: 用量回報的寬限秒數（REPORT_GRACE_SECONDS，Gateway 設定） }
+            settlementGrace: { type: integer, description: Vault.SETTLEMENT_GRACE（D4） }
+            selfSettleWindow: { type: integer, description: Vault.SELF_SETTLE_WINDOW }
+            disputeWindow: { type: integer, description: Dispute.getDisputeWindow()（D3） }
+            challengePeriod: { type: integer, description: ExitManager.getChallengePeriod() }
+            settlementIntervalSec: { type: integer, description: 每小時結算的間隔（SETTLEMENT_INTERVAL_MS ÷ 1000，Gateway 設定） }
+            settlementFeeBps: { type: integer, nullable: true, description: Vault 的結算手續費（bps）；讀不到時為 null }
+            providerExposureMultiplier: { type: integer, description: 供應商曝險上限的倍數（PROVIDER_EXPOSURE_MULTIPLIER，Gateway 風控，D6） }
+            minWithdrawAmount: { $ref: "#/components/schemas/Amount" }
+        signers:
+          type: object
+          properties:
+            attestation: { $ref: "#/components/schemas/Address" }
+            withdraw: { $ref: "#/components/schemas/Address" }
         governance: { type: object, properties: { timelock: { type: boolean } } }
         crosschain:
           type: object
@@ -1232,6 +1281,22 @@ components:
             source: { type: object, deprecated: true, description: 第一條來源鏈（請改用 sources）, properties: { chainId: { type: integer }, name: { type: string }, domain: { type: integer } } }
             referenceSolver: { type: string, nullable: true }
             watcher: { type: object, nullable: true, deprecated: true, description: "第一條來源鏈的掃描進度（請改用 sources[].watcher）" }
+        gasless:
+          type: object
+          description: Gasless 代送摘要（規格 v3 §13）；完整設定見 GET /gasless/config
+          properties:
+            enabled: { type: boolean }
+            deposit: { type: boolean, description: 同鏈免 gas 入金可用（已啟用且有 DepositRouter） }
+            burn: { type: boolean, description: 跨鏈代送燒毀可用（已啟用且至少一條來源鏈有 SourceRouter） }
+            withdraw: { type: boolean, description: 代送出金可用 }
+            burnSourceChainIds: { type: array, items: { type: integer }, description: 可代送燒毀的來源鏈；burn=false 時為空陣列 }
+        zap:
+          type: object
+          description: 原子化 Zap 摘要（規格 v3 §14）；完整設定見 GET /zap/config
+          properties:
+            destination: { type: boolean, description: 同鏈 Zap（DepositRouter 設有 Uniswap）可用 }
+            source: { type: boolean, description: 至少一條來源鏈可跨鏈 Zap }
+            sourceChainIds: { type: array, items: { type: integer }, description: 可跨鏈 Zap 的來源鏈，依設定順序 }
         indexer:
           type: object
           properties:

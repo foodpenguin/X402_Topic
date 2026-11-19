@@ -111,7 +111,7 @@ Vault 的 `pause()` 只擋 `deposit()` 與四個出金函式（`userWithdraw`／
 | `UsageReport`（A） | `bytes32 macaroonId, uint256 actualAmount, uint256 reportedAt` | 供應商 | 後端、Vault、Dispute | 同上 |
 | `SettlementAttestation`（A） | `bytes32 macaroonId, uint256 actualAmount` | Gateway 附署金鑰（結算附署） | Vault（階段一） | 同上 |
 | `AuthQuery`（A） | `address account, string macaroonId, uint256 timestamp`（`macaroonId` 為請求路徑上的 ID 字串；整批匯出為 `"*"`） | 帳戶持有人 | 後端 | 時間窗 |
-| `WithdrawRequest`（A） | `address account, uint256 amount, uint256 timestamp` | 帳戶持有人 | 後端 | 時間窗＋digest 一次性 |
+| `WithdrawRequest`（A） | `address account, uint256 amount, uint256 timestamp` | 帳戶持有人 | 後端；代送出金（`Vault.userWithdrawFor`／`providerWithdrawFor`）時 Vault 也驗證（代送同意，§13.3） | 後端：時間窗＋digest 一次性；Vault：簽名時間在 2 小時內、不晚於區塊時間 300 秒以上，每個 digest 只能用一次（`isRelayConsentUsed`） |
 | `WithdrawProof`（B） | `address account, uint256 amount, address token, uint256 deadline, uint256 nonce` | Gateway 出金簽署金鑰 | Vault | 每帳戶 nonce、deadline |
 
 - `nonce`（`LockAuthorization`）保留欄位，鏈上不用於防重放（D13 以 `macaroonId` 為鍵）。
@@ -127,7 +127,7 @@ struct SettlementRecord { address user; uint96 amount; address provider; uint64 
 mapping(bytes32 macaroonId => SettlementRecord)
 ```
 
-`postSettlement(SettlementItem[] items)` 對每筆依序檢查，任一失敗只跳過該筆並發 `SettlementItemRejected(macaroonId, reason)`：
+`postSettlement(SettlementItem[] items)` 對每筆依序檢查，任一失敗只跳過該筆並發 `SettlementItemRejected(bytes32 indexed macaroonId, address indexed user, uint8 reason)`（`user` 取自該筆的 `auth.user`）：
 
 | 原因碼 | 條件 |
 |--------|------|
@@ -289,9 +289,23 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
 | `scannedBlock` | 已取回 log 的最高區塊 |
 | `appliedBlock` | 連續完整套用的最高區塊：其下沒有未處理或死信事件 |
 | `gaps` | 死信事件數量與最低所在區塊 |
-| `status` | `synced`（`appliedBlock ≥ safeBlock − 容許落後`且無缺口）／`lagging`／`degraded`（有缺口或 safe 不可用） |
+| `status` | `synced`（`appliedBlock ≥ safeBlock − 容許落後`且無缺口）／`lagging`（落後超過容許值，或進度久未更新）／`degraded`（有缺口、safe 不可用或 Indexer 回報錯誤）／`unknown`（Indexer 尚未寫入任何進度） |
 
 有缺口時：出金與簽發對「受影響帳戶」停止（死信事件涉及的地址）；`/meta.status = degraded`。
+
+**RPC 端點與掃描的一致性**（2026-11-19；`src/chain/index.js`、`src/chain/scanEndpoints.js`）：可設定備援端點
+（`RPC_URL_FALLBACKS`；來源鏈為 `CROSSCHAIN_SOURCE_<chainId>_RPC_URL_FALLBACKS`）。用途分開：
+
+- 送交易與一切資金判斷：固定用主要端點（`RPC_URL`）的單一 provider。交易池與 pending nonce 是節點各自的，送出流程（§17）依「同一個節點的一致視角」設計。
+- 區塊掃描（Indexer、跨鏈監看 `cctpWatcher`）：**每一輪固定用同一個端點**。一輪內的 finality（`safe`）、重組檢查、`getLogs`、區塊標頭都問同一個節點，
+  所以範圍上限不會超過該節點自己回報的 `safe`（來源鏈為 `head − 確認數`），節點不會被要求回答它還沒有的區塊。
+  該端點在一輪中出 RPC 錯誤（逾時、節流、額度用盡、回傳 null 區塊）就冷卻 `RPC_SCAN_COOLDOWN_MS`（預設 60 秒），下一輪改用下一個端點；冷卻結束回到主要端點。
+  兩次讀取之間的重組（log 與區塊標頭的 blockHash 不一致）不冷卻端點，只放棄本輪重掃。
+- 為什麼不用 ethers 的 `FallbackProvider`（2026-11-18 曾採用）：它逐請求挑節點，主要端點卡住時 `getLogs` 可能由落後的節點回答，
+  落後節點對它還沒有的區塊回傳空陣列（不是錯誤），而 blockHash 核對只檢查有 log 的區塊，事件會被略過而進度照常推進。
+- 換到落後的端點時 `safeBlock` 可能倒退；已掃描的高度不會回退，Indexer 等該節點追上（或冷卻結束回到主要端點）。
+- 殘餘風險：節點宣稱已有某區塊、卻回傳不完整的 logs（節點本身的錯誤），不在此機制的處理範圍；目標鏈的漏記由三方對帳的 `ReconciliationHold` 事後擋下「帳本高於鏈上」的帳戶，
+  來源鏈的漏記沒有對帳兜底，使用者可以交易雜湊登記入金（`POST /crosschain/deposits`）。
 
 ## 11. 推演檢查
 
@@ -375,7 +389,7 @@ SETTLED --過 settleDeadline 且鏈上無紀錄--> VOID（D22 沖銷）
 
 | worker | 工作 | 結果未知時 |
 |--------|------|-----------|
-| `cctpWatcher` | 每條來源鏈各自一個迴圈、各自一個游標：掃該鏈 TokenMessenger 的 `DepositForBurn`（只到 `head − 該鏈的確認數`），把指向本部署的燒毀寫入 `CrossChainDeposit` | 該條來源鏈的進度停在原地，下一輪重試；其他來源鏈不受影響 |
+| `cctpWatcher` | 每條來源鏈各自一個迴圈、各自一個游標：掃該鏈 TokenMessenger 的 `DepositForBurn`（只到 `head − 該鏈的確認數`），把指向本部署的燒毀寫入 `CrossChainDeposit`。一輪內的 head、`getLogs` 與區塊時間都問同一個端點（§10 的 RPC 端點規則） | 該條來源鏈的進度停在原地，下一輪重試（出 RPC 錯誤的端點冷卻、改用下一個）；其他來源鏈不受影響 |
 | `solverBot`（參考 Solver；`SOLVER_KEY`） | 墊付前自行確認：燒毀指向本合約且 `destinationCaller` 是本合約、燒毀的是 USDC、已達確認數且區塊仍在主鏈、金額與曝險在上限內、鏈上該 intent 尚未處理、不是快速轉帳、Circle 的證明還沒出來 | 不改狀態；下一輪讀鏈上 intent 狀態，`FRONTED` 則補記，`NONE` 才再送 |
 | `cctpRelayer`（送出者金鑰） | 向 Circle 查證明並送出 `settle`；只代送達到 `CROSSCHAIN_RELAY_MIN_AMOUNT`（預設 0.01 USDC）的未墊付入金，未達者由使用者自行送出 | 不改狀態；下一輪以 `usedNonces` 判斷。訊息已被別人接收時，以 Indexer 鏡像的事件結案。`settle` 連續無法送出（例如快速轉帳的證明過期）時，每三次丟棄保存的證明、請 Circle 重新出具並重查；重試間隔逐次拉長，第十次告警 |
 
@@ -404,7 +418,7 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 - **`destinationCaller` 未設為本合約的燒毀**：任何人可直接對 Circle 的合約完成接收，USDC 進入 Solver 合約但不入帳（`NEEDS_ATTENTION`）。
   需 owner 以 `sweepUnaccounted` 取回後人工轉交受益人——**這一段依賴 owner**。前端一律把 `destinationCaller` 設為本合約；參考 Solver 不墊付這類燒毀。
 - **`destinationCaller` 指向其他地址、或燒毀的不是 USDC**：無法經本合約完成（`UNSUPPORTED`）。
-- **Gateway 帳本的延遲**：Vault 鏈上入帳後，帳本要等該區塊達到 `safe`（D20）。Base Sepolia 實測 `safe` 落後 head 約數十秒至 8 分鐘。
+- **Gateway 帳本的延遲**：Vault 鏈上入帳後，帳本要等該區塊達到 `safe`（D20）。Base Sepolia 實測 `safe` 落後 head 約 600～1100 個區塊（約 20～37 分鐘；TODO.md §19.4，2026-11-18）。不同 RPC 供應商對 `safe` 的落後程度不同（同一時間相差約 1000 個區塊），切換端點時 `safeBlock` 可能倒退，Indexer 當輪不前進；不影響正確性，重組偵測仍以保存的區塊 hash 為準。
 - **費率變更**：owner 調整費率只影響之後的墊付與直接入帳；已墊付項目的報銷額只取決於實際鑄幣。
 - **來源鏈手續費**：使用者需要來源鏈的原生代幣支付 gas（Email 嵌入式錢包亦同）。Gas 代付仍停用（D10）。
 - **使用者不能拒絕墊付，也沒有最低實收的保護**：任何白名單 Solver 都可以在 `settle` 之前墊付（即使 Circle 的證明已經出來），
@@ -438,12 +452,16 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 | Solver 事件的鏡像寫入失敗 | 成為死信、`/meta` 為 degraded，但不阻擋任何帳戶的簽發與出金（入帳由 Vault 事件決定） |
 | owner 停用來源 domain | 該鏈在途訊息的 `settle` revert、訊息不被消耗；重新啟用後照常完成 |
 | 兩條來源鏈各燒一筆 | 各自的游標與入金列；`intentId` 含 `sourceDomain`，兩筆互不相干；各只入帳一次 |
-| 一條來源鏈的 RPC 停掉 | 只有那一條的監看與墊付停在原地；其他來源鏈照常。恢復後補掃，不漏不重（以交易雜湊登記該鏈的入金回 503） |
+| 一條來源鏈的 RPC 停掉 | 只有那一條的監看與墊付停在原地；其他來源鏈照常（以交易雜湊登記該鏈的入金回 503）。有備援端點時下一輪改用備援端點掃描；範圍以該端點自己的 head 為上限（§10），落後的備援端點不會造成漏掃。恢復後補掃，不重複寫入（以來源鏈交易雜湊與 log 為鍵） |
 
 ### 12.10 多條來源鏈
 
 > 2026-11-18 新增。目前的測試網來源鏈為 Ethereum Sepolia（chainId 11155111，domain 0）與 Arbitrum Sepolia（421614，domain 3），
 > 目標鏈仍是 Base Sepolia（84532，domain 6）。兩條來源鏈都已在測試網完成入金、代送燒毀與跨鏈 Zap 的驗收（2026-11-18，見 TODO.md §18）。
+> Arbitrum Sepolia 的 t02 情境 C（Gateway 全停、使用者自行 `settle`）不是整輪 t02 的一部分，而是以相同步驟單獨重現（續跑的餘額起點已失效）。
+> Arbitrum Sepolia 的 Solver 登記與 SourceRouter 部署，是以等效的臨時腳本（相同的 forge 指令與 `setSourceDomain` 呼叫）完成的；
+> repo 中 `deploy-solver.js --add-source` 與 `deploy-routers.js --source arbitrumSepolia` 的送交易模式尚未實跑（TODO.md XC-06e）。
+> 參考 SDK 的代送燒毀（依 `deployment.source.chainId` 取 `burns[]` 並送 `sourceChainId`）沒有測試涵蓋（TODO.md XC-06h）。
 
 合約不需要修改：`Solver` 以 mapping 記錄每個啟用的來源 domain 與其 TokenMessenger（owner 的 `setSourceDomain`），
 `intentId` 含 `sourceDomain`；`SourceRouter` 每條來源鏈部署一份（`foundry/deployments/<來源 chainId>.source-router.json`）。
@@ -454,9 +472,9 @@ Solver 合約的事件由 Indexer 鏡像（`SolverEvent`、治理事件），不
 **Gateway 設定**（`Backend/src/core/crosschainSources.js`、`.env.example`）：
 
 - 新格式：`CROSSCHAIN_SOURCES=11155111,421614`（順序即 API 列出的順序），每條以 `CROSSCHAIN_SOURCE_<chainId>_*` 各自設定
-  RPC、USDC、確認數、起始區塊、getLogs 範圍、瀏覽器、SourceRouter manifest、代送 gas 上限；domain 與 TokenMessenger 可省略
+  RPC（`_RPC_URL` 為主要端點；選填的 `_RPC_URL_FALLBACKS` 為逗號分隔的備援端點，與目標鏈的 `RPC_URL_FALLBACKS` 同一個規則）、USDC、確認數、起始區塊、getLogs 範圍、瀏覽器、SourceRouter manifest、代送 gas 上限；domain 與 TokenMessenger 可省略
   （依跨鏈 manifest 的 `sources[]`、已知鏈的 domain、manifest 的 `source.tokenMessenger`）。
-- 舊格式（`CROSSCHAIN_SOURCE_*`、`SOURCE_ROUTER_MANIFEST`、manifest 的 `source`）仍可用，等同只有一條的清單。兩種格式不可混用。
+- 舊格式（`CROSSCHAIN_SOURCE_*`，含 `CROSSCHAIN_SOURCE_RPC_URL_FALLBACKS`、`SOURCE_ROUTER_MANIFEST`、manifest 的 `source`）仍可用，等同只有一條的清單。兩種格式不可混用。
 - 啟動時拒絕（設定錯誤，行程不啟動）：chainId 重複或等於目標鏈；domain 重複或等於目標鏈的 domain；SourceRouter manifest 與該來源鏈或本部署不一致；
   **Solver 上沒有登記該 domain、或登記的 TokenMessenger 不同**（`getRemoteTokenMessenger`）；來源鏈 RPC 回報的 chainId 或 CCTP domain 與設定不符。
   選擇「拒絕啟動」而不是「停用該來源鏈」：這些都是部署設定錯誤，靜默停用會讓使用者以為可以入金而燒毀卻沒有人追蹤。
@@ -803,3 +821,20 @@ observation：`now`、`chainNow`、`nonce`（null 為未知）、找到的收據
 
 不論哪一種結果，資金都只依鏈上判定：結算以 `macaroonId` 去重（`ALREADY_SETTLED`），代送的授權與出金 nonce 在鏈上只能使用一次。
 放棄或被取代的版本即使之後在別的節點上鏈，也只會讓重送的項目被略過，不會重複扣款或入帳。
+
+## 18. x402 互通（D23，2026-11-19）
+
+本專案採用 x402 v2 的傳輸格式與 facilitator 介面（`/x402/supported`、`/x402/verify`、`/x402/settle`），支援兩個 scheme：
+
+| scheme | 款項路徑 | 規格 |
+|--------|----------|------|
+| `settle402-batch`（本專案；舊名 `batch-settlement` 在過渡期仍接受） | Vault 帳戶加鏈下圈存，之後逐筆結算上鏈（§3～§9） | [x402_scheme_settle402_batch.md](x402_scheme_settle402_batch.md) |
+| `exact`（x402 標準，`assetTransferMethod = eip3009`） | 付款人錢包直接轉給 `payTo`，不經過 Vault；Gateway 的代送者付 gas | coinbase/x402 `specs/schemes/exact/scheme_exact_evm.md`；本專案的規則見[介面設計 §10.4](X402_Interface_Design.md) |
+
+`exact` 的信任與範圍：
+
+- 代送者（`GASLESS_RELAYER_KEY`，未設定時為 `SETTLEMENT_POSTER_KEY`）沒有任何 Vault 角色；不使用 `PaymentGateway`，`ROLE_PAYMENT_GATEWAY` 仍不授予（D10）。
+- 收款方、金額、期限與 nonce 都在付款人的簽名內，代送者不能更改。同一份授權在鏈上只能使用一次（EIP-3009 nonce），Gateway 以 `(chainId, kind, account, authNonce)` 唯一鍵保證只建立一筆代送。
+- `exact` 不寫 Vault 帳本、沒有 Exit 與爭議保障；與 `settle402-batch` 的資金完全分開。
+- 只支援 EOA 簽名（D12）與部署鏈的 USDC（D9）。
+- Gateway 不收手續費，以金額上下限、付款人與 IP 限流、每日筆數預算（`RelayBudget`，kind = EXACT）與 gas 價格上限限制濫用。

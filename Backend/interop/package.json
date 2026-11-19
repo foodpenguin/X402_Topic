@@ -1,0 +1,16 @@
+{
+  "name": "x402-interop",
+  "private": true,
+  "description": "與官方 x402 SDK 的互通驗證（D23）。只在這個目錄安裝官方套件；Backend/sdk 不依賴它們。",
+  "type": "module",
+  "scripts": {
+    "local": "node run-local.mjs"
+  },
+  "dependencies": {
+    "@x402/core": "2.28.0",
+    "@x402/evm": "2.28.0",
+    "@x402/express": "2.28.0",
+    "@x402/fetch": "2.28.0",
+    "viem": "2.48.11"
+  }
+}

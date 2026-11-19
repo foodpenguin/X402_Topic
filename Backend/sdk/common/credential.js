@@ -39,7 +39,7 @@ function verifyPaymentPayload(payment, expect) {
   try {
     if (!payment || payment.x402Version !== t.X402_VERSION) return fail("unsupported_version");
     const accepted = payment.accepted;
-    if (!accepted || accepted.scheme !== t.SCHEME) return fail("unsupported_scheme");
+    if (!accepted || !t.isSettleScheme(accepted.scheme)) return fail("unsupported_scheme");
     if (accepted.network !== `eip155:${expect.chainId}`) return fail("unsupported_network");
     const p = payment.payload;
     if (!p || !p.authorization || !p.signature || !p.gatewayAttestation) return fail("malformed_payload");
@@ -50,7 +50,9 @@ function verifyPaymentPayload(payment, expect) {
 
     // 外層 accepted 不得與已簽名的授權內容矛盾（防止以外層欄位誤導驗證者）
     if (ethers.getAddress(accepted.payTo) !== auth.provider) return fail("accepted_mismatch");
-    if (BigInt(accepted.amount) !== auth.maxCap) return fail("accepted_mismatch");
+    // accepted.amount 是客戶端選中的條件的金額（單次價格，或 Gateway 填的圈存上限）：圈存必須涵蓋它
+    const amount = BigInt(accepted.amount);
+    if (amount <= 0n || amount > auth.maxCap) return fail("accepted_mismatch");
     if (expect.asset && ethers.getAddress(accepted.asset) !== ethers.getAddress(expect.asset)) return fail("unsupported_asset");
     if (accepted.extra?.vault && ethers.getAddress(accepted.extra.vault) !== ethers.getAddress(expect.vault)) return fail("wrong_vault");
 

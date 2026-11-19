@@ -149,7 +149,7 @@ test("超出範圍或格式錯誤的輸入：回 4xx，不回 500，也不改變
     const signature = await env.rawWallet("user").signTypedData(env.eip712.domain(), env.eip712.LOCK_AUTHORIZATION_TYPES, auth);
     const res = await env.api("POST", "/x402/settle", {
       paymentPayload: { x402Version: 2, payload: { authorization: auth, signature } },
-      paymentRequirements: { scheme: "batch-settlement", network: "eip155:" + env.config.chain.chainId, payTo: provider, asset: env.manifest.contracts.usdc, amount: "1000" },
+      paymentRequirements: { scheme: "settle402-batch", network: "eip155:" + env.config.chain.chainId, payTo: provider, asset: env.manifest.contracts.usdc, amount: "1000" },
     });
     cases.push(["x402 settle " + Object.keys(over)[0], res]);
     assert.equal(res.status, 200);

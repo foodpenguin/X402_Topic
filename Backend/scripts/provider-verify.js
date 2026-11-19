@@ -18,6 +18,7 @@ const fs = require("fs");
 const { ethers } = require("ethers");
 // 驗證邏輯在 sdk/common（供應商端的參考實作；不依賴 Gateway 的程式）
 const credential = require("../sdk/common/credential");
+const types = require("../sdk/common/types");
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -32,7 +33,7 @@ async function verify({ rpc, payment, providerAddress, minCap }) {
   // 這支 CLI 以 payload 自述的 Vault 驗證（之後讀鏈確認附署者在該 Vault 的有效集合內）。
   // 正式的供應商應以自己設定的 Vault 位址為準（sdk/provider 的 middleware 即如此）。
   const vaultAddr = payment?.accepted?.extra?.vault;
-  if (payment?.x402Version === 2 && payment.accepted?.scheme === "batch-settlement" && payment.accepted?.network === `eip155:${chainId}`) {
+  if (payment?.x402Version === 2 && types.isSettleScheme(payment.accepted?.scheme) && payment.accepted?.network === `eip155:${chainId}`) {
     if (!payment.payload?.authorization || !payment.payload.signature || !payment.payload.gatewayAttestation) return fail("malformed_payload");
     if (!vaultAddr || !ethers.isAddress(vaultAddr)) return fail("missing_vault");
   }

@@ -1,8 +1,8 @@
 # X402_Topic 完整實作 TODO
 
-更新：2026-10-03（計畫）；2026-11-14 依程式與交付紀錄核對勾選狀態。
+更新：2026-10-03（計畫）；2026-11-14 依程式與交付紀錄核對勾選狀態；2026-11-19 頁首狀態改為 2026-11-18 的重新部署。
 
-狀態：本機真實環境與 Base Sepolia 已有交付紀錄（§13～§17），勾選狀態以各項與交付紀錄為準。Base Sepolia 上的合約是 2026-10-05 的部署，2026-10-27 之後的合約修正尚未重新部署（FIX_PLAN §7.6）；前端的錢包簽名流程尚未以真實錢包驗收；主網未開放，REL-02 的各 gate 都還沒通過。
+狀態：本機真實環境與 Base Sepolia 已有交付紀錄（§13～§19），勾選狀態以各項與交付紀錄為準。Base Sepolia 上的合約已於 2026-11-18 重新部署（核心部署區塊 60264519），包含 2026-10-27 的合約修正；Ethereum Sepolia 與 Arbitrum Sepolia 兩條來源鏈都已完成測試網驗收（§18「測試網部署與驗收（2026-11-18）」）。新部署上需要真實等待的 t03 情境只完成出金證明回收與圈存到期釋放（§19.9），Exit 挑戰釋放與雙簽補償沒有測試網驗收；前端的錢包簽名流程尚未以真實錢包驗收；主網未開放，REL-02 的各 gate 都還沒通過。
 
 2026-11-14 的核對：逐項對照程式、測試與 §13～§17，結果寫在各項下方的「2026-11-14 核對」。證據齊備的才改為勾選；部分完成與未完成的寫明已完成與尚缺的部分；因決策（多半是 D21 重新部署、D10 修訂）或改版而不再適用的維持不勾，並寫明原因。
 
@@ -138,6 +138,7 @@
 
 - [x] 建立合約產物與後端事件 ABI 比對，涵蓋事件名稱、型別、欄位次序及 indexed。
 - [x] 建立 Solidity／JS／前端共用簽名向量與 API 路由／OpenAPI 差異檢查；新附署格式完成後更新向量。
+  - 2026-11-19 補上 WithdrawProof（domain B）的向量：`Backend/test/unit/eip712-vector.test.js` 與 `foundry/test/X402TypesVector.t.sol` 斷言同一組常數；Solidity 端另把 Vault 部署在向量的固定位址，以出金簽署金鑰對該 digest 簽名並實際執行 `userWithdraw`。OpenAPI 檢查另加上整份 YAML 解析（`scripts/check-openapi.js`）與 `/meta` 鍵名比對（`test/unit/openapi-meta.test.js`）。
 - [x] 保存現有合約 storage layout，對新版新增／刪除／重排與型別變更報錯；只允許有理由、可追蹤的預期差異。
 - [ ] 驗收：故意變更事件 indexed、typehash 或 storage 順序會失敗；已知錯誤納入修復追蹤，不建立永久忽略全部差異的白名單。
   - 2026-11-14 核對：已完成：`gen-abis.js --check`、OpenAPI 檢查、EIP-712 跨語言向量、`check-storage-layout.js` 都已納入 CI，沒有忽略全部差異的白名單；尚缺：故意改壞 indexed、typehash、storage 順序後檢查會失敗的示範或測試。
@@ -692,6 +693,7 @@
 - E12 部分完成：缺錢包切換、錯鏈與登入後的畫面。
 - 本機另有 e12～e14（分批自行結算、風控、真實節點的交易池），補充 E3、E4、E11，不在上表中。
 - 2026-10-27 之後的合約修正尚未在測試網重跑。
+- 2026-11-19 補註：2026-11-18 已以含修正的合約重新部署並重跑 t01、t02、t04～t06（§18）與部分 t03（§19.9）；上面各項的測試網缺口仍以 §18、§19.9 為準。
 
 ### 實際執行時的命令與證據規則
 
@@ -1546,77 +1548,11 @@ dRPC 與 Infura 留在各鏈的備援末端：它們仍能服務 `eth_call` 與 
 ### 19.4 未完成與殘留風險
 
 - **soak 需要重啟才會套用**：目前運轉的五個行程啟動於 17:00，讀的是舊設定。依第九節只能用 `soak.js stop` 停止，且要先確認沒有未結清憑證。
+  - 2026-11-19 補註：已於 2026-11-18 22:49 以修正後的程式重啟（`soak.js start --no-driver`），見 §19.7。
 - **已外洩的 Infura key 建議作廢**：`Backend/.soak/indexer.log` 有 55 行、`workers.log` 有 13 行含完整網址（兩者都被 git 忽略，未對外）。`IndexerState.lastError` 的舊值在重啟後會被覆寫，輸出端也已遮蔽。該額度已用盡，但金鑰本身仍應在 Infura 後台撤換。
 - **混用端點的 `safe` 落差**：不同供應商對 `safe` 的定義與落後程度不同（實測同一時間 `sepolia.base.org` 60423348 與 publicnode 60422371，差約 1000 區塊）。切換端點時 `safeBlock` 可能往回跳，Indexer 當輪變成 idle（`to < from`），不影響正確性但會讓進度曲線不平滑。重組偵測仍以保存的區塊 hash 為準。
 - **免費公開端點有共用流量限制**：`INDEXER_POLL_MS=3000` 沒有調整。`safe` 本身落後約 600～1100 區塊（約 20～37 分鐘），輪詢頻率對實際落後幾乎沒有影響，若再遇到節流可以直接調高。
 - **告警仍未接通**：`ALERT_WEBHOOK_URL` 沒有設定，所以這次資金操作被暫停三次都沒有任何通知送出（`src/core/alerts.js` 的機制本身可用）。對應 TASK-OPS-03，不在本次修正範圍。
-
-## 20. 完整生命週期的測試規劃（2026-11-18）
-
-這一節回答「完整的 lifecycle 要怎麼測」。現有資產已經不少（單元 224、整合 23 支、測試網情境 6 支、長跑 1 支），缺的是**把它們串成一個有順序、有時間預算、有證據要求的流程**，以及明確標出哪些階段只能人工。
-
-### 20.1 四個層級，各自回答不同的問題
-
-| 層級 | 環境 | 回答的問題 | 時間 | 入口 |
-|---|---|---|---|---|
-| **L1 單元** | 純函式，無 I/O | 規則算得對不對（時間窗、手續費、加價、簽名、設定解析） | 約 4 分 | `npm run test:unit` |
-| **L2 整合** | 真實 anvil ＋ PostgreSQL ＋ Redis ＋ Gateway，可注入 RPC 故障、可控出塊 | 跨層行為對不對：並行、重送、重組、缺口、Redis 遺失、Gateway 離線、pause、競態 | 約 30～60 分 | `npm run test:int` |
-| **L3 測試網情境** | 真實 Base Sepolia ＋ 真實 CCTP ＋ 真實 Uniswap ＋ 真錢 | 真實節點、真實外部服務與真實 gas 下走得通 | 每支 25～50 分 | `t01`～`t02`、`t04`～`t06` |
-| **L4 真實時間與長跑** | 同 L3，加上真實等待 | 必須等真實時間才會發生的邊界；以及連續運轉下的對帳與資源 | t03 最長 24 小時；soak 不限 | `t03 watch`、`soak` |
-
-L2 是唯一能在一次執行裡走完整條金流又能注入故障的層級；L3／L4 是「同樣的流程在真實世界也成立」的證據。兩者不能互相取代。
-
-### 20.2 生命週期階段 × 覆蓋矩陣
-
-| 階段 | L2 整合 | L3 測試網 | L4 時間／長跑 | 缺口 |
-|---|---|---|---|---|
-| 同鏈入金（錢包自送） | `e01` | `t01` | soak | — |
-| 同鏈入金（Gasless，EIP-3009 經 DepositRouter） | `x03` | `t04` | soak `gasless_deposit` | — |
-| 同鏈 Zap（其他代幣 → USDC） | `x04` | `t05` | — | 長跑未涵蓋 |
-| 跨鏈入金（CCTP：Solver 墊付／快速轉帳／使用者自行結算） | `x01`、`x06` | `t02` | soak `crosschain_deposit` | — |
-| 跨鏈 Gasless 燒毀、跨鏈 Zap | `x03`、`x04` | `t04`、`t05` | — | 長跑未涵蓋 |
-| 憑證簽發（prepare → 使用者簽名 → issue） | `e01`、`e13` | `t01`、`t06` | soak `agent_calls` | 前端真實錢包簽名未實測（`FE-ACC-02`） |
-| 代理呼叫供應商、供應商驗證憑證 | `x05` | `t06` | soak `agent_calls` | — |
-| 用量回報（含 0 元回報鏈下全額釋放，D15） | `e02` | `t01` | soak | — |
-| 圈存到期釋放 | `e02` | — | **t03 M2**（等 4 小時） | — |
-| 結算（每小時批次、兩階段附署，D14） | `e01`、`e04`、`e12` | `t01` | soak 每小時 | — |
-| 結算寬限期後供應商自行送出 | `e11`、`e12` | — | **t03 M1**（等 2 小時，須 4 小時內執行） | — |
-| 支付爭議（保證金、證據期、autoResolve） | `e09` | — | **t03 L2**（等 1 天） | 前端開爭議未實測 |
-| 雙簽罰沒與補償 | `e09` | — | — | 測試網未驗證；前端有入口但未實測 |
-| 出金（自送、代送、proof 逾期回收） | `e05`、`x03` | `t01`、`t04` | soak `relayed_withdraw`；**t03 S1**（等 10～15 分） | — |
-| Exit（發起、挑戰、finalize） | `e10` | — | **t03 L1**（等 12 小時） | 測試網未以真實錢包走過 |
-| 供應商質押／註冊／解質押冷卻 | `e13` | `t06` | — | `completeUnstake` 需等冷卻期；見 §18 的一次性工作 |
-| 三方對帳（鏈上／PG／Redis） | `e07`、`e13` | 各情境結尾 | soak 每 30 分 | — |
-| Indexer 缺口、死信、重組、finality | `e06`、`e08`、`rev01` | — | soak | — |
-| RPC 故障與額度耗盡 | `e08`、代理注入 | — | 2026-11-18 實戰（見 §19） | 多端點切換尚未納入自動測試 |
-| Gateway 離線期間的離線退路 | `e11`、`e12` | `t02` 情境 C | t03 的 start→check 之間 | — |
-| 遷移與切換 | `rel01` | — | — | 真實資料副本的演練未做（`REL-01`） |
-
-### 20.3 建議的執行順序
-
-- [ ] **L0 前置檢查（每次，約 5 分）**：`node scripts/testnet/preflight.js`（餘額、合約、`safe` 標籤、`getLogs` 範圍）＋ 端點盤點（§19.3 的三項判準）＋ `npm run abis:check && npm run openapi:check`。任一項失敗就停下，不要往後跑。
-- [ ] **L1＋L2 本機全流程（約 1 小時）**：`npm test` 然後 `npm run test:int`。這一步不花真錢、可重複、會注入故障，所以每次改動後先過這一關。
-- [ ] **L2 補強：互動式確認（視需要）**：`npm run test:env:up` 後 `node test/integration/dev-stack.js`，用它的控制端點手動推進與製造狀態（`/deposit`、`/issue`、`/report`、`/settle`、`/indexer?run=0`、`/mining?run=0`、`/gap`、`/rpc?down=0|1`、`/unstake`）。這是重現「RPC 掛掉」「Indexer 停住」「死信缺口」最快的方式，不必等真實網路。
-- [ ] **L3 測試網單輪（約 3 小時）**：依序 `t01` → `t02` → `t04` → `t05` → `t06`。每支之間確認餘額起點與 nonce，不要併發。
-- [ ] **L4a 定時邊界（最長 24 小時）**：`node test/testnet/t03-timed.js start` 建立五個起點，然後 `watch` 留在前景自動 check。**M1 必須在簽發後 2～4 小時之間執行**，趕不上用 `rearm-m1` 重新建立起點。這段期間電腦不能休眠。
-- [ ] **L4b 長跑（不限時）**：`node test/testnet/soak.js start`。driver 的四種動作、每小時結算與每 30 分對帳會持續產生生命週期事件；以第八節的監控項目定期回報。
-- [ ] **收尾**：每一輪把 evidence 檔、實際命令、通過／失敗／未執行與限制寫進交付紀錄。未驗證的項目明列，不以 build 通過或 mock 測試代替。
-
-### 20.4 排程限制（會互相破壞，不可同時）
-
-- **soak 運轉時不可跑 t01～t06**：共用同一個資料庫、Indexer 進度與送交易的 nonce。要跑 L3 必須先 `soak.js stop`（並先確認沒有未結清憑證）。
-- **t03 的 start 與 check 之間需要 Gateway 停機**：M1 的情境定義就是「Gateway 不在線時供應商自行結算」。
-- **L2 不會影響 soak**：整合測試用自己的 anvil、自己的資料庫（`x402_it_*`）與 Redis DB 1～14，soak 用 DB 15；但兩者共用同一個 Docker 容器與 CPU，長跑期間一起跑會讓時間相關的斷言變得不穩。
-- **L3 與 L4 都會花掉測試網的真錢**：排程前先確認三條鏈的 ETH 與 USDC（特別是 sender 在 Arbitrum Sepolia 的 ETH）。
-
-### 20.5 已知缺口（規劃本身不能掩蓋）
-
-- **前端沒有任何一筆真實的錢包簽名或交易**（`FE-ACC-01`～`04`）。所有需要簽名的頁面只驗證到畫面與鏈上讀取。這是目前離「完整生命週期」最遠的一塊。
-- **沒有端對端自動測試**（`FE-ACC-05`）：畫面互動靠人工與假 Gateway。
-- **雙簽罰沒與補償**在測試網沒有實際發生過（`e09` 有整合測試；`claimEquivocationCompensation` 的前端入口受阻於部署）。
-- **Exit 在測試網沒有以真實錢包走完**（`e10` 有整合測試，`t03 L1` 是腳本驅動）。
-- **FallbackProvider 本身的切換沒有自動測試**：代理層的切換已有回歸測試（`test/unit/rpc-proxy-failover.test.js`，含 402／429／全失敗／故障注入優先），設定解析與逾時也有（`test/unit/rpc-fallback-and-redaction.test.js`）。尚缺的是「ethers 的 FallbackProvider 在主要端點回 402 時改用備援」這一層 —— 它需要兩個可控的假節點回應完整的鏈資訊，目前只有一次人工端點盤點（§19.3）。
-- **遷移演練（`REL-01`）** 沒有以帶歷史資料與未完成交易的副本做過。
 
 ### 19.5 驗證（2026-11-18，本機；FP 分支未提交的程式）
 
@@ -1753,3 +1689,201 @@ Gateway 設定同時更新：`CORS_ORIGINS` 加入 `https://x402.foodpenguin.spa
 **M2 的檢查方法修正**（`test/testnet/t03-timed.js`）：舊版要求「這一輪自己跑到期流程、親眼看到 LOCKED → EXPIRED」，再以使用者前後餘額差計算釋放量。外部 Gateway 模式下兩者都不可靠：常駐 worker 會先釋放（實際發生：重啟後立刻釋放，比 check 早 13 分鐘），driver 的並行流量也會混入餘額差。更嚴重的是 `check` 依序處理 S1→M1→M2→L1→L2、在 M2 拋錯即中止，M2 沒有存下結果，所以之後每次 `check` 都會卡在 M2，L1 與 L2 永遠不會被檢查。
 
 新的檢查以帳本操作為準（不論由誰釋放）：這張憑證恰好一筆 `lock` 與一筆 `expire` 操作（`<kind>:<macaroonId>` 為唯一鍵，保證不會重複釋放）、沒有被撤銷；`expire` 的分錄只動使用者自己的 LOCKED −cap／AVAILABLE +cap，並與 `lock` 互相抵銷；釋放時間不早於 `settleDeadline`；鏈上 `isSettled` 為 false。舊版的餘額差斷言保留，只在「這一輪自己釋放且沒有常駐 Gateway 並行」時執行。這比舊版嚴格：舊版只看總額，不看分錄的對象、次數與時間。
+
+## 20. 完整生命週期的測試規劃（2026-11-18）
+
+這一節回答「完整的 lifecycle 要怎麼測」。現有資產已經不少（單元 224、整合 23 支、測試網情境 6 支、長跑 1 支），缺的是**把它們串成一個有順序、有時間預算、有證據要求的流程**，以及明確標出哪些階段只能人工。
+
+### 20.1 四個層級，各自回答不同的問題
+
+| 層級 | 環境 | 回答的問題 | 時間 | 入口 |
+|---|---|---|---|---|
+| **L1 單元** | 純函式，無 I/O | 規則算得對不對（時間窗、手續費、加價、簽名、設定解析） | 約 4 分 | `npm run test:unit` |
+| **L2 整合** | 真實 anvil ＋ PostgreSQL ＋ Redis ＋ Gateway，可注入 RPC 故障、可控出塊 | 跨層行為對不對：並行、重送、重組、缺口、Redis 遺失、Gateway 離線、pause、競態 | 約 30～60 分 | `npm run test:int` |
+| **L3 測試網情境** | 真實 Base Sepolia ＋ 真實 CCTP ＋ 真實 Uniswap ＋ 真錢 | 真實節點、真實外部服務與真實 gas 下走得通 | 每支 25～50 分 | `t01`～`t02`、`t04`～`t06` |
+| **L4 真實時間與長跑** | 同 L3，加上真實等待 | 必須等真實時間才會發生的邊界；以及連續運轉下的對帳與資源 | t03 最長 24 小時；soak 不限 | `t03 watch`、`soak` |
+
+L2 是唯一能在一次執行裡走完整條金流又能注入故障的層級；L3／L4 是「同樣的流程在真實世界也成立」的證據。兩者不能互相取代。
+
+### 20.2 生命週期階段 × 覆蓋矩陣
+
+| 階段 | L2 整合 | L3 測試網 | L4 時間／長跑 | 缺口 |
+|---|---|---|---|---|
+| 同鏈入金（錢包自送） | `e01` | `t01` | soak | — |
+| 同鏈入金（Gasless，EIP-3009 經 DepositRouter） | `x03` | `t04` | soak `gasless_deposit` | — |
+| 同鏈 Zap（其他代幣 → USDC） | `x04` | `t05` | — | 長跑未涵蓋 |
+| 跨鏈入金（CCTP：Solver 墊付／快速轉帳／使用者自行結算） | `x01`、`x06` | `t02` | soak `crosschain_deposit` | — |
+| 跨鏈 Gasless 燒毀、跨鏈 Zap | `x03`、`x04` | `t04`、`t05` | — | 長跑未涵蓋 |
+| 憑證簽發（prepare → 使用者簽名 → issue） | `e01`、`e13` | `t01`、`t06` | soak `agent_calls` | 前端真實錢包簽名未實測（`FE-ACC-02`） |
+| 代理呼叫供應商、供應商驗證憑證 | `x05` | `t06` | soak `agent_calls` | — |
+| 用量回報（含 0 元回報鏈下全額釋放，D15） | `e02` | `t01` | soak | — |
+| 圈存到期釋放 | `e02` | — | **t03 M2**（等 4 小時） | — |
+| 結算（每小時批次、兩階段附署，D14） | `e01`、`e04`、`e12` | `t01` | soak 每小時 | — |
+| 結算寬限期後供應商自行送出 | `e11`、`e12` | — | **t03 M1**（等 2 小時，須 4 小時內執行） | — |
+| 支付爭議（保證金、證據期、autoResolve） | `e09` | — | **t03 L2**（等 1 天） | 前端開爭議未實測 |
+| 雙簽罰沒與補償 | `e09` | — | — | 測試網未驗證；前端有入口但未實測 |
+| 出金（自送、代送、proof 逾期回收） | `e05`、`x03` | `t01`、`t04` | soak `relayed_withdraw`；**t03 S1**（等 10～15 分） | — |
+| Exit（發起、挑戰、finalize） | `e10` | — | **t03 L1**（等 12 小時） | 測試網未以真實錢包走過 |
+| 供應商質押／註冊／解質押冷卻 | `e13` | `t06` | — | `completeUnstake` 需等冷卻期；見 §18 的一次性工作 |
+| 三方對帳（鏈上／PG／Redis） | `e07`、`e13` | 各情境結尾 | soak 每 30 分 | — |
+| Indexer 缺口、死信、重組、finality | `e06`、`e08`、`rev01` | — | soak | — |
+| RPC 故障與額度耗盡 | `e08`、代理注入 | — | 2026-11-18 實戰（見 §19） | 多端點切換尚未納入自動測試 |
+| Gateway 離線期間的離線退路 | `e11`、`e12` | `t02` 情境 C | t03 的 start→check 之間 | — |
+| 遷移與切換 | `rel01` | — | — | 真實資料副本的演練未做（`REL-01`） |
+
+### 20.3 建議的執行順序
+
+- [ ] **L0 前置檢查（每次，約 5 分）**：`node scripts/testnet/preflight.js`（餘額、合約、`safe` 標籤、`getLogs` 範圍）＋ 端點盤點（§19.3 的三項判準）＋ `npm run abis:check && npm run openapi:check`。任一項失敗就停下，不要往後跑。
+- [ ] **L1＋L2 本機全流程（約 1 小時）**：`npm test` 然後 `npm run test:int`。這一步不花真錢、可重複、會注入故障，所以每次改動後先過這一關。
+- [ ] **L2 補強：互動式確認（視需要）**：`npm run test:env:up` 後 `node test/integration/dev-stack.js`，用它的控制端點手動推進與製造狀態（`/deposit`、`/issue`、`/report`、`/settle`、`/indexer?run=0`、`/mining?run=0`、`/gap`、`/rpc?down=0|1`、`/unstake`）。這是重現「RPC 掛掉」「Indexer 停住」「死信缺口」最快的方式，不必等真實網路。
+- [ ] **L3 測試網單輪（約 3 小時）**：依序 `t01` → `t02` → `t04` → `t05` → `t06`。每支之間確認餘額起點與 nonce，不要併發。
+- [ ] **L4a 定時邊界（最長 24 小時）**：`node test/testnet/t03-timed.js start` 建立五個起點，然後 `watch` 留在前景自動 check。**M1 必須在簽發後 2～4 小時之間執行**，趕不上用 `rearm-m1` 重新建立起點。這段期間電腦不能休眠。
+- [ ] **L4b 長跑（不限時）**：`node test/testnet/soak.js start`。driver 的四種動作、每小時結算與每 30 分對帳會持續產生生命週期事件；以第八節的監控項目定期回報。
+- [ ] **收尾**：每一輪把 evidence 檔、實際命令、通過／失敗／未執行與限制寫進交付紀錄。未驗證的項目明列，不以 build 通過或 mock 測試代替。
+
+### 20.4 排程限制（會互相破壞，不可同時）
+
+- **soak 運轉時不可跑 t01～t06**：共用同一個資料庫、Indexer 進度與送交易的 nonce。要跑 L3 必須先 `soak.js stop`（並先確認沒有未結清憑證）。
+- **t03 的 start 與 check 之間需要 Gateway 停機**：M1 的情境定義就是「Gateway 不在線時供應商自行結算」。
+- **L2 不會影響 soak**：整合測試用自己的 anvil、自己的資料庫（`x402_it_*`）與 Redis DB 1～14，soak 用 DB 15；但兩者共用同一個 Docker 容器與 CPU，長跑期間一起跑會讓時間相關的斷言變得不穩。
+- **L3 與 L4 都會花掉測試網的真錢**：排程前先確認三條鏈的 ETH 與 USDC（特別是 sender 在 Arbitrum Sepolia 的 ETH）。
+
+### 20.5 已知缺口（規劃本身不能掩蓋）
+
+- **前端沒有任何一筆真實的錢包簽名或交易**（`FE-ACC-01`～`04`）。所有需要簽名的頁面只驗證到畫面與鏈上讀取。這是目前離「完整生命週期」最遠的一塊。
+- **沒有端對端自動測試**（`FE-ACC-05`）：畫面互動靠人工與假 Gateway。
+- **雙簽罰沒與補償**在測試網沒有實際發生過（`e09` 有整合測試；`claimEquivocationCompensation` 的前端入口受阻於部署）。
+- **Exit 在測試網沒有以真實錢包走完**（`e10` 有整合測試，`t03 L1` 是腳本驅動）。
+- **RPC 備援的切換**：2026-11-19 起區塊掃描不再使用 FallbackProvider，改為每輪固定一個端點、出錯冷卻（§21 X4-02），選擇與冷卻規則及落後節點的範圍上限有單元測試（`test/unit/rpc-scan-endpoints.test.js`）；代理層的切換另有回歸測試（`test/unit/rpc-proxy-failover.test.js`）。尚缺以真實的多個公開端點長時間運轉的驗證。
+- **遷移演練（`REL-01`）** 沒有以帶歷史資料與未完成交易的副本做過。
+
+
+## 21. 交付紀錄：設計文件對齊源碼與 x402 互通（2026-11-19）
+
+起因：兩份唯讀核對（計畫書 vs 實際交付、設計文件 vs 源碼；FP 分支 HEAD 1c2099a）。使用者決策（2026-11-19）：
+
+- 設計文件一律以源碼為準。
+- 必須做到與外部 x402 互通。
+- 自訂 scheme 改名為 `settle402-batch`。
+- Gateway 自己實作 `exact` facilitator。
+- RPC 掃描可能漏事件的問題連程式一起修。
+
+決策記錄見 AGENTS.md 的 D23。這一輪只在本機驗證，沒有部署到伺服器，也沒有送任何測試網交易。伺服器上的 soak 與 t03 仍在跑舊程式。
+
+### 21.1 任務與驗收
+
+- [x] **X4-01 設計文件對齊源碼**：
+  - 涵蓋範圍：部署現況（README、介面設計 §0.5、前端文案）、規格 §4／§5／§10／§12.8／§12.10、OpenAPI（YAML 語法、`Meta` 的 `gasless`／`zap`／`params`）、Redis 結構、`STRUCTURE.md`、Prisma 與 `eip712.js` 的註解、評估報告的事實敘述（數字不動，標明量測於 2026-10-05 的部署）、本文件頁首與章節順序。
+  - 防止再落後：`scripts/check-openapi.js` 改為先以 `yaml` 套件解析整份文件；新增 `test/unit/openapi-meta.test.js`，比對 `/meta` 實際回傳與 OpenAPI `Meta` 的鍵名（雙向）。
+  - 補上 `WithdrawProof`（domain B）的跨語言向量：`test/unit/eip712-vector.test.js`、`foundry/test/X402TypesVector.t.sol`。後者另以真正的 Vault 對固定 digest 的簽名做一次 `userWithdraw`。
+- [x] **X4-02 區塊掃描每輪固定用同一個端點**：
+  - 新增 `src/chain/scanEndpoints.js`，取代 Indexer 與 `cctpWatcher` 的 ethers `FallbackProvider`。一輪內的 finality、重組檢查、`getLogs`、區塊標頭都問同一個節點；出 RPC 錯誤就冷卻 `RPC_SCAN_COOLDOWN_MS`（預設 60 秒）。
+  - `RPC_STALL_TIMEOUT_MS` 已移除。
+  - 規則與殘餘風險寫在規格 §10、§12.6、§12.9。
+  - 測試 `test/unit/rpc-scan-endpoints.test.js` 涵蓋：選擇與冷卻規則；落後節點的範圍上限；修正前逐請求切換會漏事件的對照；主要端點回 402 時改用備援。
+- [x] **X4-03 自訂 scheme 改名並照 x402 v2 調整欄位**：
+  - `SCHEME = "settle402-batch"`。`LEGACY_SCHEMES = ["batch-settlement"]` 在過渡期仍接受讀取，Gateway、供應商、代理、`scripts/provider-verify.js` 四處都是。
+  - 402 的 `amount` 改為單次價格，建議圈存額移到 `extra.suggestedCommitment`。
+  - 驗證規則由 `accepted.amount == maxCap` 改為 `0 < accepted.amount ≤ maxCap`；代理以供應商 402 的那一項取代 `accepted`；Gateway 組的 `accepted` 補上 `maxTimeoutSeconds`。
+  - `/verify` 的 `commitmentId` 移到 `extra`；`/settle` 不再回頂層 `amount`，改為 `extensions.lockedAmount`。
+  - scheme 規格：`Backend/docs/x402_scheme_settle402_batch.md`。
+- [x] **X4-04 Gateway 的 exact facilitator**：
+  - 實作：`src/x402/exact.js`；`RelayRequest.kind = EXACT`，migration `0011_x402_exact` 只放寬 kind 的檢查條件；`gaslessRelayer` 的 EXACT 分支；以 USDC 的 `AuthorizationUsed` 事件結案。
+  - 設定：`X402_EXACT_*`，見 `.env.example`；付款人限流 `x402_exact_settle`；每日預算 `RelayBudget`（kind = EXACT），沒有上鏈的請求退回名額。
+  - 移除 `/x402/external-pay`，路徑由 42 條變為 41 條。
+- [x] **X4-05 SDK 雙向支援 exact**：
+  - `sdk/common/eip3009.js`：Transfer／Receive 型別、domain 讀取與核對、`signTransfer`。
+  - 供應商中介層的 `exact` 選項：verify → 服務 → 成功才 settle，settle 失敗回 402 並且不交付內容；共用的回應緩衝抽成 `runBuffered`。
+  - 代理的 `payExact()`；`call()` 遇到只接受 exact 的供應商時，依 `policy.exact` 改用 `payExact()`。
+  - 範例：`examples/provider-server.js` 的 `EXACT_FACILITATOR_URL`。
+- [x] **X4-06 與官方 SDK 的本機互通**：
+  - `Backend/interop/` 有獨立的 `package.json`，版本精確鎖定 `@x402/core`、`@x402/evm`、`@x402/express`、`@x402/fetch` 2.28.0 與 viem 2.48.11。
+  - 腳本 `run-local.mjs`，結果寫在 `results/local.json`。I1、I2、I3 都通過（見 21.2）。
+- [x] **X4-07 x402 相關文件**：介面設計 §10 依程式改寫（§10.4 為 exact 的規則與殘餘風險，§10.5 為相容性總結）；規格 §18；OpenAPI 的 `/x402/*`；前端 API 文件頁的說明。
+- [ ] **X4-08 測試網驗收（Base Sepolia）**：
+  - 等伺服器上的 t03 跑完、soak 停下後，再把新程式部署到伺服器：先執行 `npm run db:migrate:deploy`，套用 0011。
+  - 部署後，在 Base Sepolia 上跑三項：
+    1. I1、I2 兩個情境。
+    2. 供應商的 exact 指向 `https://x402.org/facilitator`，用官方客戶端付款。
+    3. 新增 `test/testnet/t07-x402-interop.js`，證據寫到 `evidence/t07-x402-interop.json`。
+  - Base Sepolia 的 USDC 是官方客戶端的預設資產，所以不需要像本機那樣設定 `spendControls`。
+- [ ] **X4-09 移除舊名 `batch-settlement` 的讀取相容**：伺服器換版之後，至少等過一個憑證壽命（3600 秒），而且確認沒有舊名的 payload 還在使用，才移除 `LEGACY_SCHEMES`。
+
+### 21.2 驗證（2026-11-19，本機；FP 分支未提交的程式）
+
+| 命令 | 結果 |
+|---|---|
+| `Backend/ npm test`（abis:check、openapi:check 含 YAML 解析、test:unit） | 270／270；OpenAPI 與路由一致（41 個端點） |
+| `Backend/ npm run test:int`（全部，含新的 x06） | 第一次 194 項中 192 項通過。失敗的是 E11 的兩項：`scripts/provider-verify.js` 呼叫了不存在的 `credential.isSettleScheme`，已修正，重跑 e11 5／5。之後再跑 x05、x06、e01、e03，32／32 |
+| `node --test test/integration/x06-x402-exact.test.js` | 11／11（審查後修正為 12 項，12／12，見 21.4） |
+| `Backend/interop/ node run-local.mjs` | I1、I2、I3 都通過，詳見下表 |
+| `frontend/ npm run build`、`npm test` | 建置通過；293／293 |
+| `foundry/ forge test --match-contract X402TypesVector` | 9／9（執行者為階段 1 的工作者） |
+
+x06 涵蓋的情境：
+
+- supported：列出 exact 與代送者。
+- verify 只讀。
+- 代送轉帳，Vault 與帳本不變。
+- 重送與 6 個並行的 settle 只建立一筆、只轉一次。
+- 別人搶先送出時記為 `external`。
+- 付款人自行取消時結案為 CANCELLED。
+- 重組後以同一份授權重送，只轉一次。
+- 餘額與時間窗的檢查。
+- 每日預算，被取消的那一筆有退回名額。
+- settle402-batch 的新回應格式，以及舊名仍被接受。
+- 三方對帳一致。
+
+本機互通的三個情境（anvil 31337、MockUSDC）：
+
+| 情境 | 說明 | 結算交易 |
+|---|---|---|
+| I1 | 官方 `@x402/fetch` 客戶端付款給本專案的供應商；facilitator 是本專案 Gateway | 0xbf2d26b427b8d5cdf332a87f26ff93aeaac1b1db8cf12edfff1c5e75496e9d94 |
+| I2 | 本專案代理的 `payExact` 付款給官方 `@x402/express` 服務；facilitator 經 `HTTPFacilitatorClient` 指向本專案 Gateway | 0xc36a7712746e79b86603fc8f3cd3ce9996581af1168562dbb1613fd002f959db |
+| I3 | 官方客戶端連到只提供 settle402-batch 的供應商：回報「沒有符合的 scheme」並放棄，沒有任何資金變動 | — |
+
+I1、I2 都核對了三件事：付款人與收款人的 USDC 各剛好變動一次價格（0.05 USDC）、交易由 Gateway 的代送者送出、`PAYMENT-RESPONSE` 帶有交易雜湊。
+
+### 21.3 未完成與殘餘風險
+
+- **測試網尚未驗收**（X4-08）：
+  - 本機的 USDC 是 MockUSDC，官方客戶端要以 `spendControls.allowedAssets` 明確允許。
+  - 與真正的 Circle USDC（FiatToken v2.2）以及 `x402.org/facilitator` 的互通都還沒實測。
+- **結算逾時時不交付內容**：`settlement_pending`／`settlement_queued` 時交易可能稍後才確認，這次請求拿不到內容；要取得內容必須簽新的授權再付一次。
+  這是 x402 authorization flow 本身的取捨（一份授權只換一次交付，見 21.4 的 R1）。代理的錯誤附有交易雜湊，可用來查證款項。
+- **exact 的 gas 由 Gateway 負擔**：每日預算預設 2000 筆，金額下限 0.001 USDC。在主網要另外評估成本與限流。
+- **節點自己回傳不完整的 logs**：這種情況不在 X4-02 的處理範圍；目標鏈靠對帳事後擋下，來源鏈靠使用者以交易雜湊登記（規格 §10）。
+- **需要部署注意的變更**：migration 0011；新的環境變數 `X402_EXACT_*`、`RPC_SCAN_COOLDOWN_MS`；`RPC_STALL_TIMEOUT_MS` 已不再讀取。
+- **結案報告的措辭建議**：「採用 x402 v2 的傳輸格式與 facilitator 介面；以 x402 的 scheme 擴充機制定義 `settle402-batch`；同時支援標準 `exact` scheme，已在本機與官方 SDK 互通驗證」。「已在測試網驗證」要等 X4-08 完成才能寫。
+
+### 21.4 審查後修正（2026-11-19，`/code-review` 針對未提交的 diff）
+
+審查共提出 10 項候選，逐項對照源碼確認後處理如下。
+
+| # | 問題 | 處理 |
+|---|---|---|
+| R1 | 一份 exact 授權可以換到多次交付：verify 不看本服務已受理的授權；settle 對已存在的那一列（含並行建立失敗 P2002 的分支）照樣回報 `success`。並行 N 個帶同一份授權的請求，付一次就拿到 N 次內容 | **已修**。`_enqueue` 回傳 `{ row, created }`，只有建立那一列的 settle 回報結果，其餘回 `duplicate_settlement`（附交易雜湊）；verify 對已受理的授權回 `authorization_used`（`src/x402/exact.js`） |
+| R2 | 文件與程式註解寫「`settlement_pending` 後以同一份 payment 重送即可拿到內容」，實際上 verify 會先回 `authorization_used`，這條退路不存在 | **已修**。改為與官方 x402 一致：要取得內容必須簽新的授權。介面設計 §10.4、OpenAPI、代理與供應商的註解一併改寫 |
+| R3 | 付款人的排隊上限與每日預算只在 settle 檢查，資源伺服器已先執行了服務 | **已修**。新增 `verifyWithState()`，以只讀方式預檢排隊上限（`payer_pending_limit`）與預算（`facilitator_budget_exhausted`）；`/x402/verify` 與 settle 都用它，settle 仍在 PG 交易內原子地重新檢查。限流計數仍只在 settle（verify 必須只讀） |
+| R4 | exact 與 Gasless 共用每個帳戶的排隊上限（3），兩者互相阻擋 | **已修**。exact 只計 `kind = EXACT`；Gasless 的入金、燒毀、出金排除 EXACT（`src/gasless/service.js`） |
+| R5 | `call()` 遇到只接受 exact 的供應商時改用 `payExact()`，繞過了 `maxPricePerCall` | **已修**。改用 `maxPricePerCall` 與呼叫端 `maxPrice` 中較小者 |
+| R6 | 上述情況會多探測一次 402，而且佔用「每分鐘開新會話」的名額 | **已修**。`EXACT_ONLY` 錯誤帶出已讀到的付款條件，`payExact()` 直接沿用；名額改在探測成功之後才計入 |
+| R7 | 新版供應商的 402 只列出新名稱，舊版代理（只認 `batch-settlement`）付不了 | **不改**。部署方式是 Gateway、供應商、代理一起換版；舊名只在讀取端相容。混用版本的部署要先換代理 |
+| R8 | 新版代理把 `accepted.amount` 換成單次價格，舊版供應商（要求等於 `maxCap`）會拒絕 | **不改**，理由同 R7。混用版本的部署要先換供應商 |
+| R9 | 失敗、過期或取消的 exact 請求，同一份授權不能再 settle | **不改**。這與「一份授權只換一次交付」一致；客戶端改簽新的授權 |
+| R10 | settle 等結果時每 0.5 秒查一次資料庫，最多 20 秒 | **記錄，暫不改**。測試網的量級沒有問題；主網或高併發前改用 LISTEN/NOTIFY，或在受理時直接觸發代送 |
+
+回歸測試：
+- `test/integration/x06-x402-exact.test.js`（12 項）：
+  - 並行 6 個帶同一份授權的 settle，只有一個回 `settlement_queued`，其餘回 `duplicate_settlement`；受理後 verify 回 `authorization_used`；確認後再 settle 仍回 `duplicate_settlement`，而且只轉一次。
+  - 排隊上限與預算在 verify 就擋下。
+- `test/unit/sdk-exact.test.js`：只接受 exact 的供應商沿用 `maxPricePerCall`、只探測一次、不佔會話名額。
+
+驗證（本機）：
+
+| 測試 | 結果 |
+|---|---|
+| `node --test` 跑 `sdk-exact`、`agent-quote`、`x402-exact` | 28／28 |
+| x06 | 12／12 |
+| x03、x05、e03 | 44／44 |
+| `interop/run-local.mjs` | I1、I2、I3 都通過 |

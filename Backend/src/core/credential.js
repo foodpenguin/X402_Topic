@@ -16,7 +16,18 @@
 const { ethers } = require("ethers");
 const eip712 = require("./eip712");
 
-const SCHEME = "batch-settlement";
+// x402 scheme 名稱（D23）。2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名的 EVM 綁定撞名
+// （官方是逐通道的單向支付通道，本專案是 Vault 帳戶加鏈下圈存，兩者無法互通），所以改名。
+// 舊名在過渡期仍接受讀取（已簽發、尚未過期的憑證帶的是舊名）；新簽發的一律用新名。
+// scheme 名稱不在任何簽名內（合約與 EIP-712 都沒有它），改名不影響簽名與鏈上狀態。
+const SCHEME = "settle402-batch";
+const LEGACY_SCHEMES = Object.freeze(["batch-settlement"]);
+const DEFAULT_MAX_TIMEOUT_SECONDS = 600;
+
+/** 這個 scheme 名稱是否代表本專案的批次結算（含過渡期的舊名） */
+function isSettleScheme(name) {
+  return name === SCHEME || LEGACY_SCHEMES.includes(name);
+}
 
 /**
  * 組出 x402 v2 PaymentPayload（經 PAYMENT-SIGNATURE header 傳給供應商）
@@ -37,7 +48,10 @@ function buildPaymentPayload({ authorization, userSignature, gatewayAttestation,
       network: `eip155:${chainId}`,
       asset: ethers.getAddress(usdc),
       payTo: a.provider,
+      // Gateway 簽發時不知道供應商的單次價格，這裡填圈存上限（驗證規則是 amount ≤ maxCap）；
+      // 代理端拿到後會以供應商 402 的 accepts 項目（amount = 單次價格）取代 accepted（x402 v2：accepted 是客戶端選中的條件）
       amount: a.maxCap.toString(),
+      maxTimeoutSeconds: DEFAULT_MAX_TIMEOUT_SECONDS,
       extra: { vault: ethers.getAddress(vault), commitmentModel: "capital-backed" },
     },
     payload: {
@@ -76,7 +90,7 @@ function verifyPaymentPayload(paymentPayload, expect) {
   try {
     if (!paymentPayload || paymentPayload.x402Version !== 2) return fail("unsupported_version");
     const accepted = paymentPayload.accepted;
-    if (!accepted || accepted.scheme !== SCHEME) return fail("unsupported_scheme");
+    if (!accepted || !isSettleScheme(accepted.scheme)) return fail("unsupported_scheme");
     if (accepted.network !== `eip155:${expect.chainId}`) return fail("unsupported_network");
 
     const p = paymentPayload.payload;
@@ -88,7 +102,9 @@ function verifyPaymentPayload(paymentPayload, expect) {
 
     // 外層 accepted 不得與已簽名的授權內容矛盾（防止以外層欄位誤導驗證者）
     if (ethers.getAddress(accepted.payTo) !== auth.provider) return fail("accepted_mismatch");
-    if (BigInt(accepted.amount) !== auth.maxCap) return fail("accepted_mismatch");
+    // accepted.amount 是客戶端選中的條件的金額（單次價格，或 Gateway 填的圈存上限）：圈存必須涵蓋它
+    const amount = BigInt(accepted.amount);
+    if (amount <= 0n || amount > auth.maxCap) return fail("accepted_mismatch");
     if (expect.asset && ethers.getAddress(accepted.asset) !== ethers.getAddress(expect.asset)) {
       return fail("unsupported_asset");
     }
@@ -155,4 +171,4 @@ function buildEvidence({ chainId, vault, ticket }) {
   };
 }
 
-module.exports = { SCHEME, buildPaymentPayload, verifyPaymentPayload, buildEvidence };
+module.exports = { SCHEME, LEGACY_SCHEMES, isSettleScheme, buildPaymentPayload, verifyPaymentPayload, buildEvidence };

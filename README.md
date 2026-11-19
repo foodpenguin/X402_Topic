@@ -4,7 +4,8 @@
 供應商離線驗證憑證、提供服務後簽用量回報；Gateway 每小時把結算批次送上鏈（每張憑證以 `macaroonId` 只結算一次）。
 Gateway 不配合或停機時，供應商可在寬限期後自行送鏈結算，使用者可走 Exit 取回餘額。
 
-目前部署在 Base Sepolia 測試網（`chainId=84532`）；**測試網上的合約早於 2026-10-27 的修正**，要重新部署才會反映（FIX_PLAN §7.6）。
+目前部署在 Base Sepolia 測試網（`chainId=84532`）：2026-11-18 重新部署（部署區塊 60264519，位址見 `foundry/deployments/84532.json`），
+已包含 2026-10-27 的合約修正（Exit 挑戰釋放、雙簽補償、代送同意防重放）；跨鏈入金的來源鏈 Ethereum Sepolia 與 Arbitrum Sepolia 都已完成測試網驗收（`TODO.md` §18）。
 治理為單一 EOA、沒有 timelock，未經第三方審計；可上線程度與限制見下列文件。
 
 AI 代理可以直接用 `Backend/sdk/agent`（無頭代理），或透過 `Backend/examples/agent-mcp`（MCP server，給 Claude、opencode 這類 LLM 代理用，

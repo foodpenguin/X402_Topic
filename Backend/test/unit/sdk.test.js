@@ -94,7 +94,9 @@ test("憑證驗證：與 Gateway 的實作對同一張憑證給出相同的結�
     [{ ...expect, minCap: 500001n }, payment],
     [{ ...expect, attestationSigners: [user.address] }, payment],
     [{ ...expect, chainId: 1 }, payment],
-    [expect, { ...payment, accepted: { ...payment.accepted, amount: "1" } }],
+    // accepted.amount 超過圈存上限（D23：accepted.amount 是選中的條件，例如單次價格，必須 ≤ maxCap）
+    [expect, { ...payment, accepted: { ...payment.accepted, amount: "999999999" } }],
+    [expect, { ...payment, accepted: { ...payment.accepted, scheme: "exact" } }],
     [expect, { ...payment, payload: { ...payment.payload, authorization: { ...payment.payload.authorization, maxCap: "999999" } } }],
     [expect, { ...payment, accepted: { ...payment.accepted, extra: { vault: USDC } } }],
   ];

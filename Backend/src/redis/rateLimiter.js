@@ -24,6 +24,8 @@ const LIMITS = {
   x402_supported: { maxRequests: 60, windowSeconds: 60 },
   x402_verify: { maxRequests: 120, windowSeconds: 60 },
   x402_settle: { maxRequests: 30, windowSeconds: 60 },
+  // exact 的 settle 由 Gateway 付 gas 送出交易：以驗證後的付款人另外限流（assertVerified）
+  x402_exact_settle: { maxRequests: 10, windowSeconds: 60 },
   disputes: { maxRequests: 30, windowSeconds: 60 },
   settlements: { maxRequests: 60, windowSeconds: 60 },
   meta: { maxRequests: 60, windowSeconds: 60 },

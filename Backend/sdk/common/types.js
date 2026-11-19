@@ -11,7 +11,17 @@
 
 const { ethers } = require("ethers");
 
-const SCHEME = "batch-settlement";
+// x402 scheme 名稱（D23）：2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名綁定撞名而改名。
+// 舊名在過渡期仍接受讀取；新產生的一律用新名。名稱不在任何簽名內。
+const SCHEME = "settle402-batch";
+const LEGACY_SCHEMES = Object.freeze(["batch-settlement"]);
+// 官方 x402 的 exact scheme（EVM 上預設以 EIP-3009 transferWithAuthorization 付款，見 ./eip3009.js）
+const EXACT_SCHEME = "exact";
+
+/** 這個 scheme 名稱是否代表本專案的批次結算（含過渡期的舊名） */
+function isSettleScheme(name) {
+  return name === SCHEME || LEGACY_SCHEMES.includes(name);
+}
 const X402_VERSION = 2;
 const EVIDENCE_VERSION = "x402-evidence-v3";
 
@@ -134,6 +144,9 @@ function decodeHeader(value) {
 
 module.exports = {
   SCHEME,
+  LEGACY_SCHEMES,
+  EXACT_SCHEME,
+  isSettleScheme,
   X402_VERSION,
   EVIDENCE_VERSION,
   HEADERS,

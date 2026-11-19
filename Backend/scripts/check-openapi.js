@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // scripts/check-openapi.js
 // 比對 Express 路由與 docs/Gateway_interface.yaml 的路徑與方法（TASK-TST-03）。
-// 只比對「有哪些端點」；欄位層級的一致性由整合測試與前端的回應驗證器負責。
-//   node scripts/check-openapi.js      有差異時 exit 1
+// 先以 yaml 套件解析整份文件：語法錯誤（例如 flow mapping 內未加引號的 {address}）直接失敗，
+// 不讓逐行比對放過不合法的 YAML。
+// 只比對「有哪些端點」；欄位層級的一致性由整合測試、test/unit/openapi-meta.test.js 與前端的回應驗證器負責。
+//   node scripts/check-openapi.js      YAML 不合法或有差異時 exit 1
 
 "use strict";
 
@@ -12,20 +14,30 @@ process.env.REDIS_URL = process.env.REDIS_URL || "redis://unused";
 
 const fs = require("fs");
 const path = require("path");
+const YAML = require("yaml");
 
-function specEndpoints() {
-  const text = fs.readFileSync(path.join(__dirname, "..", "docs", "Gateway_interface.yaml"), "utf8");
+const SPEC_FILE = path.join(__dirname, "..", "docs", "Gateway_interface.yaml");
+const METHODS = ["get", "post", "put", "patch", "delete"];
+
+/** 解析整份 OpenAPI；任何語法錯誤都讓檢查失敗（不只 paths 區段） */
+function parseSpec() {
+  const doc = YAML.parseDocument(fs.readFileSync(SPEC_FILE, "utf8"));
+  if (doc.errors.length) {
+    console.error(`[openapi] YAML 解析失敗（${doc.errors.length} 個錯誤），第一個：\n  ${doc.errors[0].message}`);
+    process.exit(1);
+  }
+  const spec = doc.toJS();
+  if (!spec || typeof spec.paths !== "object" || spec.paths === null) {
+    console.error("[openapi] 文件沒有 paths");
+    process.exit(1);
+  }
+  return spec;
+}
+
+function specEndpoints(spec) {
   const out = new Set();
-  let inPaths = false;
-  let current = null;
-  for (const line of text.split(/\r?\n/)) {
-    if (/^paths:\s*$/.test(line)) inPaths = true;
-    else if (/^[a-zA-Z]/.test(line)) inPaths = false;
-    if (!inPaths) continue;
-    const p = /^ {2}(\/[^:]*):\s*$/.exec(line);
-    if (p) current = p[1];
-    const m = /^ {4}(get|post|put|patch|delete):\s*$/.exec(line);
-    if (m && current) out.add(`${m[1].toUpperCase()} ${current}`);
+  for (const [p, item] of Object.entries(spec.paths)) {
+    for (const m of METHODS) if (item && item[m]) out.add(`${m.toUpperCase()} ${p}`);
   }
   return out;
 }
@@ -41,7 +53,7 @@ function routeEndpoints() {
   return out;
 }
 
-const spec = specEndpoints();
+const spec = specEndpoints(parseSpec());
 const routes = routeEndpoints();
 const missingInSpec = [...routes].filter((r) => !spec.has(r)).sort();
 const missingInCode = [...spec].filter((r) => !routes.has(r)).sort();

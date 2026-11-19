@@ -40,6 +40,7 @@ TTL   : 無
 寫入（只有兩處）：
   1. outboxWorker 消費 ACCOUNT_PROJECTION 事件：讀取 PostgreSQL 當下的 Account 列，
      以 Lua setSnapshotIfNewer 寫入 —— 只有 version 較新時才覆寫，重複或亂序投遞都安全。
+     覆寫時先 DEL 整個 hash 再 HSET，不會留下快照欄位以外的殘留欄位。
   2. 修復／重建：reconciliation worker 與 scripts/rebuild-redis.js。
      版本相同但內容不符（損壞）時，先刪除再寫入（projection.repairSnapshot）。
 
@@ -52,6 +53,10 @@ Key   : {prefix}:rl:{routeId}:{鍵 小寫}
 TTL   : 窗口秒數（60）
 鍵    : 請求中的地址（未經簽名驗證），以及來源 IP（"ip:{addr}"）。
         帶地址的請求同時計入兩個桶：地址桶（路由上限）與 IP 桶（路由上限 × 5），任一超過即 429。
+        簽名驗證之後另有一個桶 "verified:{簽名者地址 小寫}"（rateLimiter.assertVerified，FIX_PLAN BP-5），
+        上限與該路由相同，鍵是簽名者本人：宣稱別人的地址或不帶地址都無法繞過。
+        例如簽發（auth_macaroon、x402_settle）、出金（user_withdraw、provider_withdraw）、Gasless 受理（gasless_submit）。
+        這一步在 Redis 不可用時同樣回 50001。
         IP 取自 req.ip；只有設定 TRUST_PROXY 時才採信 X-Forwarded-For。
 實作  : Lua rateLimit（INCR＋首次 EXPIRE，原子）。各路由上限見 src/redis/rateLimiter.js。
 Redis 不可用時：GET 放行；POST 回 500（50001）—— 沒有濫用防護時不簽發。
@@ -70,7 +75,7 @@ Redis 不可用時：退回行程內的視窗計算（告警事件標示 windowS
 Lua 腳本（src/redis/luaScripts.js）
 -----------------------------------
 setSnapshotIfNewer(key, version, field, value, ...)
-  現有 version >= 傳入 version → 回 0，不寫入；否則 HSET 全部欄位並回 1。
+  現有 version >= 傳入 version → 回 0，不寫入；否則先 DEL 整個 key，再 HSET version 與全部欄位，回 1。
 rateLimit(key, windowSeconds, maxRequests)
   回 [count, ttl, allowed]。
 withdrawWindow(key, nowMs, windowMs, member)

@@ -52,6 +52,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 | D20 | L2 Indexer 使用 `safe` 區塊並保留重組偵測。不得在 RPC 不支援時靜默降級為 `latest`。 |
 | D21 | 測試網合約變更採重新部署；未來主網採 UUPS 升級，須先通過 storage layout、資料遷移與治理門檻。 |
 | D22 | 確認永久無法上鏈的項目由供應商承擔損失，反向沖銷鏈下帳本；國庫不補貼。RPC 錯誤或交易結果未知不等於永久失敗。 |
+| D23 | （2026-11-19 新增）與外部 x402 互通。自訂 scheme 由 `batch-settlement` 改名為 `settle402-batch`（原名與官方同名綁定撞名），欄位語意照 x402 v2；舊名在過渡期內仍接受讀取。Gateway 另提供標準 `exact`（EIP-3009）facilitator：代送錢包不持有任何 Vault 角色，只收部署鏈的 USDC，並有金額上下限、限流與每日預算；這不使用 `PaymentGateway`，`ROLE_PAYMENT_GATEWAY` 仍不授予（D10 不變）。Provider middleware 與代理 SDK 支援 `exact`；`exact` 的款項直接轉給收款方，不經過 Vault，也沒有 Exit 與爭議保障。設計文件以源碼為準。工作與驗收見 TODO §21。 |
 
 使用者於 2026-10-05 核准補齊國科會計畫書的五個項目（後端、合約與參考實作；前端介面不在其中）：
 
@@ -79,6 +80,7 @@ X402_Topic 是面向 AI Agent 與 API 服務的跨鏈微支付專案，以 USDC 
 - `foundry/`：Solidity 合約、interfaces 與合約測試。
 - `Backend/`：Gateway API、簽名、PostgreSQL／Prisma、Redis、Indexer 與背景 workers。
 - `Backend/sdk/`、`Backend/examples/`：供應商與代理端的參考實作與示範（不引用 `Backend/src/`）；`Backend/experiments/`：評估實驗的腳本與資料。
+- `Backend/interop/`：與官方 x402 SDK（`@x402/*`）的互通驗證（D23）；官方套件只安裝在這個目錄，有自己的 `package.json`。
 - `frontend/`：Next.js 前端；`app/` 為路由入口，主要頁面實作位於 `index_html/`。
 
 依任務需要讀取相關文件，不要求每次小幅修改都重讀全部設計：

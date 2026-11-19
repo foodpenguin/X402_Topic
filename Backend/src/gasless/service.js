@@ -189,6 +189,9 @@ async function _serializeMany(prisma, rows) {
         // 燒毀確認後由來源鏈監看建立的跨鏈入金；進度見 GET /crosschain/deposits/{id}
         crossChainDepositId: r.txHash ? crossByTx.get(`${r.chainId}:${r.txHash}`) || null : null,
       };
+    } else if (r.kind === KIND.EXACT) {
+      // x402 exact（D23）：款項從付款人直接轉給 payTo（beneficiary），不經過 Vault，與帳本無關
+      out.exact = { payTo: r.beneficiary };
     } else {
       const w = withdrawalById.get(r.withdrawalId);
       out.withdrawal = { id: r.withdrawalId, status: w ? w.status : null, txHash: w ? w.txHash : null };
@@ -336,7 +339,7 @@ async function _submitTransfer(kind, body, requestId) {
     // 重新排入與新的請求走同一條檢查（FIX_PLAN B-10）：同一帳戶串行化，且不得超過排隊上限
     const count = await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `relay:${from}`);
-      const pending = await tx.relayRequest.count({ where: { account: from, status: { in: PENDING } } });
+      const pending = await tx.relayRequest.count({ where: { account: from, kind: { not: KIND.EXACT }, status: { in: PENDING } } }); // x402 exact 另計（src/x402/exact.js）
       if (pending >= g.maxPendingPerAccount) throw new ApiError("RELAY_LIMIT_REACHED", "Too many relay requests are still pending for this account");
       const r = await tx.relayRequest.updateMany({
         where: { id: existing.id, status: "FAILED" },
@@ -353,7 +356,7 @@ async function _submitTransfer(kind, body, requestId) {
     row = await prisma.$transaction(async (tx) => {
       // 同一帳戶的受理串行化：並行送出多份不同的請求也不能超過排隊上限
       await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `relay:${from}`);
-      const pending = await tx.relayRequest.count({ where: { account: from, status: { in: PENDING } } });
+      const pending = await tx.relayRequest.count({ where: { account: from, kind: { not: KIND.EXACT }, status: { in: PENDING } } }); // x402 exact 另計（src/x402/exact.js）
       if (pending >= g.maxPendingPerAccount) throw new ApiError("RELAY_LIMIT_REACHED", "Too many relay requests are still pending for this account");
       const created = await tx.relayRequest.create({
         data: {
@@ -475,14 +478,15 @@ async function takeBudget(tx, chainId, kind, day, limit) {
  * 有交易被打包或結果未判明時不呼叫；審查 R-4）；這裡另外拒絕已標記 gasSpent 的請求，作為第二道保護。
  */
 async function refundBudget(tx, r) {
-  if (r.kind !== KIND.WITHDRAW) return false;
+  // 有每日名額的種類：免費代送出金，以及 x402 exact（D23；Gateway 付 gas）
+  if (r.kind !== KIND.WITHDRAW && r.kind !== KIND.EXACT) return false;
   const flagged = await tx.relayRequest.updateMany({ where: { id: r.id, budgetRefunded: false, gasSpent: false, budgetDay: { not: null } }, data: { budgetRefunded: true } });
   if (flagged.count !== 1) return false;
   const row = await tx.relayRequest.findUnique({ where: { id: r.id }, select: { chainId: true, budgetDay: true } });
   await tx.$executeRawUnsafe(
     `UPDATE "RelayBudget" SET "used" = "used" - 1, "updatedAt" = now() WHERE "chainId" = $1 AND "kind" = $2 AND "day" = $3::date AND "used" > 0`,
     row.chainId,
-    KIND.WITHDRAW,
+    r.kind,
     utcDay(row.budgetDay)
   );
   return true;
@@ -498,4 +502,4 @@ function metaSection() {
   return { enabled: g.enabled, deposit: g.deposit, burn: g.burn, withdraw: g.withdraw, burnSourceChainIds: g.burn ? gasless.burnSources().map((s) => s.chainId) : [] };
 }
 
-module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection, refundBudget, _test: { signature: _signature } };
+module.exports = { getConfig, submitDeposit, submitBurn, getRequest, listRequests, enqueueWithdraw, relayView, metaSection, refundBudget, takeBudget, _test: { signature: _signature } };

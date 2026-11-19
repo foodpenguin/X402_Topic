@@ -18,9 +18,11 @@ const { shortMessage } = require("../../sdk/common/redact");
 
 // 與目標鏈相同的分工（見 src/chain/index.js 檔頭）：
 //   getSourceProvider()      主要端點的單一 JsonRpcProvider：代送燒毀、Solver 讀取、部署核對
-//   getSourceReadProvider()  有備援端點時是 FallbackProvider：只給跨鏈監看（cctpWatcher）的區塊掃描
+//   pickSourceScanEndpoint() 只給跨鏈監看（cctpWatcher）的區塊掃描：每一輪固定用同一個端點，
+//                            出 RPC 錯誤就以 markSourceScanFailure() 冷卻、下一輪換下一個（src/chain/scanEndpoints.js）
+const { ScanEndpoints } = require("../chain/scanEndpoints");
 const _sourceProviders = new Map(); // chainId → 主要端點的 provider
-const _sourceReadProviders = new Map(); // chainId → 掃描用 provider
+const _sourceScans = new Map(); // chainId → ScanEndpoints
 // chainId → [{ url, provider }]：各端點自己的 JsonRpcProvider，核對 chainId 時逐一問節點
 const _sourceEndpoints = new Map();
 let _solverWallet = null;
@@ -84,33 +86,35 @@ function getSourceProvider(chainId) {
   return _sourceProviders.get(s.chainId);
 }
 
-/** 跨鏈監看的區塊掃描用：多端點時 quorum 1 + 依設定順序的 priority，平常只打主要端點 */
-function getSourceReadProvider(chainId) {
+function _sourceScan(chainId) {
   const s = _src(chainId);
   if (!s || !s.rpcUrl) return null;
-  if (!_sourceReadProviders.has(s.chainId)) {
-    const eps = getSourceEndpoints(s.chainId);
-    _sourceReadProviders.set(
-      s.chainId,
-      eps.length === 1
-        ? getSourceProvider(s.chainId)
-        : new ethers.FallbackProvider(
-            eps.map((e, i) => ({ provider: e.provider, priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
-            s.chainId,
-            { quorum: 1 }
-          )
-    );
+  if (!_sourceScans.has(s.chainId)) {
+    _sourceScans.set(s.chainId, new ScanEndpoints(() => getSourceEndpoints(s.chainId), { cooldownMs: config.chain.rpcScanCooldownMs }));
   }
-  return _sourceReadProviders.get(s.chainId);
+  return _sourceScans.get(s.chainId);
+}
+
+/**
+ * 跨鏈監看的區塊掃描用：這一輪要用的端點 { index, provider, url }。一輪內的 head、getLogs、
+ * 區塊時間都必須用同一個 provider（理由見 src/chain/scanEndpoints.js）。沒有設定 RPC 時為 null。
+ */
+function pickSourceScanEndpoint(chainId) {
+  const scan = _sourceScan(chainId);
+  return scan ? scan.pick() : null;
+}
+
+/** 這一輪用的端點出了 RPC 錯誤：冷卻，下一輪改用下一個端點 */
+function markSourceScanFailure(chainId, picked) {
+  const scan = _sourceScan(chainId);
+  if (scan) scan.fail(picked);
 }
 
 /** 測試用：更換 RPC 或設定後重建連線 */
 function reset() {
-  // 每個端點各自銷毀，FallbackProvider 也銷毀（重複呼叫無害）
   for (const eps of _sourceEndpoints.values()) for (const e of eps) e.provider.destroy();
-  for (const p of _sourceReadProviders.values()) p.destroy();
   _sourceProviders.clear();
-  _sourceReadProviders.clear();
+  _sourceScans.clear();
   _sourceEndpoints.clear();
   _solverWallet = null;
   _fees = null;
@@ -194,7 +198,7 @@ async function verifySourceChain(chainId) {
   if (!s) throw new SourceMismatch([`來源鏈 ${chainId} 不在設定中`]);
   const source = getSourceProvider(s.chainId);
   const problems = [];
-  // 每個端點各自核對 chainId（規則同 chain.verifyDeployment；不能問 FallbackProvider，它沒有 send()）：
+  // 每個端點各自核對 chainId（規則同 chain.verifyDeployment）：
   //   - 任何端點讀得到但是錯的鏈 → SourceMismatch（這條來源鏈不使用）
   //   - 主要端點讀不到 → 拋出 RPC 錯誤，由 readiness 記為 unverified 並稍後重試（與單一端點時相同）：
   //     代送燒毀與 Solver 只用主要端點
@@ -424,7 +428,8 @@ module.exports = {
   sourceState,
   verifySourceChain,
   getSourceProvider,
-  getSourceReadProvider,
+  pickSourceScanEndpoint,
+  markSourceScanFailure,
   getSourceEndpoints,
   getSolver,
   getMessageTransmitter,

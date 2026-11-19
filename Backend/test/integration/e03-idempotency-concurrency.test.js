@@ -35,7 +35,7 @@ async function x402Payload(userName, providerName, maxCap, macaroonId) {
   return {
     paymentPayload: { x402Version: 2, payload: { authorization: auth, signature } },
     paymentRequirements: {
-      scheme: "batch-settlement",
+      scheme: "settle402-batch",
       network: "eip155:" + env.config.chain.chainId,
       payTo: auth.provider,
       asset: env.manifest.contracts.usdc,
