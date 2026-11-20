@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-11-18T15:12:25.994Z",
+  "recordedAt": "2026-11-19T15:45:25.746Z",
   "startedAt": "2026-11-18T09:02:15.858Z",
   "params": {
     "settlementGrace": 7200,
@@ -9,7 +9,11 @@
     "disputeWindow": 259200,
     "challengePeriod": 43200
   },
-  "finalReconciliation": null,
+  "finalReconciliation": {
+    "block": 60905873,
+    "accounts": 4,
+    "at": "2026-11-19T15:45:25.745Z"
+  },
   "superseded": [
     {
       "case": "M1",
@@ -44,7 +48,13 @@
       "amount": "400000",
       "phaseOneDryRun": "needs Gateway settlement attestation until 1795021610 (now 1795014352); retry after that",
       "dueAt": "2026-11-18T17:07:20.000Z",
-      "mustRunBefore": 1795028810
+      "mustRunBefore": 1795028810,
+      "result": {
+        "checkedAt": "2026-11-18T17:13:30.919Z",
+        "tx": "0xffea4fd317503479d2c046a76ef2190758eb7453c634214e996971d11c902b4b",
+        "providerCredited": "400000",
+        "ticketOnChainStatus": "POSTED"
+      }
     },
     "M2": {
       "what": "unreported lock released after the settlement deadline",
@@ -69,7 +79,13 @@
       "exitId": "1",
       "requestTx": "0xf3c6b4cb812d146e7301b09dc5199edc7cd2ac3fd326c8037e77f0dcd7a62c10",
       "claimableAt": 1795039341,
-      "dueAt": "2026-11-18T22:02:51.000Z"
+      "dueAt": "2026-11-18T22:02:51.000Z",
+      "result": {
+        "checkedAt": "2026-11-18T22:08:32.446Z",
+        "tx": "0x34e6f9e96a2076c8b459f98f3d8950020ff05ee4ed6c7f828d63b4a17a3dcb42",
+        "payout": "11338850",
+        "challenged": "0"
+      }
     },
     "L2": {
       "what": "dispute auto-resolved after the provider did not respond within the evidence period",
@@ -80,7 +96,14 @@
       "claim": "500000",
       "bond": "100000",
       "evidenceDeadline": 1795078944,
-      "dueAt": "2026-11-19T09:02:54.000Z"
+      "dueAt": "2026-11-19T09:02:54.000Z",
+      "result": {
+        "checkedAt": "2026-11-19T15:41:29.135Z",
+        "tx": "0x424d41a83657c44e961c05e179b39638c3699db86d0266a6138a50f1f348d5ca",
+        "refunded": "500000",
+        "bondReturned": "100000",
+        "status": "AUTO_RESOLVED"
+      }
     }
   }
 }

@@ -1,93 +1,91 @@
 {
-  "recordedAt": "2026-11-18T08:01:59.075Z",
+  "recordedAt": "2026-11-19T17:23:57.665Z",
   "chainId": 84532,
   "steps": [
     {
       "name": "A provider registered on-chain with endpoint and X25519 key",
-      "at": "2026-11-18T07:54:15.969Z",
+      "at": "2026-11-19T17:13:36.812Z",
       "provider": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
       "endpoint": "http://127.0.0.1:4021",
       "pubKey": "0xecec4e80c4f765ad425f2d502e0d7ada8a307583e345e31f93b7e946516a4560",
-      "tx": "0x37b964c8ce10ca99ebd41a71909e918ce306255c1975b9be7a904c77e90ddd13",
-      "block": 60332933,
-      "stake": "10000000"
+      "already": true
     },
     {
       "name": "agent account funded with USDC only (no ETH)",
-      "at": "2026-11-18T07:56:30.775Z",
-      "agent": "0x9fcB45eaC6A5230823eBdC8Ae3c2B83962CC5d47",
-      "tx": "0x22d81719d6ba2b858594bcc2f2e5e3a543d18700fe2e14955c0df4199ce5a0e3"
+      "at": "2026-11-19T17:16:29.912Z",
+      "agent": "0x2729191042fdA51F5b281D590F7bf165AA042eB1",
+      "tx": "0xa820320b7b0775ea475b0ccb52efacdbd668a3dff42953ebf6ca9d43cceaf9c5"
     },
     {
       "name": "A agent discovered the provider from the on-chain Registry",
-      "at": "2026-11-18T07:56:36.104Z",
+      "at": "2026-11-19T17:16:30.608Z",
       "active": 2,
       "provider": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
       "stake": "10000000"
     },
     {
       "name": "B first call: quote → (top-up) → credential → session → encrypted call",
-      "at": "2026-11-18T07:59:44.424Z",
+      "at": "2026-11-19T17:20:03.015Z",
       "toppedUp": true,
       "timeline": [
         {
-          "ms": 1421,
+          "ms": 383,
           "step": "init"
         },
         {
-          "ms": 5327,
+          "ms": 689,
           "step": "discover"
         },
         {
-          "ms": 6113,
+          "ms": 900,
           "step": "quote"
         },
         {
-          "ms": 6796,
+          "ms": 1013,
           "step": "balance_low"
         },
         {
-          "ms": 12082,
+          "ms": 1576,
           "step": "topup_submitted"
         },
         {
-          "ms": 20575,
+          "ms": 3445,
           "step": "topup_confirmed"
         },
         {
-          "ms": 192793,
+          "ms": 212640,
           "step": "balance_ready"
         },
         {
-          "ms": 192893,
+          "ms": 212745,
           "step": "credential"
         },
         {
-          "ms": 193648,
+          "ms": 213100,
           "step": "call"
         }
       ],
-      "macaroonId": "b5a451c1-c86d-4c18-b6da-512b68425316",
+      "macaroonId": "54fd7d6e-b671-4023-8127-d10e5334b10b",
       "maxCap": "250000"
     },
     {
       "name": "C session reused for encrypted calls through a logging relay",
-      "at": "2026-11-18T07:59:44.973Z",
+      "at": "2026-11-19T17:20:03.340Z",
       "calls": [
         {
           "n": 1,
-          "elapsedMs": 745,
-          "totalMsIncludingSetup": 187542,
+          "elapsedMs": 348,
+          "totalMsIncludingSetup": 212206,
           "newSession": true
         },
         {
           "n": 2,
-          "elapsedMs": 29,
+          "elapsedMs": 36,
           "newSession": false
         },
         {
           "n": 3,
-          "elapsedMs": 28,
+          "elapsedMs": 39,
           "newSession": false
         }
       ],
@@ -96,18 +94,18 @@
     },
     {
       "name": "D provider reported usage and stored the settlement evidence",
-      "at": "2026-11-18T07:59:45.317Z",
+      "at": "2026-11-19T17:20:03.670Z",
       "actualAmount": "150000",
       "onChainStatus": "QUEUED"
     },
     {
       "name": "D settled on-chain by the gateway's batch poster",
-      "at": "2026-11-18T07:59:50.294Z",
-      "tx": "0x8f59d115c578d3b6438b9e51c374d054605f16a6df45fb67a310f1e89a698661"
+      "at": "2026-11-19T17:20:06.584Z",
+      "tx": "0x6d1acc983a110dc28b8b51e0164bc92754c7abe9693949ca7a5aa3c3853fa737"
     },
     {
       "name": "reconciled",
-      "at": "2026-11-18T08:01:59.074Z",
+      "at": "2026-11-19T17:23:57.662Z",
       "chainMismatches": 0,
       "userAvailable": "840000",
       "providerEarned": "150000"
@@ -121,12 +119,12 @@
   "summary": [
     {
       "provider": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
-      "macaroonId": "b5a451c1-c86d-4c18-b6da-512b68425316",
-      "macaroonIdHash": "0x0d242576469a562e07188f34aeb68c5b9b18caef33db54fc4b35fc7e2189675d",
+      "macaroonId": "54fd7d6e-b671-4023-8127-d10e5334b10b",
+      "macaroonIdHash": "0x5c0e43288f70a08ed3ac4e2705a3881317a1700f4654e3640b34be767e4c7eda",
       "calls": 3,
       "cumulativeAmount": "150000",
       "maxCap": "250000",
-      "expiresAt": 1794990583,
+      "expiresAt": 1795110602,
       "lastReceipt": true,
       "broken": null
     }

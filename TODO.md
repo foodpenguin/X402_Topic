@@ -1800,7 +1800,7 @@ L2 是唯一能在一次執行裡走完整條金流又能注入故障的層級�
   - `Backend/interop/` 有獨立的 `package.json`，版本精確鎖定 `@x402/core`、`@x402/evm`、`@x402/express`、`@x402/fetch` 2.28.0 與 viem 2.48.11。
   - 腳本 `run-local.mjs`，結果寫在 `results/local.json`。I1、I2、I3 都通過（見 21.2）。
 - [x] **X4-07 x402 相關文件**：介面設計 §10 依程式改寫（§10.4 為 exact 的規則與殘餘風險，§10.5 為相容性總結）；規格 §18；OpenAPI 的 `/x402/*`；前端 API 文件頁的說明。
-- [ ] **X4-08 測試網驗收（Base Sepolia）**：
+- [x] **X4-08 測試網驗收（Base Sepolia）**：2026-11-20 通過，見 §22。
   - 等伺服器上的 t03 跑完、soak 停下後，再把新程式部署到伺服器：先執行 `npm run db:migrate:deploy`，套用 0011。
   - 部署後，在 Base Sepolia 上跑三項：
     1. I1、I2 兩個情境。
@@ -1887,3 +1887,55 @@ I1、I2 都核對了三件事：付款人與收款人的 USDC 各剛好變動一
 | x06 | 12／12 |
 | x03、x05、e03 | 44／44 |
 | `interop/run-local.mjs` | I1、I2、I3 都通過 |
+
+## 22. 交付紀錄：斷電後重新部署與測試網全面回歸（2026-11-19～20）
+
+起因：2026-11-19 06:26:57 伺服器斷電（台電），18:54 恢復供電開機。斷電前 soak（`f200637`＋`1c2099a` 的程式）與 t03 watch 都在跑；同一天另在別處推上 `6aec645`（§21）。使用者決定：服務重架、更新到 `6aec645`、測試全部重跑。
+
+### 22.1 斷電的影響
+
+- **t03 在斷電前已完成 M1（01:13）與 L1（06:12）**，斷電只錯過 L2 的到期（17:02），L2 沒有 `mustRunBefore`，事後補跑即可。
+- PostgreSQL 的資料存在 named volume，crash recovery 後完好：Indexer 停在 06:28:40、已套用事件 133、死信 0、斷電前最後一次對帳（06:21）`consistent=true`；整晚的每小時結算正常進行（SETTLED 由 11 增為 26）。
+- Redis 開了 AOF，投影保住了：`scripts/rebuild-redis.js --verify` 4 個帳戶 0 筆差異，不需重建。
+- 開機後只有前端與 Cloudflare 通道由排程自動起來；Docker Desktop 與 soak 沒有。
+
+### 22.2 重新部署
+
+| 步驟 | 結果 |
+|---|---|
+| 啟動 Docker Desktop | 容器以 `unless-stopped` 自動起來，healthy |
+| `git merge --ff-only origin/FP`（`1c2099a` → `6aec645`） | 快轉；本地未提交的 `evidence/t03-timed.json`（斷電前 watch 寫的 M1、L1 結果）不受影響 |
+| `npm ci`（Backend、`Backend/interop`、frontend） | 完成 |
+| migration 0011 | 先以 `pg_dump -Fc` 備份到 `Backend/.soak/backup-before-0011-*.dump`（34 張表，被 git 忽略），再 `prisma migrate deploy`：12 個 migration，`RelayRequest_kind_valid` 含 `EXACT`，既有 18 筆 `RelayRequest` 不變 |
+| `npm test` | **271／271**；ABI 一致；OpenAPI 與路由一致（41 個端點） |
+| `npm run test:int` | 195 項，**194 通過，0 fail**，1 cancelled（`h01-harness-cleanup` 的既有問題，見 §19.5） |
+| 前端重新建置並上線 | `3cOJkPelz6YiM4EzNv25N` |
+
+### 22.3 測試網全面回歸（新程式，soak 停著時依序執行）
+
+| 腳本 | 結果 | 耗時 | 說明 |
+|---|---|---|---|
+| t03 check（L2） | **通過** | 9 分（第二次） | 第一次在 `env.sync` 的 25 分鐘上限前沒追完：斷電期間 Indexer 落後約 30 萬區塊（Base Sepolia 約每秒 5 個區塊），25 分鐘追了約 28 萬；進度存在資料庫，第二次接續追上。L2：`autoResolve` 全額退款 500,000、保證金 100,000 退還、`AUTO_RESOLVED`。**t03 五個情境全部完成**，最終對帳通過 |
+| t01 核心 | **通過** | 12.5 分 | E1～E4、E6（刻意注入的毒化事件 → 死信 → 重放）、E7（Redis 清空重建）、E8（`safe` 不可用 → degraded，不降級為 latest）；最終對帳無差異 |
+| t02 跨鏈入金 | **通過** | 19.6 分 | A Solver 墊付後報銷、B 快速轉帳直接入帳、C relayer 停機時使用者自行結算且 Gateway 不重送；跨鏈監看在新的掃描方式下 `lastError` 為 null |
+| t04 Gasless | **通過** | 24 分 | 代送入金、代送燒毀（Solver 墊付後 CCTP 報銷）、代送出金 6 秒確認；使用者兩條鏈都沒有自己送交易；鏈上差異 0 |
+| t05 Zap | **通過** | 26 分 | 跨鏈 zapAndBurn、同鏈 zapAndDeposit 各一筆交易完成；鏈上差異 0 |
+| t06 無頭代理 | **通過** | 10.6 分（第二次） | 第一次失敗，見 22.4。第二次以新的代理帳戶：帳本 0 → 只靠簽名的 Gasless 補 1 USDC → 憑證 → E2EE 會話 → 重用會話的呼叫 36～39 ms → 供應商回報 0.15 → 批次結算 → 鏈上差異 0 |
+| **t07 x402 互通（新增，X4-08）** | **通過** | 35 秒 | 見下表 |
+
+t07 的四個情境（Base Sepolia、真的 Circle USDC、不設 `spendControls`，每次 0.05 USDC）：
+
+| 情境 | 交易 | gas 由誰付 |
+|---|---|---|
+| I1 官方 `@x402/fetch` → 本專案供應商（facilitator = 本專案 Gateway） | `0xdf6b2aeedea05a43c23a877968df7681cff893498efbc3f8a711cbaea1bb181f` | 本專案代送者 `0x4b828b6f…` |
+| I2 本專案代理 `payExact` → 官方 `@x402/express`（facilitator = 本專案 Gateway） | `0x5175f3f922ae0c9cb860f9a6f22b56a3c2211872ed78f8a8fa802365185b9bfd` | 本專案代送者 |
+| I3 官方客戶端 → 只收 `settle402-batch` 的供應商 | — | 客戶端回報沒有符合的 scheme 並放棄，沒有資金移動 |
+| I4 官方客戶端 → 本專案供應商（facilitator = `https://x402.org/facilitator`） | `0x771307ff3112bfef54e8d43818167bf0f024d1e37e928961ad0a034ce31c29ed` | 官方 facilitator `0xd407e409…`（不是本專案） |
+
+每個付款情境都核對了付款人與收款人的錢包各剛好變動一次價格、付款人的 Vault 餘額不變；本專案 Gateway 只代送了 I1、I2 兩筆且都已確認，I4 沒有經過它。與本機版的差異：真實 USDC 的 EIP-712 domain 名稱是 `"USDC"`（本機 MockUSDC 是 `"USD Coin"`），I2 的 `extra.name` 依鏈上 `DOMAIN_SEPARATOR` 核對後填入。
+
+### 22.4 這一輪發現的測試流程問題
+
+- **續跑檔會讓重跑變成重放舊結果**：`test/testnet/util.js` 的 `runState().once(key)` 在狀態檔已有該 key 時直接取回舊結果，而各腳本通過後不會清掉狀態檔。重跑 t02、t04、t05、t06 前必須先把 `.state/t0N.json` 移開，否則送交易的步驟會被跳過、拿 11/18 的結果冒充新的驗收。本輪已把舊檔歸檔到 `.state/archive-20261118/`（被 git 忽略）。改善方向（未做）：腳本通過後自動歸檔狀態檔，或在開頭偵測「上一輪已通過」並要求明確的旗標才續跑。
+- **t06 的代理必須是全新帳戶**：沿用 `.state/t06-agent-key.json` 時，那個代理在帳本上還有上一輪的餘額（available 410,000、locked 262,000），「只靠簽名補錢」的前提不成立而失敗。重跑 t06 要連同代理金鑰一起歸檔；`t06-provider-e2ee.json` 則必須保留（soak 用它當供應商的 E2EE 金鑰，且鏈上登記的公鑰要一致）。失敗那一輪留下一張 LOCKED 憑證 `b0f0cda1…`（上限 0.25 USDC），結算期限 2026-11-20 05:42 後由到期流程釋放。
+- **斷電後 Indexer 的追趕時間**：Base Sepolia 約每秒 5 個區塊，停機 16 小時約落後 30 萬區塊，本機實測追趕速度約每秒 190 個區塊（`INDEXER_MAX_RANGE=2000`）。`env.sync` 的 25 分鐘上限不夠一次追完，但進度會保存，重跑即可接續。

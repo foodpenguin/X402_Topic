@@ -1,0 +1,79 @@
+{
+  "recordedAt": "2026-11-19T17:24:46.076Z",
+  "versions": {
+    "@x402/core": "2.28.0",
+    "@x402/evm": "2.28.0",
+    "@x402/express": "2.28.0",
+    "@x402/fetch": "2.28.0",
+    "viem": "2.48.11"
+  },
+  "network": "eip155:84532",
+  "price": "50000",
+  "scenarios": {
+    "I1": {
+      "ok": true,
+      "description": "official @x402/fetch client pays this project's provider (exact; facilitator = this gateway)",
+      "transaction": "0xdf6b2aeedea05a43c23a877968df7681cff893498efbc3f8a711cbaea1bb181f",
+      "blockNumber": 60936011,
+      "gasPaidBy": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d",
+      "payer": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "payTo": "0x29D0D97083476E1083b5Db8666CA96d557318AdD",
+      "amount": "50000",
+      "ms": 7569
+    },
+    "I2": {
+      "ok": true,
+      "description": "this project's agent (payExact) pays an official @x402/express server (facilitator = this gateway via HTTPFacilitatorClient)",
+      "transaction": "0x5175f3f922ae0c9cb860f9a6f22b56a3c2211872ed78f8a8fa802365185b9bfd",
+      "blockNumber": 60936049,
+      "gasPaidBy": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d",
+      "payer": "0x07b2ef9DcD309385A637cC117CF77c092c3E4464",
+      "payTo": "0x29D0D97083476E1083b5Db8666CA96d557318AdD",
+      "amount": "50000",
+      "ms": 2959
+    },
+    "I3": {
+      "ok": true,
+      "description": "official client facing a settle402-batch-only provider gives up without paying",
+      "outcome": {
+        "error": "Failed to create payment payload: No network/scheme registered for x402 version: 2 which comply with the payment requirements. {\"x402Version\":2,\"paymentRequirements\":[{\"scheme\":\"settle402-batch\",\"netw"
+      }
+    },
+    "I4": {
+      "ok": true,
+      "description": "official @x402/fetch client pays this project's provider; exact facilitator = https://x402.org/facilitator (not this gateway)",
+      "transaction": "0x771307ff3112bfef54e8d43818167bf0f024d1e37e928961ad0a034ce31c29ed",
+      "blockNumber": 60936082,
+      "gasPaidBy": "0xd407e409E34E0b9afb99EcCeb609bDbcD5e7f1bf",
+      "payer": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "payTo": "0x29D0D97083476E1083b5Db8666CA96d557318AdD",
+      "amount": "50000",
+      "ms": 1878
+    }
+  },
+  "addresses": {
+    "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
+    "relayer": "0x4b828b6f5BA898D54A3e890634B5a64Eabd0e92d",
+    "payTo": "0x29D0D97083476E1083b5Db8666CA96d557318AdD"
+  },
+  "relayRequests": [
+    {
+      "status": "CONFIRMED",
+      "txHash": "0xdf6b2aeedea05a43c23a877968df7681cff893498efbc3f8a711cbaea1bb181f",
+      "payer": "0x03763bb61c8601A90b96FAB960125E7A5fBC40a2",
+      "payTo": "0x29D0D97083476E1083b5Db8666CA96d557318AdD",
+      "amount": "50000",
+      "external": false
+    },
+    {
+      "status": "CONFIRMED",
+      "txHash": "0x5175f3f922ae0c9cb860f9a6f22b56a3c2211872ed78f8a8fa802365185b9bfd",
+      "payer": "0x07b2ef9DcD309385A637cC117CF77c092c3E4464",
+      "payTo": "0x29D0D97083476E1083b5Db8666CA96d557318AdD",
+      "amount": "50000",
+      "external": false
+    }
+  ],
+  "ok": true
+}
