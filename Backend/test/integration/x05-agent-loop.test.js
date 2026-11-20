@@ -174,8 +174,8 @@ test("發現：供應商的端點與加密公鑰取自鏈上的 Registry；未�
   assert.equal(reqs.x402Version, 2);
   const a = reqs.accepts[0];
   assert.deepEqual(
-    [a.scheme, a.network, a.payTo, a.asset, a.amount, a.extra.pricePerCall, a.extra.vault, a.extra.session.required],
-    ["batch-settlement", "eip155:31337", p.address, ethers.getAddress(env.manifest.contracts.usdc), CAP.toString(), PRICE.toString(), ethers.getAddress(ctx.vault), true]
+    [a.scheme, a.network, a.payTo, a.asset, a.amount, a.extra.pricePerCall, a.extra.suggestedCommitment, a.extra.vault, a.extra.session.required],
+    ["settle402-batch", "eip155:31337", p.address, ethers.getAddress(env.manifest.contracts.usdc), PRICE.toString(), PRICE.toString(), CAP.toString(), ethers.getAddress(ctx.vault), true]
   );
   assert.equal(a.extra.e2ee.publicKey, keys.publicKey);
   assert.equal((await fetch(providerUrl + "/health")).status, 200, "unpaid endpoints are unaffected");

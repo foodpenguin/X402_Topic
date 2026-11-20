@@ -108,7 +108,7 @@ graph TD
 | 合約 | Solver | `foundry/src/Solver.sol` | CCTP V2 墊付與報銷（D11 修訂）；入帳一律經 `Vault.depositFor`，不持有 Vault 角色 |
 | 合約 | DepositRouter、SourceRouter | `foundry/src/` | Gasless（EIP-3009）與 Zap 的周邊合約（D10 修訂、規格 §13、§14）；無 owner、不可升級、不持有 Vault 角色 |
 | 合約 | PaymentGateway | `foundry/src/PaymentGateway.sol` | 停用：`ROLE_PAYMENT_GATEWAY` 不授予（D10） |
-| Gateway | API | `Backend/src/api/` | `/v1` 下 42 條路徑（以 OpenAPI 為準；其中 `/x402/external-pay` 固定回 501）；簽發憑證（ECDSA 附署的 x402 v2 PaymentPayload）、帳本查詢、出金 proof、Gasless 代送、Zap 報價、跨鏈入金、x402 facilitator 端點 |
+| Gateway | API | `Backend/src/api/` | `/v1` 下 41 條路徑（以 OpenAPI 為準；2026-11-19 移除固定回 501 的 `/x402/external-pay`）；簽發憑證（ECDSA 附署的 x402 v2 PaymentPayload）、帳本查詢、出金 proof、Gasless 代送、Zap 報價、跨鏈入金、x402 facilitator 端點 |
 | Gateway | Indexer | `Backend/src/indexer/` | 預設用 `safe` 區塊，可設定為 `finalized`；生產環境不得用 `latest`，RPC 不支援時也不會自動降級（D20）；偵測重組；掃描進度與套用進度分開 |
 | Gateway | workers | `Backend/src/workers/` | 每小時有界批次結算（D19；交易重送狀態機見規格 §17）、到期、圈存回收、對帳、Exit 挑戰、outbox、Gasless 代送、跨鏈監看／墊付／轉送 |
 | 資料 | PostgreSQL、Redis | `Backend/prisma/`、`Backend/src/redis/` | PG 是權威帳本；Redis 是可重建的投影與限流（D8） |
@@ -143,11 +143,11 @@ graph TD
 | `ICrossChainSettlement`、見證者報銷（§2.4、§8） | 已移除；改為 CCTP V2 加 Solver 墊付（D11 修訂、規格 §12） |
 | WebSocket 事件（§7）、內部 webhook | 沒有實作；前端以 REST 輪詢 |
 | 「22 個端點」（§3） | 42 條路徑，以 OpenAPI 為準 |
-| x402 相容性結論（§10） | 已不成立：本專案的 `batch-settlement` 與官方 2026-05 合併的同名 scheme 內容不同，無法互通。見審查報告 `REVIEW_DOCS_X402_2026-11.md`（只在遠端分支 `origin/claude/lucid-thompson-gnaym6`，commit `77ba828`） |
+| x402 相容性結論（§10） | 2026-11-19（D23）：自訂 scheme 由 `batch-settlement` 改名為 `settle402-batch`（原名與官方 2026-05 合併的同名綁定撞名）；另支援 x402 標準 `exact`（Gateway facilitator、供應商中介層、代理）。v2 的「本專案即官方 batch-settlement 的 binding」結論不成立（審查報告 `REVIEW_DOCS_X402_2026-11.md`，遠端分支 `origin/claude/lucid-thompson-gnaym6`） |
 
 ### 0.5 部署與信任假設
 
-- 測試網：目標鏈 Base Sepolia（`chainId=84532`，部署區塊 47719129），來源鏈 Ethereum Sepolia（domain 0）與 Arbitrum Sepolia（domain 3；2026-11-18 起 Gateway 支援多條來源鏈，見規格 §12.10，Arbitrum Sepolia 尚未完成測試網驗收）。**目前部署的合約早於 2026-10-27 的修正**（FIX_PLAN 階段 3：Exit 挑戰釋放、雙簽補償、代送同意防重放），要重新部署才會反映；見 FIX_PLAN §7.6。
+- 測試網：目標鏈 Base Sepolia（`chainId=84532`，2026-11-18 重新部署，部署區塊 60264519，位址見 `foundry/deployments/84532.json`），來源鏈 Ethereum Sepolia（domain 0）與 Arbitrum Sepolia（domain 3；Gateway 支援多條來源鏈，見規格 §12.10）。這次部署已包含 2026-10-27 的合約修正（FIX_PLAN 階段 3：Exit 挑戰釋放、雙簽補償、代送同意防重放）；核心（t01）與代理（t06）驗收通過，兩條來源鏈的跨鏈入金、Gasless 與 Zap（t02、t04、t05）都已完成測試網驗收（Arbitrum Sepolia 的 t02 情境 C 是以相同步驟單獨重現），見 `TODO.md` §18「測試網部署與驗收（2026-11-18）」。Exit 挑戰釋放與雙簽補償沒有測試網驗收情境，只有合約與整合測試；需要真實等待的 t03 情境在這次部署只完成出金證明回收與圈存到期釋放（`TODO.md` §19.9）。上一次部署（區塊 47719129）的資金已取回，只剩兩個 provider 的 `completeUnstake` 要在 2026-11-25 之後執行；舊紀錄在 `foundry/deployments/archive/`。
 - 治理：單一 EOA owner，沒有 timelock（D17：測試網不部署），未經第三方審計。owner 可以升級、改派角色、更換附署者，等同能影響結算與 Exit；主網門檻見 TODO（TASK-SC-08、TASK-SC-12）。
 - 主網：尚未部署，也沒有主網部署工具。
 
@@ -525,7 +525,7 @@ SourceRouter（來源鏈）:
 
 **完整規格**: [Gateway_interface.yaml](./Gateway_interface.yaml)（OpenAPI 3.0.3，`info.version` 3.0.0；路徑與方法由 `npm run openapi:check` 與 `Backend/src/api/routes/index.js` 比對）
 
-> **狀態（2026-11-08 修訂）**：端點表由 v2 的 22 個改為目前 OpenAPI 的 **42 個路徑**（含一個固定回 501 的 `/x402/external-pay`）；下表只做分組摘要，端點的請求／回應格式一律以 YAML 為準。
+> **狀態（2026-11-08 修訂）**：端點表由 v2 的 22 個改為目前 OpenAPI 的 **41 個路徑**（2026-11-19 移除固定回 501 的 `/x402/external-pay`）；下表只做分組摘要，端點的請求／回應格式一律以 YAML 為準。
 > 認證方式、錯誤碼表已依程式更新。v2 的 `POST /disputes*` 寫入端點、`/admin/solvers*`、`/internal/webhook/*`、`/ws` 與
 > `GET /user/{addr}/macaroons/{id}/authorization` 已不存在（見下方「已移除」）。
 
@@ -539,7 +539,7 @@ SourceRouter（來源鏈）:
 | 使用者 | `GET /user/{address}/balance`、`POST /user/{address}/withdraw`、`GET /user/{address}/macaroons`、`GET /user/{address}/transactions`、`GET /user/{address}/exit` | 餘額（各分桶）、出金 proof（可要求 `relay: true` 由 Gateway 免費代送）、憑證與鏈上活動、Exit 紀錄 |
 | 供應商 | `GET /providers`、`GET /providers/{address}`、`GET /provider/{address}/balance`、`POST /provider/{address}/withdraw`、`GET /provider/{address}/macaroons` | 服務發現（鏈上註冊，依質押排序）、收益與可提領額、出金 proof |
 | 結算與爭議（唯讀） | `GET /settlements/{id}`、`GET /settlement/txs`、`GET /disputes`、`GET /disputes/{id}` | 一筆憑證的結算狀態與開爭議所需參數、Gateway 代送的結算交易、爭議鏡像 |
-| x402 facilitator | `GET /x402/supported`、`POST /x402/verify`、`POST /x402/settle`、`POST /x402/external-pay`（固定 501） | `batch-settlement` 的 capital-backed 綁定；`/settle` 不廣播交易，而是圈存並附署；不支援 `exact`（見 [§10](#10-x402-標準兼容設計)） |
+| x402 facilitator | `GET /x402/supported`、`POST /x402/verify`、`POST /x402/settle` | 依 `paymentRequirements.scheme` 分流：`settle402-batch`（舊名 `batch-settlement`）圈存並附署、不廣播交易；`exact` 代送 EIP-3009 轉帳（`X402_EXACT_ENABLED`；見 [§10](#10-x402-標準兼容設計)） |
 | 跨鏈入金 | `GET /crosschain/config`、`GET /crosschain/quote`、`POST /crosschain/deposits`、`GET /crosschain/deposits/{id}`、`GET /user/{address}/crosschain/deposits` | 規格 §12；不經手資金、不要求簽名；入帳只來自 Vault 的 `Deposit` 事件 |
 | Gasless | `GET /gasless/config`、`POST /gasless/deposit`、`POST /gasless/burn`、`GET /gasless/requests/{id}`、`GET /user/{address}/gasless/requests` | 規格 §13；未設定 `GASLESS_ENABLED=true` 時不提供 |
 | Zap | `GET /zap/config`、`GET /zap/quote` | 規格 §14；唯讀的設定與報價，交易由使用者自己送出 |
@@ -634,7 +634,7 @@ SourceRouter（來源鏈）:
 | 50000 | 500 | 內部錯誤 |
 | 50001 | 500 | Redis 連線失敗（限流不可用時寫入暫停） |
 | 50002 | 500 | 簽名服務不可用（保留：金鑰未設定時丟出一般錯誤，結果為 50000） |
-| 50003 | 501 | 功能停用（例如 `/x402/external-pay`、未啟用的 Gasless 出金） |
+| 50003 | 501 | 功能停用（例如未啟用的 Gasless 出金） |
 | 50301 | 503 | 鏈上狀態暫時不可用，資金操作暫停 |
 | 50302 | 503 | Indexer 有缺口或停滯，資金操作暫停 |
 
@@ -821,9 +821,9 @@ v1.2 的型別慣例（BigInt、Uuid、Timestamptz、複合唯一鍵、CHECK 約
 
 | Key | Type | TTL | 用途 |
 |-----|------|-----|------|
-| `{prefix}:acct:{address 小寫}` | Hash | 無 | 帳戶餘額快照（`version` 加各桶餘額、`disputeReserved`、`totalEarned`、`updatedAt`）；只有 `outboxWorker` 與重建／修復才寫入，且僅在 `version` 較新時覆寫（Lua `setSnapshotIfNewer`） |
-| `{prefix}:rl:{routeId}:{鍵 小寫}` | String（整數） | 窗口秒數（60） | 固定窗口限流計數（Lua `rateLimit`）；帶地址的請求同時計入地址桶與 IP 桶（IP 上限為路由上限 × 5） |
-| `{prefix}:alert:withdraw-window` | Sorted Set | 窗口長度 | 出金簽名額的滑動窗，只用於告警，不阻擋任何出金（Lua `withdrawWindow`；`Redis_key_struct.txt` 目前未列出此 key） |
+| `{prefix}:acct:{address 小寫}` | Hash | 無 | 帳戶餘額快照（`version` 加各桶餘額、`disputeReserved`、`totalEarned`、`updatedAt`）；只有 `outboxWorker` 與重建／修復才寫入，且僅在 `version` 較新時覆寫（Lua `setSnapshotIfNewer`，覆寫前先 DEL 整個 hash） |
+| `{prefix}:rl:{routeId}:{鍵 小寫}` | String（整數） | 窗口秒數（60） | 固定窗口限流計數（Lua `rateLimit`）；帶地址的請求同時計入地址桶與 IP 桶（IP 上限為路由上限 × 5）；簽名驗證後另以 `verified:{簽名者地址}` 桶再計一次（`rateLimiter.assertVerified`） |
+| `{prefix}:alert:withdraw-window` | Sorted Set | 窗口長度 | 出金簽名額的滑動窗，只用於告警，不阻擋任何出金（Lua `withdrawWindow`；見 `Redis_key_struct.txt` C 節） |
 
 讀取：`GET /user/{address}/balance`、`/provider/{address}/balance`、`/providers/{address}` 先讀快照，未命中時改讀 PG 並可回填。Redis 不可用時：GET 放行，POST 回 50001（沒有濫用防護時不簽發）。
 
@@ -1021,16 +1021,25 @@ sequenceDiagram
 
 ## 10. x402 標準兼容設計
 
-> **狀態（2026-11-08 修訂）**：**v2 的核心結論已不成立。** 依 2026-11 的審查報告（`REVIEW_DOCS_X402_2026-11.md`，位於分支 `origin/claude/lucid-thompson-gnaym6`，審查基準 FP `3c34640`；
-> 本次未重新查證官方規格，也未對目前 HEAD 重跑其互通測試）：官方 x402 在 2026-05-05 合併了 `batch-settlement` EVM 綁定，與本專案自訂的 `scheme: "batch-settlement"` 同名、同 network（`eip155:*`），
-> 內容完全不同（官方是逐通道的單向支付通道，本專案是 Vault 單一帳戶加鏈下圈存），兩邊**無法互通**。
-> 目前的定位：沿用 x402 v2 的傳輸外框與 facilitator 風格的端點，結算採自訂綁定，**不宣稱與官方 batch-settlement 相容**（`TODO.md` TASK-BE-08 的「相容範圍」一項亦尚未勾選）。
-> 審查報告建議改用獨立的 scheme 名稱（例如 `settle402-batch`）；截至本次修訂程式仍使用 `batch-settlement`（`Backend/src/core/credential.js`、`Backend/sdk/common/types.js` 的 `SCHEME`）。
+> **狀態（2026-11-19，D23）**：已照源碼改寫。相容範圍分三層：
+>
+> 1. **傳輸與 facilitator 介面**：採用 x402 v2（`x402Version: 2`、`PAYMENT-REQUIRED`／`PAYMENT-SIGNATURE`／`PAYMENT-RESPONSE`、
+>    `PaymentRequired.accepts[]`、`/x402/supported`、`/x402/verify`、`/x402/settle`）。
+> 2. **本專案的 scheme `settle402-batch`**：Vault 帳戶加鏈下圈存的自訂綁定，以 x402 的 scheme 擴充機制定義
+>    （規格：[x402_scheme_settle402_batch.md](x402_scheme_settle402_batch.md)）。2026-11-19 以前叫 `batch-settlement`，
+>    與官方 2026-05 合併的同名 EVM 綁定（逐通道的單向支付通道）撞名、語意不同而無法互通，所以改名；舊名在過渡期仍接受讀取
+>    （`Backend/src/core/credential.js`、`Backend/sdk/common/types.js` 的 `LEGACY_SCHEMES`）。
+> 3. **x402 標準 `exact` scheme（EIP-3009）**：Gateway 提供 facilitator（`src/x402/exact.js`，`X402_EXACT_ENABLED`）；
+>    供應商中介層可同時宣告 `exact`（`sdk/provider` 的 `exact` 選項）；代理以 `payExact()` 付款給任何接受 `exact` 的 x402 服務。
+>    `exact` 的款項直接從付款人轉給 `payTo`，不經過 Vault，沒有 Exit 與爭議保障。
+>
+> 互通驗證：本機以官方 npm 套件（`@x402/*`）對打的結果見 TODO §21；測試網驗收尚未執行（等伺服器的 soak 結束）。
+> 官方規格的引用以 coinbase/x402 main 分支 2026-11-19 的 `specs/x402-specification-v2.md` 與 `specs/schemes/exact/scheme_exact_evm.md` 為準。
 
-### 10.1 關鍵發現：本專案 = x402 `batch-settlement` 的一個 network binding（v2 結論，已不成立）
+### 10.1 `settle402-batch` 的結構（v2 曾稱為官方 batch-settlement 的 network binding，該結論已不成立）
 
-v2 當時（2026-07）的結論是「本專案架構即為 x402 `batch-settlement`（capital-backed）的 network binding」，並以下表對照 Commit → Accumulate → Redeem 與七項 binding 定義。
-該對照基於已過時的元件，且忽略了 2026-05 已合併的官方 EVM 綁定。現況：
+v2 當時（2026-07）的結論是「本專案架構即為 x402 `batch-settlement`（capital-backed）的 network binding」。該對照基於已過時的元件，
+且忽略了 2026-05 已合併的官方 EVM 綁定。本專案的 scheme 改名為 `settle402-batch` 後，下表描述的是這個自訂 scheme 本身的結構：
 
 | x402 階段 | v2 的對照 | 目前的實作 |
 |-----------|-----------|-----------|
@@ -1050,29 +1059,67 @@ v2 當時（2026-07）的結論是「本專案架構即為 x402 `batch-settlemen
 
 本專案額外提供標準未涵蓋的兩項能力：供應商質押擔保與鏈上爭議。
 
-### 10.2 Wire Format 差異表（v2 清單已完成，現況如下）
-
-v2 列出的「與 v2 不相容」項目（`x402Version` 數字、v2 標頭、`PaymentRequired` 結構、facilitator 三端點）**都已實作**：
+### 10.2 Wire format（2026-11-19 的源碼）
 
 | 項目 | 目前 |
 |------|------|
 | 版本欄位 | `x402Version: 2`（number） |
-| HTTP 標頭 | `PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE`（`sdk/common/types.js`）；本專案另有 `X402-SESSION`、`X402-VOUCHER`、`X402-RECEIPT`（非標準） |
-| `accepted` 欄位 | `scheme`、`network`（`eip155:{chainId}`）、`asset`、`payTo`、`amount`、`extra { vault, commitmentModel }` |
-| Facilitator 端點 | `GET /x402/supported`、`POST /x402/verify`（回 `{ isValid, invalidReason?, payer, commitmentId }`）、`POST /x402/settle`（不廣播交易，圈存並附署；`transaction` 恆為空字串；冪等） |
-| `exact` scheme | 不支援：`POST /x402/external-pay` 固定回 501（50003） |
+| HTTP 標頭 | `PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE`（`sdk/common/types.js`）；`settle402-batch` 的會話協議另有 `X402-SESSION`、`X402-VOUCHER`、`X402-RECEIPT`（非標準，只在本 scheme 使用） |
+| 402 的 `accepts[]` | 供應商中介層：`settle402-batch` 一項（`amount` = 單次價格；`extra { vault, commitmentModel, pricePerCall, suggestedCommitment, session, e2ee, gateway }`）；設定 `exact` 時再加一項 `{ scheme: "exact", amount: 單次價格, maxTimeoutSeconds, extra: { name, version } }` |
+| `PaymentPayload.accepted` | 客戶端選中的那一項。`settle402-batch`：Gateway 簽發時填圈存上限（不知道供應商的價格），代理以供應商 402 的那一項取代；驗證規則是 `0 < accepted.amount ≤ maxCap`。`accepted` 不在任何簽名內 |
+| `/x402/supported` | `kinds` 含 `settle402-batch`（開啟 exact 時另有 `exact`）；`signers[network]` 是附署者與 exact 代送者 |
+| `/x402/verify` | 只讀。回 `{ isValid, invalidReason?, payer?, extra? }`；`settle402-batch` 已簽發的憑證在 `extra.commitmentId` |
+| `/x402/settle` | `settle402-batch`：圈存並附署，不廣播交易，`transaction` 恆為空字串、不回 `amount`（圈存額在 `extensions.lockedAmount`）。`exact`：代送 `transferWithAuthorization`，見 §10.4 |
+| 舊名 | `batch-settlement` 在過渡期仍被當成 `settle402-batch` 接受（Gateway、供應商、代理三邊）；新產生的一律用新名 |
 
-審查報告列出的**現存**互通差異（引自該報告，未重新查證）：scheme 名稱撞名；402 的 `accepts[].amount` 是建議圈存額（價格 × 10）而不是每次請求的最高價格；
-`/x402/settle` 回應的 `amount` 為圈存額而不是本次費用，泛用工具可能誤判為「已付款」；Gateway 組出的 `accepted` 缺 `maxTimeoutSeconds`；`/verify` 多一個頂層 `commitmentId`。
+與官方規格仍不同、刻意保留的地方：
+
+- `settle402-batch` 的 `/settle` 是「圈存」而不是「轉帳」；價值在之後的批次結算上鏈時移轉。泛用的 x402 工具不認得這個 scheme，會略過它（不會誤用官方 batch-settlement 的語意，因為名稱已不同）。
+- `settle402-batch` 的憑證由客戶端先向 Gateway 取得（`/auth/macaroon`），不是由資源伺服器呼叫 `/settle` 產生；`/x402/settle` 的「未簽發」路徑保留給其他整合方式。
+- `exact` 只支援 `assetTransferMethod = eip3009` 與 EOA 簽名（D12）；`permit2`、`erc7710` 不支援。
 
 ### 10.3 服務發現：Registry vs Bazaar
 
 Registry 作為去中心化的服務發現層，與 Bazaar 的比較（定性描述）仍成立：Registry 是鏈上質押即註冊、Indexer 鏡像到 `GET /providers`，任何人可讀鏈上狀態自建索引；Bazaar 依 facilitator 編目。
 v2 建議的 `GET /providers?format=x402-bazaar` **沒有實作**。審查報告指出官方 Bazaar 目前的端點是 `/discovery/resources` 與 `/discovery/search`，由 402 的 `extensions.bazaar` 宣告，且不限於特定 facilitator（v2 文中的 `GET /list` 與「經 CDP facilitator 自動編目」已過時；引自審查報告）。
 
-### 10.4  無法相容的方向：作為 `exact` scheme 的付款方（含現存缺陷 F6）
+### 10.4 `exact` scheme（D23，2026-11-19）
 
-> **狀態**：F6 已處理（採方案 C）。介面中已沒有 `executeExternalPayment`；`PaymentGateway` 停用（D10）；`/x402/external-pay` 固定回 501。下文為歷史紀錄。
+三個方向，各自的信任與資金路徑：
+
+| 方向 | 實作 | 款項路徑 |
+|------|------|----------|
+| Gateway 當 facilitator | `src/x402/exact.js`、`src/workers/gaslessRelayer.js`（`RelayRequest.kind = EXACT`，migration `0011_x402_exact`） | 付款人錢包 → `payTo`，由 USDC 依付款人的 EIP-3009 簽名直接轉帳；Gateway 的代送者只付 gas |
+| 供應商宣告 exact | `sdk/provider` 的 `exact: { facilitatorUrl }`；facilitator 可以是本專案 Gateway，也可以是其他 x402 facilitator | 同上；供應商不需要 Vault |
+| 代理付款給外部服務 | `sdk/agent` 的 `payExact(url)`（`policy.exact.enabled`）；`call()` 遇到只接受 exact 的供應商也改用它 | 代理錢包 → 服務的 `payTo`（不是 Vault 餘額） |
+
+facilitator 的規則（`src/x402/exact.js`）：
+
+- verify（只讀）：還原簽名者必須是 `from`；`to == payTo`、`value ≥ amount`、金額在 `X402_EXACT_MIN/MAX_AMOUNT` 之內；以鏈上最新區塊時間檢查
+  `validAfter ≤ now < validBefore − X402_EXACT_MIN_VALIDITY_SECONDS`；`authorizationState` 未使用；餘額足夠；最後以代送者身分模擬
+  `transferWithAuthorization`。`requirements.extra.name／version` 有提供時必須與 USDC 的 domain 相同。鏈上讀取失敗回 `chain_unavailable`。
+  另檢查本服務的狀態（只讀）：這份授權已受理過回 `authorization_used`、付款人排隊中的 exact 請求達上限回 `payer_pending_limit`、
+  今天的預算用完回 `facilitator_budget_exhausted`。這些在 verify 就擋下，資源伺服器不會為一筆 settle 必定失敗的付款先執行服務。
+- settle：通過 verify 後以驗證後的付款人限流（每分鐘 10 次），在同一個 PG 交易內佔用每日預算（`RelayBudget`，kind = EXACT）並建立唯一的一列
+  （唯一鍵 `(chainId, kind, account, authNonce)`）。等待最多 `X402_EXACT_SETTLE_WAIT_MS`：確認回 `success: true`＋交易雜湊；已廣播未確認回
+  `settlement_pending`＋交易雜湊；尚未廣播回 `settlement_queued`。**一份授權只換一次交付**：只有建立那一列的 settle 回報結果，
+  同一份授權的其他 settle（重送或並行）回 `duplicate_settlement`（附該筆的交易雜湊），不會送第二筆交易，也不會讓第二個請求拿到內容。
+  排隊上限只算 exact 自己的請求，與 Gasless 的入金、燒毀、出金分開計算。
+- 送出與結案沿用 Gasless 的規則（規格 §13、§17）：先簽名保存再廣播、不加價、gas 價格過高暫停；別人以同一份簽名搶先送出時以 USDC 的
+  `AuthorizationUsed` 事件結案（`external`）；付款人自行取消（`AuthorizationCanceled`）時結案為 CANCELLED；重組掉的交易在 finality 核對後重送；
+  沒有上鏈的請求退回每日名額。
+- 不收手續費；Gateway 承擔 gas，所以以金額下限、限流與每日預算限制濫用。代送者沒有任何 Vault 角色，`PaymentGateway` 仍停用（D10）。
+
+供應商中介層的 exact 流程（x402 的 authorization flow）：facilitator `verify` → 執行服務並緩衝回應 → 服務成功（2xx／3xx）才 `settle` →
+settle 成功才送出內容並附 `PAYMENT-RESPONSE`；settle 失敗（含 `settlement_pending`）回 402、不交付內容。
+
+殘餘風險：`settlement_pending`／`settlement_queued` 時交易可能稍後確認，而這次請求沒有拿到內容；要取得內容必須簽新的授權再付一次
+（與官方 x402 的 authorization flow 相同）。代理的 `PAYMENT_REJECTED` 錯誤附有交易雜湊，可用來查證款項。
+
+### 10.4.1 歷史：作為 `exact` scheme 的付款方（含缺陷 F6）
+
+> **狀態**：F6 已處理（採方案 C）。`executeExternalPayment` 與 `/x402/external-pay` 都已移除（2026-11-19 前者早已移除，後者原本固定回 501）；
+> `PaymentGateway` 停用（D10）。下文為歷史紀錄。「Vault 不能當 exact 的付款方」仍成立：代理以 `payExact()` 付款時用的是自己錢包裡的 USDC，不是 Vault 餘額。
 > 另外，審查報告認為「USDC 的 `transferWithAuthorization` 不支援 ERC-1271」可能已過時（Circle FiatToken v2.2 為 EIP-3009 加了合約簽名驗證，Base 上實際版本未查證）；
 > 結論宜改為「需要重大的合約變更」而非「架構上不可能」。本專案目前只支援 EOA（D12）。
 
@@ -1100,15 +1147,18 @@ v2 建議的 `GET /providers?format=x402-bazaar` **沒有實作**。審查報告
 
 **採用方案 C**，F6／F7 同時修復（見 [§12.5](#125-f6f7-扣款無去向缺陷v20-已修復)）。
 
-### 10.5 相容性總結與行動項
+### 10.5 相容性總結（2026-11-19）
 
-| 角色 | 相容性（2026-11-08） | 備註 |
+| 角色 | 相容性 | 證據 |
 |------|--------|------|
-| **batch-settlement network binding**（核心定位） | **不相容官方綁定**（撞名且語意不同） | v2 的行動項「修 wire format、補 `/settle`／`/supported`」已完成，但不足以互通；建議改名（未做） |
-| **服務發現** | 需橋接，未做 | 見 §10.3 |
-| **`exact` scheme facilitator**（為他人結算） | 可加做，未做 | 獨立模組，與 Vault 無關；不在核心範圍 |
-| **`exact` scheme 付款方**（代付外部服務） | 不支援 | 方案 C；若未來支援需另行設計（D12 目前只支援 EOA） |
-| **`upto` scheme** | 可加做，未做 | 與現有憑證並行 |
+| 傳輸與 facilitator 介面 | 符合 x402 v2 | `sdk/common/types.js`、`src/api/routes/index.js`、OpenAPI；單元與整合測試 |
+| `settle402-batch`（核心） | 自訂 scheme，以 x402 擴充機制定義；不與官方 batch-settlement 互通（刻意） | [scheme 規格](x402_scheme_settle402_batch.md) |
+| `exact` facilitator | 已實作 | `test/unit/x402-exact.test.js`、`test/integration/x06-x402-exact.test.js` |
+| `exact` 資源伺服器（供應商） | 已實作 | `test/unit/sdk-exact.test.js` |
+| `exact` 客戶端（代理） | 已實作 | `test/unit/sdk-exact.test.js` |
+| 與官方 SDK 互通 | 本機對打結果見 TODO §21；測試網未驗收 | `Backend/interop/` |
+| 服務發現（Bazaar） | 未做 | §10.3 |
+| `upto`、`auth-capture` scheme | 未做 | — |
 
 ---
 
@@ -1140,7 +1190,7 @@ v2 建議的 `GET /providers?format=x402-bazaar` **沒有實作**。審查報告
 | F3 | 解質押可逃脫 Slash | 已修復（`completeUnstake` 爭議互鎖，[§2.1](#21-iregistry--供應商註冊與質押免審核)） | 仍有效並擴充：冷卻期滿、無進行中爭議、距最後一筆結算已過 `DISPUTE_WINDOW`（`Registry.completeUnstake`） |
 | F4 | UUPS 即時升級權 = 免信任後門 | 測試網暫緩；主網前置：timelock | **仍是限制**：測試網 owner 為單一 EOA、無 timelock（D17）；主網 timelock 延遲須至少為 Exit 窗口加結算寬限期，未部署。見 TODO TASK-SC-08、SC-12 |
 | F5 | 盤點備忘：出金簽署者輪換沒有事件；供應商公鑰強制 32 bytes | 已修復（低，只見於 `Refactor_Plan_Pure_Payment.md`） | 仍成立：`setWithdrawSigner` 發出 `WithdrawSignerUpdated`；`registerProvider` 的公鑰可省略（長度 0 或 32） |
-| F6 | `executeExternalPayment` 扣款但從未轉出 USDC | 已修復（方案 C 移除，[§10.4](#104--無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6)） | 仍成立：函式已移除；`PaymentGateway` 停用，`/x402/external-pay` 固定回 501 |
+| F6 | `executeExternalPayment` 扣款但從未轉出 USDC | 已修復（方案 C 移除，[§10.4](#1041-歷史作為-exact-scheme-的付款方含缺陷-f6)） | 仍成立：函式已移除；`PaymentGateway` 停用；`/x402/external-pay` 已於 2026-11-19 移除 |
 | F7 | `deductGasFromBalance` 扣款無去向 | 已修復（改用 `debitUserToTreasury`，[§12.5](#125-f6f7-扣款無去向缺陷v20-已修復)） | 路徑停用：`ROLE_PAYMENT_GATEWAY` 不授予；`debitUserToTreasury` 仍在 Vault 但無人可呼叫 |
 | F8 | 爭議凍結標記併發覆蓋 | 已修復（Key P 改為 Set，[§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復)） | 不再適用：Redis 凍結 Set 已隨熱帳本移除；改為鏈上對供應商保留爭議金額（`Vault.reserveDisputeAmount`） |
 | F9 | `Solver.confirmReimbursement` 可被任意人掏空 | 已修復（見證者授權＋冪等＋金額鎖定，[§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復)） | 不再適用：舊合約與見證者角色已移除；新 `Solver` 的報銷由 Circle 的證明驅動（規格 §12） |
@@ -1745,7 +1795,7 @@ Events: ExitRequested、ExitChallenged、ExitChallengeRecorded、ChallengeReleas
 | F3 | 解質押可逃脫 Slash | 中 | 已修復 | 仍有效並擴充 | [§2.1](#21-iregistry--供應商註冊與質押免審核) |
 | F4 | UUPS 即時升級權 = 免信任後門 | 高（主網前置） | 測試網階段暫緩 | **仍是限制**（D17） | [§12.0](#120-風險處理狀態總覽v20-更新) |
 | F5 | 出金簽署者輪換沒有事件；供應商公鑰強制 32 bytes | 低 | 已修復 | 仍成立（`WithdrawSignerUpdated` 事件；公鑰可省略） | [`Refactor_Plan_Pure_Payment.md`](Refactor_Plan_Pure_Payment.md) 的 F5 |
-| F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC | 高（資損） | 已修復（移除整個函式） | 仍成立；`PaymentGateway` 停用 | [§10.4](#104--無法相容的方向作為-exact-scheme-的付款方含現存缺陷-f6) |
+| F6 | `executeExternalPayment` 扣使用者餘額但從未轉出 USDC | 高（資損） | 已修復（移除整個函式） | 仍成立；`PaymentGateway` 停用 | [§10.4](#1041-歷史作為-exact-scheme-的付款方含缺陷-f6) |
 | F7 | `deductGasFromBalance` 扣款無去向，資金滯留 Vault 成帳外盈餘 | 高（資損） | 已修復（改用 `debitUserToTreasury`） | 路徑停用（角色不授予） | [§12.5](#125-f6f7-扣款無去向缺陷v20-已修復) |
 | F8 | 爭議凍結標記為 String 只存單一 disputeId，多筆併發時後者覆蓋前者 | 中 | 已修復（Key P 改為 Set） | 不再適用（Redis 凍結 Set 已移除） | [§12.6](#126-f8-爭議凍結標記併發缺陷v20-已修復) |
 | F9 | `Solver.confirmReimbursement` 無存取控制、無冪等、金額不設限，可掏空合約 | **嚴重** | 已修復（見證者授權＋intent 級冪等＋金額鎖定） | 不再適用（舊合約與見證者角色已移除；新 Solver 見 §2.5） | [§12.7](#127-f9-solver-報銷函式可被任意人掏空嚴重v20-已修復) |
@@ -1761,7 +1811,7 @@ Events: ExitRequested、ExitChallenged、ExitChallengeRecorded、ChallengeReleas
 | F19 | 結算批次毒化與 Exit 競態 | 中 | 規劃中 | v3 已實作 | Defect_Fix_Plan.md §2.4；規格 §3 |
 | F20 | 爭議金額未綁定實際結算額 | 高 | 規劃中 | v3 已實作 | Defect_Fix_Plan.md §2.5；規格 §6.1 |
 
-「v3 已實作」的依據是文件開頭的 F16～F20 對照表所列的合約測試與整合測試，以及之後在 Base Sepolia 的 t01～t06 驗證；測試網部署的合約版本是否已含 2026-10-27 之後的修正，見 [§0.5](#05-部署與信任假設)。
+「v3 已實作」的依據是文件開頭的 F16～F20 對照表所列的合約測試與整合測試，以及之後在 Base Sepolia 的 t01～t06 驗證；2026-11-18 的測試網部署已含 2026-10-27 的合約修正，驗收範圍見 [§0.5](#05-部署與信任假設)。
 
 ### 15.3 貫穿全部缺陷的根因
 
@@ -1921,7 +1971,7 @@ Gateway 在線:
 | WebSocket Hub（§7） | 不再規劃；前端以 REST 輪詢 |
 | `POST /exit/prepare` 與 Exit 事件推播 | 未實作；`GET /user/{address}/exit` 與主控台 Exit 頁已存在 |
 | 整合測試 | 已有：`Backend/test/integration/` 的 e01～e14、x01～x05 等（需 Docker 的 PostgreSQL／Redis 與 anvil），以及 Base Sepolia 的 `Backend/test/testnet/t01～t06`。更長時間運轉、較高流量與公開 RPC 每日額度仍未驗證（Runbook §6） |
-| `/x402/external-pay` | 未移除；固定回 501（50003） |
+| `/x402/external-pay` | 2026-11-19 移除（原本固定回 501）；x402 `exact` 改由 `/x402/verify`、`/x402/settle` 提供（D23） |
 | 主網 | 尚未部署，也沒有主網部署工具；前置條件：timelock、KMS／HSM 金鑰管理、UUPS storage layout 與資料遷移（TASK-SC-08、SC-12、BE-13）、外部審計 |
 
 ### 15.11 剩餘風險
@@ -1936,11 +1986,11 @@ Gateway 在線:
 | 報銷見證者信任假設 | 已消除 | 見證者角色已移除；改為依賴 Circle 的證明（外部信任，規格 §12.8） |
 | Redis HA／AOF | 降為可用性要求 | Redis 不再是熱帳本；只影響投影延遲與限流（Redis 不可用時寫入端點暫停） |
 | 挑戰服務為單點 | 營運要求 | 只在 Gateway 於 Exit 發起很久之後仍簽發憑證的例外情境才需要挑戰；一般債務在領取前即可上鏈 |
-| RPC 單點與 `safe` 延遲 | 可用性 | RPC 錯誤時資金操作 fail-closed；公開 Base Sepolia RPC 的 `safe` 落後 head 數十秒至 8 分鐘（規格 §12.8），帳本入帳因此延遲 |
+| RPC 可用性與 `safe` 延遲 | 可用性 | 可設定備援端點：送交易固定走主要端點，區塊掃描每輪固定用同一個端點、出錯才冷卻並換下一個（規格 §10）；RPC 錯誤時資金操作 fail-closed；公開 Base Sepolia RPC 的 `safe` 落後 head 約 600～1100 個區塊（約 20～37 分鐘，2026-11-18 實測；規格 §12.8），帳本入帳因此延遲 |
 | Gateway 附署可拒簽新憑證 | 無須許可的例外 | 使用者取不到新憑證時只能入金後 Exit 或提領；供應商註冊不受影響 |
 | 供應商承擔無法上鏈的損失（D22） | 設計取捨 | 已回報但過了結算期限仍無法上鏈者，鏈下收入被沖銷 |
 | 爭議保留額不阻擋已附署圈存的結算 | 殘餘風險 | 規格 §6.3；由質押與曝險上限界定 |
-| 測試網合約版本落後 | 部署事實 | 目前部署早於 2026-10-27 的修正，需重新部署才反映（[§0.5](#05-部署與信任假設)） |
+| 測試網合約版本 | 部署事實 | 2026-11-18 重新部署（區塊 60264519），已含 2026-10-27 的修正；Exit 挑戰釋放與雙簽補償尚未在測試網驗證（[§0.5](#05-部署與信任假設)） |
 | F11 無 `__gap` | 低 | 主網原地升級前須通過 storage layout 檢查（D21） |
 | 合約外部審計 | 待辦 | 本報告為內部審計，主網前應委外專業審計 |
 | ~~`_findMacaroonByBytes32` 為線性掃描~~ | 已消除 | v3 的 `MacaroonTicket.macaroonIdHash` 為唯一索引欄位，爭議不再由 Gateway 查詢憑證 |

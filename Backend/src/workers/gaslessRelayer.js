@@ -5,6 +5,7 @@
 //   DEPOSIT   DepositRouter.depositWithAuthorization   USDC 依使用者的 EIP-3009 簽名轉給 Router，扣手續費後存入 Vault
 //   BURN      SourceRouter.burnWithAuthorization       同上，扣手續費後在來源鏈燒毀（之後的流程同一般跨鏈入金）
 //   WITHDRAW  Vault.userWithdrawFor／providerWithdrawFor  既有的 WithdrawProof 加上帳戶對出金請求的簽名；款項只付給帳戶本人
+//   EXACT     USDC.transferWithAuthorization              x402 exact（D23）：付款人簽名的轉帳，款項直接轉給 payTo，不經過 Vault
 //
 // 每筆請求的處理一律先讀鏈上的「是否已使用」（與同一輪讀到的區塊高度一致地讀取）：
 //   DEPOSIT／BURN：USDC.authorizationState(from, nonce)；WITHDRAW：Vault.isNonceUsed(account, nonce)
@@ -310,7 +311,8 @@ async function resolveConsumed(prisma, r) {
   }
   const head = await gasless.latestBlock(r);
   if (!head) return "unknown";
-  const ev = await gasless.findRelayEvent(r, r, head.number);
+  // EXACT 沒有 Router：以 USDC 的 AuthorizationUsed 事件找出使用這份授權的交易（任何人都能以同一份簽名送出）
+  const ev = r.kind === KIND.EXACT ? await gasless.findAuthorizationUsed(r, head.number) : await gasless.findRelayEvent(r, r, head.number);
   if (ev === null) return "unknown";
   if (ev) {
     return confirm(prisma, r, {
@@ -361,8 +363,20 @@ async function processTransfer(prisma, r, parked) {
     return "skipped";
   }
 
-  const router = gasless.getRouter(r, relayer);
   const p = r.params;
+  if (r.kind === KIND.EXACT) {
+    // 付款人簽名的轉帳：收款方（beneficiary = payTo）、金額、期限與 nonce 都在簽名內，代送者不能更改
+    const usdc = new ethers.Contract(t.usdc, gasless.getUsdc(r).interface, relayer);
+    return queueOf(r)(async () => {
+      const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
+      if (!fresh || fresh.status !== "QUEUED") return "skipped";
+      if ((await consumed(r)) !== false) return "unknown";
+      return send(prisma, fresh, relayer, () =>
+        usdc.transferWithAuthorization.populateTransaction(r.account, r.beneficiary, r.amount, r.validAfter, r.validBefore, r.authNonce, p.v, p.r, p.s)
+      );
+    });
+  }
+  const router = gasless.getRouter(r, relayer);
   const auth = { from: r.account, amount: r.amount, validAfter: r.validAfter, validBefore: r.validBefore, v: p.v, r: p.r, s: p.s };
   return queueOf(r)(async () => {
     // 排隊期間可能已被別人送出，或另一個行程已經送出
@@ -532,7 +546,7 @@ async function verifyFinality(prisma) {
 }
 
 async function runOnce() {
-  if (!config.gasless.enabled) return { disabled: true };
+  if (!config.gasless.enabled && !config.x402.exact.enabled) return { disabled: true };
   const prisma = getPrisma();
   const out = { confirmed: 0, external: 0, pending: 0, unknown: 0, skipped: 0, rejected: 0, expired: 0, cancelled: 0, errors: 0, finalized: 0, reopened: 0 };
   try {
@@ -548,6 +562,8 @@ async function runOnce() {
   const lanes = [
     { key: KIND.WITHDRAW, where: { kind: KIND.WITHDRAW }, ref: KIND.WITHDRAW },
     { key: KIND.DEPOSIT, where: { kind: KIND.DEPOSIT }, ref: KIND.DEPOSIT },
+    // x402 exact（D23）：與入金同在目標鏈、共用代送者金鑰與佇列
+    { key: KIND.EXACT, where: { kind: KIND.EXACT }, ref: KIND.EXACT },
   ];
   // 代送燒毀：每條來源鏈一批（含設定已移除 Router 的舊請求所在的鏈，那些請求會被略過、不會被送出）
   const burnChains = await prisma.relayRequest.findMany({ where: { kind: KIND.BURN, status: { in: OPEN } }, distinct: ["chainId"], select: { chainId: true } });

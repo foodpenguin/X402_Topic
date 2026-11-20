@@ -24,12 +24,25 @@ const { shortMessage } = require("../../sdk/common/redact");
 const crosschain = require("../crosschain");
 const { makeReadiness, SourceMismatch } = require("../crosschain/readiness");
 
-const KIND = { DEPOSIT: "DEPOSIT", BURN: "BURN", WITHDRAW: "WITHDRAW" };
+// EXACT：x402 標準 `exact` scheme 的代送（D23）。使用者簽 USDC 的 TransferWithAuthorization，款項直接轉給 payTo，
+// 不經過 Router 或 Vault；與入金同在目標鏈、共用代送者金鑰。驗證與受理見 src/x402/exact.js
+const KIND = { DEPOSIT: "DEPOSIT", BURN: "BURN", WITHDRAW: "WITHDRAW", EXACT: "EXACT" };
 const coder = ethers.AbiCoder.defaultAbiCoder();
 
 // 與合約相同的常數（DepositRouter.DEPOSIT_TAG、SourceRouter.BURN_TAG）；一致性在啟動時以鏈上的 view 核對
 const DEPOSIT_TAG = ethers.id("x402.DepositRouter.depositWithAuthorization");
 const BURN_TAG = ethers.id("x402.SourceRouter.burnWithAuthorization");
+
+const TRANSFER_TYPES = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+};
 
 const RECEIVE_TYPES = {
   ReceiveWithAuthorization: [
@@ -75,6 +88,7 @@ function enabled(kind) {
   if (kind === KIND.DEPOSIT) return config.gasless.deposit;
   if (kind === KIND.BURN) return config.gasless.burn;
   if (kind === KIND.WITHDRAW) return config.gasless.withdraw;
+  if (kind === KIND.EXACT) return config.x402.exact.enabled;
   return config.gasless.enabled;
 }
 
@@ -204,6 +218,46 @@ async function recoverAuthorizer(k, { from, amount, validAfter, validBefore, non
   if (!domain) return null;
   const value = { from, to: target(k).router, value: amount, validAfter, validBefore, nonce };
   return ethers.verifyTypedData(domain, RECEIVE_TYPES, value, signature);
+}
+
+/**
+ * 還原 TransferWithAuthorization 的簽署者（x402 exact；EOA，D12）。domain 未知時為 null；簽名格式錯誤時拋錯。
+ * 與 ReceiveWithAuthorization 不同，`to` 是使用者簽名指定的收款方，不是 Router。
+ * @returns {Promise<string|null>}
+ */
+async function recoverTransferAuthorizer({ from, to, value, validAfter, validBefore, nonce }, signature) {
+  const domain = await getUsdcDomain(KIND.EXACT);
+  if (!domain) return null;
+  return ethers.verifyTypedData(domain, TRANSFER_TYPES, { from, to, value, validAfter, validBefore, nonce }, signature);
+}
+
+/**
+ * x402 exact：這份授權是否由某筆交易使用（USDC 的 AuthorizationUsed 事件）。
+ * 回傳 { txHash, blockNumber, relayer }（relayer 是送出交易的地址）、false（範圍內沒有）或 null（未知）。
+ * 找不到 AuthorizationUsed 而授權已是「已使用」狀態時，代表使用者在代幣合約上取消了（AuthorizationCanceled）。
+ */
+async function findAuthorizationUsed(r, toBlock) {
+  const t = target(KIND.EXACT);
+  const iface = getUsdc(KIND.EXACT).interface;
+  const ev = iface.getEvent("AuthorizationUsed");
+  // topics 明確組出（ethers v6 的 contract.filters.X() 是延遲求值的物件，不能直接展開當 getLogs 的參數）
+  const topics = [ev.topicHash, ethers.zeroPadValue(r.account, 32), r.authNonce];
+  return _read("findAuthorizationUsed", async () => {
+    for (let from = Number(r.fromBlock); from <= toBlock; from += config.indexer.maxRange) {
+      const logs = await t.provider.getLogs({ address: t.usdc, topics, fromBlock: from, toBlock: Math.min(toBlock, from + config.indexer.maxRange - 1) });
+      // 再以解析結果核對一次（節點不一定依 topics 過濾）
+      const l = logs.find((x) => {
+        const p = iface.parseLog({ topics: [...x.topics], data: x.data });
+        return p && p.name === "AuthorizationUsed" && ethers.getAddress(p.args.authorizer) === ethers.getAddress(r.account) && p.args.nonce.toLowerCase() === r.authNonce;
+      });
+      if (l) {
+        const tx = await t.provider.getTransaction(l.transactionHash);
+        if (!tx) throw new Error(`transaction ${l.transactionHash} not available`);
+        return { txHash: l.transactionHash.toLowerCase(), blockNumber: l.blockNumber, relayer: ethers.getAddress(tx.from) };
+      }
+    }
+    return false;
+  });
 }
 
 // ── 鏈上讀取（未知為 null）──────────────────
@@ -421,6 +475,12 @@ async function verifyDeployment() {
     out.withdrawRelay = true;
   }
 
+  // x402 exact（D23）：部署鏈的 USDC 必須支援 EIP-3009，且 domain 可由 name／version／chainId 重建
+  if (config.x402.exact.enabled) {
+    if (!(await getUsdcDomain(KIND.EXACT))) problems.push(`x402 exact：無法取得 USDC ${config.chain.contracts.usdc} 的 EIP-712 domain（代幣不支援 EIP-3009，或 RPC 無法讀取）`);
+    else out.x402Exact = true;
+  }
+
   if (problems.length > 0) throw new Error(`Gasless／Zap 部署核對失敗:\n  - ${problems.join("\n  - ")}`);
   return out;
 }
@@ -428,6 +488,9 @@ async function verifyDeployment() {
 module.exports = {
   KIND,
   RECEIVE_TYPES,
+  TRANSFER_TYPES,
+  recoverTransferAuthorizer,
+  findAuthorizationUsed,
   reset,
   enabled,
   target,

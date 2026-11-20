@@ -19,15 +19,15 @@ const abis = require("./abis");
 //                      送交易與一切資金判斷都用它：txpool 的規則（nonce、收據、交易池、加價）
 //                      依「同一個節點的一致視角」設計與測試，交易池與 pending nonce 是節點各自的。
 //
-//   getReadProvider()  有備援端點時是 ethers.FallbackProvider；只給 Indexer 與跨鏈監看的區塊掃描。
-//                      FallbackProvider 每次呼叫會在多個節點間切換或同時送出，對掃描是安全的
-//                      （safe 標籤＋log 與區塊標頭的 blockHash 一致性核對，節點不一致只會變成重試），
-//                      但不能放在送交易的路徑上：廣播會同時送給所有節點、全部失敗時只挑其中一個
-//                      錯誤拋出，交易池查詢也可能問到從沒看過這筆交易的節點。
+//   pickScanEndpoint() 只給 Indexer 的區塊掃描：每一輪固定用同一個端點（平常是主要端點），
+//                      該端點在一輪中出 RPC 錯誤時由 markScanFailure() 讓它冷卻，下一輪改用下一個端點。
+//                      2026-11-19 以前這裡是 ethers.FallbackProvider（每個請求各自挑節點），
+//                      落後的備援節點可能對 getLogs 回空結果而漏掉事件；理由見 ./scanEndpoints.js。
 let _provider = null;
-let _readProvider = null;
+const { ScanEndpoints } = require("./scanEndpoints");
+const _scan = new ScanEndpoints(() => getEndpoints(), { cooldownMs: config.chain.rpcScanCooldownMs });
 // 每個端點各自的 JsonRpcProvider。_endpoints[0].provider 就是 _provider；
-// 核對 chainId 時逐一問節點（FallbackProvider 沒有 send()，而且只會問到其中一個端點）
+// 核對 chainId 時逐一問節點
 let _endpoints = [];
 const _contracts = {};
 
@@ -56,23 +56,18 @@ function getProvider() {
 }
 
 /**
- * 區塊掃描用：有備援端點時是 FallbackProvider（quorum 1、依設定順序的 priority，平常只打主要端點，
- * 逾時或被節流才換下一個）；只有一個端點時就是 getProvider() 本身。只能用在唯讀掃描（見檔頭的說明）。
+ * 區塊掃描用：這一輪要用的端點 { index, provider, url }（provider 是該端點自己的 JsonRpcProvider）。
+ * 一輪內所有掃描讀取都必須用同一個 provider；只能用在唯讀掃描（見檔頭的說明）。
+ * 沒有設定 RPC 時為 null。只有一個端點時永遠是主要端點，行為與單一 provider 相同。
  */
-function getReadProvider() {
+function pickScanEndpoint() {
   if (config.chain.rpcUrls.length === 0) return null;
-  if (!_readProvider) {
-    const eps = _ensureEndpoints();
-    _readProvider =
-      eps.length === 1
-        ? getProvider()
-        : new ethers.FallbackProvider(
-            eps.map((e, i) => ({ provider: e.provider, priority: i + 1, stallTimeout: config.chain.rpcStallTimeoutMs, weight: 1 })),
-            config.chain.chainId,
-            { quorum: 1 }
-          );
-  }
-  return _readProvider;
+  return _scan.pick();
+}
+
+/** 這一輪用的端點出了 RPC 錯誤：冷卻 RPC_SCAN_COOLDOWN_MS，下一輪改用下一個端點 */
+function markScanFailure(picked) {
+  _scan.fail(picked);
 }
 
 /** 目前設定的每個端點：[{ url, provider }]。provider 是該端點自己的 JsonRpcProvider */
@@ -82,12 +77,10 @@ function getEndpoints() {
 
 /** 測試用：更換 RPC（例如切到故障注入代理）後重建連線 */
 function resetProvider() {
-  // 每個端點各自銷毀；FallbackProvider 也銷毀（它會再銷毀一次底下的端點，重複呼叫無害）
   for (const e of _endpoints) e.provider.destroy();
-  if (_readProvider) _readProvider.destroy();
   _provider = null;
-  _readProvider = null;
   _endpoints = [];
+  _scan.reset();
   for (const k of Object.keys(_contracts)) delete _contracts[k];
 }
 
@@ -104,7 +97,7 @@ function endpointLabel(url) {
  * 逐一問每個端點的節點：「你實際上是哪條鏈」（原始 eth_chainId）。
  *
  * 不能改用 provider.getNetwork()：provider 設了 staticNetwork，它直接回傳設定值、不會問節點，
- * 核對會變成恆真。也不能只問 FallbackProvider：它沒有 send()，而且只會問到其中一個端點。
+ * 核對會變成恆真。
  *
  * 多端點時每一個都要核對 —— 備援清單裡混進錯鏈的網址，平常用不到所以不會被發現，
  * 主要端點一掛就會在不知情的情況下開始讀錯的鏈。
@@ -236,7 +229,7 @@ function getSettlementFeeBps(opts) {
  */
 async function getFinalityBlocks(provider = getProvider()) {
   // provider 預設是主要端點（gasless 用它判斷代送的 finality，屬於資金判斷）；
-  // Indexer 的掃描傳入 getReadProvider()
+  // Indexer 的掃描傳入這一輪的掃描端點（pickScanEndpoint().provider）
   if (!provider) throw new Error("RPC 未設定");
   const head = await provider.getBlockNumber();
   const tag = config.indexer.finality;
@@ -384,7 +377,8 @@ function getParams() {
 
 module.exports = {
   getProvider,
-  getReadProvider,
+  pickScanEndpoint,
+  markScanFailure,
   getEndpoints,
   checkEndpointChainIds,
   endpointLabel,

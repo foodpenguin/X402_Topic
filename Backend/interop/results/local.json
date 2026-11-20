@@ -1,0 +1,61 @@
+{
+  "startedAt": "2026-11-19T09:54:51.684Z",
+  "versions": {
+    "@x402/core": "2.28.0",
+    "@x402/evm": "2.28.0",
+    "@x402/express": "2.28.0",
+    "@x402/fetch": "2.28.0",
+    "viem": "2.48.11"
+  },
+  "scenarios": {
+    "I1": {
+      "ok": true,
+      "description": "official @x402/fetch client pays this project's provider (exact; facilitator = this gateway)",
+      "transaction": "0xbf2d26b427b8d5cdf332a87f26ff93aeaac1b1db8cf12edfff1c5e75496e9d94",
+      "payer": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payTo": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+      "amount": "50000",
+      "paymentResponse": {
+        "success": true,
+        "transaction": "0xbf2d26b427b8d5cdf332a87f26ff93aeaac1b1db8cf12edfff1c5e75496e9d94",
+        "network": "eip155:31337",
+        "payer": "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+      }
+    },
+    "I2": {
+      "ok": true,
+      "description": "this project's agent (payExact) pays an official @x402/express server (facilitator = this gateway via HTTPFacilitatorClient)",
+      "transaction": "0xc36a7712746e79b86603fc8f3cd3ce9996581af1168562dbb1613fd002f959db",
+      "payer": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payTo": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "50000"
+    },
+    "I3": {
+      "ok": true,
+      "description": "official client facing a settle402-batch-only provider gives up without paying",
+      "outcome": {
+        "error": "Failed to create payment payload: No network/scheme registered for x402 version: 2 which comply with the payment requirements. {\"x402Version\":2,\"paymentRequirements\":[{\"scheme\":\"settle402-batch\",\"network\":\"eip155:31337\",\"asset\":\"0x5FbDB2315678afecb367f032d93F642f64180aa3\",\"payTo\":\"0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc\",\"amount\":\"50000\",\"maxTimeoutSeconds\":600,\"extra\":{\"vault\":\"0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9\",\"commitmentModel\":\"capital-backed\",\"pricePerCall\":\"50000\",\"suggestedCommitment\":\"500000\",\"session\":{\"required\":true},\"e2ee\":null,\"gateway\":null}}],\"x402Versions\":[2],\"networks\":[\"eip155:*\"],\"schemes\":[\"exact\"]}"
+      }
+    }
+  },
+  "relayRequests": [
+    {
+      "status": "CONFIRMED",
+      "txHash": "0xbf2d26b427b8d5cdf332a87f26ff93aeaac1b1db8cf12edfff1c5e75496e9d94",
+      "payer": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payTo": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+      "amount": "50000",
+      "external": false
+    },
+    {
+      "status": "CONFIRMED",
+      "txHash": "0xc36a7712746e79b86603fc8f3cd3ce9996581af1168562dbb1613fd002f959db",
+      "payer": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payTo": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "50000",
+      "external": false
+    }
+  ],
+  "ok": true,
+  "finishedAt": "2026-11-19T09:54:59.444Z"
+}

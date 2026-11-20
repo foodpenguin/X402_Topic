@@ -18,6 +18,7 @@ const eip712 = require("../../src/core/eip712");
 const VAULT = ethers.getAddress("0x" + "0".repeat(38) + "a1");
 const USER = ethers.getAddress("0x" + "0".repeat(38) + "b2");
 const PROVIDER = ethers.getAddress("0x" + "0".repeat(38) + "c3");
+const TOKEN = ethers.getAddress("0x" + "0".repeat(38) + "d4"); // WithdrawProof 的 token（USDC）
 const CHAIN_ID = 11155111;
 const UUID = "550e8400-e29b-41d4-a716-446655440000";
 const opts = { chainId: CHAIN_ID, vault: VAULT };
@@ -29,6 +30,9 @@ const EXPECTED = {
   usageReportDigest: "0x70c97f797ec4f8e26c3dc9be9e5401e8c2bc25e072a9977264b24f9161809e1b",
   settlementAttestationDigest: "0xa056e157a1c94f86d6ae2ad2ef0fb9e02e76200267989c1656a95ec355b48603",
   withdrawRequestDigest: "0x822a6e2a24a59b13a9ca92efb7f8fdee15fc545b2f5f046ebde74f89aa561ea8",
+  // domain B（X402Vault）：Vault 自己的 EIP712 domain，用於 WithdrawProof
+  vaultDomainSeparator: "0x9671abeb2869f4decc6267392ab06bf88fcf7649d49e1d07b34476442e791a55",
+  withdrawProofDigest: "0xbf3898ec156de6d4b41293024610a1dc8c98df755f721ae6325a583a16b9ae07",
 };
 
 const auth = {
@@ -42,6 +46,7 @@ const auth = {
 };
 const report = { macaroonId: EXPECTED.macaroonId, actualAmount: 450000n, reportedAt: 1716120000 };
 const withdrawRequest = { account: USER, amount: 1234567n, timestamp: 1716120000n };
+const withdrawProof = { account: USER, amount: 1234567n, token: TOKEN, deadline: 1716120000n, nonce: 7n };
 
 test("macaroonId = keccak256(utf8(小寫 uuid))", () => {
   assert.equal(eip712.macaroonIdToBytes32(UUID), EXPECTED.macaroonId);
@@ -68,6 +73,22 @@ test("WithdrawRequest digest 與 Solidity 相同（後端驗證出金申請；Va
   assert.equal(eip712.withdrawRequestDigest(withdrawRequest, opts), EXPECTED.withdrawRequestDigest);
   // 型別字串與 X402Types.WITHDRAW_REQUEST_TYPEHASH 相同
   assert.equal(ethers.TypedDataEncoder.from(eip712.WITHDRAW_REQUEST_TYPES).encodeType("WithdrawRequest"), "WithdrawRequest(address account,uint256 amount,uint256 timestamp)");
+});
+
+test("WithdrawProof（domain B，X402Vault）digest 與 Solidity 相同", async () => {
+  // 與 src/signer/index.js 的 signWithdrawProof 相同：eip712.vaultDomain() ＋ eip712.WITHDRAW_TYPES
+  const d = eip712.vaultDomain(CHAIN_ID, VAULT);
+  assert.equal(ethers.TypedDataEncoder.hashDomain(d), EXPECTED.vaultDomainSeparator);
+  assert.equal(ethers.TypedDataEncoder.hash(d, eip712.WITHDRAW_TYPES, withdrawProof), EXPECTED.withdrawProofDigest);
+  // 型別字串與 Vault.sol 的 WITHDRAW_TYPEHASH 相同
+  assert.equal(
+    ethers.TypedDataEncoder.from(eip712.WITHDRAW_TYPES).encodeType("WithdrawProof"),
+    "WithdrawProof(address account,uint256 amount,address token,uint256 deadline,uint256 nonce)"
+  );
+  // 簽名往返：出金簽署金鑰的簽名可由固定 digest 還原
+  const w = ethers.Wallet.createRandom();
+  const sig = await w.signTypedData(d, eip712.WITHDRAW_TYPES, withdrawProof);
+  assert.equal(ethers.recoverAddress(EXPECTED.withdrawProofDigest, sig), w.address);
 });
 
 test("digest 綁定 verifyingContract 與 chainId（防跨部署、跨鏈重放）", () => {

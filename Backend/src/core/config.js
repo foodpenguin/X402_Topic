@@ -169,9 +169,9 @@ const config = {
     // 單一 JSON-RPC 請求的網路逾時。ethers 的預設是 300 秒：節流時會讓任何會讀鏈的 HTTP 請求
     // 一起卡住（實測 GET /v1/meta 超過 60 秒不回，而同時 GET /v1/providers 正常）。
     rpcTimeoutMs: int("RPC_TIMEOUT_MS", 15000),
-    // 有多個端點時，主要端點超過這個時間沒回應就同時嘗試下一個（ethers FallbackProvider 的 stallTimeout）。
-    // ethers 預設 400ms 太短，會讓每個稍慢的呼叫都去打備援端點，等於同時燒掉兩邊的額度。
-    rpcStallTimeoutMs: int("RPC_STALL_TIMEOUT_MS", 2500),
+    // 有多個端點時，區塊掃描每一輪固定用同一個端點；該端點在一輪中出 RPC 錯誤（逾時、節流、額度用盡、
+    // 回傳 null 區塊）就冷卻這麼久，期間改用下一個端點，冷卻結束回到主要端點（src/chain/scanEndpoints.js）。
+    rpcScanCooldownMs: int("RPC_SCAN_COOLDOWN_MS", 60000),
     // 一次鏈上唯讀呼叫的總時間上限（含 ethers 內部的退避重試）。超過即視為「未知」回傳 null，
     // 由呼叫端依 fail-closed 原則停止資金動作，而不是讓請求無限等待。
     readTimeoutMs: int("CHAIN_READ_TIMEOUT_MS", 20000),
@@ -395,6 +395,25 @@ const config = {
     relayConsentSafetySeconds: 60,
   },
 
+  // x402 標準 `exact` scheme 的 facilitator（D23）：驗證使用者對 USDC 的 EIP-3009 TransferWithAuthorization，
+  // 由 Gateway 的代送者送出 transferWithAuthorization 並付 gas，款項直接從付款人轉給收款方（payTo），不經過 Vault。
+  // 代送者沒有任何 Vault 角色；與 Gasless 共用代送者金鑰與 gaslessRelayer 的送出流程（RelayRequest.kind = EXACT）。
+  // Gateway 不收手續費（gas 由 Gateway 負擔），所以以單筆金額上下限、限流與每日筆數預算限制濫用。
+  x402: {
+    exact: {
+      enabled: optional("X402_EXACT_ENABLED", "false") === "true",
+      minAmount: BigInt(optional("X402_EXACT_MIN_AMOUNT", "1000")), // 0.001 USDC
+      maxAmount: BigInt(optional("X402_EXACT_MAX_AMOUNT", "100000000")), // 100 USDC
+      // 全部付款人合計，每個 UTC 日由 Gateway 付 gas 送出的筆數上限
+      dailyTxBudget: int("X402_EXACT_DAILY_TX_BUDGET", 2000),
+      // 授權的 validBefore 至少要比鏈上時間晚這麼久，代送者才有時間送出
+      minValiditySeconds: int("X402_EXACT_MIN_VALIDITY_SECONDS", 15),
+      // POST /x402/settle 等待交易確認的上限；逾時回 settlement_pending（已廣播）或 settlement_queued（尚未廣播），
+      // 請求本身仍在佇列中（交易可能稍後確認）；同一份授權再呼叫 settle 回 duplicate_settlement（一份授權只換一次交付）
+      settleWaitMs: int("X402_EXACT_SETTLE_WAIT_MS", 20000),
+    },
+  },
+
   // 原子化 Zap（規格 v3 §14）：Uniswap v3 換成 USDC 後入金（同鏈）或燒毀（跨鏈），單筆交易完成。
   // 交易由使用者自己送出；Gateway 只提供報價（QuoterV2 的 eth_call），不經手資金。
   zap: {
@@ -464,6 +483,13 @@ function validate(role) {
     if (g.maxAmount > 9223372036854775807n) throw new Error("GASLESS_MAX_AMOUNT 超出資料庫可表示的範圍");
     if (!config.signer.senderKey && !g.relayerKey) throw new Error("Gasless 代送需要 GASLESS_RELAYER_KEY 或 SETTLEMENT_POSTER_KEY（手續費的收款人就是代送者地址）");
     if (!(g.maxGasPriceGwei >= 0) || !(g.sourceMaxGasPriceGwei >= 0)) throw new Error("GASLESS_*_MAX_GAS_PRICE_GWEI 必須為非負數");
+  }
+  if (config.x402.exact.enabled) {
+    const x = config.x402.exact;
+    if (!config.signer.senderKey && !config.gasless.relayerKey) throw new Error("X402_EXACT_ENABLED 需要 GASLESS_RELAYER_KEY 或 SETTLEMENT_POSTER_KEY（代送者付 gas）");
+    if (x.minAmount <= 0n || x.maxAmount < x.minAmount) throw new Error("X402_EXACT_MIN_AMOUNT 必須大於 0，且不大於 X402_EXACT_MAX_AMOUNT");
+    if (x.maxAmount > 9223372036854775807n) throw new Error("X402_EXACT_MAX_AMOUNT 超出資料庫可表示的範圍");
+    if (!(x.dailyTxBudget >= 1) || !(x.settleWaitMs >= 0) || !(x.minValiditySeconds >= 0)) throw new Error("X402_EXACT_* 的數值設定錯誤");
   }
   if (config.zap.feeTiers.some((f) => !Number.isInteger(f) || f <= 0 || f >= 1000000)) throw new Error("ZAP_FEE_TIERS 格式錯誤");
 

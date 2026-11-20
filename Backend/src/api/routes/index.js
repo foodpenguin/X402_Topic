@@ -32,6 +32,8 @@ const withdraw = require("../services/withdrawService");
 const crosschainService = require("../../crosschain/service");
 const gaslessService = require("../../gasless/service");
 const zapService = require("../../zap/service");
+const gasless = require("../../gasless");
+const x402Exact = require("../../x402/exact");
 
 const mw = require("../middlewares");
 const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
@@ -744,42 +746,50 @@ router.get(
 );
 
 // ============================================================
-// x402 Facilitator（batch-settlement scheme）
+// x402 Facilitator（D23）
+//   settle402-batch  本專案的 scheme（舊名 batch-settlement 在過渡期仍接受）：Vault 帳戶加鏈下圈存，
+//                    settle 是圈存並附署，不廣播交易；價值在之後的批次結算上鏈時移轉。
+//   exact            x402 標準 scheme（EIP-3009）：Gateway 代送付款人簽名的 transferWithAuthorization 並付 gas，
+//                    款項直接轉給 payTo，不經過 Vault（src/x402/exact.js；X402_EXACT_ENABLED 開啟時才提供）。
 // ============================================================
 
 router.get(
   "/x402/supported",
   rateLimit("x402_supported", byIp),
   asyncRoute(async (req, res) => {
-    res.json({
-      kinds: [
-        {
-          x402Version: 2,
-          scheme: credential.SCHEME,
-          network: config.chain.caip2,
-          extra: {
-            vault: ethers.getAddress(config.chain.contracts.vault),
-            asset: ethers.getAddress(config.chain.contracts.usdc),
-            commitmentModel: "capital-backed",
-          },
+    const kinds = [
+      {
+        x402Version: 2,
+        scheme: credential.SCHEME,
+        network: config.chain.caip2,
+        extra: {
+          vault: ethers.getAddress(config.chain.contracts.vault),
+          asset: ethers.getAddress(config.chain.contracts.usdc),
+          commitmentModel: "capital-backed",
         },
-      ],
-      extensions: [],
-      // 供應商以此（或直接讀 Vault.isValidAttestationSigner）驗證憑證上的 Gateway 附署
-      signers: { [config.chain.caip2]: [signer.getAddresses().attestationSigner].filter(Boolean) },
-    });
+      },
+    ];
+    // 簽名者：settle402-batch 的 Gateway 附署者（供應商以此或 Vault.isValidAttestationSigner 驗證附署）；
+    // exact 的代送者（送出 transferWithAuthorization 的地址）
+    const signers = [signer.getAddresses().attestationSigner];
+    if (x402Exact.enabled()) {
+      kinds.push(x402Exact.supportedKind());
+      signers.push(gasless.relayerAddress(gasless.KIND.EXACT));
+    }
+    res.json({ kinds, extensions: [], signers: { [config.chain.caip2]: [...new Set(signers.filter(Boolean))] } });
   })
 );
 
 /**
- * 驗證 PaymentPayload 是否滿足供應商提出的 paymentRequirements。
+ * settle402-batch：驗證 PaymentPayload 是否滿足供應商提出的 paymentRequirements。
  * 以**請求中的 requirements**（供應商的條件）為準，不採信 payload 自述的 accepted。
+ * requirements.amount 是單次價格：圈存上限必須涵蓋它。
  */
 async function _x402Verify(paymentPayload, requirements) {
   const invalid = (invalidReason, payer) => ({ isValid: false, invalidReason, payer: payer || undefined });
   if (!paymentPayload || paymentPayload.x402Version !== 2) return invalid("unsupported_version");
   if (!requirements || typeof requirements !== "object") return invalid("missing_payment_requirements");
-  if (requirements.scheme !== credential.SCHEME) return invalid("unsupported_scheme");
+  if (!credential.isSettleScheme(requirements.scheme)) return invalid("unsupported_scheme");
   if (requirements.network !== config.chain.caip2) return invalid("unsupported_network");
   if (!requirements.payTo || !ethers.isAddress(requirements.payTo)) return invalid("invalid_payment_requirements");
   if (!requirements.asset || !eip712.addressEquals(requirements.asset, config.chain.contracts.usdc)) return invalid("unsupported_asset");
@@ -829,7 +839,8 @@ async function _x402Verify(paymentPayload, requirements) {
     if (!ticket || settlement.isLegacy(ticket) || ticket.status !== "LOCKED" || ticket.userLockSignature !== eip712.normalizeSignature(p.signature)) {
       return invalid("credential_not_active", payer);
     }
-    return { isValid: true, payer, commitmentId: ticket.macaroonId };
+    // x402 v2 的 VerifyResponse 只有 isValid／invalidReason／payer／extensions／extra：本 scheme 的附加資訊放在 extra
+    return { isValid: true, payer, extra: { commitmentId: ticket.macaroonId } };
   }
 
   // 尚未簽發（由 /x402/settle 圈存）：ID 不得已存在，且餘額需足夠（非鎖定檢查，最終以 settle 為準）
@@ -839,24 +850,37 @@ async function _x402Verify(paymentPayload, requirements) {
   return { isValid: true, payer };
 }
 
+/** 依 paymentRequirements.scheme 分流；不認得的 scheme 由 settle402-batch 的驗證回 unsupported_scheme */
+function _isExact(requirements) {
+  return !!requirements && typeof requirements === "object" && requirements.scheme === x402Exact.SCHEME;
+}
+
 router.post(
   "/x402/verify",
   rateLimit("x402_verify", byIp),
   asyncRoute(async (req, res) => {
     const { paymentPayload, paymentRequirements } = req.body || {};
+    if (_isExact(paymentRequirements)) {
+      const { _auth, ...out } = await x402Exact.verifyWithState(paymentPayload, paymentRequirements);
+      return res.json(out);
+    }
     res.json(await _x402Verify(paymentPayload, paymentRequirements));
   })
 );
 
 /**
- * batch-settlement 的 settle：不廣播交易，而是由 Gateway 圈存並附署（capital-backed commitment）。
- * 價值在之後的批次結算上鏈時移轉。已附署的憑證再次 settle 回傳同一結果（冪等）。
+ * settle402-batch 的 settle：不廣播交易，而是由 Gateway 圈存並附署（capital-backed commitment）；
+ * 價值在之後的批次結算上鏈時移轉，所以 transaction 為空字串、不回傳 amount（沒有「本次結算的金額」），
+ * 圈存額在 extensions.lockedAmount。已附署的憑證再次 settle 回傳同一結果（冪等）。
+ * exact 的 settle：見 src/x402/exact.js（代送交易，等待結果到 X402_EXACT_SETTLE_WAIT_MS）。
  */
 router.post(
   "/x402/settle",
   rateLimit("x402_settle", byIp),
   asyncRoute(async (req, res) => {
     const { paymentPayload, paymentRequirements } = req.body || {};
+    if (_isExact(paymentRequirements)) return res.json(await x402Exact.settle(paymentPayload, paymentRequirements, req.id));
+
     const verify = await _x402Verify(paymentPayload, paymentRequirements);
     const base = { transaction: "", network: config.chain.caip2, payer: verify.payer };
     if (!verify.isValid) return res.json({ success: false, errorReason: verify.invalidReason, ...base });
@@ -877,9 +901,9 @@ router.post(
     res.json({
       success: true,
       ...base,
-      amount: result.lockedAmount,
       extensions: {
         commitmentId: result.macaroonId,
+        lockedAmount: result.lockedAmount,
         gatewayAttestation: result.gatewayAttestation,
         paymentPayload: result.paymentPayload,
         settleDeadline: result.expiresAt + chain.getParams().settleSpan,
@@ -887,15 +911,6 @@ router.post(
     });
   })
 );
-
-router.post("/x402/external-pay", (req, res, next) => {
-  next(
-    new ApiError(
-      "FEATURE_DISABLED",
-      "x402 `exact` scheme is not supported: it requires an EOA payer signing EIP-3009, while funds here are held in the Vault."
-    )
-  );
-});
 
 // ============================================================
 // 跨鏈入金（規格 v3 §12）：CCTP V2 ＋ 白名單 Solver 墊付

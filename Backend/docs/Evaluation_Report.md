@@ -1,5 +1,9 @@
 # 評估報告：效能、成本與安全性
 
+> **量測於 2026-10-05 部署（Base Sepolia 區塊 47719129）；2026-10-27 合約修正與 2026-11-18 重新部署（區塊 60264519）後尚未重跑。**
+> 本報告的數字、部署位址與測試數都是當時的紀錄，不代表目前的部署；目前的部署見 `foundry/deployments/84532.json` 與 `TODO.md` §18。
+> 2026-11-19 只修正了與量測無關的事實敘述（下方各處標明），量測數字沒有變動。
+
 量測日期：2026-10-05（§8 的長時間運轉與測試網定時情境為 2026-10-06～07）。程式版本：`phase3` 分支（協議規格 v3 §1～§16）。
 本報告的每個數字都來自 [`Backend/experiments/`](../experiments/README.md) 的腳本與原始資料（`experiments/data/*.csv`），
 統計與圖表由 `experiments/analysis/analyze.py` 產生，完整的表在 [`experiments/data/summary.md`](../experiments/data/summary.md)。
@@ -22,7 +26,7 @@
 |---|---|
 | 本機 | Windows 11、Node.js 22.12、foundry（anvil／forge）、PostgreSQL 與 Redis（docker，本機）。用戶端、供應商與 Gateway 在同一台機器的同一個 Node.js 行程內 |
 | 測試網 | Base Sepolia（84532，目標鏈）與 Ethereum Sepolia（11155111，來源鏈）；真實的 Circle USDC、CCTP V2 與證明服務（sandbox）、Uniswap v3。RPC 為公開端點（有流量限制） |
-| 測試網部署 | Vault `0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5`、Solver `0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23`、DepositRouter `0x1a906F440041be6FeD7e388470cBe1A279B7a5Df`、SourceRouter（Sepolia）`0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1` |
+| 測試網部署（2026-10-05，區塊 47719129；已於 2026-11-18 收尾並由新部署取代） | Vault `0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5`、Solver `0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23`、DepositRouter `0x1a906F440041be6FeD7e388470cBe1A279B7a5Df`、SourceRouter（Sepolia）`0x1f256ae0941f9Ba3DBC22823034D745B7318Dec1` |
 | 統計 | 中位數、p95、p99；中位數的 95% 信賴區間為 10,000 次 bootstrap；組間比較為雙尾 Mann-Whitney U |
 
 本機的延遲不含真實的網路距離，改以轉送代理在每個方向注入固定延遲（0、20、80 ms）。本機量到的絕對時間會隨機器狀態變動
@@ -61,7 +65,7 @@ Base Sepolia（真實的 USDC；供應商與代理在同一台機器）：
   所以隨網路延遲放大（80 ms 時是 C 的 2.1 倍）；A 受出塊時間支配。
 - A 在各延遲設定下的中位數沒有單調關係（80 ms 反而低於 20 ms）：它主要是等下一個區塊的時間，樣本數 40 的抽樣誤差大於注入的延遲。
 - C-first 包含四次對 Gateway 的請求與一次探測。若帳本餘額不足還要先入金：測試網上 Gasless 入金約 8 秒上鏈，
-  但 Gateway 帳本要等 Indexer 依 `safe` 區塊套用，那次執行從頭到尾花了約 180 秒（`test/testnet/evidence/t06-agent.json`）。
+  但 Gateway 帳本要等 Indexer 依 `safe` 區塊套用，那次執行從頭到尾花了約 180 秒（`test/testnet/evidence/deploy-47719129/t06-agent.json`；2026-11-19 更新路徑：原路徑現在是 2026-11-18 部署的紀錄）。
 
 圖：`experiments/figures/exp1-latency.png`。
 
@@ -174,15 +178,15 @@ Base Sepolia 上實際交易的收據：
 ## 7. EXP-5：安全性
 
 [威脅與測試的對照表](../experiments/data/exp5-security-matrix.md)列出 21 項威脅、各自的防護機制與驗證它的測試（共 45 個測試引用，`exp5-security.js` 確認每個都存在）。
-量測當日的測試結果：
+量測當日（2026-10-05～07，當時的程式與 2026-10-05 部署）的測試結果，不是目前的測試數：
 
 | 測試 | 結果 |
 |---|---|
 | 合約（`forge test`） | 295 項通過；另有 4 項 fork 測試對測試網上真實的 Uniswap、USDC、CCTP 通過 |
 | 後端單元（`npm test`） | 40 項通過 |
 | 後端整合（`npm run test:int`；真實的 anvil、PostgreSQL、Redis） | 118 項通過 |
-| 測試網驗收（新部署） | T01 核心、T02 跨鏈、T04 Gasless、T05 Zap、T06 代理閉環通過，每次結束時三方對帳無差異 |
-| 測試網的定時情境（T03，新部署；2026-10-06～07） | 五個情境通過：未使用的出金 proof 到期後回收、Gateway 不在線時供應商在寬限期後自行結算、未回報的圈存在結算期限後釋放、Exit 在挑戰期後完成、供應商未舉證的爭議自動結案。最後三方對帳無差異（`test/testnet/evidence/t03-timed.json`） |
+| 測試網驗收（2026-10-05 部署） | T01 核心、T02 跨鏈、T04 Gasless、T05 Zap、T06 代理閉環通過，每次結束時三方對帳無差異 |
+| 測試網的定時情境（T03，2026-10-05 部署；2026-10-06～07） | 五個情境通過：未使用的出金 proof 到期後回收、Gateway 不在線時供應商在寬限期後自行結算、未回報的圈存在結算期限後釋放、Exit 在挑戰期後完成、供應商未舉證的爭議自動結案。最後三方對帳無差異（當時的證據 `test/testnet/evidence/t03-timed.json` 已隨部署收尾移到 `test/testnet/evidence/deploy-47719129/t03-timed.json`；原路徑現在是 2026-11-18 部署的紀錄） |
 
 涵蓋的類別：憑證偽造與冒用、會話 Voucher 的重放／亂序／竄改、結算重放與雙簽、交易結果未知、鏈重組、資料遺失後的重建、出金 proof 的重用、
 跨鏈訊息重放與偽造證明、Solver 重複墊付、Gasless 的條件竄改與重複生效、Zap 的滑價與路徑、E2EE 的讀取與竄改、Gateway 停機時的自行結算。
@@ -276,7 +280,7 @@ Indexer 已同步、沒有缺口。紀錄檔的 `soak_drain_completed` 是這一
 - **EXP-6（出塊時間抖動、RPC 延遲與失敗注入下重複量測）沒有執行。** 相關的正確性已由整合測試的故障注入涵蓋
   （回應遺失、RPC 中斷、重組、非自動出塊），但沒有量測這些條件下的延遲分佈。
 - 沒有主網的費用量測，也沒有多機的擴展實驗。
-- 前端沒有接上 Gasless、Zap 與代理相關的功能，這些流程只經由 API、SDK 與腳本驗證。
+- 量測時（2026-10-05）前端還沒有 Gasless、Zap 與代理相關的功能，這些流程只經由 API、SDK 與腳本驗證。前端之後已加入 Gasless 與 Zap 入金（2026-10-14，`frontend/docs/REDESIGN_2026-10.md`）、跨鏈 Gasless 燒毀與跨鏈 Zap（2026-11-06）與代理錢包頁（2026-11-08，`/agents`），但都還沒以真實錢包實測，本報告的數字也不含前端。（2026-11-19 修正）
 
 ## 10. 與計畫書設計的差異
 

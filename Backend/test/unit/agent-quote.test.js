@@ -116,7 +116,10 @@ test("quote：收款人、Vault、付款方式、非 402 的核對不放寬，�
   await assert.rejects(agent.quote(provider(), "/x"), code("PAYEE_MISMATCH"));
   behavior = { requirements: () => requirements({ vault: USDC }) };
   await assert.rejects(agent.quote(provider(), "/x"), code("VAULT_MISMATCH"));
+  // 只接受 x402 標準 exact 的供應商：quote 不改用 exact（那是 call()／payExact 依政策決定的事），以 EXACT_ONLY 告知（D23）
   behavior = { requirements: () => requirements({ accepted: { scheme: "exact" } }) };
+  await assert.rejects(agent.quote(provider(), "/x"), code("EXACT_ONLY"));
+  behavior = { requirements: () => requirements({ accepted: { scheme: "upto" } }) };
   await assert.rejects(agent.quote(provider(), "/x"), code("NO_ACCEPTABLE_PAYMENT"));
   behavior = { requirements: () => requirements({ accepted: { network: "eip155:1" } }) };
   await assert.rejects(agent.quote(provider(), "/x"), code("NO_ACCEPTABLE_PAYMENT"));
@@ -198,6 +201,7 @@ test("預設政策的數值沒有被改動", () => {
     minProviderStake: 0n,
     topUp: { mode: "none", amount: 0n, maxAmount: 10_000000n, maxFee: 100000n, ethAmount: 0n, minUsdcOut: 0n, slippageBps: 100 },
     maxSessionsPerMinute: 4,
+    exact: { enabled: false, maxAmount: 1_000000n, maxValiditySeconds: 600 },
     pollMs: 1000,
     timeoutMs: 180000,
   });

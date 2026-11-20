@@ -56,6 +56,10 @@ const ERC3009_ABI = [
   "function DOMAIN_SEPARATOR() view returns (bytes32)",
   "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
   "function balanceOf(address) view returns (uint256)",
+  // x402 `exact` facilitator（D23）：代送使用者簽名的轉帳。用 (v, r, s) 版本：Circle FiatToken v2 與本機 MockUSDC 都有
+  "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
+  "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)",
+  "event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)",
 ];
 
 // Uniswap v3 QuoterV2：真實合約的 quoteExactInput 不是 view（以 revert 回傳結果），一律用 staticCall 呼叫

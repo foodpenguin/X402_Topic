@@ -29,6 +29,7 @@ const { ethers } = require("ethers");
 const t = require("../common/types");
 const session = require("../common/session");
 const e2ee = require("../common/e2ee");
+const eip3009 = require("../common/eip3009");
 
 const H = t.HEADERS;
 const coder = ethers.AbiCoder.defaultAbiCoder();
@@ -47,16 +48,7 @@ const DEPOSIT_ROUTER_ABI = [
 // 與合約相同的固定值（DepositRouter／SourceRouter 的 nonce 標籤，以及 USDC 的 EIP-3009 型別）。不從 Gateway 取得
 const DEPOSIT_TAG = ethers.id("x402.DepositRouter.depositWithAuthorization");
 const BURN_TAG = ethers.id("x402.SourceRouter.burnWithAuthorization");
-const RECEIVE_TYPES = {
-  ReceiveWithAuthorization: [
-    { name: "from", type: "address" },
-    { name: "to", type: "address" },
-    { name: "value", type: "uint256" },
-    { name: "validAfter", type: "uint256" },
-    { name: "validBefore", type: "uint256" },
-    { name: "nonce", type: "bytes32" },
-  ],
-};
+const { RECEIVE_TYPES } = eip3009;
 const FINALITY_STANDARD = 2000;
 
 const DEFAULT_POLICY = {
@@ -80,6 +72,13 @@ const DEFAULT_POLICY = {
     slippageBps: 100,
   },
   maxSessionsPerMinute: 4, // 對同一個供應商開新會話的頻率上限（轉送者反覆回 402 也不會一直圈存）
+  // x402 標準 exact scheme（D23）：從代理錢包裡的 USDC 直接付款給服務（不經過 Vault，沒有 Exit 與爭議保障）。
+  // 預設關閉；開啟後 payExact() 可付款給任何接受 exact 的 x402 服務，call() 遇到只接受 exact 的供應商也改用它
+  exact: {
+    enabled: false,
+    maxAmount: 1_000000n, // 單次付款的上限（USDC 最小單位）
+    maxValiditySeconds: 600, // 授權的有效期上限（實際取服務的 maxTimeoutSeconds 與它的較小者）
+  },
   pollMs: 1000,
   timeoutMs: 180000,
 };
@@ -115,7 +114,12 @@ class Agent {
       throw new AgentError("BAD_CONFIG", "deployment.vault and deployment.registry are required: the agent does not take contract addresses from the gateway");
     }
     this.deployment = d;
-    this.policy = { ...DEFAULT_POLICY, ...(o.policy || {}), topUp: { ...DEFAULT_POLICY.topUp, ...((o.policy || {}).topUp || {}) } };
+    this.policy = {
+      ...DEFAULT_POLICY,
+      ...(o.policy || {}),
+      topUp: { ...DEFAULT_POLICY.topUp, ...((o.policy || {}).topUp || {}) },
+      exact: { ...DEFAULT_POLICY.exact, ...((o.policy || {}).exact || {}) },
+    };
     this.fetch = o.fetch || fetch;
     this.onEvent = o.onEvent || null;
     this.onWait = o.onWait || null;
@@ -375,14 +379,20 @@ class Agent {
     const res = await this.fetch(url, { method, redirect: "error" });
     if (res.status !== 402) throw new AgentError("UNEXPECTED_RESPONSE", `expected 402 from ${url}, got ${res.status}`);
     const reqs = t.decodeHeader(res.headers.get(H.PAYMENT_REQUIRED)) || (await res.json().catch(() => null));
-    const accepted = (reqs?.accepts || []).find(
-      (a) => a.scheme === t.SCHEME && a.network === `eip155:${this.ctx.chainId}` && ethers.isAddress(a.asset) && ethers.getAddress(a.asset) === this.usdc
-    );
-    if (!accepted) throw new AgentError("NO_ACCEPTABLE_PAYMENT", "the provider does not accept batch-settlement on this deployment");
+    const ours = (a) => a.network === `eip155:${this.ctx.chainId}` && ethers.isAddress(a.asset) && ethers.getAddress(a.asset) === this.usdc;
+    const accepted = (reqs?.accepts || []).find((a) => t.isSettleScheme(a.scheme) && ours(a));
+    if (!accepted) {
+      // 只接受 x402 標準 exact 的服務：由 call() 依政策決定是否改用 payExact()
+      if ((reqs?.accepts || []).some((a) => a.scheme === t.EXACT_SCHEME && ours(a))) {
+        // 附上這次讀到的付款條件：call() 改用 payExact() 時不必再探測一次
+        throw new AgentError("EXACT_ONLY", "the provider only accepts the x402 exact scheme on this deployment", { requirements: reqs });
+      }
+      throw new AgentError("NO_ACCEPTABLE_PAYMENT", `the provider does not accept ${t.SCHEME} on this deployment`);
+    }
     if (ethers.getAddress(accepted.payTo) !== provider.address) throw new AgentError("PAYEE_MISMATCH", "payTo is not the provider registered on-chain");
     if (!accepted.extra?.vault || ethers.getAddress(accepted.extra.vault) !== this.ctx.vault) throw new AgentError("VAULT_MISMATCH", "the provider expects a different Vault");
     const price = BigInt(accepted.extra.pricePerCall ?? accepted.amount);
-    return { accepted, price };
+    return { accepted, price, resource: reqs.resource || null };
   }
 
   _priceWithinPolicy(price) {
@@ -419,9 +429,10 @@ class Agent {
     // 開新會話會圈存一筆額度（可能還會補充餘額）：限制頻率，轉送者反覆回 402 也不會一直開下去
     const recent = (this._opens.get(provider.address) || []).filter((t0) => Date.now() - t0 < 60000);
     if (recent.length >= this.policy.maxSessionsPerMinute) throw new AgentError("SESSION_RATE_LIMIT", "too many new sessions with this provider in the last minute");
+    // 探測之後才計入：探測失敗（例如供應商只接受 exact、價格超過政策）沒有開會話，不佔名額
+    const { price, accepted, resource } = await this._probe(provider, url, method);
     recent.push(Date.now());
     this._opens.set(provider.address, recent);
-    const { price } = await this._probe(provider, url, method);
     // 呼叫端這一次願意付的上限（選填）：價格以這次探測的為準，所以要在這裡核對，不能只信呼叫前的詢價
     if (maxPrice !== undefined && maxPrice !== null && price > BigInt(maxPrice)) {
       throw new AgentError("PRICE_ABOVE_POLICY", `price ${price} exceeds the limit for this call ${maxPrice}`);
@@ -454,9 +465,12 @@ class Agent {
     // 會話金鑰：只存在這個行程的記憶體；主金鑰之後不再參與每次呼叫
     const sessionWallet = ethers.Wallet.createRandom();
     const grant = await session.signSessionKey(this.wallet, this.ctx, { macaroonId: issued.macaroonIdHash, sessionKey: sessionWallet.address, expiresAt: issued.expiresAt });
+    // x402 v2：PaymentPayload.accepted 是客戶端選中的付款條件。Gateway 簽發時不知道供應商的條件，
+    // 這裡換成供應商 402 回應中的那一項（amount 是單次價格，圈存上限涵蓋它）；accepted 不在任何簽名內
+    const payment = { ...issued.paymentPayload, accepted: { ...accepted }, ...(resource ? { resource } : {}) };
     const s = {
       provider,
-      payment: issued.paymentPayload,
+      payment,
       macaroonId: issued.macaroonIdHash,
       uuid: issued.macaroonId,
       maxCap: cap,
@@ -506,7 +520,19 @@ class Agent {
         // 呼叫端不許再開新憑證（例如當日圈存額度已滿）：沒有可用的會話，或沿用的會話剛被供應商拒絕（上面已刪除並發出 session_rejected）
         throw new AgentError("NEW_SESSION_NOT_ALLOWED", "no usable session with this provider and the caller does not allow opening a new one");
       }
-      if (fresh) s = await this._openSession(provider, url, method, o.maxPrice);
+      if (fresh) {
+        try {
+          s = await this._openSession(provider, url, method, o.maxPrice);
+        } catch (e) {
+          if (e.code === "EXACT_ONLY" && this.policy.exact.enabled && !o.e2ee) {
+            // 單次價格上限沿用 settle402-batch 的政策（maxPricePerCall），再取呼叫端這次的上限中較小者
+            const caps = [BigInt(this.policy.maxPricePerCall), ...(o.maxPrice !== undefined && o.maxPrice !== null ? [BigInt(o.maxPrice)] : [])];
+            const maxPrice = caps.reduce((a, b) => (a < b ? a : b));
+            return this.payExact(url, { method, body: o.body, maxPrice, payTo: provider.address, _requirements: e.detail && e.detail.requirements });
+          }
+          throw e;
+        }
+      }
 
       const seq = s.seq + 1n;
       const cumulative = s.cumulative + s.price;
@@ -612,6 +638,92 @@ class Agent {
         session: { macaroonId: s.uuid, macaroonIdHash: s.macaroonId, seq: Number(s.seq), cumulativeAmount: s.cumulative, maxCap: s.maxCap, expiresAt: s.expiresAt },
       };
     }
+  }
+
+  /**
+   * 以 x402 標準 exact scheme 付款並取得資源（D23）：從代理錢包裡的 USDC 簽 EIP-3009 TransferWithAuthorization，
+   * 款項由服務指定的 facilitator 代送、直接轉給 payTo，不經過 Vault（沒有 Exit 與爭議保障）。
+   * 可用於任何 x402 服務，不限於 Registry 登記的供應商。需要 policy.exact.enabled。
+   *
+   * 代理核對的事項：網路與 USDC 必須是代理已知的部署；金額不超過 policy.exact.maxAmount 與 o.maxPrice；
+   * 指定 o.payTo 時收款地址必須相同。簽名的 domain 由代理自己讀鏈重建（不採信 402 回應的 name／version）。
+   * @param {string} url
+   * @param {object} [o]
+   * @param {string} [o.method="GET"]
+   * @param {any} [o.body]       以 JSON 送出
+   * @param {bigint|string|number} [o.maxPrice]
+   * @param {string} [o.payTo]   要求的收款地址（例如鏈上登記的供應商地址）
+   * @returns {Promise<{status:number, ok:boolean, data:any, payment:{scheme:string, payTo:string, amount:string, transaction:string|null, payer:string|null}, elapsedMs:number}>}
+   */
+  async payExact(url, o = {}) {
+    await this.init();
+    if (!this.policy.exact.enabled) throw new AgentError("EXACT_DISABLED", "policy.exact.enabled is false");
+    const method = (o.method || "GET").toUpperCase();
+    if ((method === "GET" || method === "HEAD") && o.body !== undefined) throw new AgentError("BAD_REQUEST", "a GET or HEAD request cannot carry a body");
+    const body = method === "GET" || method === "HEAD" ? undefined : o.body === undefined ? undefined : JSON.stringify(o.body);
+    const send = (headers = {}) => this.fetch(url, { method, redirect: "error", headers: { "content-type": "application/json", ...headers }, body });
+
+    // o._requirements：call() 已探測過這個端點（內部用），不必再送一次沒有付款的請求
+    let reqs = o._requirements || null;
+    if (!reqs) {
+      const first = await send();
+      if (first.status !== 402) {
+        const raw = Buffer.from(await first.arrayBuffer());
+        throw new AgentError("UNEXPECTED_RESPONSE", `expected 402 from ${url}, got ${first.status}`, { status: first.status, body: raw.toString("utf8").slice(0, 200) });
+      }
+      reqs = t.decodeHeader(first.headers.get(H.PAYMENT_REQUIRED)) || (await first.json().catch(() => null));
+    }
+    const accepted = (reqs?.accepts || []).find(
+      (a) => a.scheme === t.EXACT_SCHEME && a.network === `eip155:${this.ctx.chainId}` && ethers.isAddress(a.asset) && ethers.getAddress(a.asset) === this.usdc
+    );
+    if (!accepted) throw new AgentError("NO_ACCEPTABLE_PAYMENT", "the service does not accept the exact scheme with this deployment's USDC");
+    const method3009 = accepted.extra?.assetTransferMethod;
+    if (method3009 !== undefined && method3009 !== "eip3009") throw new AgentError("NO_ACCEPTABLE_PAYMENT", `unsupported assetTransferMethod ${method3009}`);
+    if (!ethers.isAddress(accepted.payTo)) throw new AgentError("UNEXPECTED_RESPONSE", "payTo is not an address");
+    const payTo = ethers.getAddress(accepted.payTo);
+    if (o.payTo && payTo !== ethers.getAddress(o.payTo)) throw new AgentError("PAYEE_MISMATCH", "payTo is not the expected recipient");
+    const amount = BigInt(accepted.amount);
+    const limit = o.maxPrice !== undefined && o.maxPrice !== null ? BigInt(o.maxPrice) : null;
+    if (amount <= 0n || amount > BigInt(this.policy.exact.maxAmount) || (limit !== null && amount > limit)) {
+      throw new AgentError("PRICE_ABOVE_POLICY", `price ${amount} exceeds the exact payment limit`);
+    }
+
+    const domain = await this._usdcDomain();
+    const ttl = Math.max(30, Math.min(Number(accepted.maxTimeoutSeconds) || 60, Number(this.policy.exact.maxValiditySeconds)));
+    const now = this.now();
+    const payload = await eip3009.signTransfer(this.wallet, domain, { to: payTo, value: amount, validAfter: Math.max(0, now - 60), validBefore: now + ttl });
+    const payment = { x402Version: t.X402_VERSION, ...(reqs.resource ? { resource: reqs.resource } : {}), accepted, payload };
+    this._emit("exact_payment", { url, payTo, amount: amount.toString(), nonce: payload.authorization.nonce });
+
+    const started = Date.now();
+    const res = await send({ [H.PAYMENT_SIGNATURE]: t.encodeHeader(payment) });
+    const raw = Buffer.from(await res.arrayBuffer());
+    const elapsedMs = Date.now() - started;
+    const pr = t.decodeHeader(res.headers.get(H.PAYMENT_RESPONSE));
+    let json = null;
+    try {
+      json = JSON.parse(raw.toString("utf8"));
+    } catch {
+      /* 非 JSON */
+    }
+    if (res.status === 402) {
+      throw new AgentError("PAYMENT_REJECTED", `the service rejected the payment: ${json?.error || pr?.errorReason || "unknown"}`, {
+        reason: json?.error || pr?.errorReason || null,
+        transaction: pr?.transaction || null,
+        // settlement_pending／settlement_queued：交易可能稍後才確認，這筆款項可能已經付出，但這次沒有拿到內容。
+        // 不要以同一份 payment 重送（一份授權只換一次交付，facilitator 會回 duplicate_settlement）；
+        // 以 transaction 查證款項，要取得內容必須再付一次（新的授權）
+        payment,
+      });
+    }
+    this._emit("call", { url, status: res.status, scheme: t.EXACT_SCHEME, transaction: pr?.transaction || null, elapsedMs });
+    return {
+      status: res.status,
+      ok: res.status >= 200 && res.status < 400,
+      data: json ?? raw,
+      payment: { scheme: t.EXACT_SCHEME, payTo, amount: amount.toString(), transaction: pr?.transaction || null, payer: pr?.payer || null },
+      elapsedMs,
+    };
   }
 
   /** 目前持有的會話摘要（含最後一張票根：使用者在爭議中可出示的證據） */

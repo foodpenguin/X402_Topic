@@ -37,8 +37,12 @@ async function runSource(src) {
     const st = crosschain.sourceState(src.chainId);
     return { chainId: src.chainId, skipped: true, status: st.status, error: st.reason, found: 0 };
   }
-  // 純掃描（區塊高度、getLogs、區塊時間）：用 read provider，有備援端點時主要端點逾時或被節流會改問下一個
-  const provider = crosschain.getSourceReadProvider(src.chainId);
+  // 純掃描（區塊高度、getLogs、區塊時間）：這一輪固定問同一個節點，所以 target 不會超過該節點自己的 head，
+  // 節點不會被要求回答它還沒有的區塊（src/chain/scanEndpoints.js）。出 RPC 錯誤就冷卻這個端點，下一輪換下一個。
+  const scan = crosschain.pickSourceScanEndpoint(src.chainId);
+  const provider = scan.provider;
+  // 只把 RPC 呼叫的錯誤算在端點頭上；寫 DB 的錯誤不換端點
+  const rpc = (p) => p.catch((e) => { throw Object.assign(e, { scanRpc: true }); });
   const cursor = await ensureCursor(prisma, src);
   const out = { chainId: src.chainId, scannedTo: Number(cursor.scannedBlock), found: 0, head: null };
 
@@ -46,6 +50,7 @@ async function runSource(src) {
   try {
     head = await provider.getBlockNumber();
   } catch (e) {
+    crosschain.markSourceScanFailure(src.chainId, scan);
     // lastError 會由 GET /v1/meta 的 crosschain.sources[].watcher 原樣回傳：寫入前先遮蔽網址
     await prisma.crossChainCursor.update({ where: { id: cursor.id }, data: { lastError: shortMessage(e).slice(0, 500) } });
     return { ...out, error: shortMessage(e) };
@@ -58,21 +63,21 @@ async function runSource(src) {
     for (let i = 0; i < MAX_RANGES_PER_RUN && scanned < target; i++) {
       const from = scanned + 1;
       const to = Math.min(target, from + src.maxRange - 1);
-      const logs = await provider.getLogs({
+      const logs = await rpc(provider.getLogs({
         address: src.tokenMessenger,
         topics: [cctp.DEPOSIT_FOR_BURN_TOPIC],
         fromBlock: from,
         toBlock: to,
-      });
+      }));
       const parsed = logs.map((l) => cctp.parseDepositLog(l, src));
       // 經 SourceRouter 的燒毀：同一段區塊內 Router 的 Burned 事件帶有實際付款人
       if (src.router && parsed.some(Boolean)) {
-        const routerLogs = await provider.getLogs({
+        const routerLogs = await rpc(provider.getLogs({
           address: src.router.address,
           topics: [cctp.ROUTER_BURNED_TOPIC],
           fromBlock: from,
           toBlock: to,
-        });
+        }));
         cctp.attachPayers(parsed.filter(Boolean), routerLogs, src);
       }
       const timestamps = new Map();
@@ -81,7 +86,7 @@ async function runSource(src) {
         const d = parsed[k];
         if (!d) continue;
         if (!timestamps.has(l.blockNumber)) {
-          const b = await provider.getBlock(l.blockNumber);
+          const b = await rpc(provider.getBlock(l.blockNumber));
           timestamps.set(l.blockNumber, b ? b.timestamp : null);
         }
         await crosschain.upsertDeposit(prisma, d, timestamps.get(l.blockNumber));
@@ -98,11 +103,12 @@ async function runSource(src) {
       await prisma.crossChainCursor.update({ where: { id: cursor.id }, data: { headBlock: BigInt(head), lastError: null } });
     }
   } catch (e) {
+    if (e.scanRpc) crosschain.markSourceScanFailure(src.chainId, scan);
     await prisma.crossChainCursor.update({
       where: { id: cursor.id },
       data: { scannedBlock: BigInt(scanned), headBlock: BigInt(head), lastError: shortMessage(e).slice(0, 500) },
     });
-    log("error", "cctp-watcher", "source scan failed; will retry", { chainId: src.chainId, from: scanned + 1, error: shortMessage(e) });
+    log("error", "cctp-watcher", "source scan failed; will retry", { chainId: src.chainId, from: scanned + 1, endpoint: scan.index, error: shortMessage(e) });
     return { ...out, scannedTo: scanned, error: shortMessage(e) };
   }
   out.scannedTo = scanned;

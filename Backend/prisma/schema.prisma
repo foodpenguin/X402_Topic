@@ -52,11 +52,11 @@ enum TxType {
   SOLVER_FUNDED      // Solver 跨鏈墊付
   PROVIDER_WITHDRAW  // 供應商出金
   USER_WITHDRAW      // 使用者出金
-  SETTLEMENT_POSTED  // v2.0: 每小時結算入帳批次上鏈 (Vault.postSettlementBatch)
-  GAS_DEDUCTED       // v2.0: ERC-4337 Gas 代付結算（使用者餘額 → 國庫）
+  SETTLEMENT_POSTED  // 舊值（v2 的 Vault.postSettlementBatch 批次結算）；v3 不再寫入，結算見 SETTLEMENT_ITEM
+  GAS_DEDUCTED       // 舊值（v2 的 ERC-4337 Gas 代付扣款）；v3 不再寫入，Gas 代付停用（D10）
   // EXTERNAL_PAYMENT 已移除 (F6/F7)：
-  //   x402 exact scheme 要求付款方為持幣 EOA，Vault 為合約且 USDC 不支援 ERC-1271，
-  //   架構上不可能作為 exact 付款方；舊實作亦有「扣款但從未轉出」的缺陷。
+  //   Vault 不作為 x402 exact 的付款方（exact 要求持幣 EOA 簽 EIP-3009）；舊實作亦有「扣款但從未轉出」的缺陷。
+  //   2026-11-19 起 Gateway 另提供 exact 的 facilitator（D23），款項從付款人錢包直接轉給收款方，不經過 Vault、不寫此表。
   //   詳見設計文件 §10.4。
   EXIT               // v3: ExitManager 放款
   SETTLEMENT_ITEM    // v3: 逐筆結算上鏈
@@ -67,7 +67,7 @@ enum MacaroonStatus {
   LOCKED      // 圈存中 (尚未回報實際用量)
   SETTLED     // 已結算 (完成多退少補)
   EXPIRED     // 逾時未回報，已由系統自動解凍退款
-  DISPUTED    // 已結算但正在爭議中
+  DISPUTED    // 僅見於舊部署資料，爭議不是憑證狀態（v3 不再寫入；爭議見 Dispute 表）
   PREPARED    // v3: prepare 已配發 ID，尚未簽發（無資金效果）
   CANCELLED   // v3: PREPARED 逾時未簽發
   VOID        // v3: 已鏈下結算但超過結算期限仍未上鏈，依 D22 反向沖銷
@@ -76,8 +76,8 @@ enum MacaroonStatus {
 // 國庫收支類型
 enum TreasuryTxType {
   FEE_INCOME       // Solver 跨鏈手續費收入
-  SETTLEMENT_FEE   // v2.0: 結算入帳批次的平台手續費
-  GAS_REIMBURSE    // v2.0: ERC-4337 Gas 代付收入（使用者餘額 → 國庫，用於補償 Paymaster）
+  SETTLEMENT_FEE   // 舊值（v2 結算批次的平台手續費）；v3 不再寫入
+  GAS_REIMBURSE    // 舊值（v2 的 ERC-4337 Gas 代付收入，補償 Paymaster）；v3 不再寫入，Gas 代付停用（D10）
   WITHDRAWAL       // 國庫提款
   SLASH_INCOME     // 供應商罰款收入
 }
@@ -1016,10 +1016,10 @@ enum RelayStatus {
 /// 以（鏈、種類、帳戶、授權 nonce）唯一：同一份簽名重送只會有一列。
 model RelayRequest {
   id            String      @id @default(uuid()) @db.Uuid
-  kind          String                              // DEPOSIT｜BURN｜WITHDRAW
+  kind          String                              // DEPOSIT｜BURN｜WITHDRAW｜EXACT（x402 exact，D23）
   chainId       Int                                 // 交易送出的鏈
   account       String      @db.VarChar(42)         // 付款人（EIP-3009 的 from）或出金帳戶
-  beneficiary   String?     @db.VarChar(42)         // Vault 的入帳對象（DEPOSIT、BURN）
+  beneficiary   String?     @db.VarChar(42)         // Vault 的入帳對象（DEPOSIT、BURN）；EXACT 為收款方 payTo
   amount        BigInt      @db.BigInt              // 授權金額（含手續費）或出金金額
   fee           BigInt      @default(0) @db.BigInt  // 付給代送者的手續費；出金為 0
   authNonce     String                              // EIP-3009 nonce（bytes32）；出金為 WithdrawProof 的 nonce（十進位字串）
@@ -1060,7 +1060,7 @@ model RelayRequest {
 /// 免費代送的全體每日名額（FIX_PLAN B-9）：以 INSERT … ON CONFLICT DO UPDATE … WHERE used < 上限 原子遞增
 model RelayBudget {
   chainId   Int
-  kind      String                                  // WITHDRAW
+  kind      String                                  // WITHDRAW｜EXACT（x402 exact 的每日筆數預算，D23）
   day       DateTime @db.Date                       // UTC 日期
   used      Int      @default(0)
   updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)

@@ -30,7 +30,8 @@
 frontend/
 ├── app/                          # Next.js 路由（re-export index_html）
 │   ├── layout.tsx                # 根版面（字型、AppProviders）
-│   ├── (site)/                   # 官網：layout.tsx、page.tsx、console（主控台入口）、providers、docs、blog、about、login
+│   ├── (site)/                   # 官網：layout.tsx、page.tsx、console（主控台入口）、providers、docs（含 docs/about、docs/changelog）、login；
+│   │                             #       舊網址 /about、/blog 沒有目錄，由 next.config.mjs 的 redirects 轉到 /docs/about、/docs/changelog
 │   └── (console)/                # 主控台：layout.tsx、dashboard、credentials、activity、deposit、withdraw、
 │                                 #         exit、disputes、agents、provider-dashboard（＋ evidence、settings）
 ├── index_html/                   # 頁面實作（依路由分資料夾）；site-layout.tsx、console-layout.tsx

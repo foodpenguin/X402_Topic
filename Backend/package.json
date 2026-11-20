@@ -44,7 +44,8 @@
     "pg": "^8.21.0"
   },
   "devDependencies": {
-    "prisma": "^7.8.0"
+    "prisma": "^7.8.0",
+    "yaml": "^2.9.1"
   },
   "prisma": {
     "seed": "node prisma/seed.js"

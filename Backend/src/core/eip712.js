@@ -75,7 +75,8 @@ const WITHDRAW_TYPES = {
   ],
 };
 
-// 鏈下身份簽名（不上鏈）
+// 帳戶本人的出金申請（domain A）：後端驗證出金申請；代送出金時 Vault（userWithdrawFor／providerWithdrawFor）
+// 也驗證這份簽名，作為帳戶本人的同意，每個 digest 只能用一次（規格 v3 §4、§13.3）
 const WITHDRAW_REQUEST_TYPES = {
   WithdrawRequest: [
     { name: "account", type: "address" },

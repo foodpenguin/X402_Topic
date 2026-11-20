@@ -84,11 +84,11 @@ const GROUPS: { id: string; title: string; note?: string; endpoints: Endpoint[] 
   {
     id: 'x402',
     title: t("x402 介面"),
-    note: t("本專案是 x402 batch-settlement 的 capital-backed 綁定；不支援 exact scheme。"),
+    note: t("採用 x402 v2 的 facilitator 介面：本專案的 settle402-batch（Vault 圈存、批次結算）與 x402 標準的 exact（EIP-3009，款項直接轉給收款方）。"),
     endpoints: [
-      { method: 'GET', path: '/x402/supported', desc: t("支援的 scheme、network 與有效附署者") },
+      { method: 'GET', path: '/x402/supported', desc: t("支援的 scheme、network 與簽名者") },
       { method: 'POST', path: '/x402/verify', desc: t("驗證 PaymentPayload 是否滿足供應商的付款條件") },
-      { method: 'POST', path: '/x402/settle', desc: t("圈存並附署（不廣播交易；冪等）") },
+      { method: 'POST', path: '/x402/settle', desc: t("settle402-batch：圈存並附署；exact：代送轉帳並等待確認（皆冪等）") },
     ],
   },
 ]))

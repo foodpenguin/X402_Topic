@@ -43,7 +43,7 @@
 | FE-REQ-09 | P2 | 供應商 metadata（B6） | 名稱、類別、定價；註冊表單目前只登記 `openapiURI` | INTEGRATION_PLAN §4 | 待決定：`openapiURI` 慣例與安全抓取規則 |
 | FE-REQ-11 | P1 | 英文版 | 已實作（2026-11-04）：所有頁面頂部列都有語言切換（繁體中文／English），規則見 STYLE_DESIGN §10、做法見 `libs/i18n.ts`。尚待：英文文案請母語者或熟悉協議的人審閱（已由開發者逐條校對）；錢包連線後的畫面與簽名流程，以英文實測 | STYLE_DESIGN §10 | 待校稿 |
 | FE-REQ-12 | P2 | 外部連結 | GitHub、社群帳號 | — | 待 repo 公開與帳號確定 |
-| FE-REQ-13 | P2 | 領取雙簽補償 | 合約原始碼已有 `claimEquivocationCompensation`，前端沒有入口；目前測試網合約也沒有這個函式 | 規格 §6.4 | 受阻：需要重新部署 |
+| FE-REQ-13 | P2 | 領取雙簽補償 | 合約已有 `claimEquivocationCompensation`，前端沒有入口；2026-11-18 的測試網重新部署已包含這個函式（原本的部署阻擋已解除） | 規格 §6.4 | 未開始 |
 
 ### 2.1 介面與體驗（2026-10-22 新增的建議）
 

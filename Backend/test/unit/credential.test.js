@@ -87,6 +87,18 @@ test("竄改已簽名內容或外層 accepted：拒絕", async () => {
   assert.equal(verifyPaymentPayload(vault, expect()).reason, "wrong_vault");
 });
 
+test("accepted.amount 是客戶端選中的條件（單次價格）：不超過圈存上限即可；0 或超過上限拒絕（D23）", async () => {
+  const p = await makePayload();
+  const price = structuredClone(p);
+  price.accepted.amount = "1000"; // 供應商 402 的單次價格，代理以它取代 Gateway 填的圈存上限
+  assert.equal(verifyPaymentPayload(price, expect()).ok, true);
+  const zero = structuredClone(p);
+  zero.accepted.amount = "0";
+  assert.equal(verifyPaymentPayload(zero, expect()).reason, "accepted_mismatch");
+  assert.equal(p.accepted.scheme, "settle402-batch");
+  assert.equal(p.accepted.maxTimeoutSeconds, 600);
+});
+
 test("為另一個 Vault（另一個部署）簽的憑證：拒絕", async () => {
   const p = await makePayload();
   const other = ethers.getAddress("0x" + "0".repeat(38) + "ee");
@@ -99,8 +111,12 @@ test("格式錯誤的輸入不拋例外", () => {
   assert.equal(verifyPaymentPayload(null, expect()).ok, false);
   assert.equal(verifyPaymentPayload({ x402Version: 1 }, expect()).reason, "unsupported_version");
   assert.equal(verifyPaymentPayload({ x402Version: 2, accepted: { scheme: "exact" } }, expect()).reason, "unsupported_scheme");
-  const junk = { x402Version: 2, accepted: { scheme: "batch-settlement", network: "eip155:84532" }, payload: { authorization: {}, signature: "0x", gatewayAttestation: "0x" } };
+  assert.equal(verifyPaymentPayload({ x402Version: 2, accepted: { scheme: "upto" } }, expect()).reason, "unsupported_scheme");
+  const junk = { x402Version: 2, accepted: { scheme: "settle402-batch", network: "eip155:84532" }, payload: { authorization: {}, signature: "0x", gatewayAttestation: "0x" } };
   assert.match(verifyPaymentPayload(junk, expect()).reason, /malformed_payload/);
+  // 過渡期：舊名 batch-settlement 仍被當成同一個 scheme（D23）
+  const legacy = { ...junk, accepted: { ...junk.accepted, scheme: "batch-settlement" } };
+  assert.match(verifyPaymentPayload(legacy, expect()).reason, /malformed_payload/);
 });
 
 test("證據包不含任何秘密，且可轉成鏈上結算項目", async () => {
