@@ -265,7 +265,16 @@ async function settle(paymentPayload, requirements, requestId) {
   }
 
   const v = await verifyWithState(paymentPayload, requirements);
-  if (!v.isValid) return { success: false, errorReason: v.invalidReason, transaction: "", network: config.chain.caip2, ...(v.payer ? { payer: v.payer } : {}) };
+  if (!v.isValid) {
+    // 與上面的檢查之間，並行的同一份授權剛被受理：回報方式與其他重複的 settle 一致
+    if (v.invalidReason === "authorization_used" && v.payer) {
+      const raced = await prisma.relayRequest.findUnique({
+        where: { chainId_kind_account_authNonce: { chainId: config.chain.chainId, kind: KIND.EXACT, account: v.payer, authNonce: a.nonce.toLowerCase() } },
+      });
+      if (raced) return _duplicate(raced);
+    }
+    return { success: false, errorReason: v.invalidReason, transaction: "", network: config.chain.caip2, ...(v.payer ? { payer: v.payer } : {}) };
+  }
   await rateLimiter.assertVerified("x402_exact_settle", v.payer);
   const { row, created } = await _enqueue(v._auth, requirements, requestId);
   if (!created) return _duplicate(row);
