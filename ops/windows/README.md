@@ -23,7 +23,12 @@
 - Gateway 四個行程與 driver 透過 `soak.js serve` 啟動，和 `soak.js start` 用同一份設定（`procSpecs()`）。服務執行時 `soak.js start` 會拒絕，避免兩組 indexer／workers 同時處理事件與結算。
 - 資料庫密碼放在 `D:\x402-svc\secrets`，只有本人、SYSTEM、Administrators 可讀；應用程式的設定仍在 `Backend/.env`（不進版控）。
 - 所有埠都在作業系統的臨時埠範圍（49152–65535）之外，原因見 `Backend/docker-compose.test.yml` 的說明。
-- **服務的 Postgres 時區必須是 UTC**（`setup-postgres.ps1` 寫入設定，`install.ps1`／`migrate.ps1` 會檢查）。Prisma 的 pg adapter 以不帶時區的 UTC 字串寫入 `timestamptz`，由伺服器依自己的時區解讀；initdb 預設採用 Windows 的時區（Asia/Taipei），寫入的時刻會早 8 小時。2026-12-01 第一次切換時就發生過：切換後約 3 分鐘內寫入的 11 個時間值被提早 8 小時，已改回正確值；其中一張憑證（9cfe5ea7，上限 0.012 USDC）在更正前就被到期 worker 依錯誤的期限釋放（帳本守恆、三方對帳一致；它的 3 次呼叫費用 0.003 測試 USDC 無法結算給供應商）。
+- **服務的 Postgres 時區設為 UTC**（`setup-postgres.ps1` 寫入設定，`install.ps1`／`migrate.ps1` 會檢查）。程式本身也會在每條連線一開始強制 session 時區為 UTC（`Backend/src/core/db.js` 的 `pgAdapterConfig`），伺服器設定是第二層保險，也讓手動查詢看到的時間與程式一致。Prisma 的 pg adapter 讀寫 `timestamptz` 都不帶時區：寫入送出不帶時區的 UTC 字串，讀取也把伺服器回傳的時間當成 UTC，而伺服器依 session 時區解讀與輸出。initdb 預設採用 Windows 的時區（Asia/Taipei），這時經 Prisma 寫入的時刻會早 8 小時、讀出的時刻會快 8 小時。
+
+2026-12-01 第一次切換時就發生過：
+- 切換後約 3 分鐘內，經 Prisma 寫入的 11 個時間值實際早了 8 小時，已改回正確值。
+- 那段時間程式自己寫、自己讀，前後還算一致。但處理時，先把伺服器改成 UTC、讓連線重新連上，才去更正資料。在這個空檔，到期 worker 以正確的讀取看到錯誤（提早 8 小時）的期限，釋放了一張憑證（9cfe5ea7，上限 0.012 USDC）。帳本守恆、三方對帳一致；它的 3 次呼叫費用（0.003 測試 USDC）無法結算給供應商。
+- 正確的處理順序是：先停止服務，再改時區並更正資料，最後才重新啟動。
 - Docker 只留給整合測試（`npm run test:env:up`，127.0.0.1:15432／16379），不再承載常駐服務。
 
 ## 安裝與切換（一次）

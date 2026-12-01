@@ -374,7 +374,9 @@ async function drive() {
   process.env.DATABASE_URL = fileEnv.DATABASE_URL; // 只用來讀取統計；不寫入任何資料表
   const { PrismaClient } = require("@prisma/client");
   const { PrismaPg } = require("@prisma/adapter-pg");
-  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: fileEnv.DATABASE_URL }) });
+  // 與 Gateway 相同：每條連線的 session 時區固定為 UTC（src/core/db.js 的說明）
+  const { pgAdapterConfig } = require("../../src/core/db");
+  const prisma = new PrismaClient({ adapter: new PrismaPg(pgAdapterConfig(fileEnv.DATABASE_URL)) });
   const { Agent } = require("../../sdk/agent");
   const cctp = { abi: ["function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData)"] };
 
