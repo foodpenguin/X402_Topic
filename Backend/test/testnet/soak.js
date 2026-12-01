@@ -10,6 +10,8 @@
 //   node test/testnet/soak.js stop      依記錄的 PID 逐一結束（只結束自己啟動的行程）
 //   node test/testnet/soak.js report [--from <目錄>]   由紀錄檔整理出摘要（JSON）；--from 指向保存的紀錄副本（例如 test/testnet/evidence/soak）
 //   node test/testnet/soak.js drive     驅動程式本體（由 start 啟動，不需手動執行）
+//   node test/testnet/soak.js serve <indexer|api|workers|provider|driver>   前景執行一個行程，給 Windows 服務用（ops/windows/README.md）；
+//                                       服務在執行時 start 會拒絕，避免兩組 indexer／workers 同時處理
 //
 // **會送出兩條測試網的真實交易**（金額很小）。金鑰由 scripts/testnet/lib 讀取後只放進子行程的環境變數，不輸出。
 // 紀錄：Backend/.soak/soak-actions.jsonl（每個動作的結果與耗時）、soak-monitor.jsonl（每 5 分鐘的健康狀態）、各行程的 *.log。
@@ -103,37 +105,139 @@ function spawnDetached(name, args, env) {
   return child.pid;
 }
 
+/**
+ * 各行程的進入點與額外環境變數。soak.js start（背景行程）與 soak.js serve（Windows 服務，ops/windows/）共用這一份，
+ * 兩種啟動方式跑的是同一組設定。金鑰只放進子行程的環境變數，不寫進任何檔案或服務設定。
+ */
+function procSpecs() {
+  const fileEnv = dotenv.parse(fs.readFileSync(ENV_FILE));
+  if (fileEnv.X402_TESTNET_ENV !== "1") throw new Error("Backend/.env 不是測試網設定");
+  const port = Number(fileEnv.PORT || 3001);
+  const gatewayUrl = `http://127.0.0.1:${port}/v1`;
+  return {
+    gatewayUrl,
+    // Gateway：真正的進入點，各自一個行程；設定來自 Backend/.env
+    indexer: () => ({ args: ["src/indexer"], env: SOAK_ENV }),
+    api: () => ({ args: ["src/api/server.js"], env: SOAK_ENV }),
+    workers: () => ({ args: ["src/workers"], env: SOAK_ENV }),
+    // 示範供應商（sdk/provider）：獨立的服務，不使用 Gateway 的程式；金鑰只經環境變數交給它
+    provider: () => {
+      const keys = lib.loadRoleKeys();
+      const manifest = JSON.parse(fs.readFileSync(lib.manifestPath(84532), "utf8"));
+      const e2ee = JSON.parse(fs.readFileSync(path.join(__dirname, ".state", "t06-provider-e2ee.json"), "utf8"));
+      return {
+        args: ["examples/provider-server.js"],
+        env: {
+          PROVIDER_KEY: keys.user2,
+          RPC_URL: fileEnv.RPC_URL,
+          GATEWAY_URL: gatewayUrl,
+          VAULT: manifest.contracts.vault,
+          PORT: String(PROVIDER_PORT),
+          PRICE: "1000",
+          STORE_DIR: path.join(DIR, "provider-store"),
+          E2EE_PRIVATE_KEY: e2ee.privateKey,
+          RPC_BATCH_MAX_COUNT: "1", // 公開 RPC 節流時逐筆送出才能依 429 重試
+        },
+      };
+    },
+    driver: () => ({ args: ["test/testnet/soak.js", "drive"], env: {} }),
+  };
+}
+
+// 常駐服務（ops/windows/）的名稱。服務與 soak.js start 不能同時執行：兩組 indexer／workers 會重複處理事件與結算
+const SERVICES = { indexer: "X402-Indexer", api: "X402-API", workers: "X402-Workers", provider: "X402-Provider", driver: "X402-Driver" };
+
+/** 各常駐服務的狀態（RUNNING／STOPPED／…；沒有安裝時為 null）。非 Windows 一律 null */
+function serviceStates() {
+  return Object.fromEntries(Object.entries(serviceInfo()).map(([k, v]) => [k, v && v.state]));
+}
+
+/** 各常駐服務的狀態與啟動類型（2＝自動、3＝手動、4＝停用；sc.exe 的欄位名稱不隨系統語言改變）。沒有安裝時為 null */
+function serviceInfo() {
+  const out = {};
+  for (const [name, svc] of Object.entries(SERVICES)) {
+    out[name] = null;
+    if (process.platform !== "win32") continue;
+    try {
+      const q = execFileSync("sc.exe", ["query", svc], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const c = execFileSync("sc.exe", ["qc", svc], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const s = /STATE\s*:\s*\d+\s+(\w+)/.exec(q);
+      const t = /START_TYPE\s*:\s*(\d+)/.exec(c);
+      out[name] = { state: s ? s[1] : "UNKNOWN", startType: t ? Number(t[1]) : null };
+    } catch {
+      out[name] = null; // 1060：服務不存在
+    }
+  }
+  return out;
+}
+
+/**
+ * 服務接手後（啟動類型為自動）就不能再用 soak.js start：即使服務此刻是 STOPPED，也可能正處於失敗重啟的等待時間，
+ * 或下次開機就會啟動，兩組 indexer／workers 會重複處理事件與結算。遷移前（手動、已停止）與回退後才允許。
+ */
+function assertNoServices() {
+  const blocking = Object.entries(serviceInfo()).filter(([, v]) => v && (v.state !== "STOPPED" || v.startType === 2 || v.startType === null));
+  if (blocking.length) {
+    throw new Error(
+      `常駐服務已經接手（${blocking.map(([n, v]) => `${SERVICES[n]}=${v.state}／啟動類型 ${v.startType}`).join("、")}）；不要再用 soak.js start，改用 ops/windows/services.ps1（回退：migrate.ps1 -Rollback）`
+    );
+  }
+}
+
+/**
+ * 以 soak.js start 啟動、仍在執行的行程。非系統管理員讀不到系統管理員行程的命令列（isOurs 會誤判為否），
+ * 這時只要 PID 還是 node.exe 就當作可能是：寧可讓服務不啟動並留下記錄，也不要兩組同時執行。
+ */
+function liveStartedProcs() {
+  return Object.entries(loadPids()).filter(([name, pid]) => {
+    if (!procInfo(pid).alive) return false;
+    if (isOurs(name, pid)) return true;
+    try {
+      const cmd = execFileSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`], { encoding: "utf8" }).trim();
+      return cmd === ""; // 讀不到命令列：無法排除
+    } catch {
+      return true;
+    }
+  });
+}
+
+/**
+ * soak.js serve <名稱>：給 Windows 服務（WinSW）用的前景執行方式。以與 start 相同的設定啟動一個子行程，
+ * 輸出直接交給服務的記錄檔；子行程結束時以相同的結束碼結束，讓服務管理員依失敗動作重啟。
+ * 停止服務時 WinSW 會對整個主控台送 Ctrl+C，子行程自己收到並正常關閉；這裡只等它結束。
+ */
+async function serve() {
+  const name = process.argv[3];
+  if (!SERVICES[name]) throw new Error(`serve 的名稱必須是 ${Object.keys(SERVICES).join("／")}`);
+  const live = liveStartedProcs();
+  if (live.length) {
+    // 以非零結束：服務管理員會依失敗動作稍後重試，記錄檔留下原因
+    throw new Error(`soak.js start 的行程仍在執行（${live.map(([n, p]) => `${n}=${p}`).join("、")}）；先以系統管理員執行 soak.js stop，或用 ops/windows/migrate.ps1 切換`);
+  }
+  const specs = procSpecs();
+  const { args, env } = specs[name]();
+  fs.mkdirSync(DIR, { recursive: true });
+  const child = spawn(process.execPath, args, { cwd: BACKEND, env: { ...process.env, ...env, X402_SERVICE: SERVICES[name] }, stdio: "inherit", windowsHide: true });
+  for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(sig, () => {}); // 等子行程自己處理完再結束
+  const code = await new Promise((resolve) => child.on("exit", (c, s) => resolve(c === null ? (s ? 1 : 0) : c)));
+  process.exit(code);
+}
+
 async function start() {
   fs.mkdirSync(DIR, { recursive: true });
+  assertNoServices();
   const existing = loadPids();
   for (const [name, pid] of Object.entries(existing)) {
     if (isOurs(name, pid)) throw new Error(`${name}（PID ${pid}）仍在執行；先執行 soak.js stop`);
   }
-  const fileEnv = dotenv.parse(fs.readFileSync(ENV_FILE));
-  if (fileEnv.X402_TESTNET_ENV !== "1") throw new Error("Backend/.env 不是測試網設定");
-  const keys = lib.loadRoleKeys();
-  const manifest = JSON.parse(fs.readFileSync(lib.manifestPath(84532), "utf8"));
-  const e2ee = JSON.parse(fs.readFileSync(path.join(__dirname, ".state", "t06-provider-e2ee.json"), "utf8"));
-  const port = Number(fileEnv.PORT || 3001);
-  const gatewayUrl = `http://127.0.0.1:${port}/v1`;
+  const specs = procSpecs();
+  const gatewayUrl = specs.gatewayUrl;
 
   const pids = {};
-  // Gateway：真正的進入點，各自一個行程；設定來自 Backend/.env
-  pids.indexer = spawnDetached("indexer", ["src/indexer"], SOAK_ENV);
-  pids.api = spawnDetached("api", ["src/api/server.js"], SOAK_ENV);
-  pids.workers = spawnDetached("workers", ["src/workers"], SOAK_ENV);
-  // 示範供應商（sdk/provider）：獨立的服務，不使用 Gateway 的程式；金鑰只經環境變數交給它
-  pids.provider = spawnDetached("provider", ["examples/provider-server.js"], {
-    PROVIDER_KEY: keys.user2,
-    RPC_URL: fileEnv.RPC_URL,
-    GATEWAY_URL: gatewayUrl,
-    VAULT: manifest.contracts.vault,
-    PORT: String(PROVIDER_PORT),
-    PRICE: "1000",
-    STORE_DIR: path.join(DIR, "provider-store"),
-    E2EE_PRIVATE_KEY: e2ee.privateKey,
-    RPC_BATCH_MAX_COUNT: "1", // 公開 RPC 節流時逐筆送出才能依 429 重試
-  });
+  for (const name of ["indexer", "api", "workers", "provider"]) {
+    const { args, env } = specs[name]();
+    pids[name] = spawnDetached(name, args, env);
+  }
   fs.writeFileSync(PIDS, JSON.stringify(pids, null, 2));
 
   // 等 API 起來再啟動驅動程式
@@ -145,7 +249,7 @@ async function start() {
   if (!up) throw new Error("API 沒有在 3 分鐘內啟動；查看 Backend/.soak/api.log");
   // --no-driver：不產生新的流量，只讓 Gateway 與供應商把停止當下還沒結清的憑證處理完（回報、結算上鏈、到期釋放）
   const drain = process.argv.includes("--no-driver");
-  if (!drain) pids.driver = spawnDetached("driver", ["test/testnet/soak.js", "drive"], {});
+  if (!drain) pids.driver = spawnDetached("driver", specs.driver().args, specs.driver().env);
   fs.writeFileSync(PIDS, JSON.stringify(pids, null, 2));
   append(ACTIONS, { action: drain ? "soak_drain_started" : "soak_started", ok: true, pids, env: SOAK_ENV });
   console.log(JSON.stringify({ started: true, pids, gatewayUrl, logs: ".soak/*.log" }, null, 2));
@@ -171,6 +275,9 @@ function stop() {
     }
   }
   if (fs.existsSync(ACTIONS)) append(ACTIONS, { action: "soak_stopped", ok: true, result: out });
+  // 常駐服務不由這裡停止（服務管理員會依失敗動作把它重新啟動）；只提醒
+  const running = Object.entries(serviceStates()).filter(([, s]) => s && s !== "STOPPED");
+  if (running.length) out.services = `常駐服務仍在執行（${running.map(([n]) => SERVICES[n]).join("、")}）；用 ops/windows/services.ps1 stop 停止`;
   console.log(JSON.stringify(out, null, 2));
 }
 
@@ -256,7 +363,8 @@ function status() {
   const s = summarize();
   // 最後一筆監測紀錄的時間：行程全部被外力結束時不會留下任何紀錄，只能由紀錄中斷看出來
   const lastSampleMinutesAgo = s.last ? Math.round((Date.now() - new Date(s.last.at).getTime()) / 60000) : null;
-  console.log(JSON.stringify({ procs, running: Object.values(procs).every((p) => p.alive), lastSampleMinutesAgo, ...s }, null, 2));
+  const services = serviceStates();
+  console.log(JSON.stringify({ procs, running: Object.values(procs).every((p) => p.alive), services, lastSampleMinutesAgo, ...s }, null, 2));
 }
 
 // ── 驅動程式 ────────────────────────────────
@@ -393,10 +501,28 @@ async function drive() {
     .filter((s) => s.name && lib.loadFoundryEnv()[lib.CHAINS[s.name].rpcVar]);
   const sourceProviders = Object.fromEntries(crossSources.map((s) => [s.name, s.name === "ethereumSepolia" ? sepolia : lib.provider(s.name)]));
   let crossRound = 0;
-  const crossChain = () =>
-    act("crosschain_deposit", async () => {
-      const src = crossSources[crossRound++ % crossSources.length];
-      const w = new ethers.Wallet(keys.user, sourceProviders[src.name]);
+  const crossChain = async () => {
+    const src = crossSources[crossRound++ % crossSources.length];
+    const w = new ethers.Wallet(keys.user, sourceProviders[src.name]);
+    // 燒毀在來源鏈上不可撤回：Gateway 不完全健康時不燒（停機時燒掉的資金會卡在入帳前）。
+    // 跳過另外記成 crosschain_skipped，不算進 crosschain_deposit 的成功次數
+    const h = await api("GET", "/health").catch(() => ({ status: 0, body: null }));
+    if (!(h.status === 200 && h.body && h.body.status === "healthy")) {
+      append(ACTIONS, { action: "crosschain_skipped", ok: true, reason: "gateway_not_healthy", sourceChainId: Number(src.chainId), health: h.body && h.body.status });
+      return null;
+    }
+    // 來源鏈餘額不夠一次燒毀時跳過，等補充後自動恢復（讀不到餘額就照常嘗試，失敗由下面記錄）
+    try {
+      const srcUsdc = new ethers.Contract(lib.CHAINS[src.name].usdc, ["function balanceOf(address) view returns (uint256)"], sourceProviders[src.name]);
+      const have = await srcUsdc.balanceOf(w.address);
+      if (have < USDC(0.2)) {
+        append(ACTIONS, { action: "crosschain_skipped", ok: true, reason: "source_usdc_low", sourceChainId: Number(src.chainId), balance: have.toString() });
+        return null;
+      }
+    } catch {
+      /* 交給 act 記錄實際的錯誤 */
+    }
+    return act("crosschain_deposit", async () => {
       const solver32 = ethers.zeroPadValue(xManifest.contracts.solver, 32);
       const messenger = new ethers.Contract(src.tokenMessenger, cctp.abi, w);
       const salt = ethers.hexlify(ethers.randomBytes(32));
@@ -412,9 +538,14 @@ async function drive() {
       }, 40 * 60 * 1000);
       return { id, sourceChainId: Number(src.chainId), burnTx: receipt.hash, path: credited.path, creditMs: Date.now() - t0 };
     });
+  };
 
   const monitor = async (withReconcile) => {
-    const m = { procs: Object.fromEntries(Object.entries(pids).map(([k, pid]) => [k, procInfo(pid)])) };
+    // 以常駐服務執行時 pids.json 是舊的（PID 可能已被重複使用）：改看服務狀態
+    const procs = process.env.X402_SERVICE
+      ? Object.fromEntries(Object.entries(serviceStates()).map(([k, s]) => [k, { alive: s === "RUNNING", service: s }]))
+      : Object.fromEntries(Object.entries(pids).map(([k, pid]) => [k, procInfo(pid)]));
+    const m = { procs };
     try {
       const h = await api("GET", "/health");
       m.health = h.body && h.body.status;
@@ -468,10 +599,19 @@ async function drive() {
   })();
   for (let cycle = 0; ; cycle++) {
     const t0 = Date.now();
-    await agentCalls();
-    if (cycle % 6 === 1) await gaslessDeposit();
-    if (cycle % 18 === 2) await crossChain();
-    if (cycle % 36 === 4) await relayedWithdraw();
+    // Gateway 停機或資料庫斷線（unhealthy／沒有回應）時整輪跳過：這時的動作只會失敗。
+    // degraded（例如單次鏈上讀取逾時、Indexer 短暫落後）照常執行；只有不可撤回的跨鏈燒毀在 crossChain 裡要求 healthy
+    // （2026-11-21～12-01 停擺期間燒掉約 11 USDC、卡在入帳前）
+    const health = await api("GET", "/health").catch((e) => ({ status: 0, error: shortMessage(e) }));
+    const up = health.status === 200 && health.body && health.body.status !== "unhealthy";
+    if (!up) {
+      append(ACTIONS, { action: "cycle_skipped", ok: true, reason: "gateway_unavailable", http: health.status, health: health.body && health.body.status });
+    } else {
+      await agentCalls();
+      if (cycle % 6 === 1) await gaslessDeposit();
+      if (cycle % 18 === 2) await crossChain();
+      if (cycle % 36 === 4) await relayedWithdraw();
+    }
     await sleep(Math.max(30000, CYCLE_MS - (Date.now() - t0)));
   }
   // eslint-disable-next-line no-unreachable
@@ -484,9 +624,9 @@ const report = async () => {
   const i = process.argv.indexOf("--from");
   console.log(JSON.stringify(summarize(i > 0 ? path.resolve(process.argv[i + 1]) : DIR), null, 2));
 };
-const run = { start, stop: async () => stop(), status: async () => status(), report, drive }[cmd];
+const run = { start, stop: async () => stop(), status: async () => status(), report, drive, serve }[cmd];
 if (!run) {
-  console.error("usage: soak.js start | status | stop | report");
+  console.error("usage: soak.js start | status | stop | report | serve <indexer|api|workers|provider|driver>");
   process.exit(2);
 }
 run().catch((e) => {

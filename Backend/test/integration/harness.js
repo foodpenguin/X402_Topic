@@ -23,8 +23,8 @@ const BACKEND = path.resolve(__dirname, "..", "..");
 const FOUNDRY = path.resolve(BACKEND, "..", "foundry");
 const TMP = path.join(__dirname, ".tmp");
 
-const PG_ADMIN_URL = process.env.TEST_PG_ADMIN_URL || "postgresql://x402_test:x402_test_local_only@127.0.0.1:55432/x402_test";
-const REDIS_URL_BASE = process.env.TEST_REDIS_URL || "redis://127.0.0.1:56379";
+const PG_ADMIN_URL = process.env.TEST_PG_ADMIN_URL || "postgresql://x402_test:x402_test_local_only@127.0.0.1:15432/x402_test";
+const REDIS_URL_BASE = process.env.TEST_REDIS_URL || "redis://127.0.0.1:16379";
 
 // anvil 預設助記詞的前 10 把金鑰（公開測試金鑰）
 const KEYS = [

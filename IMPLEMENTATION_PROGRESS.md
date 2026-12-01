@@ -16,8 +16,8 @@
 | 項目 | 值 |
 |------|----|
 | Compose project | `x402-mvp-test`（`Backend/docker-compose.test.yml`） |
-| PostgreSQL | `postgres:16.6-alpine`，127.0.0.1:55432，DB／使用者 `x402_test`（本機測試專用帳密寫在 compose），healthcheck `pg_isready` |
-| Redis | `redis:7.4-alpine`（AOF 開啟），127.0.0.1:56379，healthcheck `redis-cli ping` |
+| PostgreSQL | `postgres:16.6-alpine`，127.0.0.1:15432，DB／使用者 `x402_test`（本機測試專用帳密寫在 compose），healthcheck `pg_isready` |
+| Redis | `redis:7.4-alpine`（AOF 開啟），127.0.0.1:16379，healthcheck `redis-cli ping` |
 | anvil | 由測試 harness 啟動（每個測試檔一個行程、隨機埠、`--slots-in-an-epoch 1` 使 `safe` 標籤可用） |
 | 啟動 | `cd Backend && npm run test:env:up` |
 | 停止 | `npm run test:env:down`（保留 volume）；連 volume 一起清除：`docker compose -p x402-mvp-test -f docker-compose.test.yml down -v` |
