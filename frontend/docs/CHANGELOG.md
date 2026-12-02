@@ -5,6 +5,51 @@
 
 ---
 
+## 2026-12-02 · 關掉分頁後接續入金進度、擋下重複簽名
+
+分支 `FP`。依據：2026-12-02 真人測試（`MANUAL_TEST_CHECKLIST.md` 2.5）「跨鏈入金送出後關掉頁面，再回來能接續看到進度」沒有通過。
+
+**原因**：進行中的入金只存在 `sessionStorage`，重新整理後還在，但關掉分頁就被瀏覽器清掉。同樣的問題也出現在免 gas 代送：
+- 跨鏈免 gas 的代送編號只存在 `sessionStorage`；
+- 同鏈免 gas 入金完全沒有保存。
+
+代送還沒上鏈時，使用者看不到進度，容易以為沒送出而再簽一次，兩份授權都會生效。資金不會遺失（受益人固定是自己），但會多付手續費。
+
+### 修改
+- **本機紀錄改存 `localStorage`**（新增 `libs/pending-store.ts`）：
+  - 每筆附 `savedAt`，7 天後過期；
+  - 內容損壞或時間在未來時移除；
+  - 舊版 `sessionStorage` 的紀錄讀到時搬過來；
+  - 只存交易雜湊與代送請求編號，沒有秘密。
+- **本機沒有紀錄時從 Gateway 接續**（新增 `libs/resume.ts`）：
+  - 跨鏈入金頁自動顯示入金紀錄中最新一筆 24 小時內、使用者還在等的入金（SOURCE_PENDING、SOURCE_CONFIRMED、CREDITED_ON_CHAIN、REORGED、UNKNOWN）。
+    - 已入帳的 CREDITED 不帶出：錢已在帳戶裡，剩下的只是 Solver 取回墊款。
+    - 每個帳戶只決定一次（`decideAutoPick`），之後不改使用者自己的選擇。
+  - 從 `GET /user/{address}/gasless/requests` 找出自己付款、仍在進行中的代送：
+    - 跨鏈燒毀：切到免 gas 分頁接續；
+    - 同鏈入金：在免 gas 入金頁接續到上鏈。
+  - 「進行中」的定義：
+    - QUEUED／SENT；
+    - 跨鏈燒毀還沒 finalized，或還沒對應到跨鏈入金。
+    - 同鏈入金上鏈後就不算進行中：入帳由帳戶總覽顯示，Indexer 落後時不會每次進頁面都重新等待。
+- **擋下重複簽名**（`CrossChainGaslessForm.tsx`、`GaslessDeposit.tsx`）：有還沒上鏈的代送（QUEUED／SENT）時顯示提醒，勾選「我確定要再送一筆新的入金」後才能再送。
+  - 這個表單自己送出或接續過的請求不提醒；送出與追蹤結束時立即重新抓取代送清單（預設 60 秒一次），不會把自己剛完成的入金誤報成「還沒上鏈」。
+- **只在以已連接的錢包操作時接續與保存**：唯讀檢視他人地址（`?address=`）時，不接續對方的代送，也不寫入本機。
+- **同鏈免 gas 入金**（`GaslessDeposit.tsx`）：
+  - 代送與入帳的追蹤抽成 `track()`，送件後與接續共用；
+  - 上鏈或失敗時清掉本機紀錄，結果未知（逾時）時保留。
+- 接續、提醒與自動帶出的判斷抽成純函式（`relayToResume`、`duplicateGuard`、`decideAutoPick`）並加上單元測試。
+- 英文對照（`lang/en.ts`）補上新增的字串；過時的 `sessionStorage` 註解改正（含 `libs/crosschain/index.ts`）。
+
+### 驗證
+- `tsc --noEmit` 通過。
+- `npm test` 312/312，新增 19 項：`pending-store.test.mjs` 7 項、`resume.test.mjs` 12 項。
+- `npm run build` 通過。
+- 程式碼審查兩輪（第二輪 6 項，全部修正）。
+- 真人重測：2.5、2.5b～2.5d 於 2026-12-02 全部通過，之後三方對帳一致（鏈上差異 0、Redis 差異 0）。
+
+---
+
 ## 2026-11-19 · 網站文案改為 2026-11-18 的測試網重新部署
 
 分支 `FP`（未提交）。只改文案與文件，不改程式邏輯。
