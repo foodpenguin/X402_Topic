@@ -663,6 +663,60 @@ HTTP 標頭：`PAYMENT-REQUIRED`、`PAYMENT-SIGNATURE`、`PAYMENT-RESPONSE` 依 
 代理端（`sdk/agent`；給 LLM 代理用的 MCP server 包裝在 `Backend/examples/agent-mcp`，不屬於協議）的信任起點是自己的設定與自己的 RPC，不是 Gateway：Vault 與 Registry 的位址由設定給定，USDC 由代理自己讀鏈上的 Vault；
 補充餘額時要簽的授權與要送的交易都由代理自己組，Gateway 回傳的位址只用來核對，金額與手續費受預算政策的上限約束。
 
+代管模式（規劃 AGENT_APPROVAL_PLAN §6.4；協議與合約不變）：代理沒有擁有者的私鑰，建構時只給 `payer` 與唯讀的 `provider`（可選 `signer`；`wallet` 等同 signer + provider + payer）。
+擁有者在主控台簽好 `LockAuthorization`、`SessionKey`（或 exact 的 EIP-3009），代理以 `adoptSession()`（匯入憑證與會話授權，本機驗證付款人、供應商、期限、SessionKey 的簽名者與期限）、
+`buildExact()`＋`submitExact()`（組出要簽的 TransferWithAuthorization、送出已簽的授權）接手，之後只用會話金鑰簽 Voucher。沒有 signer 時，開新會話、`payExact()`、gasless／zap 補充餘額都拋 `signer_required`。
+會話以 `macaroonId` 為鍵保存（`sdk/agent/store.js`），另有「(clientId, 供應商) → 目前使用的 macaroonId」索引，某個客戶端用不到別的客戶端的會話；送出 Voucher 前先寫入進行中紀錄，重啟時一律停用並標為 UNKNOWN（`recoverInFlight()`）。
+Voucher、Receipt 與 SessionKey 授權另存於只增不減的證據紀錄，不隨會話被拒絕或被取代而刪除。`fetch` 只用於 Gateway，`providerFetch` 用於連往供應商的請求。
+
+### 15.1 證據包（代管模式，`settle402-agent-evidence-v1`）
+
+代管的代理服務（`Backend/agent-service`）對每張憑證輸出一份證據包，供擁有者在爭議時出示、匯出與備份，並讓第三方可以重算雜湊。合約與 Gateway 不驗證證據包，也不依賴它；它的可信度來自裡面每一項本身的簽名（見下）。證據包不含任何私鑰（會話金鑰的私鑰只在代理服務的加密儲存內，期限到就銷毀）。
+
+**欄位**（`GET /console/credentials/:macaroonId/evidence` 的回應帶有這些欄位；以下十六個欄位構成證據包，順序僅為說明，序列化時依鍵名排序）：
+
+| 欄位 | 型別 | 內容 |
+|---|---|---|
+| `version` | 字串 | 固定為 `settle402-agent-evidence-v1` |
+| `chainId` | 整數（JSON 數字） | 憑證所在的鏈（簽名的 EIP-712 domain 用的鏈 ID） |
+| `macaroonId` | 字串 | 憑證的 UUID（沒有 UUID 時是雜湊） |
+| `macaroonIdHash` | 字串 | `keccak256(UTF-8(小寫 UUID))`，鏈上與 Voucher、Receipt 使用的 `macaroonId`（小寫、0x 開頭、32 位元組） |
+| `owner`、`provider` | 字串 | 付款人與供應商地址（小寫） |
+| `maxCap`、`price` | 字串 | 圈存上限與單次價格（USDC 最小單位，十進位字串） |
+| `expiresAt` | 字串 | 憑證到期時間（ISO 8601，UTC，含毫秒） |
+| `credential` | 物件或 `null` | 憑證本身：x402 的 `PaymentPayload`（擁有者的 `LockAuthorization` 簽名與 Gateway 的圈存附署）；服務沒有保存時是 `null` |
+| `sessionKey` | 字串或 `null` | 會話金鑰的地址（只有地址） |
+| `sessionKeyGrant` | 物件或 `null` | 擁有者簽的 `SessionKey` 授權（`{ grant, signature }`） |
+| `vouchers` | 陣列 | 會話金鑰簽的每一張 Voucher，依序號遞增；每項 `{ seq, method, path, at, voucher }`。Voucher 內的 `requestHash` 就是這次請求（方法、路徑、內容）的雜湊 |
+| `receipts` | 陣列 | 供應商簽的每一張票根，依序號遞增；每項是供應商回傳的 Receipt（內含 `responseHash`，綁定回應的狀態碼與內容）與它的簽名 |
+| `invalidReceipts` | 陣列 | 驗證失敗而沒有採信的票根（`{ seq, reason, receipt, at }`），保留作為供應商行為的證據 |
+| `events` | 陣列 | 狀態事件（`{ event, reason, seq, at }`，例如 `retired`、`unknown_in_flight`、`key_destroyed`），依發生順序 |
+
+請求與回應的雜湊不另設欄位：它們已經在 Voucher 的 `requestHash` 與 Receipt 的 `responseHash` 內，並受簽名保護。服務不保存請求與回應的內容原文（請求原文執行後即清除；結果只保留有限期限），所以證據包證明的是「簽署過的雜湊與累計金額」，不是內容。
+
+回應裡另有不屬於證據包、不參與雜湊的欄位：`generatedAt`、`note`、`requestId`、`strict`、`state`、`calls`、`cumulative`、`keyDestroyedAt`（隨時間或服務內部狀態而變），以及 `bundleHash` 本身。回應一律輸出全部十六個欄位；沒有值時是 `null`（`credential`、`sessionKey`、`sessionKeyGrant`）或空陣列。欄位不存在與值是 `null` 是不同的證據包（雜湊不同）。
+
+**序列化與雜湊**：
+
+```
+bundleHash = keccak256( UTF-8( JCS( 證據包 ) ) )
+```
+
+- JCS 是 RFC 8785（JSON Canonicalization Scheme）：物件成員依鍵名的 UTF-16 code unit 順序排序，不含空白；字串依 JSON 的最短跳脫（`\b \t \n \f \r \" \`，其餘小於 0x20 的控制字元用小寫的 `\u00xx`，斜線與非 ASCII 字元不跳脫，孤立的 surrogate 輸出成小寫 `\udXXX`）；數字依 ECMAScript `Number::toString`（RFC 8785 §3.2.2.3），NaN 與 Infinity 不合法。
+- **金額一律是十進位字串**，不得使用 JSON 數字（超過 2^53 的整數無法在 JSON 數字中安全往返）。實作遇到 bigint 時先轉成十進位字串再輸出。整份證據包中只有 `chainId`、`at`（毫秒時間戳）與 `calls` 這類小整數是 JSON 數字；Voucher 與 Receipt 內的 `seq`、`cumulativeAmount` 也都是字串。
+- 輸出的 UTF-8 位元組取 `keccak256`，結果是 `0x` 開頭、小寫的 64 個十六進位字元。證據包的字串逐位元組保留：不做 Unicode 正規化，不修剪空白。
+- 雜湊只涵蓋上表的十六個欄位。驗證者從下載的 JSON 取出這十六個欄位、依 JCS 序列化、取 keccak256，應該等於回應的 `bundleHash`。證據包的內容會隨新的 Voucher、票根與事件而增加，所以同一張憑證在不同時間取得的 `bundleHash` 會不同；內容不變時，無論何時取得都相同。
+- 共用向量：`Backend/test/fixtures/agent-evidence-vectors.json`（產生器 `gen-agent-evidence-vectors.js`，含 Unicode、鍵排序、空容器、數字邊界、大整數字串與完整證據包）。代理服務的 `src/payments/evidenceBundle.js` 與前端的 `frontend/libs/agent-evidence-hash.ts` 各自實作 JCS，都與同一份向量比對。
+
+**與爭議頁的 `evidenceHashOf` 的關係**：`frontend/libs/protocol.ts` 的 `evidenceHashOf(text)` 把使用者輸入的一段文字做 NFC 正規化、去頭尾空白後取 `keccak256`，產生**上鏈用**的證據雜湊（`openDispute` 與供應商提交證據時的 `evidenceHash`，鏈上只存雜湊，原文由當事人保存並在仲裁時出示）。`bundleHash` 則是一整份結構化 JSON 的雜湊，用來證明匯出檔與代理服務的回應是同一份內容，**不上鏈**，也不做 NFC 或修剪。兩者用途不同、輸入不同，不能互相取代：要把證據包當作爭議證據時，保存證據包的 JCS 文字（或匯出檔）作為原文，再以 `evidenceHashOf` 對該文字取得鏈上雜湊；只有當該文字已是 NFC 且無頭尾空白時，兩種雜湊才會相等（JCS 的輸出通常如此，但這不是保證）。
+
+**信任前提與限制**：
+
+- 證據包是代理服務輸出的 JSON，`bundleHash` 只證明「內容與雜湊一致」，不證明內容真實。真實性來自各項的簽名：憑證與 `sessionKeyGrant` 是擁有者的簽名，Voucher 是被授權的會話金鑰簽的，Receipt 是供應商簽的；第三方應逐項驗證，不應只比對 `bundleHash`。
+- 代理服務持有會話金鑰，在金鑰銷毀之前可以補簽 Voucher（見規劃 §6.5）：Voucher 單獨不能證明擁有者同意了那次呼叫，爭議中的主要證據是供應商簽的 Receipt。金鑰在 `expiresAt` 加上回報寬限後銷毀，之後證據包不會再增加 Voucher。
+- 協議看不到服務內容，證據包也不含內容；爭議的判定限制見 §6。
+- 擁有者取得證據不必經過代理服務：可以以 AuthQuery 向 Gateway 取得授權、附署與供應商的回報（見規劃 §6.5）；證據包是代理服務保存的那一份。
+
 ## 16. 端對端加密（最小示範）
 
 `Backend/sdk/common/e2ee.js`。不屬於核心支付協議；用來示範請求與回應的內容可以對中間的轉送者（API 聚合器、代理）保密。

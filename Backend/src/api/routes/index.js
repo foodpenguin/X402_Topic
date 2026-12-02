@@ -40,6 +40,11 @@ const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQu
 
 const router = express.Router();
 const byIp = { keyExtractor: () => null };
+// 憑證簽發的兩個端點（/auth/macaroon/prepare、/auth/macaroon）：驗簽之前請求裡的地址只是宣稱，
+// 若以它為鍵，任何人都能打滿擁有者的桶讓本人被擋，所以只以來源 IP 限流。
+// IP 桶的上限維持修正前同一個 IP 的總量上限（單一地址上限 × IP_FACTOR）：換成只看 IP 並不放寬，
+// 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（issuanceService.issue 的 assertVerified）。
+const byIpAuth = { keyExtractor: () => null, ipFactor: redis.rateLimiter.IP_FACTOR };
 const TICKET_STATUSES = ["PREPARED", "LOCKED", "SETTLED", "EXPIRED", "DISPUTED", "CANCELLED", "VOID"];
 const ISSUED_STATUSES = ["LOCKED", "SETTLED", "EXPIRED", "VOID", "DISPUTED"];
 const ONCHAIN_STATUSES = ["NONE", "QUEUED", "SENDING", "POSTED", "VOID"];
@@ -227,11 +232,13 @@ router.get(
 
 // ============================================================
 // 憑證簽發（兩段式）
+// 限流：兩個端點在驗簽前都只以來源 IP 為鍵（byIpAuth）。prepare 本身不驗簽，PREPARED 沒有資金效果、約 120 秒後取消；
+// issue 在驗簽後另以簽名者本人限流。因此第三方宣稱別人的地址，只會耗用自己 IP 的配額。
 // ============================================================
 
 router.post(
   "/auth/macaroon/prepare",
-  rateLimit("auth_prepare"),
+  rateLimit("auth_prepare", byIpAuth),
   asyncRoute(async (req, res) => {
     const { userAddress, providerAddress, maxCapAmount, chainId, ttlSeconds } = req.body || {};
     if (!userAddress || !providerAddress || maxCapAmount === undefined) {
@@ -243,7 +250,7 @@ router.post(
 
 router.post(
   "/auth/macaroon",
-  rateLimit("auth_macaroon"),
+  rateLimit("auth_macaroon", byIpAuth),
   asyncRoute(async (req, res) => {
     const { lockAuthorization, userSignature } = req.body || {};
     if (!lockAuthorization || typeof lockAuthorization !== "object" || !userSignature) {

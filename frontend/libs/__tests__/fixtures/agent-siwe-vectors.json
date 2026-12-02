@@ -1,0 +1,50 @@
+{
+  "generatedBy": "Backend/agent-service/src/siwe/message.js buildSiweMessage",
+  "cases": [
+    {
+      "name": "login",
+      "fields": {
+        "domain": "console.example.com",
+        "address": "0xFCAd0B19bB29D4674531d6f115237E16AfCE377c",
+        "statement": "Sign in to the Settle402 agent service. This signature does not authorize any payment.",
+        "uri": "https://console.example.com",
+        "version": "1",
+        "chainId": 84532,
+        "nonce": "abcdef0123456789abcdef0123456789",
+        "issuedAt": "2026-12-02T12:00:00.000Z",
+        "expirationTime": "2026-12-02T12:10:00.000Z"
+      },
+      "message": "console.example.com wants you to sign in with your Ethereum account:\n0xFCAd0B19bB29D4674531d6f115237E16AfCE377c\n\nSign in to the Settle402 agent service. This signature does not authorize any payment.\n\nURI: https://console.example.com\nVersion: 1\nChain ID: 84532\nNonce: abcdef0123456789abcdef0123456789\nIssued At: 2026-12-02T12:00:00.000Z\nExpiration Time: 2026-12-02T12:10:00.000Z"
+    },
+    {
+      "name": "with-port-host",
+      "fields": {
+        "domain": "localhost:3000",
+        "address": "0xFCAd0B19bB29D4674531d6f115237E16AfCE377c",
+        "statement": "Sign in to the Settle402 agent service. This signature does not authorize any payment.",
+        "uri": "http://localhost:3000",
+        "version": "1",
+        "chainId": 84532,
+        "nonce": "abcdef0123456789abcdef0123456789",
+        "issuedAt": "2026-12-02T12:00:00.000Z",
+        "expirationTime": "2026-12-02T12:10:00.000Z"
+      },
+      "message": "localhost:3000 wants you to sign in with your Ethereum account:\n0xFCAd0B19bB29D4674531d6f115237E16AfCE377c\n\nSign in to the Settle402 agent service. This signature does not authorize any payment.\n\nURI: http://localhost:3000\nVersion: 1\nChain ID: 84532\nNonce: abcdef0123456789abcdef0123456789\nIssued At: 2026-12-02T12:00:00.000Z\nExpiration Time: 2026-12-02T12:10:00.000Z"
+    },
+    {
+      "name": "no-statement",
+      "fields": {
+        "domain": "console.example.com",
+        "address": "0xFCAd0B19bB29D4674531d6f115237E16AfCE377c",
+        "statement": null,
+        "uri": "https://console.example.com",
+        "version": "1",
+        "chainId": 84532,
+        "nonce": "abcdef0123456789abcdef0123456789",
+        "issuedAt": "2026-12-02T12:00:00.000Z",
+        "expirationTime": "2026-12-02T12:10:00.000Z"
+      },
+      "message": "console.example.com wants you to sign in with your Ethereum account:\n0xFCAd0B19bB29D4674531d6f115237E16AfCE377c\n\n\nURI: https://console.example.com\nVersion: 1\nChain ID: 84532\nNonce: abcdef0123456789abcdef0123456789\nIssued At: 2026-12-02T12:00:00.000Z\nExpiration Time: 2026-12-02T12:10:00.000Z"
+    }
+  ]
+}

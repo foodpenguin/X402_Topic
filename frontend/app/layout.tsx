@@ -1,4 +1,4 @@
-import RootLayout, { metadata } from '../index_html/layout'
+import RootLayout, { metadata, viewport } from '../index_html/layout'
 
-export { metadata }
+export { metadata, viewport }
 export default RootLayout

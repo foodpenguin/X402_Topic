@@ -73,6 +73,9 @@ paths:
     post:
       tags: [credential]
       summary: 取得待簽的 LockAuthorization（Gateway 配發憑證 ID；無資金效果）
+      description: |
+        限流：驗簽之前只以來源 IP 為鍵（上限為單一地址上限的 5 倍），不看請求裡宣稱的 `userAddress`，
+        所以第三方無法以他人地址耗盡擁有者的配額。
       requestBody:
         required: true
         content:
@@ -109,6 +112,7 @@ paths:
       description: |
         單一 PostgreSQL 交易內完成：比對 prepare 紀錄、鎖定帳戶、檢查可動用額與供應商曝險、圈存、Gateway 附署。
         同一簽名重送回傳相同結果（`replay: true`），不重複圈存。
+        限流：驗簽前只以來源 IP 為鍵（上限為單一地址上限的 5 倍）；驗簽通過後另以簽名者本人限流（每分鐘 30 次）。
       requestBody:
         required: true
         content:

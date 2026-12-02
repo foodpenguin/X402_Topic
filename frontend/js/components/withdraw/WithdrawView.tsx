@@ -45,6 +45,7 @@ import { clearPendingProof, readPendingProofs, writePendingProof } from '@/libs/
 import { signatureTimestamp, withdrawRequestTypedData } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 import { pollRelay, sameAddress, waitForRelayedReceipt } from '@/libs/relay'
+import { guardTypedData } from '@/libs/typed-data-guard'
 
 type Address = `0x${string}`
 type Delivery = 'self' | 'relay'
@@ -239,7 +240,9 @@ export default function WithdrawView() {
       const signature = await ctx.step('sign', () =>
         session.walletClient.signTypedData({
           account: session.account,
-          ...withdrawRequestTypedData({ chainId: meta.chainId, vault: meta.deployment.contracts.vault, account: session.account, amount, timestamp }),
+          ...guardTypedData(
+            withdrawRequestTypedData({ chainId: meta.chainId, vault: meta.deployment.contracts.vault, account: session.account, amount, timestamp })
+          ),
         })
       )
       const proof = await ctx.step('proof', async () => {

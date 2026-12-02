@@ -12,6 +12,7 @@ import type { EnvironmentState } from '@/libs/environment'
 import { FlowError } from '@/libs/onchain'
 import { authQueryTypedData, signatureTimestamp } from '@/libs/protocol'
 import { useWalletSession } from '@/libs/hooks/useTxFlow'
+import { guardTypedData } from '@/libs/typed-data-guard'
 
 export function useAuthQuery(env: EnvironmentState) {
   const getSession = useWalletSession()
@@ -28,7 +29,7 @@ export function useAuthQuery(env: EnvironmentState) {
         macaroonId: scopeId,
         timestamp,
       })
-      const signature = await session.walletClient.signTypedData({ account: session.account, ...typed })
+      const signature = await session.walletClient.signTypedData({ account: session.account, ...guardTypedData(typed) })
       return { account: session.account, timestamp, signature }
     },
     [env, getSession]

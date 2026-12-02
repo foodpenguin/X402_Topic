@@ -822,7 +822,7 @@ v1.2 的型別慣例（BigInt、Uuid、Timestamptz、複合唯一鍵、CHECK 約
 | Key | Type | TTL | 用途 |
 |-----|------|-----|------|
 | `{prefix}:acct:{address 小寫}` | Hash | 無 | 帳戶餘額快照（`version` 加各桶餘額、`disputeReserved`、`totalEarned`、`updatedAt`）；只有 `outboxWorker` 與重建／修復才寫入，且僅在 `version` 較新時覆寫（Lua `setSnapshotIfNewer`，覆寫前先 DEL 整個 hash） |
-| `{prefix}:rl:{routeId}:{鍵 小寫}` | String（整數） | 窗口秒數（60） | 固定窗口限流計數（Lua `rateLimit`）；帶地址的請求同時計入地址桶與 IP 桶（IP 上限為路由上限 × 5）；簽名驗證後另以 `verified:{簽名者地址}` 桶再計一次（`rateLimiter.assertVerified`） |
+| `{prefix}:rl:{routeId}:{鍵 小寫}` | String（整數） | 窗口秒數（60） | 固定窗口限流計數（Lua `rateLimit`）；帶地址的請求同時計入地址桶與 IP 桶（IP 上限為路由上限 × 5；`/auth/macaroon/prepare` 與 `/auth/macaroon` 驗簽前不看請求裡的地址，只計入 IP 桶，上限同為 × 5，避免第三方以他人地址耗盡擁有者的配額）；簽名驗證後另以 `verified:{簽名者地址}` 桶再計一次（`rateLimiter.assertVerified`） |
 | `{prefix}:alert:withdraw-window` | Sorted Set | 窗口長度 | 出金簽名額的滑動窗，只用於告警，不阻擋任何出金（Lua `withdrawWindow`；見 `Redis_key_struct.txt` C 節） |
 
 讀取：`GET /user/{address}/balance`、`/provider/{address}/balance`、`/providers/{address}` 先讀快照，未命中時改讀 PG 並可回填。Redis 不可用時：GET 放行，POST 回 50001（沒有濫用防護時不簽發）。

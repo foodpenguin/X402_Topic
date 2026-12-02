@@ -8,6 +8,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { PrivyProvider, type PrivyClientConfig } from '@privy-io/react-auth'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import LocaleProvider, { LangBoundary, useLocale } from '@/js/components/LocaleProvider'
+import PushClickListener from '@/js/components/agent/PushClickListener'
 import { walletText } from '@/lang/app'
 import { crossChainSourceChains, getKnownChain } from '@/libs/chains'
 import { appConfig } from '@/libs/config'
@@ -59,6 +60,7 @@ function PrivyWalletBridge({ children }: { children: ReactNode }) {
 export default function AppProviders({ children }: { children: ReactNode }) {
   return (
     <LocaleProvider>
+      <PushClickListener />
       <Providers>{children}</Providers>
     </LocaleProvider>
   )

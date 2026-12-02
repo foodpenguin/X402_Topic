@@ -37,6 +37,7 @@ import { FlowError, verifyDeployment } from '@/libs/onchain'
 import { clearStored, readStored, writeStored } from '@/libs/pending-store'
 import { DEPOSIT_TAG, depositRouterNonce, randomBytes32, receiveAuthorizationTypedData, usdcDomainMatches } from '@/libs/protocol'
 import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
+import { guardTypedData } from '@/libs/typed-data-guard'
 import { RELAY_FAILED_STATUSES, pollRelay, sameAddress as same, sleep } from '@/libs/relay'
 import { duplicateGuard, pickActiveRelay, relayToResume } from '@/libs/resume'
 
@@ -221,20 +222,23 @@ export default function GaslessDeposit() {
         const validity = Math.max(config.minValiditySeconds + 600, 1800)
         const validBefore = block.timestamp + BigInt(validity)
         ctx.detail('check', t("授權有效到鏈上時間 +{0} 分鐘", Math.round(validity / 60)))
-        return { domain, salt, nonce, validBefore }
+        return { domain, salt, nonce, validBefore, usdc }
       })
       const signature = await ctx.step('sign', () =>
         session.walletClient.signTypedData({
           account: session.account,
-          ...receiveAuthorizationTypedData({
-            usdcDomain: prepared.domain,
-            from: session.account,
-            router: config.router,
-            value: amount,
-            validAfter: BigInt(0),
-            validBefore: prepared.validBefore,
-            nonce: prepared.nonce,
-          }),
+          ...guardTypedData(
+            receiveAuthorizationTypedData({
+              usdcDomain: prepared.domain,
+              from: session.account,
+              router: config.router,
+              value: amount,
+              validAfter: BigInt(0),
+              validBefore: prepared.validBefore,
+              nonce: prepared.nonce,
+            }),
+            { usdc: prepared.usdc }
+          ),
         })
       )
       const accepted = await ctx.step('submit', async () => {

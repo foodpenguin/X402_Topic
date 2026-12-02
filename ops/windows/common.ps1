@@ -44,6 +44,37 @@ $NodeServices = @(
 # 改由服務取代、遷移時停用（不刪除，可以回退）的舊登入排程
 $OldTasks = @('X402 Frontend', 'X402 Tunnel', 'X402 Gateway')
 
+# ── X402-Agent：代管的代理服務（Backend/agent-service/README.md、AGENT_APPROVAL_PLAN_2026-12 §6.1）──
+# 與 Gateway 分開：自己的 database 與帳號、自己的設定檔（不讀 Backend/.env）。刻意不放進 $NodeServices：
+# migrate.ps1 的切換／回退、Set-X402StartMode（遷移成功後改自動）都只處理 $NodeServices，所以不會動到它。
+# 預設手動啟動，使用者完成設定、首次啟動驗證後才改自動（README「代理服務」一節）。
+$AgentId            = 'X402-Agent'
+$AgentDir           = Join-Path $BackendDir 'agent-service'
+$AgentPort          = 4040                                   # 只綁 127.0.0.1；與 agent-service/src/config.js 的 DEFAULT_PORT 一致
+$AgentDbName        = 'x402_agent'
+$AgentDbUser        = 'x402_agent'
+$AgentDbEnvFile     = Join-Path $SecretsDir 'agent-db.env'   # 只有 DATABASE_URL；setup-agent-db.ps1 產生，不手動編輯
+$AgentEnvFile       = Join-Path $SecretsDir 'agent.env'      # 其餘設定；範本是 ops/windows/agent.env.example
+$AgentEnvTemplate   = Join-Path $PSScriptRoot 'agent.env.example'
+# 主金鑰與 VAPID 金鑰：檔案格式以 Backend/agent-service/README.md 為準（實作中）。必須與資料庫備份分開存放
+$AgentMasterKeyFile = Join-Path $SecretsDir 'agent-master.key'
+$AgentVapidKeyFile  = Join-Path $SecretsDir 'agent-vapid.key'
+# 可選的網路加強（agent-firewall.ps1）：獨立的 node.exe 副本，Windows 防火牆只對這個路徑封鎖私有網段
+$AgentNodeExe       = Join-Path $SvcRoot 'agent-node\node.exe'
+
+# 有獨立的 node.exe 副本（agent-firewall.ps1 enable 建立）就用它，否則和其他服務共用 $NodeExe
+function Get-AgentExe { if (Test-Path $AgentNodeExe) { $AgentNodeExe } else { $NodeExe } }
+
+# 資料庫連線與其餘設定分兩個檔（Node 的 --env-file 可重複，後面的覆蓋前面的）。啟動前不跑 prisma migrate deploy：
+# 見 README（schema 變更要先停服務、先備份，不能在每次自動重啟時悄悄執行），由 update-agent.ps1 負責
+$AgentService = @{
+  Id = $AgentId; Name = 'X402 Agent (MCP)'; Exe = (Get-AgentExe)
+  Args = "--env-file=$AgentDbEnvFile --env-file=$AgentEnvFile src\server.js"
+  Dir = $AgentDir; Depend = @($PgService)
+}
+# install.ps1 與 services.ps1 處理的完整清單
+$AllServices = @($NodeServices) + @($AgentService)
+
 function Assert-Admin {
   $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
   if (-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -114,6 +145,83 @@ function Assert-PgUtc {
 function Get-ServiceState([string]$id) {
   $s = Get-Service -Name $id -ErrorAction SilentlyContinue
   if ($s) { [string]$s.Status } else { $null }
+}
+
+# 寫出 WinSW 的設定（$SvcDir\<Id>.xml）。install.ps1 與 agent-firewall.ps1 共用；
+# WinSW 在服務啟動時讀這個檔，所以變更（例如換 node.exe）在服務重新啟動後生效
+function Write-ServiceXml($s) {
+  $xml = Join-Path $SvcDir "$($s.Id).xml"
+  $depends = ($s.Depend | ForEach-Object { "  <depend>$_</depend>" }) -join "`r`n"
+  $argsXml = [Security.SecurityElement]::Escape($s.Args)
+  @"
+<service>
+  <id>$($s.Id)</id>
+  <name>$($s.Name)</name>
+  <description>X402_Topic 常駐服務（ops/windows/README.md）</description>
+  <executable>$($s.Exe)</executable>
+  <arguments>$argsXml</arguments>
+  <workingdirectory>$($s.Dir)</workingdirectory>
+  <startmode>Manual</startmode>
+$depends
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30 sec</stoptimeout>
+  <logpath>$LogDir</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>
+"@ | Set-Content -Path $xml -Encoding UTF8
+  $xml
+}
+
+# 讀 KEY=VALUE 檔（Node --env-file 格式的子集：略過空行與 # 註解、可有 export、值可用成對引號包住、未加引號的值去掉行內 # 註解）。
+# 回傳有序的 hashtable；檔案不存在回傳空的。不輸出任何值
+function Read-EnvFile([string]$path) {
+  $map = [ordered]@{}
+  if (-not (Test-Path $path)) { return $map }
+  foreach ($line in (Get-Content $path -Encoding UTF8)) {
+    if ($line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
+      $k = $Matches[1]; $v = $Matches[2]
+      # 與 Node 的 --env-file 相同：引號內的值原樣保留，引號後面可以接 # 註解
+      if ($v -match '^"([^"]*)"\s*(?:#.*)?$' -or $v -match "^'([^']*)'\s*(?:#.*)?$") { $v = $Matches[1] }
+      else { $v = ($v -replace '\s+#.*$', '') }
+      $map[$k] = $v
+    }
+  }
+  $map
+}
+
+# 檢查代理服務的設定是否可以啟動（不連資料庫、不輸出值）。回傳 Errors（必須修正）與 Warnings
+function Test-AgentEnv {
+  $errors = @(); $warnings = @()
+  if (-not (Test-Path $AgentDbEnvFile)) { $errors += "缺少 $AgentDbEnvFile；先執行 ops/windows/setup-agent-db.ps1" }
+  elseif (-not (Read-EnvFile $AgentDbEnvFile)['DATABASE_URL']) { $errors += "$AgentDbEnvFile 沒有 DATABASE_URL" }
+  if (-not (Test-Path $AgentEnvFile)) {
+    $errors += "缺少 $AgentEnvFile；先執行 ops/windows/setup-agent-db.ps1（會從 agent.env.example 複製）"
+    return [pscustomobject]@{ Errors = $errors; Warnings = $warnings; Env = [ordered]@{} }
+  }
+  $e = Read-EnvFile $AgentEnvFile
+  foreach ($k in 'PUBLIC_BASE_URL', 'CONSOLE_ORIGIN', 'CONSOLE_AUTHORIZE_URL') {
+    if (-not $e[$k]) { $errors += "$k 未設定" }
+  }
+  foreach ($k in @($e.Keys)) {
+    if ($e[$k] -match '[<>]') { $errors += "$k 還有沒填的 <…> 佔位符" }
+  }
+  if ($e.Contains('DATABASE_URL')) { $warnings += 'agent.env 裡的 DATABASE_URL 會覆蓋 agent-db.env（一般不需要）' }
+  if ($e['CLIENT_IP_HEADER'] -ne 'cf-connecting-ip') { $warnings += 'CLIENT_IP_HEADER 不是 cf-connecting-ip：經 Cloudflare Tunnel 時限流會把所有人視為同一個 IP' }
+  if ($e['PORT'] -and $e['PORT'] -ne "$AgentPort") { $warnings += "PORT 不是 $AgentPort：Tunnel 的 ingress、健康檢查與 update-agent.ps1 預設用 $AgentPort" }
+  foreach ($k in 'MASTER_KEY_FILE', 'VAPID_KEY_FILE') {
+    if (-not $e[$k]) { continue }
+    # 相對路徑以服務的工作目錄（$AgentDir）為準，與 Node 實際讀檔的位置一致
+    $p = $e[$k]
+    if (-not [System.IO.Path]::IsPathRooted($p)) { $p = Join-Path $AgentDir $p }
+    if (-not (Test-Path -LiteralPath $p)) { $errors += "$k 指向的檔案不存在" }
+  }
+  [pscustomobject]@{ Errors = $errors; Warnings = $warnings; Env = $e }
 }
 
 function Test-TcpPort([int]$port) {

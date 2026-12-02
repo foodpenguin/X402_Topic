@@ -49,6 +49,7 @@ import { randomBytes32, receiveAuthorizationTypedData, sourceRouterBurnNonce, us
 import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
 import { pollRelay, sameAddress as same, watchRelayFinality } from '@/libs/relay'
 import { duplicateGuard, relayToResume } from '@/libs/resume'
+import { guardTypedData } from '@/libs/typed-data-guard'
 
 type Address = `0x${string}`
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
@@ -323,15 +324,19 @@ export default function CrossChainGaslessForm({
       const signature = await ctx.step('sign', () =>
         session.walletClient.signTypedData({
           account: session.account,
-          ...receiveAuthorizationTypedData({
-            usdcDomain: prepared.domain,
-            from: session.account,
-            router: burn.router,
-            value: amount,
-            validAfter: BigInt(0),
-            validBefore: prepared.validBefore,
-            nonce: prepared.nonce,
-          }),
+          ...guardTypedData(
+            receiveAuthorizationTypedData({
+              usdcDomain: prepared.domain,
+              from: session.account,
+              router: burn.router,
+              value: amount,
+              validAfter: BigInt(0),
+              validBefore: prepared.validBefore,
+              nonce: prepared.nonce,
+            }),
+            // 簽的是來源鏈上的 USDC 授權：鏈與 USDC 都以來源鏈為準
+            { chainId: source.chainId, usdc: source.usdc }
+          ),
         })
       )
       const accepted = await ctx.step('submit', async () => {

@@ -1,5 +1,5 @@
 'use client'
-import { t } from '@/libs/i18n'
+import { t, tn } from '@/libs/i18n'
 
 /**
  * 代理錢包（規劃 §4）：擁有者登記自己的 AI 代理、替代理入金、產生預算政策檔，並查看每個代理的餘額、憑證與活動。
@@ -8,6 +8,7 @@ import { t } from '@/libs/i18n'
  * 能讓代理停下來的是停掉它的程序；代理最多能花掉的是它在 Vault 的餘額加上政策允許的自動補充。
  * 這一頁不處理任何私鑰（不產生、不匯入、不顯示）。資料都來自 Gateway 的 API 與目標鏈的公開 RPC。
  */
+import Link from 'next/link'
 import { useState } from 'react'
 import AccountBar from '@/js/components/account/AccountBar'
 import AddAgentCard from '@/js/components/agents/AddAgentCard'
@@ -45,11 +46,25 @@ export default function AgentsView() {
 
   return (
     <>
-      <PageHeader title={t("代理錢包")} description={t("登記你的 AI 代理，替它入金、產生預算政策檔，並查看每個代理的餘額、憑證與活動。")} />
+      <PageHeader
+        title={t("代理錢包（自架模式）")}
+        description={t("登記你自己架設的 AI 代理，替它入金、產生預算政策檔，並查看每個代理的餘額、憑證與活動。")}
+      />
       <div className="page space-y-6">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
         </div>
+
+        <Notice tone="info" title={t("自架模式與代管模式")}>
+          <p>
+            {tn(
+              "這一頁是自架模式：代理程式由你架設，持有自己的金鑰，花的是它在 Vault 的餘額。要讓 Claude 透過連接器提出付款請求、由你用錢包逐張核准的代管模式，請到{0}。",
+              <Link key="hosted" className="underline underline-offset-4" href="/agent">
+                {t("Claude 代理")}
+              </Link>
+            )}
+          </p>
+        </Notice>
 
         <Notice tone="info" title={t("清單只存在這個瀏覽器")}>
           <p>{t("協議沒有「擁有者與代理」的鏈上關係：這一頁記住的只是你登記過哪些代理地址，不是授權，也不是控制。要停用代理，停掉它的程序，並用命令列出金。")}</p>

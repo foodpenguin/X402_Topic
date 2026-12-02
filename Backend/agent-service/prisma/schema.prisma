@@ -1,0 +1,312 @@
+// schema.prisma
+// 代理服務（Backend/agent-service）的資料庫 Schema：身分層（擁有者、OAuth 客戶端、授權碼、權杖、SIWE nonce、主控台工作階段）。
+// 規劃：AGENT_APPROVAL_PLAN_2026-12.md 第 6.1、6.2 節。
+//
+// 重點：
+//   - 使用獨立的 database（與 Gateway 的 x402_* database 分開，各有自己的帳號），不與 Backend/prisma/schema.prisma 共用。
+//   - 所有權杖與授權碼只存 sha256 雜湊（明文只在發出的當下出現在回應裡）；明文外洩面只剩在途的請求。
+//   - OAuth 的 refresh token 輪替以 familyId 串成一個「授權家族」：重用舊的 refresh token 就撤銷整個家族。
+//     familyId 也是之後「核准的憑證只限提出請求的客戶端／權杖」的穩定身分（access token 每小時換新，不能當鍵）。
+//   - clientName 是 DCR 時客戶端自報的字串，不可信，只供顯示；可信的辨識資料是 redirectHost 與 createdAt。
+//   - 位址一律存小寫的 0x 開頭 40 位十六進位字串。
+//   - 付款層的資料表（待簽請求、會話、證據、推播訂閱）在 0002_payments，見檔案後半；不修改 0001_init。
+//
+// 使用方式：
+//   1. DATABASE_URL 指向代理服務專用的 PostgreSQL database。
+//   2. npx prisma migrate deploy（依序套用 prisma/migrations/）。
+//   3. npx prisma generate（npm install 的 postinstall 會執行）。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// 擁有者：以 SIWE 登入過的錢包地址（EOA，D12）
+model Owner {
+  address     String   @id // 小寫 0x...
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  lastLoginAt DateTime @default(now()) @db.Timestamptz(3)
+
+  authCodes       OAuthAuthCode[]
+  accessTokens    OAuthAccessToken[]
+  refreshTokens   OAuthRefreshToken[]
+  consoleSessions ConsoleSession[]
+}
+
+// OAuth 客戶端（RFC 7591 動態註冊的結果）。全部是公開客戶端（沒有 client secret）
+model OAuthClient {
+  id           String    @id // client_id（隨機 UUID）
+  redirectUris String[] // 已通過白名單的 redirect_uri
+  redirectHost String // 由 redirectUris 算出的主機（claude.ai、localhost、127.0.0.1），主控台依它分類顯示
+  clientName   String? // 客戶端自報，不可信，只供顯示
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt   DateTime? @db.Timestamptz(3) // 最近一次授權或換發權杖的時間，供清掉沒在用的客戶端
+
+  authRequests  OAuthAuthRequest[]
+  authCodes     OAuthAuthCode[]
+  accessTokens  OAuthAccessToken[]
+  refreshTokens OAuthRefreshToken[]
+
+  @@index([createdAt])
+  @@index([lastUsedAt])
+}
+
+// 待同意的授權請求：/oauth/authorize 驗證參數後存下，由主控台（已 SIWE 登入）同意或拒絕。單次使用
+model OAuthAuthRequest {
+  id            String    @id // 隨機（不可猜），放在轉址到主控台的網址
+  clientId      String
+  redirectUri   String
+  codeChallenge String // PKCE（只接受 S256）
+  state         String?
+  scope         String?
+  resource      String // 一律等於 MCP_RESOURCE_URL
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt     DateTime  @db.Timestamptz(3)
+  consumedAt    DateTime? @db.Timestamptz(3)
+
+  client OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+// 授權碼：只存雜湊；單次使用，重用時撤銷它發出的家族
+model OAuthAuthCode {
+  codeHash      String    @id // sha256(code) 的十六進位
+  clientId      String
+  ownerAddress  String
+  familyId      String // 用這個授權碼換出的權杖都屬於這個家族
+  redirectUri   String
+  codeChallenge String
+  resource      String
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt     DateTime  @db.Timestamptz(3)
+  usedAt        DateTime? @db.Timestamptz(3)
+
+  client OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  owner  Owner       @relation(fields: [ownerAddress], references: [address])
+
+  @@index([expiresAt])
+  @@index([familyId])
+}
+
+// 存取權杖：不透明隨機字串，只存雜湊。id 是 MCP 請求上下文的 tokenId
+model OAuthAccessToken {
+  id           String    @id
+  tokenHash    String    @unique
+  familyId     String
+  clientId     String
+  ownerAddress String
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+
+  client OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  owner  Owner       @relation(fields: [ownerAddress], references: [address])
+
+  @@index([familyId])
+  @@index([ownerAddress, clientId])
+  @@index([expiresAt])
+}
+
+// refresh token：每次使用都輪替。usedAt 有值的再被送來，就是重用，撤銷整個家族
+model OAuthRefreshToken {
+  id           String    @id
+  tokenHash    String    @unique
+  familyId     String
+  clientId     String
+  ownerAddress String
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime  @db.Timestamptz(3)
+  usedAt       DateTime? @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+
+  client OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  owner  Owner       @relation(fields: [ownerAddress], references: [address])
+
+  @@index([familyId])
+  @@index([ownerAddress, clientId])
+  @@index([expiresAt])
+}
+
+// 已撤銷的授權家族：撤銷的「事實」要持久記錄，不能只是對既有權杖列做一次性 UPDATE，
+// 否則撤銷與「正在進行的換發權杖」並行時，新發出的權杖會讓家族復活。
+// verifyAccessToken、familyStatus 與簽發權杖後的複查都以這張表為準；列在 refresh TTL 之後由 cleanup 清除。
+// 沒有外鍵：授權碼還沒換出權杖時也可能被撤銷（家族還沒有任何權杖列）。
+model OAuthRevokedFamily {
+  familyId  String   @id
+  revokedAt DateTime @db.Timestamptz(3)
+
+  @@index([revokedAt])
+}
+
+// SIWE nonce：單次使用、短期有效
+model SiweNonce {
+  nonce     String    @id
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}
+
+// 主控台的 Bearer 工作階段：不透明隨機字串，只存雜湊；不使用 cookie
+model ConsoleSession {
+  id           String    @id
+  tokenHash    String    @unique
+  ownerAddress String
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+
+  owner Owner @relation(fields: [ownerAddress], references: [address])
+
+  @@index([ownerAddress])
+  @@index([expiresAt])
+}
+
+// ===========================================================================
+// 付款層（migration 0002_payments）：資料金鑰、待簽請求、會話、證據、Web Push 訂閱
+//
+// 重點：
+//   - 付款層的資料表刻意不加指向 Owner 的外鍵：擁有者一律先經 SIWE 才存在，付款層的 repository 也要能獨立測試。
+//   - 位址一律是小寫的 0x 開頭 40 位十六進位字串；macaroonId（bytes32 雜湊）也是小寫。
+//   - 金額是 USDC 最小單位的 BigInt（6 位小數，64 位元足以容納 9×10^12 USDC）。
+//   - 所有「含秘密或內容」的欄位（*Cipher）都是信封加密後的位元組（AES-256-GCM，每個擁有者一把資料金鑰，
+//     資料金鑰以主金鑰包裝，見 src/crypto/envelope.js），並以記錄的 id 當作 AAD，所以密文不能被搬到別的記錄。
+// ===========================================================================
+
+// 每個擁有者一把資料金鑰（以主金鑰包裝後存放）
+model OwnerDataKey {
+  ownerAddress String   @id
+  wrapped      Bytes // 0x01 | keyId(4) | iv(12) | tag(16) | 密文(32)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+}
+
+// 待簽請求：Claude 提出、擁有者在主控台簽名後才會付款（規劃 §3.1）。
+// 狀態：PENDING → DEVICE_LOCKED → PREPARED → CREDENTIAL_ISSUED → EXECUTING → DONE | FAILED | UNKNOWN，另有 EXPIRED、REJECTED。
+// version 是樂觀鎖：每次更新都以「讀到的 version」為條件並加一（compare-and-set），狀態轉移因此是原子的。
+model PendingRequest {
+  id                  String    @id
+  version             Int       @default(0)
+  ownerAddress        String
+  familyId            String // OAuth 授權家族：已核准的憑證只限這個家族使用（決定 5、AC-2）
+  clientId            String // OAuth 客戶端（顯示用）
+  kind                String // settle402 | exact
+  status              String
+  providerAddress     String? // settle402：鏈上登記的供應商
+  payTo               String? // exact：服務轉述的收款地址（主控台以本機清單核對，不採信）
+  endpointUrl         String // 探測時的端點（settle402 是供應商登記的端點，exact 是目標網址）
+  endpointHost        String
+  method              String
+  path                String // settle402：相對於端點的路徑與查詢；exact：完整網址
+  pricePerCall        BigInt
+  suggestedCap        BigInt // 建議的圈存上限；嚴格模式等於 pricePerCall
+  strict              Boolean   @default(true) // 嚴格模式：只嘗試一次，不論成敗都不再沿用
+  reason              String? // Claude 寫的理由，不可信，已截斷
+  requestHash         String // 請求內容的雜湊（去重用，不含任何明文）
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt           DateTime  @db.Timestamptz(3)
+  lockedBy            String? // 鎖定這個請求的裝置（主控台自己產生的隨機 id）
+  lockExpiresAt       DateTime? @db.Timestamptz(3)
+  macaroonId          String?   @unique // Gateway 配發的憑證 UUID（prepare 之後回填）
+  macaroonIdHash      String? // bytes32 雜湊（小寫）
+  previousMacaroonIds String[] // 鎖定逾時後，已確認被 Gateway 取消的先前憑證
+  sessionKeyAddress   String? // 這個請求的新會話金鑰地址
+  sessionKeyCipher    Bytes? // 會話金鑰的私鑰（加密）；交付後或請求結束就清掉
+  exactJson           Json? // exact：付款條件與要簽的 typed data（不含秘密）
+  requestCipher       Bytes? // 請求原文（加密）；執行完成就清掉（規劃 §6.6）
+  resultCipher        Bytes? // 結果內容（加密）；到 resultExpiresAt 清掉
+  resultMeta          Json? // 結果摘要（HTTP 狀態、交易雜湊…，不含內容）
+  resultExpiresAt     DateTime? @db.Timestamptz(3)
+  failureCode         String?
+  failureReason       String?
+  executingAt         DateTime? @db.Timestamptz(3)
+  completedAt         DateTime? @db.Timestamptz(3)
+
+  @@index([ownerAddress, status])
+  @@index([familyId, status])
+  @@index([familyId, createdAt])
+  @@index([ownerAddress, createdAt])
+  @@index([status, expiresAt])
+  @@index([completedAt])
+}
+
+// 會話：一張憑證加上它的會話金鑰（以 macaroonId 的小寫 bytes32 雜湊為鍵）。
+// blobCipher 是整個會話物件（含會話金鑰的私鑰）的密文；銷毀金鑰就是把它設成 null（記錄與證據保留）。
+// deactivatedAt／deactivatedReason 是「停用」的權威：撤銷家族、嚴格模式用完、被取代…都寫在這裡，
+// 不寫在密文裡，所以正在執行的呼叫之後的 putSession 無法把它洗掉。
+model AgentSession {
+  macaroonId        String    @id
+  uuid              String?   @unique
+  ownerAddress      String
+  familyId          String
+  providerAddress   String
+  requestId         String?
+  strict            Boolean   @default(false)
+  maxCap            BigInt
+  price             BigInt
+  expiresAt         DateTime  @db.Timestamptz(3)
+  calls             Int       @default(0)
+  cumulative        BigInt    @default(0)
+  broken            String? // 會話物件的 broken 欄位（例如 unknown_in_flight）的鏡像，供查詢
+  blobCipher        Bytes?
+  deactivatedAt     DateTime? @db.Timestamptz(3)
+  deactivatedReason String?
+  keyDestroyedAt    DateTime? @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([familyId, providerAddress])
+  @@index([ownerAddress, createdAt])
+  @@index([familyId])
+  @@index([keyDestroyedAt, expiresAt])
+}
+
+// 「這個家族對這個供應商目前使用哪一張憑證」的索引（SDK store 的 getCurrent／setCurrent）
+model AgentSessionCurrent {
+  familyId        String
+  providerAddress String
+  macaroonId      String
+  updatedAt       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([familyId, providerAddress])
+  @@index([macaroonId])
+}
+
+// 進行中紀錄：Voucher 送出前寫入、結果確定後清除；重啟時還留著的，代表結果不明（UNKNOWN）
+model AgentSessionInFlight {
+  macaroonId String   @id
+  seq        String
+  at         DateTime @default(now()) @db.Timestamptz(3)
+}
+
+// 證據：只增不減的紀錄（Voucher、Receipt、SessionKey 授權、狀態事件、憑證本身）。不含任何私鑰。
+// 程式碼從不更新或刪除這個資料表的任何一列。
+model AgentEvidence {
+  id         BigInt   @id @default(autoincrement())
+  macaroonId String
+  kind       String
+  at         BigInt // 毫秒時間戳（SDK 寫入的時間）
+  body       Json // 整份紀錄
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([macaroonId, id])
+}
+
+// Web Push 訂閱（由推播模組使用；本層只建表）
+model PushSubscription {
+  id            String    @id
+  ownerAddress  String
+  endpoint      String    @unique
+  p256dh        String
+  auth          String
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  lastSuccessAt DateTime? @db.Timestamptz(3)
+  failureCount  Int       @default(0)
+
+  @@index([ownerAddress])
+}

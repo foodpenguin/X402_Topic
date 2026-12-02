@@ -1939,3 +1939,25 @@ t07 的四個情境（Base Sepolia、真的 Circle USDC、不設 `spendControls`
 - **續跑檔會讓重跑變成重放舊結果**：`test/testnet/util.js` 的 `runState().once(key)` 在狀態檔已有該 key 時直接取回舊結果，而各腳本通過後不會清掉狀態檔。重跑 t02、t04、t05、t06 前必須先把 `.state/t0N.json` 移開，否則送交易的步驟會被跳過、拿 11/18 的結果冒充新的驗收。本輪已把舊檔歸檔到 `.state/archive-20261118/`（被 git 忽略）。改善方向（未做）：腳本通過後自動歸檔狀態檔，或在開頭偵測「上一輪已通過」並要求明確的旗標才續跑。
 - **t06 的代理必須是全新帳戶**：沿用 `.state/t06-agent-key.json` 時，那個代理在帳本上還有上一輪的餘額（available 410,000、locked 262,000），「只靠簽名補錢」的前提不成立而失敗。重跑 t06 要連同代理金鑰一起歸檔；`t06-provider-e2ee.json` 則必須保留（soak 用它當供應商的 E2EE 金鑰，且鏈上登記的公鑰要一致）。失敗那一輪留下一張 LOCKED 憑證 `b0f0cda1…`（上限 0.25 USDC），結算期限 2026-11-20 05:42 後由到期流程釋放。
 - **斷電後 Indexer 的追趕時間**：Base Sepolia 約每秒 5 個區塊，停機 16 小時約落後 30 萬區塊，本機實測追趕速度約每秒 190 個區塊（`INDEXER_MAX_RANGE=2000`）。`env.sync` 的 25 分鐘上限不夠一次追完，但進度會保存，重跑即可接續。
+
+## 23. 規劃：代理付款（2026-12-01，拆成兩份）
+
+第三版經兩份審查（合約、系統接縫）後拆成兩份，**都尚未實作**。
+
+### 23.1 代管的代理服務與每張憑證確認
+
+規格：[AGENT_APPROVAL_PLAN_2026-12.md](AGENT_APPROVAL_PLAN_2026-12.md)（第五版，2026-12-02）。不改合約與協議。先做 A0，結果回填規劃後再開工 A1；待決事項見該規劃第 11 節。部署在使用者自己的閒置主機，經 Cloudflare Tunnel 的子網域對外。
+
+- [ ] A0 原型驗證：(1) 子網域經 Tunnel 的 MCP + OAuth（只做 DCR），claude.ai、Desktop、Claude Code 實際連線；(2) 手機簽名：iOS／Android PWA 推播、WalletConnect、Email 錢包加 Privy passkey MFA（1.99.1 是否支援、App 能否略過、15 分鐘免驗證）；(3) SDK `adoptSession` 與以 `macaroonId` 為鍵的存放、資料庫鎖、進行中紀錄；(4) SSRF 防護；(5) 選做：MCP tasks
+- [ ] A1a SDK 介面（`payer`、可選 `signer`、`adoptSession`、`buildExact`／`submitExact`、會話存放、證據不隨會話刪除）與執行工作
+- [ ] A1b OAuth 授權伺服器（DCR、401 + `resource_metadata`、不透明權杖與輪替）、SIWE、撤銷、客戶端清單；憑證只限提出請求的客戶端
+- [ ] A1c Web Push（manifest、service worker、VAPID）、證據保存期限與會話金鑰銷毀
+- [ ] A1d SSRF 防護、Windows 服務 `X402-Agent`（`ops/windows`）、Tunnel 子網域、主金鑰與資料庫分開備份、監控
+- [ ] A2 主控台：SIWE 登入、代理設定檔、待簽付款（倒數、嚴格模式、鎖定、價格變動、強警示、passkey）、瀏覽器本機的供應商與 exact 收款地址清單（匯出／匯入）、typed data 與向量、證據同步與匯出、舊頁面改標自架模式
+- [ ] G1 Gateway 限流修正（A3 的前置條件）：`/auth/macaroon/prepare` 與 `/auth/macaroon` 驗簽前只以 IP 為鍵，驗簽後以簽名者為鍵（`middlewares/index.js:86-95`）；附回歸測試
+- [ ] 另案（G1 盤點時發現）：出金 `POST /user/:address/withdraw`、`/provider/:address/withdraw`（每分 5 次）與 `gasless_submit`（以 `body.from` 為鍵）同樣以宣稱的地址限流，第三方可以讓擁有者在 60 秒內無法出金或免 gas 入金；比照 G1 改成驗簽前只看 IP、驗簽後以簽名者限流。另：`CANCELLED` 的 PREPARED 列從不刪除，prepare 也會為任意地址建立 `User` 列，需要定期清理
+- [ ] A3 測試網驗收：真正的 Claude Code、Desktop、claude.ai 連線，擁有者在手機簽名；外部錢包與 Email 錢包（含 passkey）都要測試；規劃的 AC-1～AC-12（不需要重新部署）
+
+### 23.2 支出委託與自主付款
+
+規格：[AGENT_MANDATE_PLAN_2026-12.md](AGENT_MANDATE_PLAN_2026-12.md)。**設計修訂中，再審查一輪才開工**；前提是 23.1 完成。需要修改合約（Vault、ExitManager）、會話協議 §15 與 Gateway，並重新部署測試網。

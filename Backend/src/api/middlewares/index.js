@@ -74,8 +74,13 @@ function errorHandler(err, req, res, _next) {
  * 速率限制（Redis 固定窗口）
  *
  * 鍵：有合法地址時同時以地址與來源 IP（較高的總量上限）限流；否則只用來源 IP。
- * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束。
- * 需要簽名的寫入端點在驗簽之後另以已驗證的地址限流一次（redis.rateLimiter.assertVerified；BP-5）。
+ * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束；
+ * 反過來，任何人只要知道某個地址，就能用那個地址把它的桶打滿，讓本人被擋。所以「擁有者自己要用的寫入端點」
+ * 不應以宣稱的地址為鍵：改用 { keyExtractor: () => null, ipFactor }，驗簽前只以來源 IP 限流，
+ * 驗簽之後在服務層改以簽名者本人限流（redis.rateLimiter.assertVerified；BP-5），例如 /auth/macaroon。
+ * 選項：
+ *   keyExtractor  取得限流用的地址；回傳 null 表示不看地址、只用來源 IP。
+ *   ipFactor      只用來源 IP 時，該 IP 桶的上限倍數（預設 1；地址桶已不存在時，用它維持單一 IP 的總量上限）。
  * IP 取自 req.ip —— 只有設定 TRUST_PROXY 時才會採信 X-Forwarded-For。
  * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 503，避免在沒有濫用防護下簽發。
  */
@@ -93,7 +98,7 @@ function rateLimit(routeId, options = {}) {
         const ip = await redis.rateLimiter.checkLimit(routeId, ipKey, redis.rateLimiter.IP_FACTOR);
         result = ip.allowed ? await redis.rateLimiter.checkLimit(routeId, addr) : ip;
       } else {
-        result = await redis.rateLimiter.checkLimit(routeId, ipKey);
+        result = await redis.rateLimiter.checkLimit(routeId, ipKey, options.ipFactor || 1);
       }
     } catch (e) {
       console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: redactUrls(e.message) }));

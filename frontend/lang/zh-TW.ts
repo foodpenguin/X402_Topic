@@ -49,6 +49,8 @@ export type ConsoleIcon =
   | 'credentials'
   | 'activity'
   | 'agents'
+  | 'agentService'
+  | 'approvals'
   | 'deposit'
   | 'withdraw'
   | 'exit'
@@ -71,7 +73,9 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
       { href: '/dashboard', label: t("總覽"), icon: 'overview' },
       { href: '/credentials', label: t("支付憑證"), icon: 'credentials' },
       { href: '/activity', label: t("鏈上活動"), icon: 'activity' },
-      { href: '/agents', label: t("代理錢包"), icon: 'agents' },
+      { href: '/agent', label: t("Claude 代理"), icon: 'agentService' },
+      { href: '/approvals', label: t("待簽付款"), icon: 'approvals' },
+      { href: '/agents', label: t("代理錢包（自架）"), icon: 'agents' },
     ],
   },
   {
