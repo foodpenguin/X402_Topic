@@ -26,7 +26,7 @@ const { shortMessage } = require("../../sdk/common/redact");
 const SOLVER_ABI = ["function getRemoteTokenMessenger(uint32) view returns (bytes32)"];
 
 const ENV_FILE = path.join(BACKEND, ".env");
-const PG_BASE = process.env.TEST_PG_ADMIN_URL || "postgresql://x402_test:x402_test_local_only@127.0.0.1:55432";
+const PG_BASE = process.env.TEST_PG_ADMIN_URL || "postgresql://x402_test:x402_test_local_only@127.0.0.1:15432";
 const coreManifestFile = path.join(FOUNDRY, "deployments", CHAINS.baseSepolia.chainId + ".json");
 // 第一次部署（部署區塊 47659833）沿用原本的資料庫名稱；之後的部署各用自己的資料庫
 const FIRST_DEPLOY_BLOCK = 47659833;
@@ -158,7 +158,7 @@ async function main() {
     "PUBLIC_URL=http://localhost:3001",
     "CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000",
     `DATABASE_URL=${PG_BASE}/${DB_NAME}`,
-    "REDIS_URL=redis://127.0.0.1:56379/15",
+    "REDIS_URL=redis://127.0.0.1:16379/15",
     `RPC_URL=${rpcUrl("baseSepolia")}`,
     "DEPLOYMENT_MANIFEST=../foundry/deployments/84532.json",
     `WITHDRAW_SIGNER_KEY=${keys.withdrawSigner}`,
