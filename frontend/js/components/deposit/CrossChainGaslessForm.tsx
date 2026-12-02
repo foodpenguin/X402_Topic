@@ -11,12 +11,15 @@ import { t, lazy } from '@/libs/i18n'
  * 簽名前核對：Router 等於釘選值（N-11），且它在鏈上指向來源鏈的 Circle 合約與目標鏈的 Solver；Solver 指向目前的 Vault；
  * USDC 的 domain 能重建鏈上的 DOMAIN_SEPARATOR；本機算的 nonce 與 Router 相同；finality 與 Circle 費用上限符合你選的方式。
  *
- * 送件後請求編號存入 sessionStorage：重新整理後接續追蹤，避免以為沒送出而再簽一次（兩份授權都會生效）。
+ * 送件後請求編號存入 localStorage（libs/pending-store.ts）：重新整理或關掉分頁後回來都接續追蹤，避免以為沒送出而再簽一次
+ * （兩份授權都會生效）。本機沒有紀錄時，改用跨鏈入金頁從 Gateway 找到的進行中代送（activeRelay）接續；
+ * 有還沒上鏈的代送時，再送一筆要先確認（2026-12-02 真人測試 2.5）。
  * 燒毀有 1 個確認（CONFIRMED）就交給跨鏈入金頁登記與追蹤，但請求編號保留到 finalized（§13.4）：在那之前被重組掉時，
  * Gateway 以同一份授權重送，交易雜湊會改變，這裡改把新的雜湊交給跨鏈入金頁。
  * 代送失敗或 Gateway 停機時資金沒有變動；已簽的授權逾期失效。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Fuel } from 'lucide-react'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import Notice from '@/js/components/status/Notice'
@@ -36,14 +39,16 @@ import { parseUsdcInput } from '@/libs/crosschain'
 import { burnTermsProblems, finalityFor, gaslessBurnConfigProblems, sourceRouterPinProblems, type BurnTarget } from '@/libs/crosschain/source-router'
 import { verifySolver, verifySourceRouter, type BurnHandlers } from '@/libs/crosschain/verify'
 import { formatUsdc, parseAmount } from '@/libs/format'
+import { clearStored, readStored, writeStored } from '@/libs/pending-store'
 import { useConsole } from '@/libs/hooks/useConsole'
 import { useCrossChainQuote } from '@/libs/hooks/useCrossChain'
 import { useGaslessConfig } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession, type FlowContext } from '@/libs/hooks/useTxFlow'
 import { FlowError } from '@/libs/onchain'
 import { randomBytes32, receiveAuthorizationTypedData, sourceRouterBurnNonce, usdcDomainMatches } from '@/libs/protocol'
-import type { DeploymentScope } from '@/libs/query-keys'
+import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
 import { pollRelay, sameAddress as same, watchRelayFinality } from '@/libs/relay'
+import { duplicateGuard, relayToResume } from '@/libs/resume'
 
 type Address = `0x${string}`
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
@@ -60,13 +65,11 @@ function relayKey(scope: DeploymentScope, address: string): string {
   return `x402:crosschain-relay:${scope.chainId}:${scope.vault.toLowerCase()}:${address.toLowerCase()}`
 }
 
+const validRelayId = (value: unknown): string | null => (typeof value === 'string' && /^[0-9a-fA-F-]{36}$/.test(value) ? value : null)
+
+// 存在 localStorage（libs/pending-store.ts）：關掉分頁後回來仍能接續；舊版 sessionStorage 存的是編號本身
 function readRelayId(key: string): string | null {
-  try {
-    const value = window.sessionStorage.getItem(key)
-    return value && /^[0-9a-fA-F-]{36}$/.test(value) ? value : null
-  } catch {
-    return null
-  }
+  return readStored(key, { validate: validRelayId, legacy: validRelayId })
 }
 
 /** 這個帳戶有進行中的代送：跨鏈入金頁要切到免 gas，表單掛載後才會接續追蹤，使用者才不會以為沒送出而再簽一次。 */
@@ -75,20 +78,13 @@ export function hasPendingRelay(scope: DeploymentScope, address: string): boolea
 }
 
 function writeRelayId(key: string, id: string): void {
-  try {
-    window.sessionStorage.setItem(key, id)
-  } catch {
-    // sessionStorage 不可用時只是重新整理後不會自動接續；入金紀錄仍可找到這筆入金。
-  }
+  // 無法儲存只是失去自動接續；跨鏈入金頁仍會向 Gateway 查詢進行中的代送（libs/resume.ts）
+  writeStored(key, id)
 }
 
 /** 只清掉這一筆：等待 finality 期間使用者可能已送出下一筆，不能把它的編號一起清掉 */
 function clearRelayId(key: string, id: string): void {
-  try {
-    if (readRelayId(key) === id) window.sessionStorage.removeItem(key)
-  } catch {
-    // 同上
-  }
+  if (readRelayId(key) === id) clearStored(key)
 }
 
 export default function CrossChainGaslessForm({
@@ -97,12 +93,15 @@ export default function CrossChainGaslessForm({
   mode,
   handlers,
   onBusyChange,
+  activeRelay = null,
 }: {
   config: EnabledConfig
   source: CrossChainSource
   mode: CrossChainMode
   handlers: BurnHandlers
   onBusyChange: (busy: boolean) => void
+  /** 跨鏈入金頁從 Gateway 找到、這個帳戶仍在進行中的免 gas 燒毀（libs/resume.ts）；本機沒有紀錄時用它接續 */
+  activeRelay?: RelayRequest | null
 }) {
   const c = useConsole()
   const gate = useActionGate(c.env, c.account)
@@ -158,7 +157,14 @@ export default function CrossChainGaslessForm({
   // 代送的請求編號仍在 sessionStorage，表單再次出現時會接續追蹤
   useEffect(() => () => onBusyChange(false), [onBusyChange])
 
-  const key = c.scope && c.address ? relayKey(c.scope, c.address) : null
+  // 只在以已連接的錢包操作時接續與保存：唯讀檢視他人地址（?address=）時不接續對方的代送、不寫入本機
+  const canResume = c.account.mode === 'wallet'
+  const key = canResume && c.scope && c.address ? relayKey(c.scope, c.address) : null
+  const queryClient = useQueryClient()
+  /** 讓 Gateway 的代送清單立即重新抓取（預設 60 秒一次）：防重複簽名的提醒與接續才不會用到舊狀態 */
+  const refreshRelays = () => {
+    if (c.scope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.userRelayRequests(c.scope, c.address, 1, 1).slice(0, -2) })
+  }
 
   // 已交給跨鏈入金頁、但還沒達到 finality 的代送：繼續追蹤，被重組而重送時把新的雜湊交給跨鏈入金頁
   const [watch, setWatch] = useState<{ id: string; txHash: string; key: string | null; chainId: number } | null>(null)
@@ -227,6 +233,7 @@ export default function CrossChainGaslessForm({
         if (!result.ok) throw new FlowError(t("燒毀已上鏈，但 Gateway 還沒登記這筆入金：{0}。款項不會遺失，可在下方重試登記或自行入帳。", result.message))
       })
     } finally {
+      refreshRelays()
       // 登記結束後（無論成敗）才開始追蹤 finality，被重組時的重新登記才不會與這次同時進行
       if (confirmed.finalized) {
         if (storageKey) clearRelayId(storageKey, id)
@@ -237,13 +244,17 @@ export default function CrossChainGaslessForm({
     }
   }
 
-  // 重新整理後接續進行中的代送
-  const resumed = useRef<string | null>(null)
+  // 重新整理或關掉分頁後接續進行中的代送：先看本機紀錄，沒有時用 Gateway 上找到的（activeRelay）
+  // handled：這個表單送出或接續過的請求，不會再接續一次（自己剛送出的請求也會出現在 Gateway 的清單裡）
+  const handled = useRef<Set<string>>(new Set())
+  const activeRelayId = activeRelay?.id ?? null
   useEffect(() => {
-    if (!key || resumed.current === key) return
-    const id = readRelayId(key)
+    if (!key) return
+    const id = relayToResume({ canResume, busy: flow.busy, storedId: readRelayId(key), activeRelayId, handled: handled.current })
     if (!id) return
-    resumed.current = key
+    handled.current.add(id)
+    // 從 Gateway 找到的：記到本機，之後重新整理或關掉分頁再回來都能接續
+    if (id === activeRelayId) writeRelayId(key, id)
     void flow.run(async (ctx) => {
       ctx.mark('check', 'done')
       ctx.mark('sign', 'done')
@@ -260,8 +271,12 @@ export default function CrossChainGaslessForm({
         throw error
       }
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在帳戶或部署改變時檢查一次
-  }, [key])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 帳戶、部署或 Gateway 上的進行中代送改變時檢查；同一筆只接續一次
+  }, [key, activeRelayId])
+
+  // 還沒上鏈的代送（QUEUED／SENT）：再送一筆前要先確認，避免以為沒送出而重複簽名（兩份授權都會生效）
+  const [confirmedAnother, setConfirmedAnother] = useState<string | null>(null)
+  const { relay: pendingRelay, needsConfirm } = duplicateGuard({ canResume, activeRelay, handled: handled.current, confirmedId: confirmedAnother })
 
   const submit = () =>
     flow.run(async (ctx) => {
@@ -336,7 +351,9 @@ export default function CrossChainGaslessForm({
           minFinalityThreshold,
         })
         setRequest(r)
+        handled.current.add(r.id)
         if (key) writeRelayId(key, r.id)
+        refreshRelays()
         ctx.detail('submit', t("請求 {0}…{1}", r.id.slice(0, 8), r.replay ? t("（同一份簽名，沿用既有請求）") : ''))
         return r
       })
@@ -409,12 +426,25 @@ export default function CrossChainGaslessForm({
             <Fuel size={13} aria-hidden />
             {t("不需要 ETH；簽名時錢包會切換到 {0}，不花 gas。", chainDisplayName(source.chainId))}
           </p>
+          {pendingRelay && !flow.busy && (
+            <Notice tone="warning" title={t("你已經有一筆還沒上鏈的免 gas 入金")}>
+              <p>
+                {t("請求 {0}…（{1}）還在等代送上鏈；上鏈後會出現在下方的入金紀錄。再簽一筆的話，兩份授權都會生效。", pendingRelay.id.slice(0, 8), pendingRelay.status)}
+              </p>
+              {needsConfirm && (
+                <label className="mt-2 flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={false} onChange={() => setConfirmedAnother(pendingRelay.id)} />
+                  {t("我確定要再送一筆新的入金")}
+                </label>
+              )}
+            </Notice>
+          )}
           <TxActionButton
             status={flow.status}
             steps={flow.steps}
             wide
             onClick={submit}
-            disabled={!gate.ok || flow.busy || amount === null || amountError !== null || !quote || problems.length > 0 || termsProblems.length > 0}
+            disabled={!gate.ok || flow.busy || needsConfirm || amount === null || amountError !== null || !quote || problems.length > 0 || termsProblems.length > 0}
           >
             {t("簽名並交給代送")}</TxActionButton>
           {flow.status !== 'idle' && <FlowSteps steps={flow.steps} status={flow.status} error={flow.error} explorer={explorerUrl(request?.chainId ?? source.chainId)} />}

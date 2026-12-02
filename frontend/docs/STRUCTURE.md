@@ -65,7 +65,9 @@ frontend/
 │   ├── environment.ts            # 環境狀態（ready／部署不符／Gateway 停機…）與各功能能否使用（純函式）
 │   ├── onchain.ts                # 送出前的鏈上核對、錯誤訊息
 │   ├── pending-withdraw.ts       # 未送出的出金憑證（本機便利紀錄，依身分與 withdrawalId 分開）
+│   ├── pending-store.ts          # 進行中入金的本機紀錄（localStorage，7 天過期；跨鏈燒毀雜湊、免 gas 代送編號）
 │   ├── relay.ts                  # 代送請求的共用輪詢、收據等待、sameAddress／sleep
+│   ├── resume.ts                 # 本機沒有紀錄時，從 Gateway 找出進行中的跨鏈入金與免 gas 代送
 │   ├── agents.ts                 # 代理錢包頁的純函式：代理清單與匯入、政策檔驗證（與 Backend/examples/agent-mcp/policy.js 同規則）、等待帳本反映
 │   ├── evidence-export.ts        # 結算證據整批匯出：組檔（settle402-evidence-export-v1）與逐頁取得
 │   ├── zap-validate.ts           # Zap 報價的本地核對、滑價上下限、候選路徑與 QuoterV2 獨立估價

@@ -10,9 +10,11 @@ import { t, tn } from '@/libs/i18n'
  * - 金額一律以 BigInt（USDC 最小單位）計算。報價來自 Gateway，實際入帳以鏈上為準。
  * - 四件事分開顯示：來源鏈確認、Vault 鏈上入帳、Gateway 帳本同步、Solver 取回資金。
  *   「交易已送出」不等於「已入帳」；「鏈上已入帳」不等於「帳本已反映」。
- * - 送出後交易雜湊立即存入 sessionStorage：重新整理後憑雜湊向 Gateway 登記並接續進度。
+ * - 送出後交易雜湊立即存入 localStorage（libs/pending-store.ts，7 天過期）：重新整理或關掉分頁後回來，都憑雜湊向 Gateway 登記並接續進度。
+ *   本機沒有紀錄時（換了瀏覽器或裝置），自動顯示入金紀錄中最新一筆 24 小時內、尚未完成的入金；Gateway 上有進行中的
+ *   免 gas 代送時切到免 gas 並接續，避免使用者看不到進度而再簽一次（libs/resume.ts；2026-12-02 真人測試 2.5）。
  * - Gateway 沒有代送入帳交易時，使用者可取得 Circle 的證明後自行送出（selfSettle）。
- *   Gateway 停機時也可以（FIX_PLAN FP-3、N-8）：入金紀錄拿不到就用 sessionStorage 保存的雜湊，或手動輸入來源鏈的雜湊；
+ *   Gateway 停機時也可以（FIX_PLAN FP-3、N-8）：入金紀錄拿不到就用本機（localStorage）保存的雜湊，或手動輸入來源鏈的雜湊；
  *   跨鏈設定（Solver、來源 domain、Circle 證明服務）改用建置時釘選的值。Circle 的服務無法從瀏覽器存取時，
  *   畫面另列指令列的做法。
  * - 有釘選部署位址時，Gateway 回報的 Solver 與來源鏈設定必須與釘選值一致，否則停用入金。
@@ -72,8 +74,11 @@ import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
 import { useCrossChainConfig, useCrossChainDeposit, useCrossChainDeposits, useCrossChainQuote } from '@/libs/hooks/useCrossChain'
 import { chainDeployment } from '@/libs/environment'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
+import { useUserRelayRequests } from '@/libs/hooks/useGatewayQueries'
+import { clearStored, readStored, writeStored } from '@/libs/pending-store'
 import { queryKeys, type DeploymentScope } from '@/libs/query-keys'
 import { sleep } from '@/libs/relay'
+import { decideAutoPick, pickActiveRelay } from '@/libs/resume'
 import { confirmEoa, isUserRejection } from '@/libs/wallet-select'
 
 type EnabledConfig = Extract<CrossChainConfig, { enabled: true }>
@@ -109,31 +114,29 @@ function CardTitle({ children }: { children: ReactNode }) {
 
 const REGISTER_ATTEMPTS = 20
 const REGISTER_INTERVAL_MS = 3_000
+/** 找進行中代送時讀 Gateway 代送紀錄的第一頁（由新到舊）；只看 24 小時內的，這個數量足夠 */
+const RELAY_SCAN_SIZE = 20
 
 function storageKey(scope: DeploymentScope, address: string): string {
   return `x402:crosschain-pending:${scope.chainId}:${scope.vault.toLowerCase()}:${address.toLowerCase()}`
 }
 
+function validatePending(raw: unknown): PendingRecord | null {
+  const value = (raw ?? {}) as Partial<PendingRecord>
+  if (typeof value.txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value.txHash)) return null
+  if (typeof value.sourceChainId !== 'number') return null
+  return { sourceChainId: value.sourceChainId, txHash: value.txHash, depositId: typeof value.depositId === 'string' ? value.depositId : null }
+}
+
+// 存在 localStorage（libs/pending-store.ts）：關掉分頁後回來仍能接續；舊版 sessionStorage 的紀錄會搬過來
 function readPending(key: string): PendingRecord | null {
-  try {
-    const raw = window.sessionStorage.getItem(key)
-    if (!raw) return null
-    const value = JSON.parse(raw) as Partial<PendingRecord>
-    if (typeof value.txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value.txHash)) return null
-    if (typeof value.sourceChainId !== 'number') return null
-    return { sourceChainId: value.sourceChainId, txHash: value.txHash, depositId: typeof value.depositId === 'string' ? value.depositId : null }
-  } catch {
-    return null
-  }
+  return readStored(key, { validate: validatePending, legacy: (raw) => validatePending(JSON.parse(raw)) })
 }
 
 function writePending(key: string, record: PendingRecord | null): void {
-  try {
-    if (record === null) window.sessionStorage.removeItem(key)
-    else window.sessionStorage.setItem(key, JSON.stringify(record))
-  } catch {
-    // sessionStorage 不可用時只是重新整理後無法自動接續；入金清單仍可找到這筆入金。
-  }
+  // 無法儲存只是失去自動接續；入金頁仍會向 Gateway 查詢進行中的入金（libs/resume.ts）
+  if (record === null) clearStored(key)
+  else writeStored(key, record)
 }
 
 function errorText(error: unknown): string {
@@ -329,7 +332,7 @@ export default function CrossChainDeposit() {
   // ── 進行中的入金（重新整理後接續）──
   const [flow, setFlow] = useState<Flow>({ step: 'idle' })
   const [trackedId, setTrackedId] = useState<string | null>(null)
-  // sessionStorage 中保存的進行中入金（Gateway 的入金紀錄拿不到時，自行入帳仍可用它的雜湊）
+  // 本機（localStorage）保存的進行中入金（Gateway 的入金紀錄拿不到時，自行入帳仍可用它的雜湊）
   const [storedPending, setStoredPending] = useState<PendingRecord | null>(null)
   const busy = useRef(false)
   const pendingKey = chainScope && address ? storageKey(chainScope, address) : null
@@ -551,13 +554,44 @@ export default function CrossChainDeposit() {
   const deposit = depositQuery.view.state === 'ready' ? depositQuery.view.data : null
   const listQuery = useCrossChainDeposits(scope && config ? scope : null, address)
 
+  // ── 本機沒有紀錄時從 Gateway 接續（關掉分頁、換瀏覽器或裝置；libs/resume.ts）──
+  // 每個帳戶／部署只自動帶出一次：之後使用者自己在入金紀錄點選，不會被改掉
+  const autoPicked = useRef<string | null>(null)
+  const listView = listQuery.view
+  useEffect(() => {
+    if (!pendingKey) return
+    const decision = decideAutoPick({
+      alreadyDecided: autoPicked.current === pendingKey,
+      tracking: trackedId !== null,
+      hasStoredPending: storedPending !== null,
+      busy: flow.step !== 'idle',
+      deposits: listView.state === 'ready' ? listView.data.data : null,
+      nowSeconds: Math.floor(Date.now() / 1000),
+    })
+    if (!decision.done) return
+    autoPicked.current = pendingKey
+    if (decision.depositId) setTrackedId(decision.depositId)
+  }, [pendingKey, trackedId, storedPending, flow.step, listView])
+
+  // Gateway 上有這個帳戶進行中的免 gas 燒毀（本機紀錄已不在）：切到免 gas，表單會接續追蹤並擋下重複簽名
+  const relayQuery = useUserRelayRequests(scope && config ? scope : null, address, 1, RELAY_SCAN_SIZE, false)
+  const activeBurn = useMemo(
+    () => (relayQuery.view.state === 'ready' && address ? pickActiveRelay(relayQuery.view.data.data, 'BURN', address, Math.floor(Date.now() / 1000)) : null),
+    [relayQuery.view, address]
+  )
+  const activeBurnId = activeBurn?.id ?? null
+  useEffect(() => {
+    if (activeBurnId && gaslessBurnEnabled && !formBusy && flow.step === 'idle') setPayMethod('gasless')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在出現新的進行中代送時切換一次，之後使用者可以自己切回
+  }, [activeBurnId, gaslessBurnEnabled])
+
   // ── 自行送出入帳交易 ──
   const [selfSettle, setSelfSettle] = useState<{ state: 'idle' | 'pending' | 'done' | 'error'; message?: string; txHash?: string }>({
     state: 'idle',
   })
   useEffect(() => setSelfSettle({ state: 'idle' }), [trackedId])
 
-  // 要自行入帳的來源鏈交易：手動輸入 → Gateway 的入金紀錄 → 本頁剛送出的 → sessionStorage 保存的（N-8）
+  // 要自行入帳的來源鏈交易：手動輸入 → Gateway 的入金紀錄 → 本頁剛送出的 → 本機（localStorage）保存的（N-8）
   const [manualTxHash, setManualTxHash] = useState('')
   const txChoice = selfSettleTxHash({
     manual: manualTxHash,
@@ -830,7 +864,15 @@ export default function CrossChainDeposit() {
 
             {/* key＝來源鏈：換來源鏈時表單重新掛載，不會拿 A 鏈的授權或報價去 B 鏈 */}
             {payMethod === 'gasless' && config && source && sourceUsable && configProblems.length === 0 && (
-              <CrossChainGaslessForm key={source.chainId} config={config} source={source} mode={mode} handlers={burnHandlers} onBusyChange={setFormBusy} />
+              <CrossChainGaslessForm
+                key={source.chainId}
+                config={config}
+                source={source}
+                mode={mode}
+                handlers={burnHandlers}
+                onBusyChange={setFormBusy}
+                activeRelay={activeBurn}
+              />
             )}
             {payMethod === 'zap' && config && source && sourceUsable && configProblems.length === 0 && (
               <CrossChainZapForm key={source.chainId} config={config} source={source} mode={mode} handlers={burnHandlers} onBusyChange={setFormBusy} />
