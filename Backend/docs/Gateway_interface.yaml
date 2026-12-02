@@ -297,6 +297,8 @@ paths:
         `relay: true` 時由 Gateway 以 `Vault.userWithdrawFor` 免費代送（款項只付給帳戶本人；Vault 另驗證這份 `WithdrawRequest` 簽名
         作為帳戶本人的同意，簽名後兩小時內有效），回應的 `relay` 帶有代送請求；
         代送失敗不影響 proof，帳戶仍可在期限內自行執行。超過每日免費次數時回 429 且不簽出 proof。
+        限流：驗簽之前只以來源 IP 為鍵（上限為單一地址上限的 5 倍），不看路徑上宣稱的地址，第三方無法以他人地址耗盡擁有者的配額；
+        簽名驗證通過後另以簽名者本人限流（每分鐘 5 次），簽名無效的請求只計入 IP 桶。
       parameters: [{ $ref: "#/components/parameters/AddressPath" }]
       requestBody:
         required: true
@@ -441,6 +443,8 @@ paths:
     post:
       tags: [provider]
       summary: 申請出金 proof（供應商；以 Vault.providerWithdraw 使用）
+      description: |
+        限流同 `/user/{address}/withdraw`：驗簽前只以來源 IP 為鍵，驗簽後另以簽名者本人限流（每分鐘 5 次）。
       parameters: [{ $ref: "#/components/parameters/AddressPath" }]
       requestBody:
         required: true
@@ -806,6 +810,8 @@ paths:
         受理不動資金；同一份簽名重送回傳同一筆請求（`replay: true`）。`CONFIRMED` 表示交易已有 1 個確認，
         `finalized` 為 true 才是已達 finality；之前若被重組掉，Gateway 會以同一份授權重送，用戶端不需要重新簽名。
         Gateway 帳本要等 `credit.ledgerApplied` 為 true。先前被鏈拒絕（FAILED）而授權仍未使用時，重送會重新排入。
+        限流：驗簽之前只以來源 IP 為鍵（上限為單一地址上限的 5 倍），不看請求裡宣稱的 `from`；
+        EIP-3009 授權簽名驗證通過後另以簽名者本人限流（每分鐘 10 次），簽名無效的請求只計入 IP 桶（`/gasless/burn` 相同）。
       requestBody:
         required: true
         content:
@@ -834,6 +840,7 @@ paths:
         Router 扣除 `fee` 後以 CCTP 燒毀，之後與一般跨鏈入金相同（`burn.crossChainDepositId` 出現後以
         `GET /crosschain/deposits/{id}` 追蹤）。目標鏈看到的 salt 為 `burn.hookSalt = keccak256(abi.encode(from, salt))`。
         `sourceChainId` 指定簽名所在的來源鏈（`chainId` 為同義的舊欄位；兩者都給時必須相同）；只有一條有 SourceRouter 的來源鏈時可省略。
+        限流同 `/gasless/deposit`。
       requestBody:
         required: true
         content:
@@ -989,7 +996,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: 限流（42901）。標頭 `Retry-After` 為秒數。同一路由同時以地址與來源 IP（地址上限的 5 倍）限流
+      description: 限流（42901）。標頭 `Retry-After` 為秒數。同一路由同時以地址與來源 IP（地址上限的 5 倍）限流（有地址的讀取端點）；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理）驗簽前只以來源 IP 限流，驗簽後另以簽名者本人限流
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

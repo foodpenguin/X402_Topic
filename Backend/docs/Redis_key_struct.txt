@@ -53,8 +53,9 @@ Key   : {prefix}:rl:{routeId}:{鍵 小寫}
 TTL   : 窗口秒數（60）
 鍵    : 請求中的地址（未經簽名驗證），以及來源 IP（"ip:{addr}"）。
         帶地址的請求同時計入兩個桶：地址桶（路由上限）與 IP 桶（路由上限 × 5），任一超過即 429。
-        例外：擁有者自己要用的簽發端點（auth_prepare、auth_macaroon）驗簽之前不看請求裡的地址（任何人都能用別人的
-        地址打滿他的桶），只計入 IP 桶（上限同樣是路由上限 × 5）；簽發在驗簽後另有簽名者桶（下一段）。
+        例外：擁有者自己要用的寫入端點（auth_prepare、auth_macaroon、user_withdraw、provider_withdraw、gasless_submit）
+        驗簽之前不看請求裡的地址（任何人都能用別人的地址打滿他的桶），只計入 IP 桶（上限同樣是路由上限 × 5）；
+        驗簽後另有簽名者桶（下一段）。簽名無效的請求只算在 IP 桶。
         簽名驗證之後另有一個桶 "verified:{簽名者地址 小寫}"（rateLimiter.assertVerified，FIX_PLAN BP-5），
         上限與該路由相同，鍵是簽名者本人：宣稱別人的地址或不帶地址都無法繞過。
         例如簽發（auth_macaroon、x402_settle）、出金（user_withdraw、provider_withdraw）、Gasless 受理（gasless_submit）。

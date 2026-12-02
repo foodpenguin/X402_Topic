@@ -40,10 +40,12 @@ const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQu
 
 const router = express.Router();
 const byIp = { keyExtractor: () => null };
-// 憑證簽發的兩個端點（/auth/macaroon/prepare、/auth/macaroon）：驗簽之前請求裡的地址只是宣稱，
+// 擁有者自己要用的寫入端點：憑證簽發（/auth/macaroon/prepare、/auth/macaroon）、出金（/user|provider/:address/withdraw）
+// 與 Gasless 受理（/gasless/deposit、/gasless/burn）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
 // 若以它為鍵，任何人都能打滿擁有者的桶讓本人被擋，所以只以來源 IP 限流。
 // IP 桶的上限維持修正前同一個 IP 的總量上限（單一地址上限 × IP_FACTOR）：換成只看 IP 並不放寬，
-// 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（issuanceService.issue 的 assertVerified）。
+// 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（服務層的 assertVerified：issuanceService.issue、
+// withdrawService.requestWithdraw、gasless/service 的 _submitTransfer），簽名無效的請求只算在 IP 桶。
 const byIpAuth = { keyExtractor: () => null, ipFactor: redis.rateLimiter.IP_FACTOR };
 const TICKET_STATUSES = ["PREPARED", "LOCKED", "SETTLED", "EXPIRED", "DISPUTED", "CANCELLED", "VOID"];
 const ISSUED_STATUSES = ["LOCKED", "SETTLED", "EXPIRED", "VOID", "DISPUTED"];
@@ -424,7 +426,7 @@ router.get(
 router.post(
   "/user/:address/withdraw",
   validateAddressParam,
-  rateLimit("user_withdraw"),
+  rateLimit("user_withdraw", byIpAuth),
   asyncRoute(async (req, res) => {
     const { amount, timestamp, signature, relay } = req.body || {};
     if (amount === undefined || timestamp === undefined || !signature) {
@@ -594,7 +596,7 @@ router.get(
 router.post(
   "/provider/:address/withdraw",
   validateAddressParam,
-  rateLimit("provider_withdraw"),
+  rateLimit("provider_withdraw", byIpAuth),
   asyncRoute(async (req, res) => {
     const { amount, timestamp, signature, relay } = req.body || {};
     if (amount === undefined || timestamp === undefined || !signature) {
@@ -990,11 +992,9 @@ router.get(
   })
 );
 
-const byFrom = { keyExtractor: (req) => req.body?.from || null };
-
 router.post(
   "/gasless/deposit",
-  rateLimit("gasless_submit", byFrom),
+  rateLimit("gasless_submit", byIpAuth),
   asyncRoute(async (req, res) => {
     res.json(await gaslessService.submitDeposit(req.body, req.id));
   })
@@ -1002,7 +1002,7 @@ router.post(
 
 router.post(
   "/gasless/burn",
-  rateLimit("gasless_submit", byFrom),
+  rateLimit("gasless_submit", byIpAuth),
   asyncRoute(async (req, res) => {
     res.json(await gaslessService.submitBurn(req.body, req.id));
   })

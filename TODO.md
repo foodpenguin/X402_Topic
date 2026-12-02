@@ -1942,22 +1942,31 @@ t07 的四個情境（Base Sepolia、真的 Circle USDC、不設 `spendControls`
 
 ## 23. 規劃：代理付款（2026-12-01，拆成兩份）
 
-第三版經兩份審查（合約、系統接縫）後拆成兩份，**都尚未實作**。
+第三版經兩份審查（合約、系統接縫）後拆成兩份。23.1 的程式已在 `FP` 分支完成（提交 `4031117`，2026-12-03），等待手機實測與 A3；23.2 尚未實作。
 
 ### 23.1 代管的代理服務與每張憑證確認
 
 規格：[AGENT_APPROVAL_PLAN_2026-12.md](AGENT_APPROVAL_PLAN_2026-12.md)（第五版，2026-12-02）。不改合約與協議。先做 A0，結果回填規劃後再開工 A1；待決事項見該規劃第 11 節。部署在使用者自己的閒置主機，經 Cloudflare Tunnel 的子網域對外。
 
 - [ ] A0 原型驗證：(1) 子網域經 Tunnel 的 MCP + OAuth（只做 DCR），claude.ai、Desktop、Claude Code 實際連線；(2) 手機簽名：iOS／Android PWA 推播、WalletConnect、Email 錢包加 Privy passkey MFA（1.99.1 是否支援、App 能否略過、15 分鐘免驗證）；(3) SDK `adoptSession` 與以 `macaroonId` 為鍵的存放、資料庫鎖、進行中紀錄；(4) SSRF 防護；(5) 選做：MCP tasks
-- [ ] A1a SDK 介面（`payer`、可選 `signer`、`adoptSession`、`buildExact`／`submitExact`、會話存放、證據不隨會話刪除）與執行工作
-- [ ] A1b OAuth 授權伺服器（DCR、401 + `resource_metadata`、不透明權杖與輪替）、SIWE、撤銷、客戶端清單；憑證只限提出請求的客戶端
+  - 進度（2026-12-03）：(1) 已完成：claude.ai、Claude Desktop（Chat 分頁）、Claude Code CLI 經 named tunnel 實際連線，結果見規劃 §10；(3) 已完成：`sdk-adopt.test.js` 與 agent-service 的 Prisma 測試（巢狀 advisory lock、進行中紀錄、當機恢復）；(4) 已完成：`src/net/safeFetch.js` 與 `test/net-safe-fetch.test.js`；(5) 結論：SDK 1.32.2 不支援 tasks，改用等待約 90 秒加 SSE keepalive（規劃 §10、§11 第 6 點）。**未完成：(2) 手機簽名**；Privy 後台已啟用 Transaction MFA（只有 Passkey、快取 15 分鐘），使用者登記 passkey、PWA 推播與 WalletConnect 尚待手機實測。
+- [x] A1a SDK 介面（`payer`、可選 `signer`、`adoptSession`、`buildExact`／`submitExact`、會話存放、證據不隨會話刪除）與執行工作
+  - 證據：`Backend/sdk/agent/index.js`、`store.js`（代管模式 `payer`＋可選 `signer`、`adoptSession`／`promoteSession`、每筆請求獨立的 clientId slot、刪除會話時證據保留）；`Backend/test/unit/sdk-adopt.test.js`；agent-service 的 `src/payments/service.js`（待簽請求狀態機、依證據判定結果、當機恢復）。2026-12-03：Backend unit 316/316、integration 196/196；agent-service 記憶體 327 通過／7 跳過、Prisma（`--test-concurrency=1`）402 通過／1 跳過；本機端對端 `test/e2e/local-e2e.mjs` 7/7（真實 Gateway、Vault 與供應商範例；settle402 非嚴格／嚴格、exact）。真實測試網串接由 A3 驗收。
+- [x] A1b OAuth 授權伺服器（DCR、401 + `resource_metadata`、不透明權杖與輪替）、SIWE、撤銷、客戶端清單；憑證只限提出請求的客戶端
+  - 證據：`Backend/agent-service/src/oauth/`（DCR、PKCE、不透明權杖與輪替、家族撤銷持久化於 `OAuthRevokedFamily`，migration 0003）、`src/siwe/`、`src/console/`；測試 `oauth-*.test.js`；A0(1) 三種 Claude 客戶端實際連線；端對端 S1（連線）與 S6b（撤銷後 MCP 401、家族會話全部停用）。
 - [ ] A1c Web Push（manifest、service worker、VAPID）、證據保存期限與會話金鑰銷毀
+  - 進度（2026-12-03）：程式與測試完成（`src/push/`、`frontend/public/sw.js`、`app/manifest.ts`；`SESSION_KEY_GRACE_SECONDS`、`RESULT_RETENTION_SECONDS`、`REQUEST_RETENTION_SECONDS`；`push-*.test.js`）。**未勾選原因：實機推播（iOS／Android PWA）尚未測試**，待 A0(2)。
 - [ ] A1d SSRF 防護、Windows 服務 `X402-Agent`（`ops/windows`）、Tunnel 子網域、主金鑰與資料庫分開備份、監控
+  - 進度（2026-12-03）：SSRF 防護完成並有測試；`ops/windows` 已有 `install.ps1`（服務 `X402-Agent`）、`agent-firewall.ps1`、`backup-agent.ps1`、`setup-agent-db.ps1`、`update-agent.ps1` 與 `agent.env.example`。**未完成：在閒置主機實際安裝、Tunnel 子網域 ingress、備份還原演練、監控。**
 - [ ] A2 主控台：SIWE 登入、代理設定檔、待簽付款（倒數、嚴格模式、鎖定、價格變動、強警示、passkey）、瀏覽器本機的供應商與 exact 收款地址清單（匯出／匯入）、typed data 與向量、證據同步與匯出、舊頁面改標自架模式
-- [ ] G1 Gateway 限流修正（A3 的前置條件）：`/auth/macaroon/prepare` 與 `/auth/macaroon` 驗簽前只以 IP 為鍵，驗簽後以簽名者為鍵（`middlewares/index.js:86-95`）；附回歸測試
-- [ ] 另案（G1 盤點時發現）：出金 `POST /user/:address/withdraw`、`/provider/:address/withdraw`（每分 5 次）與 `gasless_submit`（以 `body.from` 為鍵）同樣以宣稱的地址限流，第三方可以讓擁有者在 60 秒內無法出金或免 gas 入金；比照 G1 改成驗簽前只看 IP、驗簽後以簽名者限流。另：`CANCELLED` 的 PREPARED 列從不刪除，prepare 也會為任意地址建立 `User` 列，需要定期清理
+  - 進度（2026-12-03）：`/agent`、`/agent/authorize`、`/approvals` 已完成（SIWE、待簽付款的倒數／嚴格模式／鎖定／價格變動與漂移偵測、簽完即登出錢包、本機清單匯出匯入、證據同步與 bundleHash 驗證、`/agents` 改標自架模式）；前端 554/554、`tsc` 與 build 通過，端對端 S2～S5 以 `ApprovalFlow` 實際簽署。**未勾選原因：WalletConnect 與 Email 錢包 passkey 的實機簽名尚未測試**，待 A0(2)。
+- [x] G1 Gateway 限流修正（A3 的前置條件）：`/auth/macaroon/prepare` 與 `/auth/macaroon` 驗簽前只以 IP 為鍵，驗簽後以簽名者為鍵（`middlewares/index.js:86-95`）；附回歸測試
+  - 證據：`Backend/src/api/middlewares/index.js`（驗簽前 `keyExtractor: () => null`＋`ipFactor` 只用來源 IP；驗簽後以簽名者為鍵）、`routes/index.js` 的 `auth_macaroon` 路由；回歸測試 `Backend/test/unit/rate-limit-auth.test.js`（攻擊者以擁有者地址打滿不影響擁有者、換地址繞不過 IP 上限、驗簽後的簽名者桶）。2026-12-03 Backend unit 316/316。
+- [x] 另案（G1 盤點時發現）：出金 `POST /user/:address/withdraw`、`/provider/:address/withdraw`（每分 5 次）與 `gasless_submit`（以 `body.from` 為鍵）同樣以宣稱的地址限流，第三方可以讓擁有者在 60 秒內無法出金或免 gas 入金；比照 G1 改成驗簽前只看 IP、驗簽後以簽名者限流。
+  - 證據（2026-12-03）：`Backend/src/api/routes/index.js` 兩條 withdraw 與 `/gasless/deposit`、`/gasless/burn` 改用 `byIpAuth`（移除 `byFrom`）；驗簽後的簽名者桶沿用服務層 `assertVerified`（`withdrawService.js:92`、`gasless/service.js:314`，簽名無效只計入 IP 桶）。回歸測試 `Backend/test/unit/rate-limit-owner-writes.test.js` 23 個，套在修正前的路由上 12 個失敗（重現漏洞）；Backend unit 339/339、integration 196/196；OpenAPI 與 `Redis_key_struct.txt` 已同步。殘餘：同一 NAT 共用 IP 桶（上限為單一地址的 5 倍，與 G1 相同）；部署須設定 `TRUST_PROXY`。
+- [ ] 另案（G1 盤點時發現）：`CANCELLED` 的 PREPARED 列從不刪除，prepare 也會為任意地址建立 `User` 列，需要定期清理
 - [ ] A3 測試網驗收：真正的 Claude Code、Desktop、claude.ai 連線，擁有者在手機簽名；外部錢包與 Email 錢包（含 passkey）都要測試；規劃的 AC-1～AC-12（不需要重新部署）
 
 ### 23.2 支出委託與自主付款
 
-規格：[AGENT_MANDATE_PLAN_2026-12.md](AGENT_MANDATE_PLAN_2026-12.md)。**設計修訂中，再審查一輪才開工**；前提是 23.1 完成。需要修改合約（Vault、ExitManager）、會話協議 §15 與 Gateway，並重新部署測試網。
+規格：[AGENT_MANDATE_PLAN_2026-12.md](AGENT_MANDATE_PLAN_2026-12.md)。**設計已定案（2026-12-03）**：第四輪審查（該規劃 §11.1：高 2、中 9、低 9）的功能性問題已改文，R4-H-1、R4-H-2 依決定 8 不處理；§10 七項依建議定案（決定 9）；編譯原型確認不需要 `via_ir`、Vault 22,486 bytes（§4.7）。開工前提仍是 23.1 完成並通過 A3；§10 第 1、2 點的數值於實作時實測確認。需要修改合約（Vault、ExitManager）、會話協議 §15 與 Gateway，並重新部署測試網。
