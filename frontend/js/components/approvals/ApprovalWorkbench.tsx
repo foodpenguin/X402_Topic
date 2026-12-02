@@ -2,28 +2,29 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 一個待簽請求的處理畫面（規劃第 3 節）：
- *   idle      看請求內容；按「在這個瀏覽器上處理」才會鎖定給這個瀏覽器（打開頁面不鎖定，避免在電腦上看一眼就擋住手機）
- *   starting  鎖定、重新探測價格與端點、讀鏈核對供應商（或查本機收款表）
+ * 一個請求的處理畫面：
+ *   idle      看請求內容；按「在這個瀏覽器上處理」才會鎖定（打開頁面不鎖定）
+ *   starting  鎖定、重新探測價格與端點、讀鏈核對供應商
  *   review    變更、警示、圈存上限、確認勾選、錢包條件；全部符合才能「核准並簽名」
  *   running   簽名、簽發、交付、輪詢
- *   finished  DONE／FAILED／UNKNOWN／REJECTED
- * 流程在 libs/agent-approval-flow.ts（ApprovalFlow）；這裡只負責呈現，以及把錢包條件、Email 錢包的 passkey、本機清單接進來。
- * 簽名與憑證只存在這個元件的記憶體：重新整理或離開頁面後流程中斷（見 startBlockMessage）。
+ *   finished  DONE／FAILED／UNKNOWN／REJECTED（settle402 另有「下載證據」）
+ * 流程在 libs/agent-approval-flow.ts（ApprovalFlow）；這裡只負責呈現。
+ * 簽名與憑證只存在這個元件的記憶體：重新整理或離開頁面後流程中斷。
  */
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Lock, PenLine, X } from 'lucide-react'
 import EmbeddedMfaPanel from '@/js/components/approvals/EmbeddedMfaPanel'
+import EvidenceButton from '@/js/components/approvals/EvidenceButton'
 import {
   AckList,
   CapCard,
   ChangesNotice,
   Disclosures,
   FailurePanel,
-  PayeeCheckCard,
+  PayeeCard,
   PrepareCountdown,
-  ProviderCheckCard,
+  ProviderCard,
   ResultPanel,
   SummaryCard,
 } from '@/js/components/approvals/ReviewParts'
@@ -32,13 +33,13 @@ import FlowSteps from '@/js/components/tx/FlowSteps'
 import ConfirmDialog from '@/js/components/ui/ConfirmDialog'
 import { isRestartableFailure, startAvailability, startBlockMessage, type FlowStep as ApprovalStep, stepLabel } from '@/libs/agent-approval-flow'
 import { signingBlockMessage, signingBlockReason } from '@/libs/agent-approval-wallet'
-import { isTerminalStatus, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
+import { hasEvidenceBundle, isTerminalStatus, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
 import { walletText } from '@/lang/app'
 import { explorerUrl } from '@/libs/chains'
 import { appConfig } from '@/libs/config'
 import type { FlowStep as TxFlowStep } from '@/libs/hooks/useTxFlow'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
-import { useAgentLocalLists } from '@/libs/hooks/useAgentLocalLists'
+import { useEvidenceCatchUp, type AgentEvidenceState } from '@/libs/hooks/useAgentEvidence'
 import { useApprovalController, useAutoLogoutPreference } from '@/libs/hooks/useAgentApprovals'
 import { useEnvironment } from '@/libs/hooks/useEnvironment'
 import { useNowSec } from '@/libs/hooks/useNow'
@@ -55,6 +56,7 @@ export default function ApprovalWorkbench({
   deviceId,
   api,
   sessionActive = true,
+  evidence,
 }: {
   initial: ApprovalView
   owner: string
@@ -62,21 +64,23 @@ export default function ApprovalWorkbench({
   api: ApprovalsApi
   /** 登入代理服務的狀態仍有效；失效時這個畫面與進行中的流程（簽名、憑證都在記憶體）留著，重新登入同一個帳戶後可以按「重試」接續 */
   sessionActive?: boolean
+  evidence: AgentEvidenceState
 }) {
   const router = useRouter()
   const wallet = useActiveWallet()
   const { environment } = useEnvironment()
   const account = useViewedAccount()
-  const lists = useAgentLocalLists(appConfig.expectedChainId)
   const [autoLogout, setAutoLogout] = useAutoLogoutPreference()
   const [passkeyOk, setPasskeyOk] = useState(false)
   const [confirmReject, setConfirmReject] = useState(false)
   /** 圈存上限欄位的內容是否合規（不合規時不能核准：流程裡留的是上一個合規的值，與欄位顯示的不同） */
   const [capValid, setCapValid] = useState(true)
   const nowSec = useNowSec(1_000)
-  const ctl = useApprovalController({ view: initial, owner, deviceId, api, lists: lists.lists, autoLogout })
+  const ctl = useApprovalController({ view: initial, owner, deviceId, api, autoLogout })
   const { state } = ctl
   const view = state.view
+  // 剛完成、本機還沒有證據的憑證：補同步一次
+  useEvidenceCatchUp(evidence, hasEvidenceBundle(view) && view.macaroonId ? [view.macaroonId] : [])
 
   // 回到頁面時請求還在執行（例如上一次的頁面中途關掉）：接著輪詢，不重送任何東西
   useEffect(() => {
@@ -115,7 +119,7 @@ export default function ApprovalWorkbench({
   // 「重試」與「核准」同一套把關：登入有效、需要簽名時錢包條件齊備、請求沒過期（憑證已簽發、只剩交付時，過期不影響）
   const retryBlock: string | null = (() => {
     if (!failure || !showRetry) return null
-    if (!sessionActive) return t("登入代理服務已失效。請先重新登入（上方），再按重試；進行中的流程仍留在這一頁。")
+    if (!sessionActive) return t("登入已失效。請先重新登入，再按重試。")
     if (failure.needsSigner && blockReason !== null) return signingBlockMessage(blockReason)
     if (!requestLive && view.status !== 'CREDENTIAL_ISSUED') return startBlockMessage('expired')
     return null
@@ -169,12 +173,8 @@ export default function ApprovalWorkbench({
           <div className="card-body space-y-4">
             {availability.can ? (
               <>
-                <p className="text-sm text-text-secondary">
-                  {view.kind === 'settle402'
-                    ? t("按下之後，這個請求會鎖定給這個瀏覽器（約 5 分鐘內其他裝置不能處理），並重新探測價格、讀鏈核對供應商。這一步不需要簽名，也不會動用任何資金。")
-                    : t("按下之後，這個請求會鎖定給這個瀏覽器（約 5 分鐘內其他裝置不能處理），並重新探測價格、對照你的本機收款表。這一步不需要簽名，也不會動用任何資金。")}
-                </p>
-                <button type="button" className="btn-primary" onClick={ctl.begin} disabled={!sessionActive || !lists.loaded || view.secondsLeft === 0}>
+                <p className="text-sm text-text-secondary">{t("會鎖定給這個瀏覽器（約 5 分鐘）。不需要簽名，不會動用資金。")}</p>
+                <button type="button" className="btn-primary" onClick={ctl.begin} disabled={!sessionActive || view.secondsLeft === 0}>
                   <Lock size={16} aria-hidden />
                   {t("在這個瀏覽器上處理")}
                 </button>
@@ -199,9 +199,7 @@ export default function ApprovalWorkbench({
           <div className="card-body space-y-3">
             <FlowSteps steps={toTxSteps(state.steps)} status={working ? 'running' : failure ? 'failed' : state.phase === 'finished' ? 'done' : 'idle'} error={null} />
             {state.phase === 'running' && <PrepareCountdown state={state} nowSec={nowSec} />}
-            {state.phase === 'running' && (
-              <p className="text-xs text-text-muted">{t("請不要關閉或重新整理這一頁：簽名與憑證只存在這一頁的記憶體裡。")}</p>
-            )}
+            {state.phase === 'running' && <p className="text-xs text-text-muted">{t("請不要關閉或重新整理這一頁。")}</p>}
           </div>
         </section>
       )}
@@ -219,15 +217,16 @@ export default function ApprovalWorkbench({
       {state.phase === 'review' && review && (
         <>
           {review.hasChanges && <ChangesNotice changes={review.changes} />}
-          {review.provider && <ProviderCheckCard assessment={review.provider} provider={view.provider} />}
-          {review.payee && <PayeeCheckCard payee={review.payee} payTo={view.payTo} />}
+          {review.provider && <ProviderCard assessment={review.provider} provider={view.provider} />}
+          {review.payee && <PayeeCard payee={review.payee} payTo={view.payTo} />}
           {view.kind === 'settle402' && <CapCard cap={review.cap} strict={review.cap.strict} onChange={ctl.setCap} onValidChange={setCapValid} disabled={working} />}
           {view.kind === 'settle402' && review.balance !== null && review.balance < review.cap.chosen && (
             <Notice tone="warning" title={t("Vault 的可動用餘額不足")}>
-              <p>{t("可動用餘額低於圈存上限。請先入金，或調低圈存上限，否則簽發會失敗。")}</p>
+              <p>{t("請先入金或調低圈存上限。")}</p>
             </Notice>
           )}
-          <Disclosures kind={view.kind} cap={review.cap.chosen} />
+
+          <Disclosures kind={view.kind} />
 
           <section className="card" aria-labelledby="approval-sign">
             <div className="card-header">
@@ -250,16 +249,13 @@ export default function ApprovalWorkbench({
               )}
               {review.blockers.length > 0 && (
                 <Notice tone="error" title={t("供應商核對沒有通過，不能核准")}>
-                  <p>{t("上面的核對有擋下的問題。請拒絕這個請求，或確認問題排除之後再重新確認。")}</p>
+                  <p>{t("請拒絕這個請求，或排除問題後重新確認。")}</p>
                 </Notice>
               )}
               {failure && state.phase === 'review' && (
                 <Notice tone="error">
                   <p>{failure.message}</p>
                 </Notice>
-              )}
-              {!wallet.isEmbedded && blockReason === null && (
-                <p className="text-xs text-text-muted">{t("建議在另一台裝置（例如手機）或用硬體錢包核准。錢包只會顯示原始整數與十六進位地址，請逐項對照上面的內容。")}</p>
               )}
 
               <div className="flex flex-wrap items-center gap-3">
@@ -268,7 +264,7 @@ export default function ApprovalWorkbench({
                   {view.kind === 'settle402' ? t("核准並簽名（2 次）") : t("核准並簽名")}
                 </button>
                 <button type="button" className="btn-secondary" onClick={ctl.begin} disabled={working || !sessionActive}>
-                  {t("重新確認條件")}
+                  {t("重新確認")}
                 </button>
                 {canReject && (
                   <button type="button" className="btn-ghost" onClick={() => setConfirmReject(true)} disabled={working}>
@@ -277,9 +273,6 @@ export default function ApprovalWorkbench({
                   </button>
                 )}
               </div>
-              {view.kind === 'settle402' && (
-                <p className="text-xs text-text-muted">{t("會先後請你簽兩次：圈存授權（LockAuthorization）與會話授權（SessionKey）。兩次都在 Gateway 配發憑證之後的幾分鐘內完成。")}</p>
-              )}
             </div>
           </section>
         </>
@@ -297,6 +290,9 @@ export default function ApprovalWorkbench({
         />
       )}
 
+      {/* ── 下載證據（已結束的 settle402）── */}
+      {hasEvidenceBundle(view) && <EvidenceButton view={view} ev={evidence} />}
+
       {/* ── 不在 review 時的拒絕與離開 ── */}
       {open && state.phase !== 'review' && canReject && (
         <div className="flex flex-wrap items-center gap-3">
@@ -309,7 +305,7 @@ export default function ApprovalWorkbench({
       {(state.phase === 'finished' || terminal) && (
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className="btn-secondary" onClick={() => router.push('/approvals')}>
-            {t("回到待簽付款清單")}
+            {t("回到清單")}
           </button>
         </div>
       )}
@@ -324,8 +320,8 @@ export default function ApprovalWorkbench({
           ctl.reject()
         }}
       >
-        <p>{t("Claude 會收到「已拒絕」，不會再用這個請求付款。")}</p>
-        {view.macaroonId !== null && <p>{t("這個請求已經準備或簽發過憑證：沒有交付的憑證，圈存要等到期後才釋放。")}</p>}
+        <p>{t("Claude 會收到「已拒絕」。")}</p>
+        {view.macaroonId !== null && <p>{t("已準備的憑證不會交付，圈存到期後才釋放。")}</p>}
       </ConfirmDialog>
     </div>
   )

@@ -12,7 +12,6 @@ import {
   type DeliverBody,
   type ReprobeInfo,
 } from '@/libs/agent-approvals'
-import { checkPayee, findProvider, type AgentLocalLists, type PayeeCheck } from '@/libs/agent-local-lists'
 import {
   checkLockAuthorization,
   checkSessionKeyGrant,
@@ -43,7 +42,7 @@ import { isUserRejection } from '@/libs/wallet-select'
  *   approve()  餘額 → Gateway prepare（立即回填 /prepared）→ 核對 prepare 回傳的授權 → 簽 LockAuthorization →
  *              POST /auth/macaroon → /session-key → 簽 SessionKey → /deliver → 輪詢到 DONE／FAILED／UNKNOWN
  * exact：
- *   begin()    lock → reprobe → 以本機「主機 → 收款地址」表核對收款方 → review
+ *   begin()    lock → reprobe → 收款方（代理服務轉述，無法獨立驗證，一律要擁有者確認）→ review
  *   approve()  /exact/typed-data → 核對（付款人、收款人、金額、期限、USDC domain 對鏈上）→ 簽 TransferWithAuthorization →
  *              /exact/submit → 輪詢；409 requirements_changed 回到 review，顯示新舊條件，要重新確認
  *
@@ -52,7 +51,7 @@ import { isUserRejection } from '@/libs/wallet-select'
  *     只取 Gateway／代理服務回傳的 macaroonId、nonce、期限，而且先通過 checkLockAuthorization／checkExactTypedData。
  *   - prepare 回傳的授權與請求（供應商、圈存上限、鏈、期限）不符就不簽。嚴格模式的圈存上限固定等於單次價格；
  *     非嚴格模式擁有者只能把上限調低（不得超過服務建議的上限）。
- *   - 價格、端點、收款方改變，或供應商不在本機常用清單／新註冊／收款方不在本機表中，都要擁有者勾選確認才能核准。
+ *   - 價格、端點、收款方改變，或供應商新註冊／零質押／解除質押中，或 exact 的收款地址（無法獨立驗證），都要擁有者勾選確認才能核准。
  *   - 簽名失敗（含使用者取消）不會送出任何東西；同一份 prepare、簽名、憑證都留在記憶體，可以在原地重試，不會重複 prepare。
  *   - 重送冪等：deliver／submit 重試時，伺服器若回 invalid_state 且已在執行，視為已交付，直接輪詢，不重送。
  *   - 最後一個簽名完成後呼叫 afterSigning()（例如登出 Privy，清掉 15 分鐘免再驗證）；簽名請求過之後只要流程停下來
@@ -94,14 +93,10 @@ export type FindingCode =
   | 'provider_not_registered'
   | 'provider_inactive'
   | 'endpoint_mismatch'
-  | 'not_favorite'
   | 'recently_registered'
   | 'zero_stake'
   | 'unstaking'
-  | 'payee_match'
-  | 'payee_unknown'
-  | 'payee_mismatch'
-  | 'payee_unparsable'
+  | 'payee_unverified'
 
 export interface Finding {
   code: FindingCode
@@ -128,15 +123,12 @@ export interface ProviderAssessment {
   /** 鏈上登記的端點主機（以鏈上為準）；讀不到時 null */
   chainHost: string | null
   onchain: OnchainProvider | null
-  inFavorites: boolean
-  favoriteLabel: string | null
   findings: Finding[]
   blocking: boolean
 }
 
 export interface PayeeAssessment {
-  check: PayeeCheck
-  /** 目標網址的主機（本機表的鍵）；無法解析時 null */
+  /** 目標網址的主機；無法解析時 null */
   host: string | null
   finding: Finding
 }
@@ -338,25 +330,23 @@ export function parseCapInput(range: CapRange, text: string): { ok: true; cap: b
 // ── 供應商與收款方的核對 ────────────────────────────────────────────────────
 
 /**
- * 以鏈上資料與本機清單評估 settle402 的供應商（規劃 2.2 第 3 點、3.2 第 2 步）。
+ * 以鏈上資料評估 settle402 的供應商（規劃 2.2 第 3 點、3.2 第 2 步）。
  * 主機名稱以鏈上登記的端點為準；請求（代理服務轉述）的端點與鏈上不同就擋下。
  * onchain 為 null 表示讀鏈失敗：不能核對就不核准。
  */
 export function assessProvider(input: {
   view: Pick<ApprovalView, 'provider' | 'endpointUrl'>
   onchain: OnchainProvider | null
-  lists: AgentLocalLists
   nowSec: number
   newProviderSeconds?: number
 }): ProviderAssessment {
-  const { view, onchain, lists, nowSec } = input
-  const favorite = view.provider ? findProvider(lists, view.provider) : null
+  const { view, onchain, nowSec } = input
   const findings: Finding[] = []
   const add = (code: FindingCode, level: Finding['level'], blocking: boolean, ack: AckKey | null, params: string[] = []) => findings.push({ code, level, blocking, ack, params })
 
   if (!onchain) {
     add('provider_unreadable', 'danger', true, null)
-    return { chainHost: null, onchain: null, inFavorites: favorite !== null, favoriteLabel: favorite?.label ?? null, findings, blocking: true }
+    return { chainHost: null, onchain: null, findings, blocking: true }
   }
   const chainHost = hostnameFromEndpoint(onchain.endpointUrl)
   if (!onchain.registered) add('provider_not_registered', 'danger', true, null)
@@ -364,7 +354,6 @@ export function assessProvider(input: {
   if (onchain.registered && onchain.endpointUrl !== view.endpointUrl) {
     add('endpoint_mismatch', 'danger', true, null, [chainHost ?? '?', hostnameFromEndpoint(view.endpointUrl) ?? '?'])
   }
-  if (!favorite) add('not_favorite', 'warn', false, 'provider')
   if (onchain.registered) {
     const window = input.newProviderSeconds ?? NEW_PROVIDER_SECONDS
     if (onchain.registeredAt > 0 && nowSec - onchain.registeredAt < window) add('recently_registered', 'warn', false, 'provider', [String(onchain.registeredAt)])
@@ -374,53 +363,36 @@ export function assessProvider(input: {
   return {
     chainHost,
     onchain,
-    inFavorites: favorite !== null,
-    favoriteLabel: favorite?.label ?? null,
     findings,
     blocking: findings.some((f) => f.blocking),
   }
 }
 
-/** 以本機「主機 → 收款地址」表評估 exact 的收款方（規劃 2.2 第 3 點、3.3）。表中相符才不需要確認。 */
-export function assessPayee(input: { endpointUrl: string; payTo: string | null; lists: AgentLocalLists }): PayeeAssessment {
-  const payTo = input.payTo ?? ''
-  const check = checkPayee(input.lists, input.endpointUrl, payTo)
-  const host = check.status === 'unknown' ? check.host : check.entry.host
-  let finding: Finding
-  if (check.status === 'match') finding = { code: 'payee_match', level: 'info', blocking: false, ack: null, params: [check.entry.label] }
-  else if (check.status === 'mismatch') finding = { code: 'payee_mismatch', level: 'danger', blocking: false, ack: 'payee', params: [check.entry.address, host ?? '?'] }
-  else if (check.host === null) finding = { code: 'payee_unparsable', level: 'warn', blocking: false, ack: 'payee', params: [] }
-  else finding = { code: 'payee_unknown', level: 'warn', blocking: false, ack: 'payee', params: [check.host] }
-  return { check, host, finding }
+/** exact 的收款地址由代理服務轉述，主控台無法獨立驗證：一律要擁有者自己確認（規劃 2.2 第 3 點、3.3）。 */
+export function assessPayee(input: { endpointUrl: string }): PayeeAssessment {
+  const host = hostnameFromEndpoint(input.endpointUrl)
+  return { host, finding: { code: 'payee_unverified', level: 'warn', blocking: false, ack: 'payee', params: [host ?? '?'] } }
 }
 
 /** 找出 finding 的說明文字（繁中／英文） */
 export function findingMessage(f: Finding): string {
   switch (f.code) {
     case 'provider_unreadable':
-      return t("讀不到供應商在鏈上的登記資料，無法核對，不能核准。請稍後再試。")
+      return t("讀不到供應商的鏈上資料，不能核准。請稍後再試。")
     case 'provider_not_registered':
-      return t("這個位址在鏈上沒有註冊為供應商。不能核准。")
+      return t("這個位址沒有註冊為供應商，不能核准。")
     case 'provider_inactive':
-      return t("這個供應商在鏈上已停用（不接受新憑證）。不能核准。")
+      return t("這個供應商已停用，不能核准。")
     case 'endpoint_mismatch':
-      return t("代理服務轉述的端點主機（{1}）與鏈上登記的（{0}）不同。主機以鏈上為準；這個請求可能被換掉了，不能核准。", f.params[0] ?? '?', f.params[1] ?? '?')
-    case 'not_favorite':
-      return t("這個供應商不在你的本機常用清單裡。請確認你認得它，再核准。")
+      return t("端點主機（{1}）與鏈上登記的（{0}）不同，請求可能被換掉，不能核准。", f.params[0] ?? '?', f.params[1] ?? '?')
     case 'recently_registered':
-      return t("這個供應商註冊不到 7 天。新註冊的供應商沒有歷史可以參考，請特別小心。")
+      return t("這個供應商註冊不到 7 天，請小心。")
     case 'zero_stake':
-      return t("這個供應商沒有質押。發生爭議時沒有質押可以補償你。")
+      return t("這個供應商沒有質押，爭議時沒有質押可補償。")
     case 'unstaking':
-      return t("這個供應商正在解除質押（冷卻期中）。")
-    case 'payee_match':
-      return t("收款地址與你本機「主機 → 收款地址」表中這個主機的紀錄相符。")
-    case 'payee_unknown':
-      return t("這個主機（{0}）不在你的本機「主機 → 收款地址」表中。收款地址是代理服務轉述的，主控台無法獨立驗證。", f.params[0] ?? '?')
-    case 'payee_mismatch':
-      return t("收款地址與你本機表中這個主機（{1}）登記的（{0}）不同。這是最強的警示：請確認，或拒絕。", f.params[0] ?? '?', f.params[1] ?? '?')
-    case 'payee_unparsable':
-      return t("無法從目標網址取出主機，沒辦法用本機表核對收款方。")
+      return t("這個供應商正在解除質押。")
+    case 'payee_unverified':
+      return t("收款地址由代理服務轉述，無法獨立驗證。請自己確認。")
   }
 }
 
@@ -644,31 +616,31 @@ export function problemMessage(p: FlowProblem): string {
   if (code.startsWith('exact_')) return exactProblemMessage(code.slice(6) as ExactProblemCode)
   switch (code) {
     case 'ack_required':
-      return t("還有需要你勾選確認的警示，確認之後才能核准。")
+      return t("請先勾選上面的確認項目。")
     case 'blocked':
-      return t("供應商的核對沒有通過，不能核准。")
+      return t("供應商核對沒有通過，不能核准。")
     case 'cap_invalid':
-      return t("圈存上限不合規定：嚴格模式必須等於單次價格；否則不能低於單次價格，也不能高於服務建議的上限。")
+      return t("圈存上限不在允許的範圍內。")
     case 'insufficient_balance':
-      return t("你在 Vault 的可動用餘額（{0} USDC）不足以圈存 {1} USDC。請先入金，或調低圈存上限。", params[0] ?? '?', params[1] ?? '?')
+      return t("Vault 可動用餘額（{0} USDC）不足以圈存 {1} USDC。請先入金或調低上限。", params[0] ?? '?', params[1] ?? '?')
     case 'wallet_mismatch':
-      return t("目前錢包的帳戶不是登入代理服務的擁有者。請切換回原本的錢包。")
+      return t("目前的錢包帳戶不是登入的擁有者，請切換回來。")
     case 'no_pin':
-      return t("這個網站沒有釘選部署位址（NEXT_PUBLIC_DEPLOYMENT），主控台沒有獨立於 Gateway 的 Vault 位址可以核對，所以不能簽代理付款。")
+      return t("這個網站沒有釘選部署位址，不能簽代理付款。")
     case 'prepare_expired':
-      return t("Gateway 配發的憑證已逾時（會被取消），不能再簽。這個請求無法換一張新的憑證，請拒絕它，讓 Claude 重新提出。")
+      return t("憑證已逾時，不能再簽。請拒絕這個請求，讓 Claude 重新發起。")
     case 'credential_mismatch':
-      return t("Gateway 簽發的憑證內容與你簽的授權不符，沒有交付給代理服務。憑證的圈存會在到期後釋放。")
+      return t("簽發的憑證與你簽的授權不符，沒有交付。圈存到期後釋放。")
     case 'session_key_mismatch':
-      return t("代理服務回傳的會話金鑰資料不符，沒有簽名。")
+      return t("會話金鑰資料不符，沒有簽名。")
     case 'credential_expiring':
-      return t("憑證所剩的有效期太短，來不及交付，沒有簽名。圈存會在到期後釋放。")
+      return t("憑證剩餘有效期太短，沒有簽名。圈存到期後釋放。")
     case 'signature_mismatch':
-      return t("錢包回傳的簽名不是目前帳戶簽的，沒有送出。")
+      return t("簽名不是目前帳戶簽的，沒有送出。")
     case 'invalid_state':
-      return t("這個請求目前的狀態不能在這個瀏覽器處理（{0}）。請重新整理。", params[0] ?? '?')
+      return t("請求目前的狀態（{0}）不能處理，請重新整理。", params[0] ?? '?')
     case 'view_changed':
-      return t("代理服務回傳的請求內容（供應商、收款地址、金額、端點或模式）與你核准的不同。沒有再簽名，也沒有再交付。已配發的憑證會在到期後釋放圈存；請拒絕這個請求，讓 Claude 重新提出。")
+      return t("請求內容與你核准的不同，沒有再簽名或交付。請拒絕它，讓 Claude 重新發起。")
     case 'unknown_failure':
       return t("流程中斷了。")
     default:
@@ -718,8 +690,6 @@ export interface ApprovalDeps {
   deviceId: string
   /** 建置時釘選的部署；沒有時不能簽 */
   pin: PinnedDeployment | null
-  /** 本機清單的最新內容 */
-  getLists(): AgentLocalLists
   /** 最後一個簽名完成之後（例如登出 Privy）；錯誤會被忽略。之後的交付與輪詢不再需要錢包 */
   afterSigning?(): void | Promise<void>
   now?: () => number
@@ -1069,7 +1039,7 @@ export class ApprovalFlow {
     }
   }
 
-  /** 讀鏈（settle402）或查本機表（exact），組出 review。changes 有給時（requirements_changed）取代 probe 算出的。 */
+  /** 讀鏈（settle402）或標出收款方（exact），組出 review。changes 有給時（requirements_changed）取代 probe 算出的。 */
   private async assemble(view: ApprovalView, probe: ReprobeInfo | null, changes: ReviewChanges | null): Promise<ReviewModel> {
     let provider: ProviderAssessment | null = null
     let payee: PayeeAssessment | null = null
@@ -1084,7 +1054,7 @@ export class ApprovalFlow {
             onchain = null
           }
         }
-        return assessProvider({ view, onchain, lists: this.deps.getLists(), nowSec: Math.floor(this.nowMs() / 1000) })
+        return assessProvider({ view, onchain, nowSec: Math.floor(this.nowMs() / 1000) })
       })
       try {
         balance = await this.deps.gateway.availableBalance(this.deps.owner)
@@ -1092,7 +1062,7 @@ export class ApprovalFlow {
         balance = null
       }
     } else {
-      payee = await this.step('payee', async () => assessPayee({ endpointUrl: view.endpointUrl, payTo: view.payTo, lists: this.deps.getLists() }))
+      payee = await this.step('payee', async () => assessPayee({ endpointUrl: view.endpointUrl }))
     }
     return buildReview({ view, probe, changes: changes ?? undefined, provider, payee, balance })
   }
@@ -1553,7 +1523,7 @@ export class ApprovalFlow {
     this.set({ steps: initialSteps(view.kind), acks: noAcks(), signingDone: false })
     this.markStep('lock', 'done')
     this.markStep('reprobe', 'done')
-    // 伺服器回 409 時請求已經更新成新的條件並退回 DEVICE_LOCKED；收款方以本機表重新核對
+    // 伺服器回 409 時請求已經更新成新的條件並退回 DEVICE_LOCKED；收款方重新標出
     const review = await this.assemble(view, null, changes)
     this.set({ phase: 'review', review })
   }
@@ -1655,16 +1625,16 @@ export function statusLabel(status: ApprovalStatus): string {
 export function startBlockMessage(reason: StartBlockReason): string {
   switch (reason) {
     case 'terminal':
-      return t("這個請求已經結束，不能再處理。")
+      return t("這個請求已結束。")
     case 'executing':
-      return t("這個請求正在執行中。")
+      return t("這個請求正在執行。")
     case 'expired':
-      return t("這個請求已經過期。請 Claude 重新提出。")
+      return t("這個請求已過期，請 Claude 重新發起。")
     case 'other_device':
-      return t("這個請求正在另一個瀏覽器或裝置上處理，或那邊已經簽發了憑證。請在那邊完成，或等它的鎖定過期（約 5 分鐘）後再試。")
+      return t("另一台裝置正在處理這個請求。請在那台完成，或約 5 分鐘後再試。")
     case 'stuck_prepared':
-      return t("這個請求在這個瀏覽器已經開始處理，但頁面中斷了，Gateway 配發的憑證沒辦法重新取得，也不能換一張新的。未完成的憑證會被 Gateway 取消。請拒絕這個請求，讓 Claude 重新提出。")
+      return t("處理中途頁面中斷，憑證無法取回。請拒絕這個請求，讓 Claude 重新發起。")
     case 'stuck_issued':
-      return t("憑證已經簽發，但頁面中斷了，簽名與憑證只存在當時的頁面記憶體裡，沒辦法在這個瀏覽器接續。圈存會在憑證到期後釋放。請拒絕這個請求，讓 Claude 重新提出。")
+      return t("憑證已簽發但頁面中斷，無法接續。請拒絕這個請求，讓 Claude 重新發起。")
   }
 }

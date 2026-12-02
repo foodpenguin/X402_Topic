@@ -71,9 +71,6 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
         </button>
       </div>
       <div className="card-body space-y-4">
-        <p className="text-sm text-text-secondary">
-          {t("每次在 Claude 重新加入連接器，都會多出一個客戶端。客戶端的名稱是對方自己填的，不可信；請看轉址主機與建立時間。")}
-        </p>
         {clients.status === 'error' && (
           <Notice tone="error" title={t("無法載入客戶端清單")} action={<button type="button" className="btn-secondary btn-sm" onClick={clients.reload}>{t("重試")}</button>}>
             <p>{clients.error}</p>
@@ -85,9 +82,7 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
           </div>
         )}
         {clients.status === 'ready' && clients.data.length === 0 && (
-          <EmptyState icon={<Plug size={18} />} title={t("還沒有連線的客戶端")}>
-            {t("照上面的說明在 Claude 加入連接器，並在授權頁按同意後，就會出現在這裡。")}
-          </EmptyState>
+          <EmptyState icon={<Plug size={18} />} title={t("還沒有連線的客戶端")} />
         )}
         {clients.data && clients.data.length > 0 && (
           <ul className="divide-y divide-line">
@@ -133,9 +128,8 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
         {target && (
           <>
             <p>{t("{0}，建立於 {1}。", kindLabel(target.redirectHost), when(target.createdAtMs))}</p>
-            <p>{t("撤銷後，這個客戶端的所有權杖立即失效，必須重新授權才能再連線。")}</p>
-            <p>{t("撤銷會同時停用這個連線核准的所有支付憑證，並銷毀代理服務保存的會話金鑰：這些憑證之後不能再用來付款。")}</p>
-            <p>{t("已經圈存的資金不會因為撤銷而退回或消失，照原本的規則到期釋放或結算。")}</p>
+            <p>{t("撤銷後權杖立即失效，這個連線核准的憑證也不能再付款。")}</p>
+            <p>{t("已圈存的資金照原規則到期釋放或結算。")}</p>
           </>
         )}
       </ConfirmDialog>

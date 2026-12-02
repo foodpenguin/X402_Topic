@@ -82,7 +82,7 @@ cd examples/agent-mcp && npm ci
   `daily.*`、`rate.*`、`response.*` 是 MCP server 自己的上限（SDK 沒有）。
 
 驗證邏輯在 [`policy.js`](policy.js)（純函式）。[`fixtures/policy/`](fixtures/policy/) 有合法與不合法的範例與 `manifest.json`（每個不合法的範例的預期錯誤 path 與順序）；
-前端（`frontend/libs/agents.ts`）依同一份規則實作，並讀這些檔案測試。**改規則時兩邊與範例要一起改。**
+前端的「代理錢包」頁（曾依同一份規則實作）已於 2026-12-03 移除；規則與這些範例由 `test/policy.unit.test.js` 驗證。
 
 ### 上限怎麼算
 

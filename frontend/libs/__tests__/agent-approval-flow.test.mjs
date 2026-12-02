@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { domainSeparator, getAddress, recoverTypedDataAddress } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { ApprovalApiError } from '../agent-approvals.ts'
-import { addPayee, addProvider, EMPTY_LISTS } from '../agent-local-lists.ts'
 import { macaroonIdToBytes32 } from '../agent-typed-data.ts'
 import {
   ApprovalFlow,
@@ -265,7 +264,6 @@ function makeFlow(view, parts = {}) {
       owner: owner.address,
       deviceId: DEVICE,
       pin: parts.pin === undefined ? PIN : parts.pin,
-      getLists: () => parts.lists ?? favoriteLists(),
       afterSigning: () => {
         events.push('afterSigning')
       },
@@ -281,10 +279,10 @@ function makeFlow(view, parts = {}) {
   return { flow, service, gateway, chain, signer, events, clock }
 }
 
-function favoriteLists() {
-  const r = addProvider(EMPTY_LISTS, { address: PROVIDER, label: 'mine' }, 1)
-  assert.ok(r.ok)
-  return r.lists
+/** exact 的收款地址由代理服務轉述、無法獨立驗證，一律要擁有者確認：測試中 begin 之後先勾選 */
+async function beginAcked(flow) {
+  await flow.begin()
+  if (flow.getState().review?.requiredAcks.includes('payee')) flow.setAck('payee', true)
 }
 
 const names = (calls) => calls.map((c) => c[0])
@@ -312,56 +310,51 @@ test('capRange／chooseCap：嚴格模式固定等於單次價格，非嚴格只
 const registered = { registered: true, isActive: true, endpointUrl: ENDPOINT, stakeAmount: BigInt(5_000_000), registeredAt: NOW_SEC - 30 * 86400, cooldownEnd: 0 }
 const codes = (a) => a.findings.map((f) => f.code)
 
-test('assessProvider：常用清單內、註冊夠久、有質押、端點相符：沒有任何警示', () => {
-  const a = assessProvider({ view: makeView(), onchain: registered, lists: favoriteLists(), nowSec: NOW_SEC })
+test('assessProvider：註冊夠久、有質押、端點相符：沒有任何警示', () => {
+  const a = assessProvider({ view: makeView(), onchain: registered, nowSec: NOW_SEC })
   assert.deepEqual(a.findings, [])
   assert.equal(a.blocking, false)
   assert.equal(a.chainHost, 'api.provider.example')
-  assert.equal(a.inFavorites, true)
 })
 
-test('assessProvider：不在常用清單、新註冊、零質押、解除質押中都是需要確認的強警示（不擋下）', () => {
+test('assessProvider：新註冊、零質押、解除質押中都是需要確認的強警示（不擋下）', () => {
   const a = assessProvider({
     view: makeView(),
     onchain: { ...registered, registeredAt: NOW_SEC - 3600, stakeAmount: BigInt(0), cooldownEnd: NOW_SEC + 100 },
-    lists: EMPTY_LISTS,
     nowSec: NOW_SEC,
   })
-  assert.deepEqual(codes(a), ['not_favorite', 'recently_registered', 'zero_stake', 'unstaking'])
+  assert.deepEqual(codes(a), ['recently_registered', 'zero_stake', 'unstaking'])
   assert.ok(a.findings.every((f) => f.ack === 'provider' && !f.blocking))
   assert.equal(a.blocking, false)
 })
 
 test('assessProvider：鏈上端點與代理服務轉述的不同、未註冊、已停用、讀鏈失敗都擋下，且主機以鏈上為準', () => {
-  const mismatch = assessProvider({ view: makeView({ endpointUrl: 'https://evil.example/' }), onchain: registered, lists: favoriteLists(), nowSec: NOW_SEC })
+  const mismatch = assessProvider({ view: makeView({ endpointUrl: 'https://evil.example/' }), onchain: registered, nowSec: NOW_SEC })
   assert.ok(mismatch.blocking)
   assert.deepEqual(codes(mismatch), ['endpoint_mismatch'])
   assert.equal(mismatch.chainHost, 'api.provider.example')
-  assert.deepEqual(codes(assessProvider({ view: makeView(), onchain: { ...registered, registered: false }, lists: favoriteLists(), nowSec: NOW_SEC })), ['provider_not_registered'])
-  assert.deepEqual(codes(assessProvider({ view: makeView(), onchain: { ...registered, isActive: false }, lists: favoriteLists(), nowSec: NOW_SEC })), ['provider_inactive'])
-  const unreadable = assessProvider({ view: makeView(), onchain: null, lists: favoriteLists(), nowSec: NOW_SEC })
+  assert.deepEqual(codes(assessProvider({ view: makeView(), onchain: { ...registered, registered: false }, nowSec: NOW_SEC })), ['provider_not_registered'])
+  assert.deepEqual(codes(assessProvider({ view: makeView(), onchain: { ...registered, isActive: false }, nowSec: NOW_SEC })), ['provider_inactive'])
+  const unreadable = assessProvider({ view: makeView(), onchain: null, nowSec: NOW_SEC })
   assert.ok(unreadable.blocking)
   assert.deepEqual(codes(unreadable), ['provider_unreadable'])
 })
 
-test('assessPayee：只有本機表中相符才不需要確認；不在表中、位址不同、網址無法解析都要確認', () => {
-  const table = addPayee(EMPTY_LISTS, { host: 'api.provider.example', address: PAY_TO, label: 'x' }, 1)
-  assert.ok(table.ok)
-  const url = 'https://api.provider.example/pay'
-  assert.equal(assessPayee({ endpointUrl: url, payTo: PAY_TO, lists: table.lists }).finding.ack, null)
-  const unknown = assessPayee({ endpointUrl: 'https://other.example/', payTo: PAY_TO, lists: table.lists })
-  assert.equal(unknown.finding.code, 'payee_unknown')
-  assert.equal(unknown.finding.ack, 'payee')
-  const mismatch = assessPayee({ endpointUrl: url, payTo: OTHER.address, lists: table.lists })
-  assert.equal(mismatch.finding.code, 'payee_mismatch')
-  assert.equal(mismatch.finding.level, 'danger')
-  assert.equal(mismatch.finding.ack, 'payee')
-  assert.equal(assessPayee({ endpointUrl: 'not a url', payTo: PAY_TO, lists: table.lists }).finding.code, 'payee_unparsable')
+test('assessPayee：收款地址無法獨立驗證，一律要擁有者確認（不論主機是否可解析）', () => {
+  const ok = assessPayee({ endpointUrl: 'https://api.provider.example/pay' })
+  assert.equal(ok.host, 'api.provider.example')
+  assert.equal(ok.finding.code, 'payee_unverified')
+  assert.equal(ok.finding.level, 'warn')
+  assert.equal(ok.finding.ack, 'payee')
+  assert.equal(ok.finding.blocking, false)
+  const bad = assessPayee({ endpointUrl: 'not a url' })
+  assert.equal(bad.host, null)
+  assert.equal(bad.finding.ack, 'payee')
 })
 
 // ── settle402：正常路徑 ──────────────────────────────────────────────────────
 
-test('settle402：begin 依序 lock、reprobe、讀鏈核對，進入 review；供應商在常用清單內時不需要任何確認', async () => {
+test('settle402：begin 依序 lock、reprobe、讀鏈核對，進入 review；沒有警示時不需要任何確認', async () => {
   const { flow, service } = makeFlow(makeView())
   await flow.begin()
   const s = flow.getState()
@@ -519,9 +512,9 @@ test('價格改變：review 列出新舊價格，要擁有者勾選「變更」�
   assert.equal(signer.requests[0].message.maxCap, BigInt(2000000))
 })
 
-test('端點改變：同樣要確認；供應商不在常用清單：要確認「供應商」；兩者都勾才能核准', async () => {
+test('端點改變：同樣要確認；供應商零質押：要確認「供應商」；兩者都勾才能核准', async () => {
   const probe = { price: '1000000', previousPrice: '1000000', priceChanged: false, endpointChanged: true, previousEndpoint: 'https://old.example/', provider: { address: PROVIDER, endpointUrl: ENDPOINT, stake: '5000000', isActive: true }, suggestedCap: '1000000', payToChanged: false, previousPayTo: null, payTo: null }
-  const { flow, gateway } = makeFlow(makeView(), { serviceOpts: { probe }, lists: EMPTY_LISTS })
+  const { flow, gateway } = makeFlow(makeView(), { serviceOpts: { probe }, chainOpts: { provider: { ...registered, stakeAmount: BigInt(0) } } })
   await flow.begin()
   const review = flow.getState().review
   assert.deepEqual(review.changes.endpoint, { from: 'https://old.example/', to: ENDPOINT })
@@ -773,16 +766,11 @@ function exactView(over = {}) {
   return makeView({ kind: 'exact', provider: null, payTo: PAY_TO, endpointUrl: 'https://api.provider.example/pay', endpointHost: 'api.provider.example', ...over })
 }
 
-function payeeLists(address = PAY_TO) {
-  const r = addPayee(EMPTY_LISTS, { host: 'api.provider.example', address, label: 'api' }, 1)
-  assert.ok(r.ok)
-  return r.lists
-}
-
-test('exact：收款方在本機表中且相符：不需要確認；簽 TransferWithAuthorization（USDC 的 domain）並交付，輪詢到 DONE', async () => {
-  const { flow, service, signer, events } = makeFlow(exactView(), { lists: payeeLists() })
+test('exact：勾選收款方確認後，簽 TransferWithAuthorization（USDC 的 domain）並交付，輪詢到 DONE', async () => {
+  const { flow, service, signer, events } = makeFlow(exactView())
   await flow.begin()
-  assert.deepEqual(flow.getState().review.requiredAcks, [])
+  assert.deepEqual(flow.getState().review.requiredAcks, ['payee'])
+  flow.setAck('payee', true)
   await flow.approve()
   const s = flow.getState()
   assert.equal(s.phase, 'finished')
@@ -803,23 +791,18 @@ test('exact：收款方在本機表中且相符：不需要確認；簽 Transfer
   assert.deepEqual(events, ['getSigner', 'afterSigning'])
 })
 
-test('exact：收款方不在本機表中：要勾選確認才能核准；位址與表中不同是最強警示', async () => {
-  const unknown = makeFlow(exactView(), { lists: EMPTY_LISTS })
-  await unknown.flow.begin()
-  assert.deepEqual(unknown.flow.getState().review.requiredAcks, ['payee'])
-  assert.equal(unknown.flow.getState().review.payee.finding.code, 'payee_unknown')
-  await unknown.flow.approve()
-  assert.equal(unknown.flow.getState().failure.code, 'ack_required')
-  assert.equal(unknown.signer.requests.length, 0)
-  assert.ok(!names(unknown.service.calls).includes('exactTypedData'))
-  unknown.flow.setAck('payee', true)
-  await unknown.flow.approve()
-  assert.equal(unknown.flow.getState().phase, 'finished')
-
-  const mismatch = makeFlow(exactView(), { lists: payeeLists(OTHER.address) })
-  await mismatch.flow.begin()
-  assert.equal(mismatch.flow.getState().review.payee.finding.code, 'payee_mismatch')
-  assert.deepEqual(mismatch.flow.getState().review.requiredAcks, ['payee'])
+test('exact：收款地址無法獨立驗證：沒勾選確認就不能核准', async () => {
+  const t = makeFlow(exactView())
+  await t.flow.begin()
+  assert.deepEqual(t.flow.getState().review.requiredAcks, ['payee'])
+  assert.equal(t.flow.getState().review.payee.finding.code, 'payee_unverified')
+  await t.flow.approve()
+  assert.equal(t.flow.getState().failure.code, 'ack_required')
+  assert.equal(t.signer.requests.length, 0)
+  assert.ok(!names(t.service.calls).includes('exactTypedData'))
+  t.flow.setAck('payee', true)
+  await t.flow.approve()
+  assert.equal(t.flow.getState().phase, 'finished')
 })
 
 test('exact：409 requirements_changed 回到 review，顯示新舊條件，確認全部清掉，要重新確認才能簽', async () => {
@@ -836,7 +819,6 @@ test('exact：409 requirements_changed 回到 review，顯示新舊條件，確�
     },
   })
   const { flow, signer, service } = makeFlow(exactView(), {
-    lists: payeeLists(),
     serviceOpts: { typedDataErrors: [err], afterTypedDataError: (v) => ({ ...v, pricePerCall: '2000000', suggestedCap: '2000000', payTo: NEW_PAYEE, status: 'DEVICE_LOCKED' }) },
   })
   await flow.begin()
@@ -848,8 +830,8 @@ test('exact：409 requirements_changed 回到 review，顯示新舊條件，確�
   assert.deepEqual(s.review.changes.price, { from: '1000000', to: '2000000' })
   assert.deepEqual(s.review.changes.payTo, { from: PAY_TO, to: NEW_PAYEE })
   assert.equal(s.review.hasChanges, true)
-  // 收款方換了，本機表（登記的是舊位址）判定不符；舊的確認全部清掉
-  assert.equal(s.review.payee.finding.code, 'payee_mismatch')
+  // 收款方換了：舊的確認全部清掉，要重新確認
+  assert.equal(s.review.payee.finding.code, 'payee_unverified')
   assert.deepEqual(s.review.requiredAcks, ['changes', 'payee'])
   assert.deepEqual(s.acks, { changes: false, provider: false, payee: false })
   assert.equal(s.view.pricePerCall, '2000000')
@@ -879,8 +861,8 @@ for (const [label, message, code] of [
 ]) {
   test(`exact：代理服務給的授權不符（${label}）：不簽名`, async () => {
     const message0 = { from: owner.address, to: PAY_TO, value: '1000000', validAfter: String(NOW_SEC - 60), validBefore: String(NOW_SEC + 300), nonce: `0x${'ab'.repeat(32)}` }
-    const { flow, signer, service } = makeFlow(exactView(), { lists: payeeLists(), serviceOpts: { exactMessage: { ...message0, ...message } } })
-    await flow.begin()
+    const { flow, signer, service } = makeFlow(exactView(), { serviceOpts: { exactMessage: { ...message0, ...message } } })
+    await beginAcked(flow)
     await flow.approve()
     const s = flow.getState()
     assert.equal(s.phase, 'failed')
@@ -891,22 +873,22 @@ for (const [label, message, code] of [
 }
 
 test('exact：USDC domain 不是鏈上的（verifyingContract 或 DOMAIN_SEPARATOR 不符）：不簽名', async () => {
-  const wrongContract = makeFlow(exactView(), { lists: payeeLists(), serviceOpts: { exactDomain: { ...USDC_DOMAIN, verifyingContract: OTHER.address } } })
-  await wrongContract.flow.begin()
+  const wrongContract = makeFlow(exactView(), { serviceOpts: { exactDomain: { ...USDC_DOMAIN, verifyingContract: OTHER.address } } })
+  await beginAcked(wrongContract.flow)
   await wrongContract.flow.approve()
   assert.equal(wrongContract.flow.getState().failure.code, 'exact_domain_mismatch')
   assert.equal(wrongContract.signer.requests.length, 0)
 
-  const wrongVersion = makeFlow(exactView(), { lists: payeeLists(), serviceOpts: { exactDomain: { ...USDC_DOMAIN, version: '1' } } })
-  await wrongVersion.flow.begin()
+  const wrongVersion = makeFlow(exactView(), { serviceOpts: { exactDomain: { ...USDC_DOMAIN, version: '1' } } })
+  await beginAcked(wrongVersion.flow)
   await wrongVersion.flow.approve()
   assert.equal(wrongVersion.flow.getState().failure.code, 'exact_domain_mismatch')
   assert.equal(wrongVersion.signer.requests.length, 0)
 })
 
 test('exact：取消簽名後重試，用同一份授權重簽，只交付一次', async () => {
-  const { flow, service, signer } = makeFlow(exactView(), { lists: payeeLists(), signerOpts: { reject: (n) => n === 1 } })
-  await flow.begin()
+  const { flow, service, signer } = makeFlow(exactView(), { signerOpts: { reject: (n) => n === 1 } })
+  await beginAcked(flow)
   await flow.approve()
   assert.equal(flow.getState().failure.cancelled, true)
   await flow.retry()
@@ -1081,8 +1063,8 @@ test('快照（exact）：取消簽名、授權快過期、檢視被改成別的
     const v = await realGet.apply(this, a)
     return drifted ? { ...v, payTo: OTHER.address } : v
   }
-  const { flow, signer, clock } = makeFlow(exactView(), { service, lists: payeeLists(), signerOpts: { reject: (n) => n === 1 } })
-  await flow.begin()
+  const { flow, signer, clock } = makeFlow(exactView(), { service, signerOpts: { reject: (n) => n === 1 } })
+  await beginAcked(flow)
   await flow.approve()
   assert.equal(flow.getState().failure.cancelled, true)
   assert.equal(signer.requests.length, 1)
@@ -1142,8 +1124,8 @@ test('登出 Privy：憑證所剩有效期太短（credential_expiring）停在 
 })
 
 test('登出 Privy：exact 取消簽名也登出；重簽成功後再登出一次', async () => {
-  const { flow, events } = makeFlow(exactView(), { lists: payeeLists(), signerOpts: { reject: (n) => n === 1 } })
-  await flow.begin()
+  const { flow, events } = makeFlow(exactView(), { signerOpts: { reject: (n) => n === 1 } })
+  await beginAcked(flow)
   await flow.approve()
   assert.equal(flow.getState().failure.cancelled, true)
   assert.deepEqual(events, ['getSigner', 'afterSigning'])
@@ -1258,8 +1240,8 @@ test('parseCapInput：不是合法金額、低於單價、高於建議上限、�
 test('exact：授權的有效期以 Gateway 的時鐘為準，不是這台電腦的（電腦時鐘慢 3 小時也不會簽下對 Gateway 而言已過期的授權）', async () => {
   const gateway = fakeGateway()
   gateway.serverNowSec = async () => NOW_SEC + 3 * 3600
-  const { flow, signer, service } = makeFlow(exactView(), { gateway, lists: payeeLists() })
-  await flow.begin()
+  const { flow, signer, service } = makeFlow(exactView(), { gateway })
+  await beginAcked(flow)
   await flow.approve()
   const s = flow.getState()
   assert.equal(s.phase, 'failed')
@@ -1274,8 +1256,8 @@ test('exact：Gateway 的時間讀不到就退回本機時鐘，仍可簽名', a
   gateway.serverNowSec = async () => {
     throw new Error('gateway down')
   }
-  const { flow } = makeFlow(exactView(), { gateway, lists: payeeLists() })
-  await flow.begin()
+  const { flow } = makeFlow(exactView(), { gateway })
+  await beginAcked(flow)
   await flow.approve()
   assert.equal(flow.getState().phase, 'finished')
 })

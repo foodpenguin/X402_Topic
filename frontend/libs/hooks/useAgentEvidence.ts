@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * /agent 頁「憑證與證據」的 React 接線：開啟瀏覽器本機的證據儲存、登入後自動同步、手動同步、匯出。
+ * 證據同步的 React 接線（代簽付款頁 /approvals 使用）：開啟瀏覽器本機的證據儲存、登入後自動同步、手動同步、匯出。
  * 同步與合併的規則在 libs/agent-evidence-store.ts（只增不刪、逐筆聯集；代理服務少給或改了本機已有的條目時保留本機的並回報）。
  *
  * 沒有登入也能看到並匯出「之前已同步到這個瀏覽器」的證據（以目前連線的錢包地址為擁有者）：
@@ -208,4 +208,21 @@ function describeSyncFailure(error: unknown): string {
   if (error instanceof EvidenceFormatError) return t("代理服務回傳的證據格式不對或編號不符，沒有存入。")
   if (error instanceof Error && error.name !== 'AgentServiceError' && /quota|storage|indexeddb|transaction/i.test(`${error.name} ${error.message}`)) return t("無法寫入瀏覽器的儲存空間（可能是空間不足或私密模式）。")
   return describeAgentServiceError(error)
+}
+
+/**
+ * 需要證據、但本機還沒有的憑證（例如剛完成的請求）：登入後的第一輪同步結束之後，補同步一次。
+ * 同一組缺少的憑證編號只試一次，沒有證據的憑證不會反覆觸發同步。
+ */
+export function useEvidenceCatchUp(ev: AgentEvidenceState, ids: readonly string[]): void {
+  const tried = useRef('')
+  const stored = new Set(ev.rows.filter((r) => r.stored).map((r) => r.macaroonId))
+  const key = ids.filter((id) => !stored.has(id)).sort().join(',')
+  const firstRoundDone = ev.result !== null || ev.error !== null
+  const { ready, signedIn, syncing, sync } = ev
+  useEffect(() => {
+    if (!ready || !signedIn || syncing || !firstRoundDone || key === '' || tried.current === key) return
+    tried.current = key
+    sync()
+  }, [ready, signedIn, syncing, firstRoundDone, key, sync])
 }

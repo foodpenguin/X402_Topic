@@ -33,7 +33,7 @@ frontend/
 │   ├── (site)/                   # 官網：layout.tsx、page.tsx、console（主控台入口）、providers、docs（含 docs/about、docs/changelog）、login；
 │   │                             #       舊網址 /about、/blog 沒有目錄，由 next.config.mjs 的 redirects 轉到 /docs/about、/docs/changelog
 │   └── (console)/                # 主控台：layout.tsx、dashboard、credentials、activity、deposit、withdraw、
-│                                 #         exit、disputes、agents、agent（＋ authorize）、approvals、provider-dashboard（＋ evidence、settings）
+│                                 #         exit、disputes、agent（＋ authorize）、approvals、provider-dashboard（＋ evidence、settings）
 ├── index_html/                   # 頁面實作（依路由分資料夾）；site-layout.tsx、console-layout.tsx
 ├── css/                          # 全域樣式、CSS 變數（色票）、元件類別（見 docs/DESIGN.md）
 ├── js/components/
@@ -41,7 +41,7 @@ frontend/
 │   ├── console/                  # ConsoleShell（側欄、頂列、手機抽屜）
 │   ├── Navbar, Footer, PageShell, PageHeader, NetworkStatus, WalletControl
 │   ├── LocaleProvider, LanguageSwitcher  # 介面語言狀態與切換（libs/i18n.ts）
-│   ├── ui/                       # StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar、Motion（像素迸發、投幣、進度條）…
+│   ├── ui/                       # download（存檔）、StatusBadge、Stat、Pagination、AddressText、Usdc、Drawer、AddressAvatar、Motion（像素迸發、投幣、進度條）…
 │   ├── tx/                       # FlowSteps（步驟進度）、ActionGate（能否簽名）、AmountField、TxActionButton（送出按鈕與完成動畫）
 │   ├── home/                     # CredentialMachine（首頁示意的憑證機）
 │   ├── account/                  # 帳戶列（錢包／唯讀檢視）
@@ -50,8 +50,7 @@ frontend/
 │   ├── activity/                 # 鏈上活動頁
 │   ├── deposit/                  # 入金分頁：錢包、Gasless、跨鏈、Zap
 │   ├── withdraw/、exit/、disputes/
-│   ├── agents/                   # 代理錢包頁（自架模式）：清單、每個代理的資料、替代理入金、政策檔、備份
-│   ├── agent/                    # Claude 代理頁（代管模式）：登入代理服務、OAuth 同意頁、客戶端清單、連接器說明、本機清單
+│   ├── agent/                    # Claude 代理頁：登入代理服務、OAuth 同意頁、客戶端清單、連接器網址、推播通知
 │   ├── approvals/                # 待簽付款：清單、單筆處理（鎖定、核對、簽名、交付、輪詢）、Email 錢包的 passkey 條件
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
@@ -71,13 +70,12 @@ frontend/
 │   ├── relay.ts                  # 代送請求的共用輪詢、收據等待、sameAddress／sleep
 │   ├── resume.ts                 # 本機沒有紀錄時，從 Gateway 找出進行中的跨鏈入金與免 gas 代送
 │   ├── agent-service.ts          # 代理服務（Backend/agent-service）的連線：SIWE 登入訊息、記憶體內的 Bearer 權杖、客戶端、轉址檢查
-│   ├── agent-local-lists.ts      # 瀏覽器本機的常用供應商與 exact「主機 → 收款地址」表：讀寫、匯出入、合併
 │   ├── agent-typed-data.ts       # 代理付款核准要簽的 EIP-712 型別、簽名型別白名單 assertAllowedTypedData
 │   ├── typed-data-guard.ts       # 每次 signTypedData 之前呼叫的白名單檢查（釘選的 Vault 與部署鏈）
 │   ├── agent-approvals.ts        # 待簽付款的代理服務 API：檢視解析、客戶端、錯誤碼說明、deviceId、自動登出偏好
 │   ├── agent-approval-flow.ts    # 待簽付款的核准流程狀態機 ApprovalFlow 與純函式（供應商與收款方評估、圈存上限、typed data 核對）
 │   ├── agent-approval-wallet.ts  # 待簽付款的錢包條件（唯讀、連錯鏈、合約錢包、Email 錢包的 passkey）
-│   ├── agents.ts                 # 代理錢包頁的純函式：代理清單與匯入、政策檔驗證（與 Backend/examples/agent-mcp/policy.js 同規則）、等待帳本反映
+│   ├── browser-storage.ts        # localStorage 的最小介面 StorageLike 與 browserStorage()（不能用時回傳 null）
 │   ├── evidence-export.ts        # 結算證據整批匯出：組檔（settle402-evidence-export-v1）與逐頁取得
 │   ├── zap-validate.ts           # Zap 報價的本地核對、滑價上下限、候選路徑與 QuoterV2 獨立估價
 │   ├── self-settle.ts            # 以證據檔自行結算：解析證據檔、期限與階段判定、分批
@@ -105,7 +103,6 @@ frontend/
 | `/agent` | `index_html/agent/page.tsx` | `agent/AgentServiceView.tsx`（未設定 `NEXT_PUBLIC_AGENT_SERVICE_URL` 時顯示「未啟用」） |
 | `/agent/authorize` | `index_html/agent/authorize/page.tsx` | `agent/AuthorizeView.tsx`（`?request=<id>`；代理服務的 `CONSOLE_AUTHORIZE_URL` 轉址到這裡） |
 | `/approvals` | `index_html/approvals/page.tsx` | `approvals/ApprovalsView.tsx`（清單）；`?id=<請求編號>` 是單筆，也是推播通知的深層連結（`ApprovalDetail`、`ApprovalWorkbench`） |
-| `/agents` | `index_html/agents/page.tsx` | `agents/AgentsView.tsx`（`AddAgentCard`、`AgentCard`、`FundAgentCard`、`PolicyCard`、`BackupCard`、`CommandLineCard`） |
 | `/withdraw` | `index_html/withdraw/page.tsx` | `withdraw/WithdrawView.tsx`（`?role=provider`） |
 | `/exit` | `index_html/exit/page.tsx` | `exit/ExitView.tsx` |
 | `/disputes` | `index_html/disputes/page.tsx` | `disputes/DisputesView.tsx`（`?id=`、`?open=<憑證 ID>`） |
@@ -156,36 +153,24 @@ frontend/
 - 入金頁預設第一條可用的來源鏈，多條時顯示選擇器。所選的來源鏈決定錢包切換的鏈、approve／燒毀的合約、報價與登記的 `sourceChainId`、`/gasless/config` 的 `burns[]` 與 `/zap/config` 的 `sources[]` 中用哪一筆（`gaslessBurnFor`、`zapSourceFor`）。`/meta` 的 `gasless.burnSourceChainIds`、`zap.sourceChainIds` 決定每條來源鏈能不能用免 gas 與 Zap（`sourceFeatureEnabled`）。
 - 每條來源鏈各自核對，不符的只停用那一條；Gateway 回報了釘選中沒有的來源鏈時不提供。後端回舊格式（沒有 `burns`、`sources`、每條來源鏈的狀態與費率）時退回舊欄位，舊欄位只代表第一條來源鏈。
 
-## 代理錢包（2026-11-08 新增）
+## 代理錢包頁已移除（2026-12-03）
 
-| 位置 | 內容 |
-|------|------|
-| `index_html/agents/page.tsx`、`app/(console)/agents/page.tsx` | 路由 `/agents`（側欄「帳戶」組的「代理錢包」） |
-| `js/components/agents/AgentsView.tsx` | 頁面：說明、登記、代理清單、入金、政策檔、備份、命令列說明、同步狀態 |
-| `js/components/agents/AgentCard.tsx` | 一個代理：Vault 帳本（Gateway）、錢包 USDC 與 ETH（公開 RPC）、最近活動、唯讀檢視連結、政策摘要；每欄有載入／空／錯誤狀態 |
-| `js/components/agents/AddAgentCard.tsx`、`BackupCard.tsx` | 貼上地址或匯入代理設定檔；匯出／匯入整份清單 |
-| `js/components/agents/FundAgentCard.tsx` | 替代理入金（`Vault.depositFor`）：核對 → 授權 → 送出 → 交易確認 → 帳本已反映 |
-| `js/components/agents/PolicyCard.tsx` | 預算政策檔表單與下載 |
-| `libs/agents.ts`、`libs/hooks/useAgentList.ts` | 純函式與清單 hook；清單存在 localStorage（鍵 `x402:agents:<chainId>:<vault>`），不處理任何私鑰 |
+自架模式的「代理錢包」頁（`/agents`）、`js/components/agents/`、`libs/agents.ts`、`libs/hooks/useAgentList.ts` 已刪除；Backend 的命令列代理（`Backend/examples/agent-mcp`）不受影響。
 
-政策檔的驗證規則與 `Backend/examples/agent-mcp/policy.js` 相同；`libs/__tests__/agents.test.mjs` 讀 `Backend/examples/agent-mcp/fixtures/policy/` 的同一組範例。改規則時兩邊與範例要一起改。
-## Claude 代理（代管模式，2026-12-02 新增）
+## Claude 代理（2026-12-02 新增）
 
-規劃見 `AGENT_APPROVAL_PLAN_2026-12.md` 第 2.3、6.1、6.2、7 節。代管的代理服務（`Backend/agent-service`）讓 Claude 透過 MCP 連線提出付款請求；擁有者在主控台以 SIWE 登入代理服務、同意 Claude 的 OAuth 授權、管理已連線的客戶端。付款核准頁（待簽付款，`/approvals`）見下一節。
-
-「代理」一詞在兩種模式下意思不同：**代管模式**（`/agent`，側欄「Claude 代理」）是 Claude 連到營運方代管的代理服務，代理沒有任何金鑰、每張憑證由擁有者用錢包簽名核准；**自架模式**（`/agents`，側欄「代理錢包（自架）」）是擁有者自己架設持有金鑰的代理程式。兩頁互相說明差異。
+規劃見 `AGENT_APPROVAL_PLAN_2026-12.md` 第 2.3、6.1、6.2、7 節。代理服務（`Backend/agent-service`）讓 Claude 透過 MCP 連線提出付款請求；擁有者在主控台以 SIWE 登入代理服務、同意 Claude 的 OAuth 授權、管理已連線的客戶端。付款核准頁（待簽付款，`/approvals`）見下一節。
 
 | 位置 | 內容 |
 |------|------|
 | `libs/config.ts` | `NEXT_PUBLIC_AGENT_SERVICE_URL`（代理服務的 origin，只接受 https，localhost 可用 http，不含路徑）；沒設定或無效時 `appConfig.agentServiceUrl` 為 null，代理頁面顯示「未啟用」，無效值另有一則警告 |
 | `libs/agent-service.ts` | 純函式與 fetch 客戶端：`buildSiweMessage`（與 `Backend/agent-service/src/siwe/message.js` 逐字相同）、`buildLoginMessage`（domain、uri、chainId 以本站為準，核對 nonce 回應）、`AgentSessionStore`（Bearer 權杖只在記憶體）、`createAgentServiceClient`（`signIn`、`logout`、`getOAuthRequest`、`consent`、`listClients`、`revokeClient`；401 清掉登入狀態）、`isAllowedRedirect`／`checkConsentRedirect`（只前往 claude.ai 或 loopback）、`describeAgentServiceError` |
 | `libs/hooks/useAgentService.ts` | `useAgentService()`：是否啟用、登入狀態、`login()`（`useWalletSession` 確認 EOA 並切到部署鏈，再 `personal_sign`）、`logout()`；`useAgentLoad()`：登入後才載入資料 |
-| `libs/agent-local-lists.ts`、`libs/hooks/useAgentLocalLists.ts` | 常用供應商與「主機 → 收款地址」表（localStorage，鍵 `settle402:agent-lists:<chainId>`，讀寫一律 try/catch）；`checkPayee`、`findProvider` 給之後的核准頁核對收款方；匯出入嚴格驗證（`parseListsBackup`），衝突用 `planMerge`／`applyMerge` 讓使用者選 |
 | `libs/typed-data-guard.ts` | `guardTypedData(td, { usdc?, chainId? })`：簽名前檢查型別在白名單內、欄位與規格相同、domain 符合釘選的 Vault 與部署鏈（沒有釘選時只檢查結構）；已接在 `GaslessDeposit`、`CrossChainGaslessForm`、`WithdrawView`、`useAuthQuery` 的 `signTypedData` 之前，`libs/__tests__/typed-data-guard.test.mjs` 會掃描原始碼確認每個呼叫都經過它 |
-| `js/components/agent/` | `AgentServiceView`（`/agent`）、`AuthorizeView`（`/agent/authorize`）、`AgentLoginCard`、`ClientsCard`、`ConnectorCard`、`LocalListsCard` |
+| `js/components/agent/` | `AgentServiceView`（`/agent`，頁面標題「Claude 代理」）、`AuthorizeView`（`/agent/authorize`）、`AgentLoginCard`、`ClientsCard`、`ConnectorCard`、`PushCard` |
 | `js/components/ui/ConfirmDialog.tsx` | 破壞性操作的確認對話框（撤銷客戶端）：焦點先在「取消」、Esc 取消、處理中不能關閉 |
 
-安全重點：客戶端自報的名稱一律標示不可信，辨識以 redirect 主機與建立時間為準；同意頁在轉址主機不是 claude.ai 或 loopback 時不提供同意；登入訊息的 domain 與 uri 不採用代理服務回傳的值，只用來核對本站的 origin；權杖不進 cookie、localStorage、sessionStorage。測試：`libs/__tests__/agent-service.test.mjs`（含與 `parseSiweMessage` 的對拍，以及對真的代理服務〔記憶體 repository〕做 SIWE 登入、授權同意、清單、撤銷、登出的端對端；代理服務的相依套件沒安裝時只略過這一項）、`agent-local-lists.test.mjs`、`typed-data-guard.test.mjs`。
+安全重點：客戶端自報的名稱一律標示不可信，辨識以 redirect 主機與建立時間為準；同意頁在轉址主機不是 claude.ai 或 loopback 時不提供同意；登入訊息的 domain 與 uri 不採用代理服務回傳的值，只用來核對本站的 origin；權杖不進 cookie、localStorage、sessionStorage。測試：`libs/__tests__/agent-service.test.mjs`（含與 `parseSiweMessage` 的對拍，以及對真的代理服務〔記憶體 repository〕做 SIWE 登入、授權同意、清單、撤銷、登出的端對端；代理服務的相依套件沒安裝時只略過這一項）、`typed-data-guard.test.mjs`。
 
 ## 待簽付款（2026-12-02 新增）
 

@@ -205,7 +205,7 @@ test("init 產生加密的 keystore 與代理設定檔（不含任何金鑰）�
   const funded = await env.send(env.contracts(owner).vault.depositFor(agent.address, USDC(10)));
   await env.sync();
   assert.equal((await ledgerOf(agent.address)).availableBalance, USDC(10).toString());
-  // 前端的「帳本已反映」以代理的鏈上活動裡出現這筆 depositFor 的交易雜湊為準（frontend/libs/agents.ts 的 depositApplied）：
+  // 「帳本已反映」以代理的鏈上活動裡出現這筆 depositFor 的交易雜湊為準：
   // 真實的 Gateway 回傳的資料長這樣
   const activity = (await env.api("GET", `/user/${agent.address}/transactions?page=1&pageSize=50`)).body.data;
   const row = activity.find((x) => String(x.txHash).toLowerCase() === funded.hash.toLowerCase());

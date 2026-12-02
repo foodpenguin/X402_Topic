@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 import { agentSessionStore, AgentServiceError, describeAgentServiceError, type AgentSessionStore } from '@/libs/agent-service'
-import { browserStorage, type StorageLike } from '@/libs/agents'
+import { browserStorage, type StorageLike } from '@/libs/browser-storage'
 
 /**
  * 待簽付款（AGENT_APPROVAL_PLAN_2026-12 第 2.2、2.3、3、7 節）的代理服務 API：型別、解析、客戶端、錯誤說明、
@@ -48,6 +48,13 @@ export const TERMINAL_STATUSES: readonly ApprovalStatus[] = ['DONE', 'FAILED', '
 export const isTerminalStatus = (status: ApprovalStatus): boolean => TERMINAL_STATUSES.includes(status)
 /** 還能由擁有者處理（核准或拒絕）的狀態 */
 export const isOpenStatus = (status: ApprovalStatus): boolean => !isTerminalStatus(status)
+
+/**
+ * 這個請求有沒有可下載的證據包：只有 settle402（有 Vault 憑證）而且已經有憑證編號、流程已結束（完成、失敗、結果不明）。
+ * exact 是錢包直接付款，沒有憑證，也沒有證據包。
+ */
+export const hasEvidenceBundle = (view: Pick<ApprovalView, 'kind' | 'status' | 'macaroonId'>): boolean =>
+  view.kind === 'settle402' && view.macaroonId !== null && (view.status === 'DONE' || view.status === 'FAILED' || view.status === 'UNKNOWN')
 
 // ── 型別 ────────────────────────────────────────────────────────────────────
 
@@ -425,104 +432,104 @@ const hasDetail = (details: Record<string, unknown> | undefined, key: string): b
 export function describeApprovalCode(code: string, details?: Record<string, unknown>): string {
   switch (code) {
     case 'locked_by_other_device':
-      return t("這個請求正在另一台裝置上處理，或那台裝置已經簽發了憑證。請在那台裝置完成，或等它的鎖定過期（約 5 分鐘）後再試。")
+      return t("另一台裝置正在處理這個請求。請在那台完成，或約 5 分鐘後再試。")
     case 'previous_credential_not_cancelled':
       return hasDetail(details, 'retry_after_seconds')
-        ? t("前一台裝置已經準備過一張憑證，Gateway 還沒有把它取消（約每分鐘清理一次）。請 {0} 秒後再試。", detailText(details, 'retry_after_seconds'))
-        : t("前一台裝置已經準備過一張憑證，Gateway 還沒有把它取消（約每分鐘清理一次）。請稍後再試。")
+        ? t("前一張憑證還沒取消，請 {0} 秒後再試。", detailText(details, 'retry_after_seconds'))
+        : t("前一張憑證還沒取消，請稍後再試。")
     case 'previous_credential_issued':
-      return t("前一台裝置已經簽發了憑證，請由那台裝置交付，或等它到期。")
+      return t("前一台裝置已簽發憑證，請在那台交付，或等它到期。")
     case 'gateway_unavailable':
-      return t("代理服務暫時無法向 Gateway 確認前一張憑證的狀態，請稍後再試。")
+      return t("暫時無法向 Gateway 確認前一張憑證，請稍後再試。")
     case 'device_mismatch':
-      return t("這個請求不是由這個瀏覽器鎖定的，請重新開始處理。")
+      return t("這個請求不是由這個瀏覽器鎖定的，請重新開始。")
     case 'invalid_state':
-      return hasDetail(details, 'status') ? t("請求目前的狀態不允許這個操作（{0}）。請重新整理。", detailText(details, 'status')) : t("請求目前的狀態不允許這個操作。請重新整理。")
+      return hasDetail(details, 'status') ? t("請求目前的狀態（{0}）不允許這個操作，請重新整理。", detailText(details, 'status')) : t("請求目前的狀態不允許這個操作，請重新整理。")
     case 'not_found':
-      return t("找不到這個待簽請求：可能已被清除，或不屬於目前登入的帳戶。")
+      return t("找不到這個請求：可能已被清除，或不屬於目前的帳戶。")
     case 'macaroon_in_use':
     case 'macaroon_already_set':
     case 'macaroon_mismatch':
-      return t("這個請求已經綁定了另一張憑證，不能再用新的憑證處理。請拒絕這個請求，讓 Claude 重新提出。")
+      return t("這個請求已綁定另一張憑證。請拒絕它，讓 Claude 重新發起。")
     case 'conflict':
-      return t("請求同時被修改了，請重新整理後再試。")
+      return t("請求同時被修改，請重新整理後再試。")
     case 'family_revoked':
-      return t("提出這個請求的 Claude 連線已被撤銷，請求已取消。")
+      return t("提出請求的 Claude 連線已被撤銷，請求已取消。")
     case 'price_changed':
       return hasDetail(details, 'expected') && hasDetail(details, 'actual')
-        ? t("價格在你核准之後改變了（{0} → {1} USDC 的最小單位），代理服務沒有送出請求。已簽發的憑證仍鎖定到期限。", detailText(details, 'expected'), detailText(details, 'actual'))
-        : t("價格在你核准之後改變了，代理服務沒有送出請求。已簽發的憑證仍鎖定到期限。")
+        ? t("核准後價格改變（{0} → {1}），沒有送出。憑證仍鎖定到期限。", detailText(details, 'expected'), detailText(details, 'actual'))
+        : t("核准後價格改變，沒有送出。憑證仍鎖定到期限。")
     case 'price_above_policy':
     case 'PRICE_ABOVE_POLICY':
-      return t("單次價格超過代理服務設定的上限，請求沒有送出。")
+      return t("價格超過代理服務設定的上限，沒有送出。")
     case 'PRICE_ABOVE_LIMIT':
-      return t("單次價格超過 Claude 這次呼叫指定的上限，請求沒有送出。")
+      return t("價格超過這次呼叫指定的上限，沒有送出。")
     case 'endpoint_changed':
-      return t("供應商在鏈上登記的端點在你核准之後改變了，代理服務沒有送出請求。已簽發的憑證仍鎖定到期限。")
+      return t("核准後供應商的端點改變，沒有送出。憑證仍鎖定到期限。")
     case 'credential_cap_invalid':
-      return t("憑證的圈存上限不符合這個請求（嚴格模式必須等於單次價格，且不得超過服務的上限）。")
+      return t("憑證的圈存上限不符合這個請求。")
     case 'credential_invalid':
     case 'CREDENTIAL_INVALID':
     case 'CREDENTIAL_MISMATCH':
-      return t("代理服務檢查憑證不符，沒有採用。")
+      return t("憑證檢查不符，沒有採用。")
     case 'SESSION_KEY_INVALID':
-      return t("代理服務檢查會話授權（SessionKey）不符，沒有採用。")
+      return t("會話授權檢查不符，沒有採用。")
     case 'SESSION_EXISTS':
-      return t("這張憑證已經被採用過，不能重複交付。")
+      return t("這張憑證已被採用，不能重複交付。")
     case 'BAD_REQUEST':
     case 'BAD_INPUT':
-      return t("代理服務不接受這份請求的格式。")
+      return t("請求格式不被接受。")
     case 'session_key_unavailable':
-      return t("代理服務找不到這個請求的會話金鑰，請求失敗。")
+      return t("找不到這個請求的會話金鑰，請求失敗。")
     case 'temporarily_unavailable':
-      return t("代理服務暫時無法完成（供應商或鏈暫時不通）。請求仍保留，可以重試。")
+      return t("暫時無法完成，請求仍保留，可以重試。")
     case 'requirements_changed':
-      return t("服務的付款條件在你核准之後改變了。請確認新的金額與收款地址後再簽名。")
+      return t("核准後付款條件改變，請確認新條件再簽名。")
     case 'authorization_mismatch':
       return t("簽名的授權不是代理服務發出的那一份，沒有送出。")
     case 'EXACT_ONLY':
-      return t("這個服務只接受 exact 付款（款項從錢包直接付出，沒有爭議與 Exit 保障）。")
+      return t("這個服務只接受 exact 付款（沒有爭議與 Exit 保障）。")
     case 'NO_ACCEPTABLE_PAYMENT':
-      return t("這個服務不接受這個部署的 USDC 與 exact 付款。")
+      return t("這個服務不接受這個部署的 USDC。")
     case 'UNEXPECTED_RESPONSE':
-      return t("服務沒有回應付款條件（402），請求沒有送出。")
+      return t("服務沒有回應付款條件，沒有送出。")
     case 'PROVIDER_NOT_ACTIVE':
-      return t("這個位址不是 Registry 中啟用的供應商。")
+      return t("這個位址不是啟用中的供應商。")
     case 'PROVIDER_STAKE_TOO_LOW':
-      return t("供應商的質押低於代理服務設定的下限。")
+      return t("供應商的質押低於下限。")
     case 'PROVIDER_ENDPOINT_INVALID':
-      return t("供應商登記的端點不是有效的 http(s) 網址。")
+      return t("供應商登記的端點不是有效的網址。")
     case 'rate_limited':
     case 'too_many_requests':
       return hasDetail(details, 'retry_after_seconds')
-        ? t("請求太頻繁，請在 {0} 秒後再試。", detailText(details, 'retry_after_seconds'))
+        ? t("請求太頻繁，請 {0} 秒後再試。", detailText(details, 'retry_after_seconds'))
         : t("請求太頻繁，請稍後再試。")
     case 'unknown_in_flight':
     case 'unknown_after_send':
     case 'unknown_after_restart':
-      return t("結果不明：請求可能已經送到供應商，但沒有收到結果。代理服務不會自動重送，這張憑證的會話已停用，證據已保留。")
+      return t("結果不明：請求可能已送到供應商。不會自動重送，憑證已停用。")
     case 'restart_before_send':
-      return t("代理服務在送出之前重新啟動，請求沒有送出。")
+      return t("代理服務在送出前重新啟動，沒有送出。")
     case 'orphaned_before_send':
-      return t("代理服務在送出之前就無法完成這個請求，請求沒有送出。")
+      return t("代理服務無法完成這個請求，沒有送出。")
     case 'charged_result_lost':
-      return t("供應商已計入這次呼叫（很可能已收費），但結果沒有保存下來。請不要直接重試；證據已保留，可以向供應商查證。")
+      return t("供應商很可能已收費，但結果沒保存。請不要直接重試。")
     case 'unknown_result_lost':
-      return t("結果不明：代理服務沒能寫回這次呼叫的結果，請求可能已經送到供應商。不會自動重送，證據已保留。")
+      return t("結果不明：請求可能已送到供應商，不會自動重送。")
     case 'invalid_receipt':
-      return t("供應商已計入這次呼叫，但回應沒有有效的票根。這次很可能已被收費；憑證已停用、證據已保存，請不要直接重試。")
+      return t("供應商已計費但票根無效。憑證已停用，請不要直接重試。")
     case 'payment_pending_or_unknown':
-      return t("付款可能已經送出（交易待確認或結果不明），但沒有拿到內容。請先以交易查證，不要直接再付一次。")
+      return t("付款可能已送出但沒拿到內容。請先查交易，不要再付一次。")
     case 'exact_not_sent':
-      return t("付款請求在送出之前就失敗（初始化、讀取資料或連線被拒），沒有送到服務，也沒有付款。可以請 Claude 重新發起。")
+      return t("付款在送出前就失敗，沒有付款。可以請 Claude 重新發起。")
     case 'provider_rejected':
       return t("供應商拒絕了這次付款，沒有計入用量。")
     case 'price_above_limit':
-      return t("供應商的價格超過 Claude 為這次呼叫設定的上限，請求已停止，沒有簽發任何憑證。")
+      return t("價格超過這次呼叫設定的上限，沒有簽發憑證。")
     case 'call_failed':
       return t("呼叫供應商失敗。")
     case 'expired':
-      return t("這個請求已經過期。")
+      return t("這個請求已過期。")
     case 'rejected':
       return t("這個請求已被拒絕。")
     default:

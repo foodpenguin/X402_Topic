@@ -11,6 +11,7 @@ import {
   describeApprovalCode,
   describeApprovalError,
   generateDeviceId,
+  hasEvidenceBundle,
   isTransientApprovalError,
   parseApprovalList,
   parseApprovalView,
@@ -380,4 +381,12 @@ test('核准後自動登出 Privy：預設開啟，只有明確存成關閉才�
   assert.equal(readAutoLogout(broken), true)
   assert.equal(writeAutoLogout(false, broken), false)
   assert.equal(writeAutoLogout(false, null), false)
+})
+
+test('hasEvidenceBundle：只有已結束、有憑證編號的 settle402 才有證據包；exact 與還在進行中的沒有', () => {
+  const ID = '11111111-2222-4333-8444-555555555555'
+  for (const status of ['DONE', 'FAILED', 'UNKNOWN']) assert.equal(hasEvidenceBundle({ kind: 'settle402', status, macaroonId: ID }), true, status)
+  for (const status of ['PENDING', 'DEVICE_LOCKED', 'PREPARED', 'CREDENTIAL_ISSUED', 'EXECUTING', 'EXPIRED', 'REJECTED']) assert.equal(hasEvidenceBundle({ kind: 'settle402', status, macaroonId: ID }), false, status)
+  assert.equal(hasEvidenceBundle({ kind: 'settle402', status: 'DONE', macaroonId: null }), false)
+  assert.equal(hasEvidenceBundle({ kind: 'exact', status: 'DONE', macaroonId: ID }), false)
 })

@@ -1,5 +1,5 @@
-// 政策檔的驗證（讀 fixtures/policy/）。前端 frontend/libs/__tests__/agents.test.mjs 讀同一組範例：
-// 合法的都接受、不合法的都拒絕，而且錯誤的 path 與順序相同。
+// 政策檔的驗證（讀 fixtures/policy/）：合法的都接受、不合法的都拒絕，而且錯誤的 path 與順序固定。
+// （前端的對拍測試隨「代理錢包」頁於 2026-12-03 移除。）
 
 "use strict";
 

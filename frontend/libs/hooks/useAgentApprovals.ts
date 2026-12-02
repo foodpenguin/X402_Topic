@@ -19,7 +19,6 @@ import {
   type OnchainProvider,
 } from '@/libs/agent-approval-flow'
 import { createApprovalsClient, readAutoLogout, readOrCreateDeviceId, writeAutoLogout, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
-import type { AgentLocalLists } from '@/libs/agent-local-lists'
 import { fetchAvailableBalance, fetchServerNowSec, issueCredential, prepareLockAuthorization } from '@/libs/api/credential-issue'
 import { appConfig, type PinnedDeployment } from '@/libs/config'
 import { ERC20_ABI, REGISTRY_ABI } from '@/libs/contracts'
@@ -107,10 +106,9 @@ export function useApprovalController(args: {
   owner: string
   deviceId: string
   api: ApprovalsApi
-  lists: AgentLocalLists
   autoLogout: boolean
 }): ApprovalController {
-  const { view, owner, deviceId, api, lists, autoLogout } = args
+  const { view, owner, deviceId, api, autoLogout } = args
   const wallet = useActiveWallet()
   const getSession = useWalletSession()
 
@@ -143,7 +141,6 @@ export function useApprovalController(args: {
       owner,
       deviceId,
       pin,
-      getLists: () => lists,
       // 最後一個簽名完成後登出 Privy（清掉 Email 錢包同一台裝置 15 分鐘內免再驗證的狀態）；只對 Email 錢包有意義
       afterSigning: async () => {
         if (autoLogout && wallet.isEmbedded) await wallet.disconnect()
@@ -152,7 +149,7 @@ export function useApprovalController(args: {
   }
 
   const [flow] = useState(() => new ApprovalFlow(makeDeps(), view))
-  // 每次繪製後換上最新的依賴（錢包、清單、偏好隨畫面更新）；進行中的流程下一次取用時生效
+  // 每次繪製後換上最新的依賴（錢包、偏好隨畫面更新）；進行中的流程下一次取用時生效
   useEffect(() => {
     flow.updateDeps(makeDeps())
   })

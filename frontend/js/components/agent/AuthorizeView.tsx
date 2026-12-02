@@ -5,16 +5,12 @@ import { t, tn } from '@/libs/i18n'
  * OAuth 同意頁（規劃 6.2）：代理服務的 `/oauth/authorize` 會把 Claude 的授權請求轉址到這裡（`?request=<id>`）。
  * 擁有者先以 SIWE 登入代理服務，看過請求內容後同意或拒絕；代理服務回傳 redirect_url，瀏覽器才前往。
  *
- * 安全重點：
- *   - 客戶端名稱是客戶端自報的，不可信（任何人都能取名為「Claude」）；可信的只有 redirect 的主機。
- *   - 只有 redirect 主機是 claude.ai 或 loopback（localhost／127.0.0.1）才會前往（縱深防禦，libs/agent-service.ts 的
- *     isAllowedRedirect／checkConsentRedirect）；其他情況顯示錯誤，不前往。
- *   - 同意與拒絕都要使用者自己按；頁面載入時不會自動做任何決定。
+ * 安全重點：客戶端名稱不可信，可信的只有 redirect 主機；只有 claude.ai 或 loopback 才會前往
+ * （libs/agent-service.ts 的 isAllowedRedirect／checkConsentRedirect）；同意與拒絕都要使用者自己按。
  */
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
 import AgentLoginCard, { AgentDisabledNotice } from '@/js/components/agent/AgentLoginCard'
 import PageHeader from '@/js/components/PageHeader'
 import Notice from '@/js/components/status/Notice'
@@ -35,8 +31,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function hostText(host: string): string {
   const kind = clientKind(host)
-  if (kind === 'claude-web') return t("claude.ai（Claude 網頁版、桌面版或手機版）")
-  if (kind === 'loopback') return t("{0}（你這台電腦上的 Claude Code）", host)
+  if (kind === 'claude-web') return 'claude.ai'
+  if (kind === 'loopback') return t("{0}（本機 Claude Code）", host)
   return host
 }
 
@@ -70,7 +66,7 @@ export default function AuthorizeView() {
     const decidingFor = requestId
     // 轉址不在允許範圍：不呼叫 consent（呼叫就會消耗這個請求）。按鈕在這種情況下本來就是停用的，這裡是第二道防線
     if (!isAllowedRedirect(req.data.redirectUri)) {
-      setError(t("這個授權請求要交給的轉址不在允許範圍（只允許 claude.ai 與本機的 localhost）。沒有送出同意或拒絕，請求也沒有被消耗。"))
+      setError(t("轉址不在允許範圍，沒有送出任何決定。"))
       return
     }
     setDeciding(approve ? 'approve' : 'deny')
@@ -95,13 +91,13 @@ export default function AuthorizeView() {
 
   return (
     <>
-      <PageHeader title={t("授權 Claude 連線")} description={t("Claude 要求連到你的代理服務。確認請求來自你剛才的操作之後，再決定同意或拒絕。")} />
+      <PageHeader title={t("授權 Claude 連線")} />
       <div className="page space-y-6">
         {!svc.enabled ? (
           <AgentDisabledNotice />
         ) : !valid ? (
           <Notice tone="error" title={t("授權請求的連結不正確")}>
-            <p>{t("網址缺少有效的 request 參數。請回到 Claude 重新加入連接器，讓它重新開啟這一頁。")}</p>
+            <p>{t("請回到 Claude 重新連線。")}</p>
           </Notice>
         ) : (
           <>
@@ -120,7 +116,7 @@ export default function AuthorizeView() {
             {signedIn && req.status === 'error' && (
               <Notice tone="error" title={t("無法載入授權請求")} action={<button type="button" className="btn-secondary btn-sm" onClick={req.reload}>{t("重試")}</button>}>
                 <p>{req.error}</p>
-                <p className="text-xs">{t("授權請求只能用一次，而且 10 分鐘內有效。已用過或過期的請求，請回到 Claude 重新連線。")}</p>
+                <p className="text-xs">{t("請求只能用一次、10 分鐘內有效。")}</p>
               </Notice>
             )}
 
@@ -133,18 +129,17 @@ export default function AuthorizeView() {
                 </div>
                 <div className="card-body space-y-5">
                   <Notice tone="warning" title={t("客戶端名稱不可信")}>
-                    <p>{t("名稱是客戶端自己填的，任何人都可以取名為「Claude」。可信的只有下面的「轉址主機」。如果你沒有剛剛在 Claude 或 Claude Code 加入這個連接器，請按「拒絕」。")}</p>
+                    <p>{t("名稱是對方自填的。不是你剛剛操作的，請按「拒絕」。")}</p>
                   </Notice>
 
                   {!allowed && (
                     <Notice tone="error" title={t("轉址主機不在允許範圍")}>
-                      <p className="break-all">{t("這個請求要把授權交給 {0}。主控台只會把授權交給 claude.ai 或本機的 localhost，所以不能同意，也不能拒絕。", data.redirectUri)}</p>
-                      <p>{t("為了不消耗這個請求，主控台沒有送出任何決定；它會在到期後自動失效。如果是你自己發起的連線，請回到 Claude 重新連線。")}</p>
+                      <p className="break-all">{t("只允許交給 claude.ai 或 localhost：{0}", data.redirectUri)}</p>
                     </Notice>
                   )}
                   {expired && (
                     <Notice tone="warning" title={t("授權請求已過期")}>
-                      <p>{t("請回到 Claude 重新連線，會產生新的請求。")}</p>
+                      <p>{t("請回到 Claude 重新連線。")}</p>
                     </Notice>
                   )}
 
@@ -165,24 +160,16 @@ export default function AuthorizeView() {
                     <Row label={t("授權碼會送到")}>
                       <span className="break-all font-mono text-xs">{data.redirectUri}</span>
                     </Row>
-                    <Row label={t("存取的資源")}>
-                      {data.resource ? <span className="break-all font-mono text-xs">{data.resource}</span> : <span className="text-text-muted">{t("沒有指定")}</span>}
-                    </Row>
+                    {data.resource && (
+                      <Row label={t("存取的資源")}>
+                        <span className="break-all font-mono text-xs">{data.resource}</span>
+                      </Row>
+                    )}
                     <Row label={t("授權給哪個帳戶")}>{svc.session && <AddressText address={svc.session.address} full />}</Row>
                     <Row label={t("請求有效到")}>{formatDateTime(new Date(data.expiresAtMs)) ?? '—'}</Row>
                   </dl>
 
-                  <div className="space-y-2 rounded-[12px] bg-surface-subtle px-4 py-3 text-sm text-text-secondary">
-                    <p className="flex items-center gap-2 font-medium text-ink">
-                      <ShieldCheck size={16} aria-hidden />
-                      {t("同意代表什麼")}
-                    </p>
-                    <ul className="list-disc space-y-1 pl-5">
-                      <li>{t("這個客戶端可以連到你的代理服務，查詢資料並提出付款請求。")}</li>
-                      <li>{t("它拿不到你的私鑰，也不能自己簽名或付款：每一張憑證都要你回到主控台，用錢包確認後才會生效。")}</li>
-                      <li>{t("你隨時可以在「Claude 代理」頁撤銷這個客戶端。")}</li>
-                    </ul>
-                  </div>
+                  <p className="text-sm text-text-secondary">{t("同意後它能提出付款請求；每筆付款仍由你用錢包簽名。")}</p>
 
                   {error && (
                     <Notice tone="error" title={t("沒有完成")}>
@@ -193,7 +180,7 @@ export default function AuthorizeView() {
                     <Notice tone="info" title={done.approved ? t("已同意，正在返回 Claude…") : t("已拒絕，正在返回 Claude…")}>
                       <p>
                         {tn(
-                          "如果沒有自動跳轉，{0}。",
+                          "沒有跳轉的話，{0}。",
                           <a key="continue" className="underline underline-offset-4" href={done.url}>
                             {t("請按這裡")}
                           </a>

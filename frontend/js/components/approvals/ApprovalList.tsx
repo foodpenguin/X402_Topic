@@ -2,19 +2,20 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 待簽付款清單（規劃第 7 節第 5 點）：Claude 提出、等你用錢包簽名核准的請求。
- * 這裡只讀：打開清單不會鎖定任何請求；要處理哪一筆，點進去（/approvals?id=）才會在詳情頁決定。
- * 清單每 15 秒更新一次（頁面在前景時）。手機寬度用卡片列，不用橫向捲動的表格。
+ * 代簽付款清單：Claude 提出、等你用錢包簽名核准的請求。只讀：打開清單不鎖定任何請求，點進去（/approvals?id=）才處理。
+ * 頁面在前景時每 15 秒更新一次。已結束的 settle402 請求有「下載證據」。
  */
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import EvidenceButton from '@/js/components/approvals/EvidenceButton'
 import { ChevronRight, Inbox } from 'lucide-react'
 import Notice from '@/js/components/status/Notice'
 import { EmptyState, StatusBadge, Usdc } from '@/js/components/ui/primitives'
-import type { ApprovalView, ApprovalsApi } from '@/libs/agent-approvals'
+import { hasEvidenceBundle, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
 import { secondsRemaining, statusLabel } from '@/libs/agent-approval-flow'
 import type { Tone } from '@/libs/credentials'
 import { formatDateTime } from '@/libs/format'
+import { useEvidenceCatchUp, type AgentEvidenceState } from '@/libs/hooks/useAgentEvidence'
 import { useAgentLoad } from '@/libs/hooks/useAgentService'
 import { useNowSec } from '@/libs/hooks/useNow'
 
@@ -54,7 +55,7 @@ export function formatCountdown(seconds: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`
 }
 
-function Row({ view, nowSec }: { view: ApprovalView; nowSec: number }) {
+function Row({ view, nowSec, evidence }: { view: ApprovalView; nowSec: number; evidence: AgentEvidenceState }) {
   const left = secondsRemaining(view, nowSec * 1000)
   const open = view.status !== 'DONE' && view.status !== 'FAILED' && view.status !== 'UNKNOWN' && view.status !== 'EXPIRED' && view.status !== 'REJECTED'
   return (
@@ -97,11 +98,16 @@ function Row({ view, nowSec }: { view: ApprovalView; nowSec: number }) {
         </div>
         <ChevronRight size={18} className="mt-1 shrink-0 text-text-muted" aria-hidden />
       </Link>
+      {hasEvidenceBundle(view) && (
+        <div className="px-5 pb-4">
+          <EvidenceButton view={view} ev={evidence} />
+        </div>
+      )}
     </li>
   )
 }
 
-export default function ApprovalList({ api, ownerKey }: { api: ApprovalsApi; ownerKey: string }) {
+export default function ApprovalList({ api, ownerKey, evidence }: { api: ApprovalsApi; ownerKey: string; evidence: AgentEvidenceState }) {
   const [scope, setScope] = useState<'open' | 'all'>('open')
   const list = useAgentLoad<ApprovalView[]>(() => api.list(scope), `approvals:${ownerKey}:${scope}`)
   const nowSec = useNowSec(1_000)
@@ -116,6 +122,8 @@ export default function ApprovalList({ api, ownerKey }: { api: ApprovalsApi; own
   }, [reload])
 
   const rows = list.data ?? []
+  // 已結束、但本機還沒有證據的請求：補同步一次
+  useEvidenceCatchUp(evidence, rows.filter(hasEvidenceBundle).map((r) => r.macaroonId as string))
 
   return (
     <section className="card" aria-labelledby="approvals-list">
@@ -152,13 +160,13 @@ export default function ApprovalList({ api, ownerKey }: { api: ApprovalsApi; own
       )}
       {list.status === 'ready' && rows.length === 0 && (
         <EmptyState icon={<Inbox size={18} />} title={scope === 'open' ? t("目前沒有等你處理的請求") : t("還沒有任何請求")}>
-          {t("Claude 透過連接器提出付款請求之後，會出現在這裡；有推播通知的話，也可以從通知直接點進來。")}
+          {t("Claude 發出的請求會出現在這裡。")}
         </EmptyState>
       )}
       {rows.length > 0 && (
         <ul className="divide-y-2 divide-dashed divide-line">
           {rows.map((view) => (
-            <Row key={view.id} view={view} nowSec={nowSec} />
+            <Row key={view.id} view={view} nowSec={nowSec} evidence={evidence} />
           ))}
         </ul>
       )}

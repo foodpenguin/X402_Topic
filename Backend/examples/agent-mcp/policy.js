@@ -1,8 +1,8 @@
 // examples/agent-mcp/policy.js
 // 政策檔（agent-policy.json）的驗證與轉換。純函式：不讀檔、不連網。
 //
-// 前端（frontend/libs/agents.ts）依同一份規則實作，並以 fixtures/policy/ 的同一組範例測試；
-// 錯誤的 path 與順序也要一致：
+// 前端的「代理錢包」頁已於 2026-12-03 移除，這份規則與 fixtures/policy/ 的範例只由這裡的測試驗證。
+// 錯誤的 path 與順序要穩定：
 //   1. 頂層的未知欄位（依檔案中的順序）
 //   2. version → deployment（chainId、vault）→ perCall → session → daily → providers → topUp → response → rate；
 //      每一區先列出未知欄位（依檔案中的順序），再依下表的欄位順序檢查
