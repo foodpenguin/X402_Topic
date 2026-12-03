@@ -54,8 +54,9 @@ import { isUserRejection } from '@/libs/wallet-select'
  *   - 價格、端點、收款方改變，或供應商新註冊／零質押／解除質押中，或 exact 的收款地址（無法獨立驗證），都要擁有者勾選確認才能核准。
  *   - 簽名失敗（含使用者取消）不會送出任何東西；同一份 prepare、簽名、憑證都留在記憶體，可以在原地重試，不會重複 prepare。
  *   - 重送冪等：deliver／submit 重試時，伺服器若回 invalid_state 且已在執行，視為已交付，直接輪詢，不重送。
- *   - 最後一個簽名完成後呼叫 afterSigning()（例如登出 Privy，清掉 15 分鐘免再驗證）；簽名請求過之後只要流程停下來
- *     （失敗、取消、離開頁面）也會呼叫，不會讓 Privy 留在已登入的狀態。
+ *   - 憑證交付給代理服務（exact 是送出授權）之後呼叫 afterSigning()（例如登出 Privy，清掉 15 分鐘免再驗證）；簽名請求過之後
+ *     只要流程停下來（失敗、取消、離開頁面）也會呼叫，不會讓 Privy 留在已登入的狀態。
+ *     不能在簽完、交付之前呼叫：登出 Privy 會讓主控台判定錢包離開，交付可能因代理服務的登入被結束而失敗（2026-12-03 手機實測）。
  *   - 核准那一刻，供應商、收款地址、金額、端點、模式與圈存上限就釘進 RunContext.req（取自擁有者看過的 review）：
  *     之後簽名只用這份快照，不再讀代理服務回傳、可能被改過的檢視。之後的回應與快照不符，回到 review 重新確認，不默默採用。
  */
@@ -690,8 +691,12 @@ export interface ApprovalDeps {
   deviceId: string
   /** 建置時釘選的部署；沒有時不能簽 */
   pin: PinnedDeployment | null
-  /** 最後一個簽名完成之後（例如登出 Privy）；錯誤會被忽略。之後的交付與輪詢不再需要錢包 */
-  afterSigning?(): void | Promise<void>
+  /**
+   * 最後一個簽名完成之後（例如登出 Privy）；錯誤會被忽略。之後的交付與輪詢不再需要錢包。
+   * flowContinues：true 表示交付（exact 是送出）剛完成、流程還要輪詢結果；false 表示流程已經停下（失敗、取消、完成、離開頁面）。
+   * 呼叫端可據此決定是否暫時保留代理服務的登入（只在流程繼續時保留，見 useApprovalController）。
+   */
+  afterSigning?(info: { flowContinues: boolean }): void | Promise<void>
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   ttlSeconds?: number
@@ -1170,22 +1175,22 @@ export class ApprovalFlow {
     this.sigRequested = true
   }
 
-  /** 最後一個簽名完成：之後不再需要錢包 */
-  private async afterSigning(): Promise<void> {
+  /** 最後一個簽名完成：之後不再需要錢包，但要等交付（exact 是送出）完成才登出（releaseWallet），見檔頭的安全規則 */
+  private markSigningDone(): void {
     if (!this.sigRequested) return
     this.set({ signingDone: true })
-    await this.releaseWallet()
   }
 
   /**
    * 簽名請求過、流程停下來（簽完、失敗、取消、離開頁面）時呼叫 deps.afterSigning（例如登出 Privy，清掉 15 分鐘免再驗證）。
    * 每次簽名請求之後最多呼叫一次；之後若重試又要簽名，會再呼叫一次。
    */
-  private async releaseWallet(): Promise<void> {
+  private async releaseWallet(flowContinues = false): Promise<void> {
     if (!this.sigRequested) return
     this.sigRequested = false
     try {
-      await this.deps.afterSigning?.()
+      // 頁面已離開（dispose）就不算繼續：卸載時取消標記的 effect 可能已經跑過，不能再留下標記
+      await this.deps.afterSigning?.({ flowContinues: flowContinues && !this.disposed })
     } catch {
       /* 登出失敗不影響已簽好的流程 */
     }
@@ -1343,7 +1348,7 @@ export class ApprovalFlow {
     } else {
       this.markStep('sign_session', 'done')
     }
-    await this.afterSigning()
+    this.markSigningDone()
 
     // 交付
     if (!run.delivered) {
@@ -1381,6 +1386,8 @@ export class ApprovalFlow {
     } else {
       this.markStep('deliver', 'done')
     }
+    // 交付完成才登出 Privy（之後只剩輪詢結果，不再需要錢包）
+    await this.releaseWallet(true)
   }
 
   /** exact 的流程（規劃 3.3） */
@@ -1453,7 +1460,7 @@ export class ApprovalFlow {
     } else {
       this.markStep('sign', 'done')
     }
-    await this.afterSigning()
+    this.markSigningDone()
 
     if (!run.submitted) {
       await this.step('submit', async () => {
@@ -1473,6 +1480,8 @@ export class ApprovalFlow {
     } else {
       this.markStep('submit', 'done')
     }
+    // 送出完成才登出 Privy（之後只剩輪詢結果）
+    await this.releaseWallet(true)
   }
 
   /** requirements_changed：條件改變，回到 review，所有確認都要重新勾選 */

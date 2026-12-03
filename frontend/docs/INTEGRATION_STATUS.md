@@ -197,6 +197,7 @@ stub 驗證的做法：
    - 每個 connector 只回報錢包目前選用的一個帳戶；在 MetaMask 切帳戶會換成新帳戶。
    - Privy 匯出的 `useActiveWallet` 沒有文件，綁定其 wallets-pill 元件，未採用。
    - 選擇順序：使用者在選單選的錢包來源 → `user.wallet`（已連線且已連結）→ 其他已連結錢包 → 最近連線者。寫在 `libs/wallet-select.ts`。
+   - 2026-12-03 起先以 `ownedWallets` 過濾：有任何已連結到登入者的錢包在線時，只列出、只採用已連結的錢包；瀏覽器自動重連但沒有連結到這個帳戶的外部錢包（例如之前用 WalletConnect 連過的 MetaMask）不列在選單。沒有任何已連結的錢包在線時（Wallet 登入後在錢包內切換帳戶）才採用未連結的錢包。
 2. 使用者在 MetaMask 切到未連結 Privy 帳號的地址時，畫面會跟著換到該地址。理由：Gateway 不使用 Privy 登入狀態，登入只代表取得地址。
 3. `NEXT_PUBLIC_API_BASE_URL` 未設定：開發模式用 `http://localhost:3001/v1` 並顯示提示；正式建置顯示設定錯誤。理由：避免部署後的網站呼叫訪客的 localhost。
 4. 「未註冊」嚴格要求 `code=40402`。理由：API 位址設錯也會得到 404。

@@ -250,6 +250,10 @@ function makeFlow(view, parts = {}) {
   const chain = parts.chain ?? fakeChain(parts.chainOpts)
   const signer = parts.signer ?? fakeSigner(parts.signerOpts)
   const events = []
+  // afterSigning（登出 Privy）被呼叫時，代理服務已經收到哪些呼叫：用來確認登出在交付之後
+  const callsAtLogout = []
+  // 每次 afterSigning 收到的 flowContinues（true：交付後流程還要輪詢，呼叫端暫時保留代理服務的登入）
+  const logoutContinues = []
   // 時鐘只在 sleep 時前進（輪詢逾時、自動重試的等待都靠它，測試不必真的等）
   const clock = { t: NOW_MS }
   const flow = new ApprovalFlow(
@@ -264,8 +268,10 @@ function makeFlow(view, parts = {}) {
       owner: owner.address,
       deviceId: DEVICE,
       pin: parts.pin === undefined ? PIN : parts.pin,
-      afterSigning: () => {
+      afterSigning: (info) => {
         events.push('afterSigning')
+        callsAtLogout.push(service.calls.map((c) => c[0]))
+        logoutContinues.push(info?.flowContinues)
       },
       now: () => clock.t,
       sleep: async (ms) => {
@@ -276,7 +282,7 @@ function makeFlow(view, parts = {}) {
     },
     service.view,
   )
-  return { flow, service, gateway, chain, signer, events, clock }
+  return { flow, service, gateway, chain, signer, events, clock, callsAtLogout, logoutContinues }
 }
 
 /** exact 的收款地址由代理服務轉述、無法獨立驗證，一律要擁有者確認：測試中 begin 之後先勾選 */
@@ -410,7 +416,7 @@ test('settle402：核准的完整流程——prepare 之後立即回填、簽 Lo
   assert.ok(/^0x[0-9a-f]+$/i.test(deliver.grant.signature))
   assert.equal(deliver.paymentPayload.payload.authorization.maxCap, '1000000')
 
-  // afterSigning 在兩個簽名都完成之後、交付之前，只有一次
+  // afterSigning 在兩個簽名都完成、而且交付之後，只有一次
   assert.deepEqual(events, ['getSigner', 'afterSigning'])
   assert.equal(s.signingDone, true)
   assert.deepEqual(s.steps.map((x) => x.state), s.steps.map(() => 'done'))
@@ -1145,7 +1151,7 @@ test('離開頁面（dispose）：簽名進行中卸載，流程在下一個檢�
     await gate
     return origSign(typed)
   }
-  const { flow, gateway, service, events } = makeFlow(makeView(), { signer })
+  const { flow, gateway, service, events, logoutContinues } = makeFlow(makeView(), { signer })
   await flow.begin()
   const running = flow.approve()
   // 等到簽名請求送出（prepare 與 markPrepared 都做完了）
@@ -1157,6 +1163,7 @@ test('離開頁面（dispose）：簽名進行中卸載，流程在下一個檢�
   assert.ok(!names(service.calls).includes('deliver'))
   assert.ok(!names(service.calls).includes('issueSessionKey'))
   assert.equal(events.filter((e) => e === 'afterSigning').length, 1)
+  assert.deepEqual(logoutContinues, [false], '離開頁面：流程不繼續，不保留代理服務的登入')
   assert.notEqual(flow.getState().phase, 'finished')
 })
 
@@ -1260,4 +1267,40 @@ test('exact：Gateway 的時間讀不到就退回本機時鐘，仍可簽名', a
   await beginAcked(flow)
   await flow.approve()
   assert.equal(flow.getState().phase, 'finished')
+})
+
+// ── 登出 Privy 的時機（2026-12-03 手機實測：簽完就登出，交付時代理服務的登入已被結束，一張憑證要登入三次）──
+
+test('settle402：afterSigning（登出 Privy）在交付給代理服務之後才呼叫，不在簽完、交付之前', async () => {
+  const { flow, events, callsAtLogout, logoutContinues } = makeFlow(makeView())
+  await flow.begin()
+  await flow.approve()
+  assert.equal(flow.getState().phase, 'finished')
+  assert.deepEqual(events, ['getSigner', 'afterSigning'])
+  assert.deepEqual(logoutContinues, [true], '交付後還要輪詢：flowContinues=true')
+  assert.equal(callsAtLogout.length, 1)
+  assert.ok(callsAtLogout[0].includes('issueSessionKey'))
+  assert.ok(callsAtLogout[0].includes('deliver'), `登出時已交付：${callsAtLogout[0].join(',')}`)
+})
+
+test('exact：afterSigning 在送出授權之後才呼叫', async () => {
+  const { flow, events, callsAtLogout, logoutContinues } = makeFlow(exactView())
+  await flow.begin()
+  flow.setAck('payee', true)
+  await flow.approve()
+  assert.equal(flow.getState().phase, 'finished')
+  assert.deepEqual(events, ['getSigner', 'afterSigning'])
+  assert.deepEqual(logoutContinues, [true])
+  assert.ok(callsAtLogout[0].includes('exactSubmit'), `登出時已送出：${callsAtLogout[0].join(',')}`)
+})
+
+test('交付失敗：流程停下來時仍會登出 Privy（不因為還沒交付就讓它留在已登入）', async () => {
+  const errors = [unavailable(), unavailable(), unavailable()]
+  const { flow, events, callsAtLogout, logoutContinues } = makeFlow(makeView(), { serviceOpts: { deliverErrors: errors } })
+  await flow.begin()
+  await flow.approve()
+  assert.equal(flow.getState().failure.step, 'deliver')
+  assert.deepEqual(events, ['getSigner', 'afterSigning'])
+  assert.deepEqual(logoutContinues, [false], '流程已停下：不保留代理服務的登入')
+  assert.ok(callsAtLogout[0].includes('deliver'), '已嘗試交付，失敗後才登出')
 })

@@ -1,6 +1,7 @@
 import { t } from '@/libs/i18n'
 import { agentSessionStore, AgentServiceError, describeAgentServiceError, type AgentSessionStore } from '@/libs/agent-service'
 import { browserStorage, type StorageLike } from '@/libs/browser-storage'
+import { isIos, isStandalone, type PushEnv } from '@/libs/push'
 
 /**
  * 待簽付款（AGENT_APPROVAL_PLAN_2026-12 第 2.2、2.3、3、7 節）的代理服務 API：型別、解析、客戶端、錯誤說明、
@@ -757,12 +758,33 @@ export function resetMemoryDeviceIdForTests(): void {
 
 // ── 偏好：核准後自動登出 Privy ──────────────────────────────────────────────
 
-/** 預設開啟（規劃第 10 節：登出會清掉 Privy 的 15 分鐘免再驗證狀態）。只有明確存成 '0' 才算關閉。 */
-export function readAutoLogout(storage: StorageLike | null = browserStorage()): boolean {
+/**
+ * 沒有存過偏好時的預設值（規劃第 10 節：登出會清掉 Privy 的 15 分鐘免再驗證狀態）。
+ * - 手機上從主畫面開啟的 App（standalone，且是 iOS 或主要指標為觸控）：預設**關閉**。要防的是同一個瀏覽器裡
+ *   能操作畫面的自動化程式（例如電腦上的瀏覽器代理），手機的主畫面 App 裡沒有這類程式；而每次核准後都登出，
+ *   下一筆就要重新收 Email 驗證碼登入（2026-12-03 手機實測：體驗太差）。
+ * - 其他（電腦的瀏覽器、手機的瀏覽器分頁、判斷不了）：預設開啟。
+ */
+export function autoLogoutDefault(env?: PushEnv): boolean {
   try {
-    return storage?.getItem(AUTO_LOGOUT_KEY) !== '0'
+    if (!isStandalone(env)) return true
+    if (isIos(env)) return false
+    const win = env && 'window' in env ? env.window : (globalThis as { window?: PushEnv['window'] }).window
+    return !win?.matchMedia?.('(pointer: coarse)').matches
   } catch {
     return true
+  }
+}
+
+/** 存成 '1' 是開啟、'0' 是關閉；沒有存過、內容不認得或儲存空間壞掉時用 fallback（預設 autoLogoutDefault()）。 */
+export function readAutoLogout(storage: StorageLike | null = browserStorage(), fallback: boolean = autoLogoutDefault()): boolean {
+  try {
+    const value = storage?.getItem(AUTO_LOGOUT_KEY)
+    if (value === '1') return true
+    if (value === '0') return false
+    return fallback
+  } catch {
+    return fallback
   }
 }
 

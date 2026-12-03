@@ -71,7 +71,7 @@ export default function ApprovalWorkbench({
   const { environment } = useEnvironment()
   const account = useViewedAccount()
   const [autoLogout, setAutoLogout] = useAutoLogoutPreference()
-  const [passkeyOk, setPasskeyOk] = useState(false)
+  const [mfaOk, setMfaOk] = useState(false)
   const [confirmReject, setConfirmReject] = useState(false)
   /** 圈存上限欄位的內容是否合規（不合規時不能核准：流程裡留的是上一個合規的值，與欄位顯示的不同） */
   const [capValid, setCapValid] = useState(true)
@@ -103,7 +103,7 @@ export default function ApprovalWorkbench({
     isEmbedded: wallet.isEmbedded,
     walletChainId: wallet.chainId,
     expectedChainId: appConfig.expectedChainId,
-    passkeyEnrolled: passkeyOk,
+    mfaEnrolled: mfaOk,
   })
 
   const review = state.review
@@ -207,10 +207,10 @@ export default function ApprovalWorkbench({
       {failure && state.phase !== 'review' && (
         <FailurePanel failure={failure} onRetry={canRetry ? ctl.retry : null} retryLabel={retryLabel} retryBlockedReason={showRetry ? retryBlock : null} />
       )}
-      {/* 失敗之後重試還要簽名：Email 錢包的 passkey 狀態與自動登出選項也要在這裡，錢包被登出之後才能重新登入再簽 */}
+      {/* 失敗之後重試還要簽名：Email 錢包的二次確認狀態與自動登出選項也要在這裡，錢包被登出之後才能重新登入再簽 */}
       {failure && state.phase === 'failed' && failure.needsSigner && retryBlock !== null && walletAction}
       {failure && state.phase === 'failed' && failure.needsSigner && wallet.isEmbedded && (
-        <EmbeddedMfaPanel onChange={setPasskeyOk} autoLogout={autoLogout} onAutoLogoutChange={setAutoLogout} disabled={working} />
+        <EmbeddedMfaPanel onChange={setMfaOk} autoLogout={autoLogout} onAutoLogoutChange={setAutoLogout} disabled={working} />
       )}
 
       {/* ── review：變更、核對、確認、錢包、核准 ── */}
@@ -237,7 +237,7 @@ export default function ApprovalWorkbench({
             <div className="card-body space-y-4">
               <AckList required={requiredAcks} acks={state.acks} onChange={ctl.setAck} disabled={working} />
 
-              {wallet.isEmbedded && <EmbeddedMfaPanel onChange={setPasskeyOk} autoLogout={autoLogout} onAutoLogoutChange={setAutoLogout} disabled={working} />}
+              {wallet.isEmbedded && <EmbeddedMfaPanel onChange={setMfaOk} autoLogout={autoLogout} onAutoLogoutChange={setAutoLogout} disabled={working} />}
 
               {blockReason !== null && blockReason !== 'mfa_required' && (
                 <Notice tone="warning" title={t("目前還不能簽名")} action={walletAction ?? undefined}>

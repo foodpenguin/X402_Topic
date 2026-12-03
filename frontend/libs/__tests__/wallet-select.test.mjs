@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { classifyAccountCode, confirmEoa, isUserRejection, selectActiveWallet, walletSourceKey } from '../wallet-select.ts'
+import { classifyAccountCode, confirmEoa, isUserRejection, ownedWallets, selectActiveWallet, walletSourceKey } from '../wallet-select.ts'
 
 const A = '0xAAAAaaaaAAAAaaaaAAAAaaaaAAAAaaaaAAAAaaaa'
 const B = '0xBBBBbbbbBBBBbbbbBBBBbbbbBBBBbbbbBBBBbbbb'
@@ -58,9 +58,31 @@ test('使用者明確選擇的來源優先於一切，並跟隨該錢包內的�
   assert.equal(source, 'metamask:injected')
   const before = [embedded(3000), metamask(A, 1000, true)]
   assert.equal(selectActiveWallet(before, { preferredSourceKey: source, primaryAddress: E }).address, A)
-  // 在 MetaMask 內切到 B：來源不變，地址換成 B
-  const after = [embedded(3000), metamask(B, 4000, false)]
-  assert.equal(selectActiveWallet(after, { preferredSourceKey: source, primaryAddress: E }).address, B)
+  // 沒有其他已連結的錢包時（Wallet 登入者），在 MetaMask 內切到 B：來源不變，地址換成 B
+  const after = [metamask(B, 4000, false)]
+  assert.equal(selectActiveWallet(ownedWallets(after), { preferredSourceKey: source, primaryAddress: A }).address, B)
+})
+
+test('ownedWallets：Email 登入後，瀏覽器裡自動重連的 MetaMask（未連結）不列出、不能選', () => {
+  const source = walletSourceKey({ walletClientType: 'metamask', connectorType: 'injected' })
+  const wallets = [metamask(B, 4000, false), embedded(1000)]
+  assert.deepEqual(ownedWallets(wallets).map((w) => w.address), [E])
+  // 先前選過 MetaMask 這個來源（偏好存在 localStorage）也選不到
+  assert.equal(selectActiveWallet(ownedWallets(wallets), { preferredSourceKey: source, primaryAddress: E }).address, E)
+})
+
+test('ownedWallets：已連結的外部錢包保留；同時連著的未連結錢包排除', () => {
+  const coinbase = { address: B, walletClientType: 'coinbase_wallet', connectorType: 'coinbase_wallet', connectedAt: 5000, linked: false }
+  // Wallet 登入者（MetaMask A 已連結），瀏覽器另外自動重連了未連結的 Coinbase
+  assert.deepEqual(ownedWallets([metamask(A, 1000, true), coinbase]).map((w) => w.address), [A])
+  // Email 登入者另外連結過 MetaMask A：兩個都保留
+  assert.deepEqual(ownedWallets([embedded(1000), metamask(A, 2000, true)]).map((w) => w.address), [E, A])
+})
+
+test('ownedWallets：沒有任何已連結的錢包在線時全部保留（Wallet 登入後在錢包內切換帳戶）', () => {
+  const wallets = [metamask(B, 3000, false)]
+  assert.deepEqual(ownedWallets(wallets), wallets)
+  assert.deepEqual(ownedWallets([]), [])
 })
 
 test('明確選擇的來源已不在 → 退回預設規則', () => {

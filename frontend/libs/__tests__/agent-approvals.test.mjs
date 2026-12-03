@@ -19,6 +19,7 @@ import {
   parseReprobe,
   parseRequirementsChanged,
   readAutoLogout,
+  autoLogoutDefault,
   readOrCreateDeviceId,
   resetMemoryDeviceIdForTests,
   writeAutoLogout,
@@ -389,4 +390,42 @@ test('hasEvidenceBundle：只有已結束、有憑證編號的 settle402 才有�
   for (const status of ['PENDING', 'DEVICE_LOCKED', 'PREPARED', 'CREDENTIAL_ISSUED', 'EXECUTING', 'EXPIRED', 'REJECTED']) assert.equal(hasEvidenceBundle({ kind: 'settle402', status, macaroonId: ID }), false, status)
   assert.equal(hasEvidenceBundle({ kind: 'settle402', status: 'DONE', macaroonId: null }), false)
   assert.equal(hasEvidenceBundle({ kind: 'exact', status: 'DONE', macaroonId: ID }), false)
+})
+
+test('核准後自動登出 Privy：沒存過時用 fallback（手機主畫面 App 預設關閉）；明確存過的偏好優先', () => {
+  assert.equal(readAutoLogout(memoryStorage(), false), false)
+  assert.equal(readAutoLogout(null, false), false)
+  assert.equal(readAutoLogout(memoryStorage({ [AUTO_LOGOUT_KEY]: 'garbage' }), false), false)
+  assert.equal(readAutoLogout(memoryStorage({ [AUTO_LOGOUT_KEY]: '1' }), false), true, '使用者明確開啟過')
+  assert.equal(readAutoLogout(memoryStorage({ [AUTO_LOGOUT_KEY]: '0' }), true), false, '使用者明確關閉過')
+  const broken = {
+    getItem() {
+      throw new Error('blocked')
+    },
+  }
+  assert.equal(readAutoLogout(broken, false), false)
+})
+
+test('autoLogoutDefault：只有手機主畫面的 App（standalone 且 iOS 或觸控為主）預設關閉', () => {
+  const media = (matches) => (q) => ({ matches: matches.includes(q) })
+  const iphone = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', maxTouchPoints: 5 }
+  const android = { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/130', maxTouchPoints: 5 }
+  const desktop = { userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', maxTouchPoints: 0 }
+  // iOS 主畫面 App（navigator.standalone）
+  assert.equal(autoLogoutDefault({ navigator: { ...iphone, standalone: true }, window: { matchMedia: media([]) } }), false)
+  // iOS 的 Safari 分頁：預設開啟
+  assert.equal(autoLogoutDefault({ navigator: iphone, window: { matchMedia: media([]) } }), true)
+  // Android 安裝的 PWA
+  assert.equal(autoLogoutDefault({ navigator: android, window: { matchMedia: media(['(display-mode: standalone)', '(pointer: coarse)']) } }), false)
+  // Android 的 Chrome 分頁
+  assert.equal(autoLogoutDefault({ navigator: android, window: { matchMedia: media(['(pointer: coarse)']) } }), true)
+  // 電腦上安裝的 PWA（滑鼠為主）：瀏覽器代理可能操作，預設開啟
+  assert.equal(autoLogoutDefault({ navigator: desktop, window: { matchMedia: media(['(display-mode: standalone)']) } }), true)
+  // 電腦的瀏覽器、判斷不了、matchMedia 丟錯：預設開啟
+  assert.equal(autoLogoutDefault({ navigator: desktop, window: { matchMedia: media([]) } }), true)
+  assert.equal(autoLogoutDefault({ navigator: undefined, window: undefined }), true)
+  const throwing = () => {
+    throw new Error('no matchMedia')
+  }
+  assert.equal(autoLogoutDefault({ navigator: android, window: { matchMedia: throwing } }), true)
 })

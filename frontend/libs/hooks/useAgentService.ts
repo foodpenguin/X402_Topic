@@ -21,6 +21,7 @@ import {
   endAgentSession,
   resolveLoadState,
   sameAddress,
+  sessionEndAction,
   startLoadState,
   usableSession,
   walletIsGone,
@@ -93,25 +94,33 @@ export function useAgentService(): AgentServiceState {
 
   const connectedAddress = wallet.status === 'connected' ? wallet.address : null
   const gone = walletIsGone(wallet.status)
-  const session = usableSession(stored, connectedAddress, Date.now(), gone)
+  // 核准流程交付後自動登出 Privy、還在輪詢結果時，暫時保留代理服務的登入（agentSessionStore.keepThroughWalletLogout，在登出之前標記）。
+  // 以訂閱讀取：流程停下取消標記時要立刻重新判斷（下面的 effect 會結束登入）
+  const kept = useSyncExternalStore(
+    agentSessionStore.subscribe,
+    () => agentSessionStore.isKeptThroughWalletLogout(),
+    () => false
+  )
+  const session = usableSession(stored, connectedAddress, Date.now(), gone, kept)
 
   // 錢包換成另一個帳戶，或錢包已登出／斷線：舊帳戶的權杖不再留在記憶體（經 store 清除，所有用到登入狀態的頁面都會看到），
-  // 並盡力讓代理服務不再把推播送給這個帳戶、撤銷這個登入。錢包還在載入（loading）時不處理：重新整理後恢復連線需要時間。
+  // 並盡力撤銷這個登入。推播訂閱只在換帳戶時釋放。核准流程自動登出 Privy 後、流程還在輪詢時暫不結束，流程停下才結束，見 sessionEndAction。
+  // 錢包還在載入（loading）時不處理：重新整理後恢復連線需要時間。
   const clientRef = useRef(client)
   clientRef.current = client
   useEffect(() => {
-    if (!stored) return
-    if (gone || (connectedAddress !== null && !sameAddress(stored.address, connectedAddress))) {
-      void endAgentSession({
-        session: stored,
-        releasePush: (token) => (baseUrl ? releasePushSubscription(baseUrl, token) : Promise.resolve()),
-        revoke: (s) => clientRef.current?.revokeSession(s) ?? Promise.resolve(),
-      })
-    }
-  }, [stored, connectedAddress, gone, baseUrl])
+    // 標記在登出 Privy 之前設定（錢包這時還連著），所以這裡不能因為「同一個帳戶還連著」就取消它；取消由核准流程在停下時做
+    const action = sessionEndAction(stored, connectedAddress, gone, kept)
+    if (!stored || !action) return
+    void endAgentSession({
+      session: stored,
+      releasePush: action.releasePush ? (token) => (baseUrl ? releasePushSubscription(baseUrl, token) : Promise.resolve()) : undefined,
+      revoke: (s) => clientRef.current?.revokeSession(s) ?? Promise.resolve(),
+    })
+  }, [stored, connectedAddress, gone, kept, baseUrl])
 
   const staleReason: AgentServiceState['staleReason'] =
-    session || !stored ? null : gone || (connectedAddress !== null && !sameAddress(stored.address, connectedAddress)) ? 'wallet-changed' : 'expired'
+    session || !stored ? null : (gone && !kept) || (connectedAddress !== null && !sameAddress(stored.address, connectedAddress)) ? 'wallet-changed' : 'expired'
 
   const login = useCallback(async () => {
     if (!client || loginPending.current) return

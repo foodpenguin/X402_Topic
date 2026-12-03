@@ -4,9 +4,10 @@ import { t } from '@/libs/i18n'
  * 待簽付款的錢包條件（AGENT_APPROVAL_PLAN_2026-12 第 2.3、7 節第 8 點）。純函式，可直接以 node 測試。
  *
  *   - 只有「用自己的錢包」才能簽：唯讀檢視（?address=）、沒有連線、合約錢包（D12）、連在別的鏈上、沒有釘選的部署位址都不能簽。
- *   - Email 錢包（Privy 內嵌）必須已註冊 passkey 二次確認（MFA）才能核准：同一個瀏覽器裡的自動化可能直接點下 Privy 頁面內的
- *     確認鈕，passkey 由作業系統的驗證器處理，需要使用者在場。沒註冊就引導註冊（Privy 的 MFA 註冊視窗）。
- *     只有 passkey 算數；簡訊與 TOTP 不滿足這個條件。
+ *   - Email 錢包（Privy 內嵌）必須已註冊二次確認（MFA）才能核准：沒有 MFA 時 Privy 簽名不要求任何驗證，同一個瀏覽器裡的自動化
+ *     可能直接點下 Privy 頁面內的確認鈕。沒註冊就引導註冊（Privy 的 MFA 註冊視窗）。
+ *     只檢查「有沒有註冊任何 MFA」：可以使用哪些驗證方式由 Privy 後台的 MFA 設定決定，使用哪一種由使用者決定。
+ *     主控台拿不到「這次簽名通過了 MFA」的證明（MFA 在 Privy 的 iframe 強制），所以這裡只是前置條件與引導，不是強制點。
  *   - 同一台裝置完成 MFA 後 15 分鐘內免再驗證（Privy 的狀態，登出時清除）：揭露，並提供「核准後自動登出 Privy」。
  */
 
@@ -34,13 +35,13 @@ export interface SigningGateInput {
   isEmbedded: boolean
   walletChainId: number | null
   expectedChainId: number | null
-  /** 使用者的 Privy 帳戶有沒有註冊 passkey MFA（只在 isEmbedded 時使用） */
-  passkeyEnrolled: boolean
+  /** 使用者的 Privy 帳戶有沒有註冊任何 MFA（只在 isEmbedded 時使用） */
+  mfaEnrolled: boolean
 }
 
-/** 是否已註冊 passkey MFA（usePrivy().user.mfaMethods） */
-export function hasPasskeyMfa(mfaMethods: readonly string[] | null | undefined): boolean {
-  return Array.isArray(mfaMethods) && mfaMethods.includes('passkey')
+/** 是否已註冊任何 MFA（usePrivy().user.mfaMethods；可用的方法由 Privy 後台決定） */
+export function hasMfa(mfaMethods: readonly string[] | null | undefined): boolean {
+  return Array.isArray(mfaMethods) && mfaMethods.length > 0
 }
 
 /** 第一個擋下簽名的原因；可以簽名時回傳 null。順序即畫面上提示的優先順序。 */
@@ -55,7 +56,7 @@ export function signingBlockReason(input: SigningGateInput): SigningBlockReason 
   if (input.expectedChainId === null || input.walletChainId !== input.expectedChainId) return 'wrong_chain'
   // 內嵌錢包必為 EOA；外部錢包要確認過不是合約錢包（查不到的 unknown 不放行，FP-10）
   if (!input.isEmbedded && input.accountKind !== 'eoa') return 'kind_unknown'
-  if (input.isEmbedded && !input.passkeyEnrolled) return 'mfa_required'
+  if (input.isEmbedded && !input.mfaEnrolled) return 'mfa_required'
   return null
 }
 
@@ -80,6 +81,6 @@ export function signingBlockMessage(reason: SigningBlockReason): string {
     case 'wrong_chain':
       return t("錢包連在別的網路上。切換到部署的網路之後才能簽名。")
     case 'mfa_required':
-      return t("Email 錢包核准代理付款前，必須先註冊 passkey 二次確認：沒有它，同一個瀏覽器裡的自動化程式可能直接點下確認鈕。")
+      return t("Email 錢包核准代理付款前，必須先註冊二次確認：沒有它，同一個瀏覽器裡的自動化程式可能直接點下確認鈕。")
   }
 }

@@ -294,6 +294,8 @@ type Listener = () => void
  */
 export class AgentSessionStore {
   private session: AgentSession | null = null
+  /** 這個權杖的錢包是被核准流程「自動登出 Privy」的：流程還在輪詢結果時，錢包登出不結束代理服務的登入（見 sessionEndAction） */
+  private keptToken: string | null = null
   private listeners = new Set<Listener>()
 
   get(): AgentSession | null {
@@ -302,6 +304,7 @@ export class AgentSessionStore {
 
   set(session: AgentSession): void {
     this.session = session
+    this.keptToken = null
     this.emit()
   }
 
@@ -310,6 +313,32 @@ export class AgentSessionStore {
     if (this.session === null) return
     if (onlyToken !== undefined && this.session.token !== onlyToken) return
     this.session = null
+    this.keptToken = null
+    this.emit()
+  }
+
+  /**
+   * 核准流程交付完成、自動登出 Privy 之前呼叫：接下來錢包登出時，暫時保留代理服務的登入，讓流程能輪詢到結果。
+   * 保留只到流程停下（完成、失敗、離開頁面）為止：那時呼叫 releaseKeep()，錢包仍是登出狀態就照常結束登入、撤銷權杖。
+   * 否則已登出錢包的電腦仍留著可用的代理服務登入（可同意新的 OAuth client、拒絕請求），抵銷自動登出的目的。
+   * 使用者自己登出錢包（沒有呼叫這個）時照舊結束登入。登出 Privy 失敗時也立刻取消標記（錢包仍連著，之後使用者自己登出要照常結束）。
+   * 標記改變會通知訂閱者（useAgentService 以 useSyncExternalStore 讀取），取消標記後會立刻重新判斷是否結束登入。
+   */
+  keepThroughWalletLogout(): void {
+    if (!this.session || this.keptToken === this.session.token) return
+    this.keptToken = this.session.token
+    this.emit()
+  }
+
+  /** 目前的權杖是否標記為「錢包自動登出時保留」 */
+  isKeptThroughWalletLogout(): boolean {
+    return this.session !== null && this.keptToken === this.session.token
+  }
+
+  /** 取消標記：流程停下，或登出 Privy 失敗（之後錢包是登出狀態就照常結束登入） */
+  releaseKeep(): void {
+    if (this.keptToken === null) return
+    this.keptToken = null
     this.emit()
   }
 
@@ -341,12 +370,34 @@ export function walletIsGone(status: string): boolean {
  * wallet 為 null 且 walletGone 為 false 表示錢包「尚未連線完成」（loading），這時只看到期；
  * walletGone 為 true（walletIsGone(status)）表示錢包確定不在了：登入的帳戶已經沒有對應的錢包，不能再用。
  */
-export function usableSession(session: AgentSession | null, wallet: string | null, nowMs: number, walletGone = false): AgentSession | null {
+export function usableSession(session: AgentSession | null, wallet: string | null, nowMs: number, walletGone = false, keptThroughWalletLogout = false): AgentSession | null {
   if (!session) return null
-  if (walletGone) return null
+  if (walletGone && !keptThroughWalletLogout) return null
   if (session.expiresAtMs - EXPIRY_MARGIN_MS <= nowMs) return null
   if (wallet !== null && !sameAddress(session.address, wallet)) return null
   return session
+}
+
+/**
+ * 錢包狀態改變時，代理服務的登入要不要結束、推播訂閱要不要一起釋放。
+ * - 錢包換成另一個帳戶：結束登入並釋放推播（這台裝置不該再收到前一個帳戶的通知；新帳戶 SIWE 登入時會改登記）。
+ * - 核准流程交付後自動登出 Privy、流程還在輪詢（keptThroughWalletLogout）：暫不處理，讓流程輪詢到結果。
+ *   流程停下時標記取消，若錢包仍是登出狀態，就落到下一條照常結束登入（AgentSessionStore.keepThroughWalletLogout）。
+ * - 使用者自己登出錢包／斷線：結束登入、撤銷權杖，但**保留推播訂閱**。
+ *   通知不含金額、供應商或請求內容，點開後仍要重新登入並簽名；若登出也撤訂閱，下一筆待簽請求就收不到通知。
+ *   要停止這台裝置的通知，用代理服務的「登出」或推播卡片的關閉。
+ * - 其他情況（錢包仍在載入、同一個帳戶）：不處理。
+ */
+export function sessionEndAction(
+  stored: AgentSession | null,
+  connectedAddress: string | null,
+  walletGone: boolean,
+  keptThroughWalletLogout = false,
+): null | { releasePush: boolean } {
+  if (!stored) return null
+  if (connectedAddress !== null && !sameAddress(stored.address, connectedAddress)) return { releasePush: true }
+  if (walletGone && !keptThroughWalletLogout) return { releasePush: false }
+  return null
 }
 
 /**

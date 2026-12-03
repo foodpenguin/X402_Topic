@@ -17,6 +17,7 @@ import {
   createAgentServiceClient,
   describeAgentServiceError,
   endAgentSession,
+  sessionEndAction,
   isAllowedRedirect,
   mcpConnectorUrl,
   parseClients,
@@ -286,6 +287,78 @@ test('endAgentSession：先同步清掉 store，再依序通知代理服務停�
   await p
   assert.equal(storeAtRelease, null)
   assert.deepEqual(order, [['release', 'tok-A'], ['revoke', 'tok-A']])
+})
+
+test('sessionEndAction：換帳戶時結束登入並釋放推播；錢包登出（含核准後自動登出 Privy）只結束登入、保留推播訂閱', () => {
+  const s = { token: 'tok-A', address: account.address, expiresAtMs: 10_000_000 }
+  const other = '0x' + '22'.repeat(20)
+  assert.deepEqual(sessionEndAction(s, other, false), { releasePush: true })
+  assert.deepEqual(sessionEndAction(s, null, true), { releasePush: false }, '登出後下一筆待簽請求仍要收得到通知')
+  assert.equal(sessionEndAction(s, account.address, false), null, '同一個帳戶')
+  assert.equal(sessionEndAction(s, account.address.toLowerCase(), false), null, '大小寫不同仍是同一個帳戶')
+  assert.equal(sessionEndAction(s, null, false), null, '錢包還在載入')
+  assert.equal(sessionEndAction(null, other, true), null, '沒有登入')
+})
+
+test('核准流程交付後自動登出 Privy（keepThroughWalletLogout）：標記期間錢包登出不結束登入；標記取消後照常結束；換帳戶仍結束', () => {
+  const s = { token: 'tok-A', address: account.address, expiresAtMs: 10_000_000 }
+  const other = '0x' + '22'.repeat(20)
+  // 自動登出、流程還在輪詢：不結束、登入仍可用
+  assert.equal(sessionEndAction(s, null, true, true), null)
+  assert.equal(usableSession(s, null, 0, true, true), s)
+  // 使用者自己登出，或流程停下後取消標記：結束登入（不撤推播）、登入不可用
+  assert.deepEqual(sessionEndAction(s, null, true, false), { releasePush: false })
+  assert.equal(usableSession(s, null, 0, true, false), null)
+  // 標記不影響換帳戶
+  assert.deepEqual(sessionEndAction(s, other, false, true), { releasePush: true })
+  assert.equal(usableSession(s, other, 0, false, true), null)
+})
+
+test('AgentSessionStore：保留標記只對標記當下的權杖有效；新登入、清除、releaseKeep 都會取消', () => {
+  const store = new AgentSessionStore()
+  const a = { token: 'tok-A', address: account.address, expiresAtMs: 10_000_000 }
+  const b = { token: 'tok-B', address: account.address, expiresAtMs: 10_000_000 }
+  store.keepThroughWalletLogout()
+  assert.equal(store.isKeptThroughWalletLogout(), false, '沒有登入時不標記')
+  store.set(a)
+  store.keepThroughWalletLogout()
+  assert.equal(store.isKeptThroughWalletLogout(), true)
+  store.releaseKeep()
+  assert.equal(store.isKeptThroughWalletLogout(), false)
+  store.keepThroughWalletLogout()
+  store.set(b)
+  assert.equal(store.isKeptThroughWalletLogout(), false, '重新登入的新權杖不沿用標記')
+  store.keepThroughWalletLogout()
+  store.clear()
+  assert.equal(store.isKeptThroughWalletLogout(), false)
+  store.set(a)
+  assert.equal(store.isKeptThroughWalletLogout(), false)
+})
+
+test('AgentSessionStore：保留標記改變會通知訂閱者（流程停下取消標記時，useAgentService 要立刻重新判斷並結束登入）；沒有改變不通知', () => {
+  const store = new AgentSessionStore()
+  store.set({ token: 'tok-A', address: account.address, expiresAtMs: 10_000_000 })
+  let n = 0
+  const unsubscribe = store.subscribe(() => n++)
+  store.keepThroughWalletLogout()
+  assert.equal(n, 1)
+  store.keepThroughWalletLogout()
+  assert.equal(n, 1, '已標記：不重複通知')
+  store.releaseKeep()
+  assert.equal(n, 2)
+  store.releaseKeep()
+  assert.equal(n, 2, '沒有標記：不通知')
+  unsubscribe()
+})
+
+test('endAgentSession：沒有 releasePush 時只清 store 與撤銷權杖', async () => {
+  const store = new AgentSessionStore()
+  const s = { token: 'tok-A', address: account.address, expiresAtMs: 10_000_000 }
+  store.set(s)
+  let revoked = 0
+  await endAgentSession({ session: s, store, releasePush: undefined, revoke: async () => void revoked++ })
+  assert.equal(store.get(), null)
+  assert.equal(revoked, 1)
 })
 
 test('endAgentSession：store 裡已經不是這個權杖（別的元件剛處理過）就不重複送請求；不會清掉重新登入的新權杖', async () => {

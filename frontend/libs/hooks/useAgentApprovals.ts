@@ -18,6 +18,7 @@ import {
   type FlowState,
   type OnchainProvider,
 } from '@/libs/agent-approval-flow'
+import { agentSessionStore } from '@/libs/agent-service'
 import { createApprovalsClient, readAutoLogout, readOrCreateDeviceId, writeAutoLogout, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
 import { fetchAvailableBalance, fetchServerNowSec, issueCredential, prepareLockAuthorization } from '@/libs/api/credential-issue'
 import { appConfig, type PinnedDeployment } from '@/libs/config'
@@ -43,7 +44,7 @@ export function useDeviceId(): string | null {
   return id
 }
 
-/** 「核准後自動登出 Privy」的偏好（預設開啟）。 */
+/** 「核准後自動登出 Privy」的偏好（沒存過時：電腦預設開啟、手機主畫面的 App 預設關閉，見 autoLogoutDefault）。 */
 export function useAutoLogoutPreference(): [boolean, (value: boolean) => void] {
   const [value, setValue] = useState(true)
   useEffect(() => setValue(readAutoLogout()), [])
@@ -141,9 +142,13 @@ export function useApprovalController(args: {
       owner,
       deviceId,
       pin,
-      // 最後一個簽名完成後登出 Privy（清掉 Email 錢包同一台裝置 15 分鐘內免再驗證的狀態）；只對 Email 錢包有意義
-      afterSigning: async () => {
-        if (autoLogout && wallet.isEmbedded) await wallet.disconnect()
+      // 最後一個簽名完成、交付之後登出 Privy（清掉 Email 錢包同一台裝置 15 分鐘內免再驗證的狀態）；只對 Email 錢包有意義。
+      // 流程還要輪詢結果時，暫時保留代理服務的登入（keepThroughWalletLogout），流程停下時取消（下面的 effect），
+      // 錢包仍是登出狀態就照常結束登入。流程已經停下（失敗、取消、離開頁面）時不保留。登出失敗就立刻取消標記。
+      afterSigning: async ({ flowContinues }) => {
+        if (!(autoLogout && wallet.isEmbedded)) return
+        if (flowContinues) agentSessionStore.keepThroughWalletLogout()
+        if (!(await wallet.disconnect())) agentSessionStore.releaseKeep()
       },
     }
   }
@@ -161,6 +166,13 @@ export function useApprovalController(args: {
   }, [flow])
 
   const state = useSyncExternalStore(flow.subscribe, flow.getState, flow.getState)
+  // 流程停下（完成或失敗）或離開頁面：取消「自動登出時保留代理服務登入」的標記，錢包已登出就結束登入。
+  // 畫面不會因此消失（ApprovalDetail 在登入失效時仍保留這個流程，重新登入後可按重試）。
+  const flowStopped = state.phase === 'finished' || state.phase === 'failed'
+  useEffect(() => {
+    if (flowStopped) agentSessionStore.releaseKeep()
+  }, [flowStopped])
+  useEffect(() => () => agentSessionStore.releaseKeep(), [])
   return {
     state,
     begin: useCallback(() => void flow.begin(), [flow]),

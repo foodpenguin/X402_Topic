@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { hasPasskeyMfa, signingBlockMessage, signingBlockReason } from '../agent-approval-wallet.ts'
+import { hasMfa, signingBlockMessage, signingBlockReason } from '../agent-approval-wallet.ts'
 
 const ready = {
   hasPin: true,
@@ -11,7 +11,7 @@ const ready = {
   isEmbedded: false,
   walletChainId: 84532,
   expectedChainId: 84532,
-  passkeyEnrolled: false,
+  mfaEnrolled: false,
 }
 const reason = (over) => signingBlockReason({ ...ready, ...over })
 
@@ -37,22 +37,23 @@ test('外部錢包還沒確認不是合約錢包（unknown）：不放行', () =
   assert.equal(reason({ accountKind: 'unknown' }), 'kind_unknown')
 })
 
-test('Email 錢包（Privy 內嵌）：沒有註冊 passkey MFA 就不能核准，註冊後才可以', () => {
-  assert.equal(reason({ isEmbedded: true, accountKind: 'eoa', passkeyEnrolled: false }), 'mfa_required')
-  assert.equal(reason({ isEmbedded: true, accountKind: 'eoa', passkeyEnrolled: true }), null)
+test('Email 錢包（Privy 內嵌）：沒有註冊 MFA 就不能核准，註冊後才可以', () => {
+  assert.equal(reason({ isEmbedded: true, accountKind: 'eoa', mfaEnrolled: false }), 'mfa_required')
+  assert.equal(reason({ isEmbedded: true, accountKind: 'eoa', mfaEnrolled: true }), null)
   // 內嵌錢包必為 EOA，不需要等 accountKind 查完
-  assert.equal(reason({ isEmbedded: true, accountKind: 'unknown', passkeyEnrolled: true }), null)
+  assert.equal(reason({ isEmbedded: true, accountKind: 'unknown', mfaEnrolled: true }), null)
   // 錢包條件比 MFA 優先：連錯鏈時先請使用者切鏈
-  assert.equal(reason({ isEmbedded: true, walletChainId: 1, passkeyEnrolled: false }), 'wrong_chain')
+  assert.equal(reason({ isEmbedded: true, walletChainId: 1, mfaEnrolled: false }), 'wrong_chain')
 })
 
-test('只有 passkey 算數：簡訊與 TOTP 不滿足條件', () => {
-  assert.equal(hasPasskeyMfa(['passkey']), true)
-  assert.equal(hasPasskeyMfa(['sms', 'passkey']), true)
-  assert.equal(hasPasskeyMfa(['sms', 'totp']), false)
-  assert.equal(hasPasskeyMfa([]), false)
-  assert.equal(hasPasskeyMfa(undefined), false)
-  assert.equal(hasPasskeyMfa(null), false)
+test('註冊任何一種 MFA 都算（可用的方法由 Privy 後台決定）；沒有註冊就不算', () => {
+  assert.equal(hasMfa(['passkey']), true)
+  assert.equal(hasMfa(['totp']), true)
+  assert.equal(hasMfa(['sms']), true)
+  assert.equal(hasMfa(['sms', 'passkey']), true)
+  assert.equal(hasMfa([]), false)
+  assert.equal(hasMfa(undefined), false)
+  assert.equal(hasMfa(null), false)
 })
 
 test('每個原因都有說明', () => {

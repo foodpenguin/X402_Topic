@@ -26,6 +26,7 @@ import { isStaleAccountQueryKey, queryKeys } from '@/libs/query-keys'
 import {
   classifyAccountCode,
   isUserRejection,
+  ownedWallets,
   selectActiveWallet,
   walletSourceKey,
   type AccountKind,
@@ -92,7 +93,8 @@ export interface ActiveWalletState {
   getProvider: () => Promise<Eip1193Provider | null>
   /** 把錢包切到指定的鏈（必須是登入元件已知的鏈）。失敗時拋出，使用者拒絕時拋出的錯誤可用 isUserRejection 判斷。 */
   switchToChain: (chainId: number) => Promise<void>
-  disconnect: () => Promise<void>
+  /** 登出 Privy。回傳是否真的登出：登出失敗、或已有一個登出在進行中時回傳 false（呼叫端據此還原自己的標記） */
+  disconnect: () => Promise<boolean>
   isDisconnecting: boolean
 }
 
@@ -123,7 +125,7 @@ export function unavailableWalletState(reason: string): ActiveWalletState {
     switchToChain: async () => {
       throw new Error(walletText.unavailable)
     },
-    disconnect: asyncNoop,
+    disconnect: async () => false,
     isDisconnecting: false,
   }
 }
@@ -239,7 +241,8 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
     writeStoredSource(sourceKey)
   }, [])
 
-  const evmWallets = useMemo(() => wallets.filter((wallet) => wallet.type === 'ethereum'), [wallets])
+  // 只採用屬於登入者的錢包：瀏覽器裡自動重連、但沒有連結到這個帳戶的外部錢包不列出、不能選（libs/wallet-select.ts 的 ownedWallets）
+  const evmWallets = useMemo(() => ownedWallets(wallets.filter((wallet) => wallet.type === 'ethereum')), [wallets])
   const primaryAddress = user?.wallet?.address ?? null
   const activeWallet: ConnectedWallet | null = useMemo(
     () => selectActiveWallet(evmWallets, { preferredSourceKey, primaryAddress }),
@@ -314,16 +317,18 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
   // ── 中斷連線 ─────────────────────────────────────────────────────────────
   const [isDisconnecting, setDisconnecting] = useState(false)
   const disconnectPending = useRef(false)
-  const disconnect = useCallback(async () => {
-    if (disconnectPending.current) return
+  const disconnect = useCallback(async (): Promise<boolean> => {
+    if (disconnectPending.current) return false
     disconnectPending.current = true
     setDisconnecting(true)
     try {
       await logout()
       setPreferredSourceKey(null)
       writeStoredSource(null)
+      return true
     } catch {
       // 登出失敗時維持原狀態，使用者可再按一次。
+      return false
     } finally {
       disconnectPending.current = false
       setDisconnecting(false)
