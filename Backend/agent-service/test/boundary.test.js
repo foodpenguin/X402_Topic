@@ -1,5 +1,5 @@
 // test/boundary.test.js
-// 邊界檢查（AGENT_APPROVAL_PLAN §6.1）：agent-service 不得引用 Backend/src（Gateway 的程式）。
+// 邊界檢查：agent-service 不得引用 Backend/src（Gateway 的程式）。
 // 另外確認：src 沒有 cookie 使用、套件依賴釘死精確版本。
 // 允許引用 ../sdk（Backend/sdk，之後採用會話時使用）；本輪沒有用到。
 

@@ -60,7 +60,7 @@ function createApp(deps) {
   const siwe = deps.siwe || createSiweService({ config, repo, now });
   // 白名單只需要 siwe 與儲存，不依賴付款層，所以只有身分層時也提供
   const allowlistStore = deps.allowlistStore || createMemoryAllowlistStore();
-  // 付款層：撤銷授權家族時立刻停用它綁定的會話（AC-2）
+  // 付款層：撤銷授權家族時立刻停用它綁定的會話
   const oauth = createOAuthProvider({ config, repo: payments ? payments.hookRepo(repo) : repo, now, modes: payments ? payments.modes : null });
 
   const app = express();

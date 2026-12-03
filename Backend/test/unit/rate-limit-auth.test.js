@@ -1,5 +1,5 @@
 // test/unit/rate-limit-auth.test.js
-// G1：/auth/macaroon/prepare 與 /auth/macaroon 的限流在驗簽之前只以來源 IP 為鍵。
+// /auth/macaroon/prepare 與 /auth/macaroon 的限流在驗簽之前只以來源 IP 為鍵。
 //
 // 修正前：中介層以請求裡「宣稱」、尚未驗簽的 userAddress／lockAuthorization.user 為鍵，
 // 任何人都能用擁有者的地址把他的桶打滿，讓擁有者本人（不同 IP）在 prepare／簽發時被 429。

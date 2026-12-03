@@ -1,9 +1,9 @@
 // src/payments/sessionStore.js
-// sdk/agent/store.js 的會話與證據 store 介面，資料庫版本（規劃 §6.4、§6.5）。
+// sdk/agent/store.js 的會話與證據 store 介面，資料庫版本。
 //
 // 每個託管的 Agent 實例使用一個「綁定」到 (擁有者, 授權家族) 的 store：
 //   - 會話只屬於建立它的家族：getSession／findSession／getCurrent／listSessions 對別的家族一律當作不存在。
-//     這是「已核准的憑證只限提出請求的客戶端」（決定 5、AC-2）在資料層的保證：SDK 的 clientId 參數傳的就是 familyId。
+//     這是「已核准的憑證只限提出請求的客戶端」在資料層的保證：SDK 的 clientId 參數傳的就是 familyId。
 //   - 沒有綁定的 store（ctx = null）只用於啟動時的恢復程序（recoverInFlight）與維運：不能建立新的會話，只能更新既有的。
 //
 // 保存方式：

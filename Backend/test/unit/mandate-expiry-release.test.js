@@ -1,7 +1,7 @@
 // test/unit/mandate-expiry-release.test.js
-// expiryCron 的支出委託轉移（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.6 節；AC-14）：
+// expiryCron 的支出委託轉移：
 //   零回報的委託憑證（SETTLED、onChainStatus = NONE）在 settleDeadline 早於 finality 區塊時間、而且鏈上查無紀錄時才釋放額度占用；
-//   鏈上有紀錄就留給 Indexer；RPC 讀取失敗的那一輪不釋放。沖銷（D22）的稽核紀錄標明被拒原因。
+//   鏈上有紀錄就留給 Indexer；RPC 讀取失敗的那一輪不釋放。沖銷（規格 v3 §7 的 void）的稽核紀錄標明被拒原因。
 // 單元測試：資料庫與鏈以替身代替；真實的 PG 與 anvil 見 test/integration/m01-mandate-indexer.test.js。
 
 "use strict";
@@ -162,7 +162,7 @@ test("finality 區塊讀不到：整輪不做任何釋放", async () => {
 test("只處理委託憑證：一般憑證（mandateHash 為空）、有 onChainStatus 的、非 SETTLED 的都不碰", async () => {
   tickets = [
     row("1", { mandateHash: null }),
-    row("2", { onChainStatus: "QUEUED" }), // 由規則 3（D22 沖銷）處理，不是零回報
+    row("2", { onChainStatus: "QUEUED" }), // 由規則 3（沖銷）處理，不是零回報
     row("3", { status: "LOCKED", onChainStatus: "NONE" }), // 由規則 2 處理
     row("4", { mandateReleasedAt: new Date(1) }),
   ];
@@ -180,7 +180,7 @@ test("釋放時重新檢查條件：鎖列之後狀態已變（例如 Indexer �
   assert.equal(await expiry.releaseMandateZeroReport(fakePrisma, "1"), "skipped", "idempotent: a second call does nothing");
 });
 
-test("D22 沖銷：稽核紀錄標明被拒原因（委託憑證以永久原因被拒、到期未上鏈）", async () => {
+test("沖銷：稽核紀錄標明被拒原因（委託憑證以永久原因被拒、到期未上鏈）", async () => {
   const t = row("9", { onChainStatus: "QUEUED", lastRejectReason: 15, actualAmount: 2_000000n, feeAmount: 20000n });
   tickets = [t];
   assert.equal(await expiry.voidUnposted(fakePrisma, "9"), "voided");

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // test/integration/dev-stack-shutdown.check.js
-// 確認 dev-stack 以 Ctrl-C（SIGINT）結束時清理乾淨（第五輪審查 V-8）：本次建立的資料庫被刪除、Redis 連線被關閉、anvil 結束。
+// 確認 dev-stack 以 Ctrl-C（SIGINT）結束時清理乾淨：本次建立的資料庫被刪除、Redis 連線被關閉、anvil 結束。
 // 原本 harness 的訊號處理先呼叫 process.exit，dev-stack 自己的清理來不及執行，每次 Ctrl-C 都留下 x402_it_* 資料庫。
-// 另一個情境：環境還在建立（資料庫已建立、控制端點還沒起來）時按 Ctrl-C，也要刪除資料庫、結束 anvil（審查第五輪後的第 10 項）。
+// 另一個情境：環境還在建立（資料庫已建立、控制端點還沒起來）時按 Ctrl-C，也要刪除資料庫、結束 anvil。
 //
 // 前提：npm run test:env:up。用法：node test/integration/dev-stack-shutdown.check.js（成功時結束碼 0）
 // 注意：Windows 無法對其他行程送 SIGINT（Node 的 kill 會直接結束行程），這個檢查只在其他平台執行；Windows 以 POST /shutdown 結束。

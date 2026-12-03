@@ -8,7 +8,7 @@ import {X402Types} from "../lib/X402Types.sol";
  * @dev 免信任出口協議（設計文件 §14）
  * @notice 讓「錢隨時拿得回來」在鏈上成立 —— Gateway 死亡、拒絕服務或被駭，
  *         使用者與供應商都能取回資金，無需 Gateway 配合。
- *         前提是 owner 誠實：pause() 不影響 Exit，但 owner 仍可透過角色指派（ROLE_EXIT）或升級改變此路徑（D17；FIX_PLAN CP-1）。
+ *         前提是 owner 誠實：pause() 不影響 Exit，但 owner 仍可透過角色指派（ROLE_EXIT）或升級改變此路徑。
  *
  * 定位: 這是**逃生梯，不是日常路徑**。
  *       等待期間正常的 Gateway 簽名出金照常可用（快速通道），
@@ -18,7 +18,7 @@ import {X402Types} from "../lib/X402Types.sol";
  *   1. 帳戶 requestExit(amount) → 進入 EXIT_WINDOW 倒數
  *   2. 挑戰期內，任何人（實務上是 Gateway 的挑戰服務）可出示該帳戶
  *      **本人簽名**的 LockAuthorization，證明有未結算的圈存 → 該圈存的上限在領取時保留在 Vault；
- *      它結算或過了結算期限後，任何人可 releaseChallenges 釋放（FIX_PLAN C-1、C-2）
+ *      它結算或過了結算期限後，任何人可 releaseChallenges 釋放
  *   3. 期滿 finalizeExit()，Vault 經 ROLE_EXIT 直接放款，繞過 withdrawSigner
  *
  * 安全論證核心:

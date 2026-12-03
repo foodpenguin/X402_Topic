@@ -25,9 +25,9 @@ async function assertAccountOperable(tx, address, account) {
     address
   );
   if (gaps.length > 0) throw new ApiError("SYNC_DEGRADED");
-  // 對帳發現帳本高於鏈上（或無法讀取鏈上餘額，帳戶為 '*'）且尚未解除（FIX_PLAN BP-1）：
+  // 對帳發現帳本高於鏈上（或無法讀取鏈上餘額，帳戶為 '*'）且尚未解除：
   // 這時簽發的圈存附署可能對應鏈上不存在的資金，風險落在供應商身上
-  // MANDATE_LEDGER_BEHIND（委託的已用額度帳本落後鏈上；AGENT_MANDATE_PLAN 第 5.1、8 節）只停止「委派金鑰簽的」簽發，
+  // MANDATE_LEDGER_BEHIND（委託的已用額度帳本落後鏈上；規格 v3 §5.1）只停止「委派金鑰簽的」簽發，
   // 擁有者自己簽的憑證與出金不受影響：由 assertMandateOperable 檢查（issuanceService 的委託路徑），這裡排除
   const hold = await tx.reconciliationHold.findFirst({
     where: { chainId: config.chain.chainId, clearedAt: null, account: { in: [address, "*"] }, kind: { not: MANDATE_HOLD_KIND } },
@@ -48,7 +48,7 @@ async function assertIndexerLive(tx) {
   }
 }
 
-/** Exit 進行中的帳戶不得取得新憑證（F19）：否則可在領取前持續製造應付款 */
+/** Exit 進行中的帳戶不得取得新憑證：否則可在領取前持續製造應付款 */
 async function assertNoActiveExit(tx, address) {
   const exit = await tx.exitRequest.findFirst({
     where: { chainId: config.chain.chainId, account: address, status: "ACTIVE" },
@@ -58,11 +58,11 @@ async function assertNoActiveExit(tx, address) {
 }
 
 /**
- * 供應商曝險上限（D6，Gateway 風控）：
+ * 供應商曝險上限（Gateway 風控）：
  *   未上鏈的應收（圈存中上限 + 已回報未上鏈）不得超過 質押 × 倍數。
  * 這是風控措施，不是鏈上保證；倍數為公開設定（/meta 可查）。
  *
- * 加總之前先取得這個供應商的交易層級 advisory lock（FIX_PLAN B-2）：簽發只鎖使用者的帳戶列，
+ * 加總之前先取得這個供應商的交易層級 advisory lock：簽發只鎖使用者的帳戶列，
  * 不同使用者並行簽發給同一個供應商時，各自讀到的加總都不含對方，會一起通過上限。
  * 只有簽發會取這把鎖，順序固定為「使用者列鎖 → 供應商 advisory lock」，不會與其他路徑形成死結。
  */

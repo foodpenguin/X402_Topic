@@ -151,7 +151,7 @@ export default function CrossChainZapForm({
           ctx.detail('approve', t("ETH 輸入不需要授權"))
           return
         }
-        // 授權的代幣、對象與金額已在核對步驟確認：代幣＝輸入代幣、對象＝Router、金額＝輸入數量（N-6）
+        // 授權的代幣、對象與金額已在核對步驟確認：代幣＝輸入代幣、對象＝Router、金額＝輸入數量
         const a = quote.approval
         const need = BigInt(a.amount)
         const allowance = await session.publicClient.readContract({ address: a.token as Address, abi: ERC20_ABI, functionName: 'allowance', args: [session.account, router as Address] })

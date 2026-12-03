@@ -1,5 +1,5 @@
 // test/unit/revert-tracker.test.js
-// 結算批次上鏈後執行失敗的追蹤（src/workers/revertTracker.js；審查第五輪後的第 3、4、6 項）
+// 結算批次上鏈後執行失敗的追蹤（src/workers/revertTracker.js；）
 
 "use strict";
 
@@ -10,7 +10,7 @@ const { RevertTracker } = require("../../src/workers/revertTracker");
 const H = 60 * 60 * 1000;
 const make = () => new RevertTracker({ windowMs: () => 3 * H, holdMs: () => 2 * H });
 
-test("第 3 項：連續失敗以時間窗判定，中間插進幾輪沒送這些憑證的執行（例如 Exit 的緊急結算）也不會中斷計數", () => {
+test("連續失敗以時間窗判定，中間插進幾輪沒送這些憑證的執行（例如 Exit 的緊急結算）也不會中斷計數", () => {
   const t = make();
   t.reverted(["a", "b"], 0);
   assert.deepEqual(t.suspects(1), [], "one failure is not enough");
@@ -24,7 +24,7 @@ test("第 3 項：連續失敗以時間窗判定，中間插進幾輪沒送這�
   assert.deepEqual(u.suspects(4 * H + 1), []);
 });
 
-test("第 6 項：每筆交易的批次大小分開記錄；下一批是其中最小的一半，至少 1 筆", () => {
+test("每筆交易的批次大小分開記錄；下一批是其中最小的一半，至少 1 筆", () => {
   const t = make();
   // 同一輪有兩筆失敗的交易，各 10 筆：大小記 10，不是 20
   const first = Array.from({ length: 10 }, (_, i) => `x${i}`);
@@ -40,7 +40,7 @@ test("第 6 項：每筆交易的批次大小分開記錄；下一批是其中�
   assert.equal(v.nextSize(["a", "b"]), 1, "the smallest is 1: half of 1 is still 1");
 });
 
-test("第 4 項：單獨送出仍失敗時暫停自動重送；期滿後再試，再失敗時暫停時間加倍，有上限；暫停中的不算可疑", () => {
+test("單獨送出仍失敗時暫停自動重送；期滿後再試，再失敗時暫停時間加倍，有上限；暫停中的不算可疑", () => {
   const t = make();
   t.reverted(["a", "b"], 0);
   t.reverted(["a", "b"], H);
@@ -63,7 +63,7 @@ test("第 4 項：單獨送出仍失敗時暫停自動重送；期滿後再試�
   assert.equal(t.get("a").heldUntil - at, 16 * H);
 });
 
-test("第 4 項：批次本來就只有 1 筆、第一次失敗時不暫停（佇列裡只有一張時，失敗多半是系統性的原因）；同一筆單獨再失敗才暫停", () => {
+test("批次本來就只有 1 筆、第一次失敗時不暫停（佇列裡只有一張時，失敗多半是系統性的原因）；同一筆單獨再失敗才暫停", () => {
   const t = make();
   assert.deepEqual(t.reverted(["a"], 0), []);
   assert.deepEqual(t.held(1), []);

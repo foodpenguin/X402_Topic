@@ -1,5 +1,5 @@
 // src/console/mandates.js
-// 主控台的支出委託 API（共用契約 phase3-contract §1～§3；規劃 AGENT_MANDATE_PLAN_2026-12 §6、§7）。全部是 Bearer 驗證，
+// 主控台的支出委託 API。全部是 Bearer 驗證，
 // 擁有者來自主控台工作階段（絕不來自 body）；別人的委託一律回 404（不洩漏存在與否）。
 //
 //   POST /console/mandates/prepare       產生新的委派金鑰、算 mandateHash、簽 DelegateAcceptance → 201 { mandate, mandateHash, delegateSignature }

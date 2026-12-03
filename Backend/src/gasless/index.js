@@ -24,9 +24,9 @@ const { shortMessage } = require("../../sdk/common/redact");
 const crosschain = require("../crosschain");
 const { makeReadiness, SourceMismatch } = require("../crosschain/readiness");
 
-// EXACT：x402 標準 `exact` scheme 的代送（D23）。使用者簽 USDC 的 TransferWithAuthorization，款項直接轉給 payTo，
+// EXACT：x402 標準 `exact` scheme 的代送。使用者簽 USDC 的 TransferWithAuthorization，款項直接轉給 payTo，
 // 不經過 Router 或 Vault；與入金同在目標鏈、共用代送者金鑰。驗證與受理見 src/x402/exact.js
-// MANDATE_REGISTER／MANDATE_REVOKE：支出委託的登記與撤銷代送（AGENT_MANDATE_PLAN 第 5.5 節）。擁有者（登記時另有委派金鑰）簽的是 Vault 的
+// MANDATE_REGISTER／MANDATE_REVOKE：支出委託的登記與撤銷代送（規格 v3 §5.1）。擁有者（登記時另有委派金鑰）簽的是 Vault 的
 // EIP-712 型別；代送者送出 Vault.registerMandate／revokeMandateFor 並付 gas，沒有任何 Vault 角色，也不能更改簽名涵蓋的欄位。手續費為 0。
 // authNonce 欄位放 mandateHash（與帳戶合起來唯一：同一份委託只有一列）。
 const KIND = { DEPOSIT: "DEPOSIT", BURN: "BURN", WITHDRAW: "WITHDRAW", EXACT: "EXACT", MANDATE_REGISTER: "MANDATE_REGISTER", MANDATE_REVOKE: "MANDATE_REVOKE" };
@@ -216,7 +216,7 @@ async function getUsdcDomain(k) {
 }
 
 /**
- * 還原 ReceiveWithAuthorization 的簽署者（EOA；D12）。domain 未知時為 null；簽名格式錯誤時拋錯。
+ * 還原 ReceiveWithAuthorization 的簽署者（EOA）。domain 未知時為 null；簽名格式錯誤時拋錯。
  * @returns {Promise<string|null>}
  */
 async function recoverAuthorizer(k, { from, amount, validAfter, validBefore, nonce }, signature) {
@@ -227,7 +227,7 @@ async function recoverAuthorizer(k, { from, amount, validAfter, validBefore, non
 }
 
 /**
- * 還原 TransferWithAuthorization 的簽署者（x402 exact；EOA，D12）。domain 未知時為 null；簽名格式錯誤時拋錯。
+ * 還原 TransferWithAuthorization 的簽署者（x402 exact；EOA）。domain 未知時為 null；簽名格式錯誤時拋錯。
  * 與 ReceiveWithAuthorization 不同，`to` 是使用者簽名指定的收款方，不是 Router。
  * @returns {Promise<string|null>}
  */
@@ -483,7 +483,7 @@ async function verifyDeployment() {
         problems.push(`Vault 的實作 ${impl} 沒有 ${fn}（此部署早於代送出金；請重新部署或設定 GASLESS_WITHDRAW_ENABLED=false）`);
       }
     }
-    // 代送出金的同意可容許的未來時間（FIX_PLAN C-7 的 RELAY_CONSENT_MAX_SKEW）：與 Gateway 的檢查一致（審查 R-5）。
+    // 代送出金的同意可容許的未來時間（RELAY_CONSENT_MAX_SKEW）：與 Gateway 的檢查一致。
     // 較早的部署沒有這個常數（也不檢查未來時間），略過
     if (code.includes(iface.getFunction("RELAY_CONSENT_MAX_SKEW").selector.slice(2))) {
       const skew = Number(await new ethers.Contract(vault, abis.VAULT_ABI, provider).RELAY_CONSENT_MAX_SKEW());
@@ -511,7 +511,7 @@ async function verifyDeployment() {
     out.mandateRelay = true;
   }
 
-  // x402 exact（D23）：部署鏈的 USDC 必須支援 EIP-3009，且 domain 可由 name／version／chainId 重建
+  // x402 exact：部署鏈的 USDC 必須支援 EIP-3009，且 domain 可由 name／version／chainId 重建
   if (config.x402.exact.enabled) {
     if (!(await getUsdcDomain(KIND.EXACT))) problems.push(`x402 exact：無法取得 USDC ${config.chain.contracts.usdc} 的 EIP-712 domain（代幣不支援 EIP-3009，或 RPC 無法讀取）`);
     else out.x402Exact = true;

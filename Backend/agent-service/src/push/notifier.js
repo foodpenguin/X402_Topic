@@ -2,7 +2,7 @@
 // Notifier：付款流程在「有新的待簽請求」時呼叫 notifyPending(ownerAddress, summary)。
 //
 //   - 推播沒有內容（空 body），summary 不會送出；日誌只記錄 summary 的請求編號（requestId 或 id），
-//     不記錄金額、供應商或請求本文（規劃 §2.2 第 5 點、§6.6：通知與日誌不含請求本文）。
+//     不記錄金額、供應商或請求本文。
 //   - notifyPending 永遠不拋錯，也不讓推播失敗影響付款流程：回傳統計，錯誤只寫日誌。
 //   - 推播服務回 404／410：刪除訂閱；其他失敗累加 failureCount（成功時歸零）。
 //     被推播服務明確拒絕（其他 4xx、端點不符規則）連續達 maxRejectedFailures 次也會刪除；

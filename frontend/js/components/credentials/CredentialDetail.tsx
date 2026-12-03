@@ -189,7 +189,7 @@ export default function CredentialDetail({
         <p className="flex items-start gap-2 rounded-[10px] bg-red-50 px-3 py-2 text-xs text-red-800">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
           <span>
-            {t("鏈上結算金額與 Gateway 接受的用量不同：供應商對同一張憑證簽了兩個金額。兩份簽名可作為罰沒證據（D14）。")}{' '}
+            {t("鏈上結算金額與 Gateway 接受的用量不同：供應商對同一張憑證簽了兩個金額。兩份簽名可作為罰沒證據。")}{' '}
             <Link href={`/disputes?slash=${encodeURIComponent(ticket.macaroonId)}`} className="font-semibold underline underline-offset-2">
               {t("舉證雙簽")}
             </Link>

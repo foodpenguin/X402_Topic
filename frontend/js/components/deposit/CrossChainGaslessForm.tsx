@@ -8,7 +8,7 @@ import { t, lazy } from '@/libs/i18n'
  * 簽名內容：from＝你、to＝SourceRouter、金額、有效期間，以及由「受益人、手續費、收款人、Circle 費用上限、finality、salt」
  * 算出的 nonce。代送者更改其中任何一項，Router 算出的 nonce 就不是你簽的，USDC 會拒絕。
  *
- * 簽名前核對：Router 等於釘選值（N-11），且它在鏈上指向來源鏈的 Circle 合約與目標鏈的 Solver；Solver 指向目前的 Vault；
+ * 簽名前核對：Router 等於釘選值，且它在鏈上指向來源鏈的 Circle 合約與目標鏈的 Solver；Solver 指向目前的 Vault；
  * USDC 的 domain 能重建鏈上的 DOMAIN_SEPARATOR；本機算的 nonce 與 Router 相同；finality 與 Circle 費用上限符合你選的方式。
  *
  * 送件後請求編號存入 localStorage（libs/pending-store.ts）：重新整理或關掉分頁後回來都接續追蹤，避免以為沒送出而再簽一次

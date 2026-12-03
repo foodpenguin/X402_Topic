@@ -8,7 +8,7 @@ import { t, lazy } from '@/libs/i18n'
  * 代送者更改其中任何一項，Router 算出的 nonce 就不是你簽的，USDC 會拒絕；手續費從金額中扣除，其餘存入你的 Vault 帳戶。
  *
  * 送出前核對：Router 指向目前的 Vault 與 USDC、USDC 的 EIP-712 domain 就是 Vault 的 USDC、nonce 標籤與鏈上 Router 的計算一致。
- * 有釘選部署位址時，Router 必須等於釘選的 depositRouter（N-11）：Router 自己回報的 vault()／usdc() 可以偽造。
+ * 有釘選部署位址時，Router 必須等於釘選的 depositRouter：Router 自己回報的 vault()／usdc() 可以偽造。
  *
  * 送件後請求編號存入 localStorage（libs/pending-store.ts，7 天過期）：重新整理或關掉分頁後回來都接續追蹤到上鏈（上鏈後清掉，入帳由帳戶總覽顯示）；
  * 本機沒有紀錄時（換了瀏覽器或裝置），從 Gateway 的代送紀錄找出這個帳戶進行中的入金代送接續（libs/resume.ts）。

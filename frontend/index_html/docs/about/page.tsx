@@ -7,7 +7,7 @@ import { brand, project } from '@/lang/zh-TW'
 /**
  * 關於本計畫：完整的計畫名稱、Settle402 與 x402 的關係、研究目標、系統組成，
  * 以及計畫書預期與實測結果的對照。
- * 依據：AGENTS.md（產品定位與範圍）、Backend/docs/Protocol_Spec_v3.md、Backend/docs/Evaluation_Report.md §1。
+ * 依據：Backend/README.md、Backend/docs/Protocol_Spec_v3.md、Backend/experiments/README.md。
  */
 export default function AboutPage() {
   return (

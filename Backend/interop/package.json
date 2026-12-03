@@ -1,7 +1,7 @@
 {
   "name": "x402-interop",
   "private": true,
-  "description": "與官方 x402 SDK 的互通驗證（D23）。只在這個目錄安裝官方套件；Backend/sdk 不依賴它們。",
+  "description": "與官方 x402 SDK 的互通驗證。只在這個目錄安裝官方套件；Backend/sdk 不依賴它們。",
   "type": "module",
   "scripts": {
     "local": "node run-local.mjs"

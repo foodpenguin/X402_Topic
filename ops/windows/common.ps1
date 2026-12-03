@@ -44,7 +44,7 @@ $NodeServices = @(
 # 改由服務取代、遷移時停用（不刪除，可以回退）的舊登入排程
 $OldTasks = @('X402 Frontend', 'X402 Tunnel', 'X402 Gateway')
 
-# ── X402-Agent：代管的代理服務（Backend/agent-service/README.md、AGENT_APPROVAL_PLAN_2026-12 §6.1）──
+# ── X402-Agent：代管的代理服務（Backend/agent-service/README.md）──
 # 與 Gateway 分開：自己的 database 與帳號、自己的設定檔（不讀 Backend/.env）。刻意不放進 $NodeServices：
 # migrate.ps1 的切換／回退、Set-X402StartMode（遷移成功後改自動）都只處理 $NodeServices，所以不會動到它。
 # 預設手動啟動，使用者完成設定、首次啟動驗證後才改自動（README「代理服務」一節）。
@@ -205,7 +205,7 @@ function Test-AgentEnv {
     return [pscustomobject]@{ Errors = $errors; Warnings = $warnings; Env = [ordered]@{} }
   }
   $e = Read-EnvFile $AgentEnvFile
-  foreach ($k in 'PUBLIC_BASE_URL', 'CONSOLE_ORIGIN', 'CONSOLE_AUTHORIZE_URL') {
+  foreach ($k in 'PUBLIC_BASE_URL', 'CONSOLE_ORIGIN', 'CONSOLE_AUTHORIZE_URL', 'MASTER_KEY_FILE', 'GATEWAY_URL', 'RPC_URL', 'VAULT_ADDRESS', 'REGISTRY_ADDRESS') {
     if (-not $e[$k]) { $errors += "$k 未設定" }
   }
   foreach ($k in @($e.Keys)) {

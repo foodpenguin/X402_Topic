@@ -1,7 +1,7 @@
-// M01：支出委託的鏈上同步與 worker（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.6 節；AC-4、AC-7、AC-13、AC-14）
+// M01：支出委託的鏈上同步與 worker
 // 真實的 PostgreSQL 與 anvil（目前的 Vault／ExitManager 合約）：
 //   登記（簽名由 calldata 解出）→ 委託結算（DelegatedSettlementApplied 先於 SettlementItemApplied、used 鏡像）→ 重放冪等 →
-//   沒有 Gateway 憑證的鏈上結算也計入 used → 預檢歸類 15 並排除 → D22 沖銷 → 零回報釋放 → 撤銷 → 撤銷後的歸類 14 → 對帳與 hold。
+//   沒有 Gateway 憑證的鏈上結算也計入 used → 預檢歸類 15 並排除 → 沖銷（規格 v3 §7 的 void）→ 零回報釋放 → 撤銷 → 撤銷後的歸類 14 → 對帳與 hold。
 //
 // 委託憑證的列由本測試直接改資料庫產生：先走一般簽發與回報（帳本與附署都是真的），再把票上的簽名換成委派金鑰對同一份
 // LockAuthorization 的簽名並填入 mandateHash／signerAddress（附署與供應商簽名都不含使用者簽名，所以仍然有效）。
@@ -192,7 +192,7 @@ test("M01 沒有 Gateway 憑證的鏈上委託結算也計入 used（只由 Dele
   await env.assertReconciled(assert);
 });
 
-test("M01 預檢歸類：額度不足的委託憑證記 15（MANDATE_TOTAL_EXCEEDED）、告警、之後不再送；到期以 D22 沖銷並標明原因", async () => {
+test("M01 預檢歸類：額度不足的委託憑證記 15（MANDATE_TOTAL_EXCEEDED）、告警、之後不再送；到期沖銷並標明原因", async () => {
   // used = 6：C 用 5 → 11；D 要 3 → 14 > 12
   const c = await delegatedTicket(5_000000n, 5_000000n);
   assert.equal((await env.workers.settlement.runOnce()).sent, 1);
@@ -214,7 +214,7 @@ test("M01 預檢歸類：額度不足的委託憑證記 15（MANDATE_TOTAL_EXCEE
   assert.ok(!candidates.some((r) => r.macaroonId === d.uuid), "excluded from batches");
   assert.equal((await env.workers.settlement.runOnce()).sent, 0);
 
-  // 到期：D22 沖銷，使用者取回，稽核紀錄標明原因
+  // 到期：沖銷，使用者取回，稽核紀錄標明原因
   await env.warp(5 * 3600 + 700);
   await env.sync();
   const exp = await env.workers.expiry.runOnce();

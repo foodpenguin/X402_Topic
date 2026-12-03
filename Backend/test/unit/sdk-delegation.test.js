@@ -1,13 +1,13 @@
 // test/unit/sdk-delegation.test.js
-// 支出委託（AGENT_MANDATE_PLAN_2026-12 §5.4、§5.6；AC-6、AC-7、AC-16）的 SDK 端：委派金鑰簽的憑證（LockAuthorization 的簽名者不是 auth.user）。
+// 支出委託的 SDK 端：委派金鑰簽的憑證（LockAuthorization 的簽名者不是 auth.user）。
 // 單元測試：不需要資料庫、Redis 或鏈。供應商是 sdk/provider 起的真實 HTTP 伺服器（鏈上核對以注入的函式代替），
 // Gateway 是會簽發憑證的假伺服器；鏈上的部分（Vault 的委託、撤銷、額度）由 test/integration/e15-mandate-sdk-script.test.js 以真實的 Vault 驗證。
 //
 //   - credential：verifyPaymentPayload 預設拒絕委派簽名；expect.delegation = "allow" 時回傳 { payer: auth.user, signer, delegated }
-//   - session（AC-6）：SessionKey 的簽名者必須等於憑證的簽名者；委派金鑰不能替擁有者本人簽的憑證綁定會話
-//   - 原因碼（AC-7）：REJECT_REASONS 含 11～16；FINAL_REASONS 含永久的、不含 13
+//   - session：SessionKey 的簽名者必須等於憑證的簽名者；委派金鑰不能替擁有者本人簽的憑證綁定會話
+//   - 原因碼：REJECT_REASONS 含 11～16；FINAL_REASONS 含永久的、不含 13
 //   - provider：delegatedSigners 宣告與接受；沒宣告的供應商拒絕委派簽名；以委託原因拒絕時回傳該原因
-//   - agent（AC-16）：delegate 選項；委派簽名者只簽 LockAuthorization（user = payer）與 SessionKey；payExact、補充餘額仍 signer_required；
+//   - agent：delegate 選項；委派簽名者只簽 LockAuthorization（user = payer）與 SessionKey；payExact、補充餘額仍 signer_required；
 //     沒宣告 delegatedSigners 的供應商不開委託憑證；簽名不符的拒絕不自動重開
 //   - adoptSession：只在設定 delegate 時接受委派簽名，簽名者與會話授權的簽名者都要核對
 
@@ -119,9 +119,9 @@ test("credential：allow 只還原簽名者，不證明它是已登記的委派�
   await assert.rejects(credential.checkOnChain({}, VAULT, { attester: gatewayWallet.address, macaroonId: ethers.id("x"), delegated: true }), /needs signer and authorization/);
 });
 
-// ── session（AC-6）──────────────────────────
+// ── session──────────────────────────
 
-test("AC-6 會話：SessionKey 的簽名者必須等於憑證的簽名者；委派金鑰不能替擁有者本人簽的憑證綁定會話", async () => {
+test("會話：SessionKey 的簽名者必須等於憑證的簽名者；委派金鑰不能替擁有者本人簽的憑證綁定會話", async () => {
   const key = ethers.Wallet.createRandom();
   const MID = ethers.id("session-rule");
   const n = now();
@@ -144,9 +144,9 @@ test("AC-6 會話：SessionKey 的簽名者必須等於憑證的簽名者；委�
   assert.equal(session.verifySessionKey(ctx, byDelegate, base).reason, "signer_required");
 });
 
-// ── 原因碼（AC-7）──────────────────────────
+// ── 原因碼──────────────────────────
 
-test("AC-7 原因碼：REJECT_REASONS 含 11～16 且名稱與 mandate.js 相同；FINAL_REASONS 含永久的（11、12、14、15、16），不含 13", () => {
+test("原因碼：REJECT_REASONS 含 11～16 且名稱與 mandate.js 相同；FINAL_REASONS 含永久的（11、12、14、15、16），不含 13", () => {
   const names = { 11: "MANDATE_OWNER_MISMATCH", 12: "MANDATE_CAP_PER_LOCK", 13: "MANDATE_NOT_YET_VALID", 14: "MANDATE_REVOKED_BOUND", 15: "MANDATE_TOTAL_EXCEEDED", 16: "MANDATE_TIME_BOUND" };
   for (const [c, name] of Object.entries(names)) {
     assert.equal(settle.REJECT_REASONS[c], name, `code ${c}`);
@@ -511,7 +511,7 @@ test("provider：沒有宣告的供應商拒絕委派簽名的憑證（invalid_u
   }
 });
 
-test("provider：擁有者本人簽的憑證，委派金鑰簽的會話授權被拒（AC-6）；鏈上核對以委託的原因拒絕時，供應商回傳該原因", async () => {
+test("provider：擁有者本人簽的憑證，委派金鑰簽的會話授權被拒；鏈上核對以委託的原因拒絕時，供應商回傳該原因", async () => {
   const own = await makePayment({ signer: owner });
   const r = await rawCall("decl", { payment: own.payment, macaroonId: own.macaroonId, grantBy: delegate });
   assert.deepEqual([r.status, r.body.error], [402, "session_not_signed_by_payer"]);
@@ -566,7 +566,7 @@ test("agent：delegate 的設定檢查（地址不能是 payer、mandateHash 必
   assert.equal(new Agent(cfg).delegate, null);
 });
 
-test("AC-16 agent：委派簽名者只簽 LockAuthorization（user = payer）與 SessionKey，其他 typed data 與別的 domain 一律拒絕", async () => {
+test("agent：委派簽名者只簽 LockAuthorization（user = payer）與 SessionKey，其他 typed data 與別的 domain 一律拒絕", async () => {
   const agent = mandateAgent();
   const { signer, delegated } = await agent._requireSessionSigner("opening a new session");
   assert.equal(delegated, true);
@@ -606,7 +606,7 @@ function eip3009Types() {
   return { TransferWithAuthorization: [{ name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" }] };
 }
 
-test("AC-16 agent：委託模式下 payExact、補充餘額（Gasless、Zap）仍拋 signer_required，委派簽名者不會被這些路徑取用；有擁有者的 signer 時開會話用擁有者的", async () => {
+test("agent：委託模式下 payExact、補充餘額（Gasless、Zap）仍拋 signer_required，委派簽名者不會被這些路徑取用；有擁有者的 signer 時開會話用擁有者的", async () => {
   const agent = mandateAgent({ policy: { exact: { enabled: true }, topUp: { mode: "gasless-deposit", amount: 1_000000n } } });
   await assert.rejects(agent._requireSigner("an exact payment"), code("signer_required"));
   await assert.rejects(agent.payExact(`${base}/plain/api${P}`), code("signer_required"));
@@ -732,7 +732,7 @@ test("adoptSession：預設（沒有 delegate）只接受擁有者本人簽的�
   assert.deepEqual([servedAs[0].signer, servedAs[0].delegated], [delegate.address, true]);
 });
 
-test("adoptSession（委託）：簽名者必須是設定的委派金鑰、供應商必須宣告、會話授權必須由憑證的簽名者簽；擁有者本人簽的憑證的會話授權不能由委派金鑰簽（AC-6）", async () => {
+test("adoptSession（委託）：簽名者必須是設定的委派金鑰、供應商必須宣告、會話授權必須由憑證的簽名者簽；擁有者本人簽的憑證的會話授權不能由委派金鑰簽", async () => {
   const agent = mandateAgent();
   const sk = () => ethers.Wallet.createRandom();
   const grantFor = (w, c, key) => session.signSessionKey(w, ctx, { macaroonId: c.macaroonId, sessionKey: key.address, expiresAt: c.expiresAt });

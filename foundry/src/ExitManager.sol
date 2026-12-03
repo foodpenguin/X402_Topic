@@ -23,17 +23,17 @@ import {X402Types} from "./lib/X402Types.sol";
  *   每一筆記下上限與結算期限，計入「仍有效的被挑戰上限總和」（outstanding）。被挑戰的圈存之後上鏈結算
  *   （餘額已扣款）或過了結算期限（債務消滅）時，任何人可呼叫 releaseChallenges 把它自 outstanding 移除。
  *   finalizeExit 付 min(申報額, 可用餘額 − outstanding)（飽和減法）：挑戰不另外扣減申報額，
- *   已結算的挑戰不會被重複扣除（FIX_PLAN C-1、C-2）。
+ *   已結算的挑戰不會被重複扣除。
  *
- *   委派金鑰簽的憑證（支出委託，AGENT_MANDATE_PLAN §4.6）也能挑戰，與本人簽的憑證一樣保留全額 maxCap，
- *   不受委託 totalCap 限制（審計 20261203 第 2、3 項：額度上限的略過會少保留，「額度用完」的提早釋放可被擁有者
+ *   委派金鑰簽的憑證（支出委託，規格 v3 §5.1）也能挑戰，與本人簽的憑證一樣保留全額 maxCap，
+ *   不受委託 totalCap 限制（額度上限的略過會少保留，「額度用完」的提早釋放可被擁有者
  *   用自己的陷阱委託搶先綁定本人簽的憑證）。只有兩種情形略過（發出 MandateChallengeSkipped，不 revert、不標記為已挑戰，
  *   同一張憑證之後仍可用本人簽名挑戰）：委託已撤銷且憑證超出撤銷界線、委託額度已用完——兩者都確定結算不了。
  *   已記錄的委派挑戰只在「委託已撤銷且憑證超出撤銷界線」時提早釋放（撤銷界線只依撤銷時刻，擁有者無法事後移動）。
  *   代價：Gateway 與委派金鑰同時被入侵時，灌入的挑戰可保留到結算期限或擁有者撤銷委託為止（不造成損失）。
  *
- *   Exit 與逐筆結算都不受 Vault pause 影響（D16）。
- *   附署者集合由 Vault 統一管理（F17）。
+ *   Exit 與逐筆結算都不受 Vault pause 影響。
+ *   附署者集合由 Vault 統一管理。
  */
 contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
 
@@ -64,7 +64,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     uint8 private constant R_INVALID_USER_SIG = 5;
     /// @dev MandateChallengeSkipped.why
     uint8 private constant SKIP_REVOKED_BOUND = 1;
-    // 2 為已停用的額度上限略過（審計 20261203 第 3 項），保留不用
+    // 2 為已停用的額度上限略過，保留不用
     uint8 private constant SKIP_EXHAUSTED = 3;
 
     /// @dev Vault.delegatedChallengeView 回傳的委託資料（記憶體暫存，避免 stack too deep）
@@ -100,7 +100,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     /// @dev exitId → 曾被挑戰的圈存上限總和（歷史紀錄；不再參與計算，見 _outstandingChallenged）
     mapping(uint256 => uint256) private _challengedTotal;
 
-    // ── 以下為 FIX_PLAN C-1／C-2 附加的狀態（只附加在既有變數之後）──
+    // ── 附加的狀態（只附加在既有變數之後）──
     /// @dev exitId → macaroonId → 被挑戰的上限與結算期限；cap 為 0 代表沒有挑戰或已釋放
     mapping(uint256 => mapping(bytes32 => ChallengeInfo)) private _challengeInfo;
     /// @dev exitId → 仍有效的被挑戰上限總和：領取時自當下可用餘額扣除
@@ -108,7 +108,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
     /// @dev exitId → 被挑戰的 macaroonId（依挑戰順序；釋放後仍保留，供查詢）
     mapping(uint256 => bytes32[]) private _challengedIds;
 
-    // ── 2026-12 支出委託（AGENT_MANDATE_PLAN §4.6）：額外狀態，不擴充 ChallengeInfo ──
+    // ── 2026-12 支出委託（規格 v3 §5.1）：額外狀態，不擴充 ChallengeInfo ──
     /// @dev exitId → macaroonId → 這筆挑戰所屬的委託；0 代表擁有者本人簽的憑證（或沒有被計入的挑戰）
     mapping(uint256 => mapping(bytes32 => bytes32)) private _challengeMandate;
 
@@ -212,7 +212,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
 
     /// @notice 挑戰期滿後領取 — 不需要 Gateway 的出金簽名
     /// @dev 付 min(申報額, Vault 可用餘額 − 仍有效的被挑戰上限總和)，飽和減法（被挑戰的上限可能大於當下餘額）。
-    ///      可用餘額已扣除爭議保留額，因此供應商有進行中爭議時只被保留爭議金額，其餘仍可退出（F18-3）。
+    ///      可用餘額已扣除爭議保留額，因此供應商有進行中爭議時只被保留爭議金額，其餘仍可退出。
     ///      仍有效的挑戰自「當下餘額」扣除：能被挑戰的圈存，其結算期限都不早於可領取時間，
     ///      領取當下債務仍可能未結算，上限必須留在 Vault。留下的部分之後可再次出金或 Exit 取回。
     ///      已結算或已過期的挑戰請先以 releaseChallenges 釋放（或改用 finalizeExitWithRelease），否則仍被保留。
@@ -335,7 +335,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
         return _vault.MAX_MACAROON_TTL() + _challengePeriod;
     }
 
-    /// @dev 挑戰期必須大於結算總期限（F19）：發起 Exit 前簽發的憑證最晚在
+    /// @dev 挑戰期必須大於結算總期限：發起 Exit 前簽發的憑證最晚在
     ///      requestedAt + TTL + GRACE + SELF_WINDOW 前上鏈，必須早於 claimableAt = requestedAt + TTL + challengePeriod。
     function _checkChallengePeriod(uint256 period) private view {
         uint256 settleSpan = _vault.SETTLEMENT_GRACE() + _vault.SELF_SETTLE_WINDOW();
@@ -362,7 +362,7 @@ contract ExitManager is IExitManager, UUPSUpgradeable, OwnableUpgradeable, Reent
 
     /// @dev 單筆挑戰。拆成獨立函式是為了避免 _accumulateChallenges 的 stack too deep（編譯原型的發現）。
     ///      擁有者本人簽的憑證：行為與原本完全相同。
-    ///      委派金鑰簽的憑證（AGENT_MANDATE_PLAN §4.6）：通過委託的靜態檢查後保留全額 maxCap，並記下所屬委託。
+    ///      委派金鑰簽的憑證（規格 v3 §5.1）：通過委託的靜態檢查後保留全額 maxCap，並記下所屬委託。
     ///      下列情形**略過、不 revert、不標記為已挑戰**（同一張憑證之後仍可用擁有者本人的簽名挑戰），並發出 MandateChallengeSkipped：
     ///        1. 委託已撤銷而且這張憑證超出撤銷界線（之後必定結算不了）；
     ///        3. 委託額度已經用完（額度只增不減，再也結算不了任何委派憑證）。

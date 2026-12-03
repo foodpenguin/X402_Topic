@@ -2,14 +2,14 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 支付爭議（規格 v3 §6；P03 主從詳情）。
+ * 支付爭議（規格 v3 §6；主從詳情）。
  *
  * - 左側清單：「我提出的」（此地址是付款的使用者）或「針對我的」（此地址是供應商）。
  * - 右側明細：金額、保證金、證據期與仲裁期、雙方提交的證據雜湊、結案結果與賠付來源。
  * - 開啟爭議：只能對已上鏈結算、72 小時內、尚無爭議的憑證；保證金 max(0.1 USDC, 爭議金額 × 10%) 由錢包支付（需先授權 Vault）。
  * - 協議看不到服務的實際內容：證據只以雜湊上鏈，原文由當事人自行保存並在仲裁時出示。
  * - Gateway 停機或與釘選的部署不符（有釘選部署位址）時，清單與明細拿不到或不可採信；改以爭議編號（或憑證的 bytes32 編號）直接讀鏈，
- *   仍可提交證據、觸發 autoResolve 或 resolveByTimeout（合約位址用釘選值，FIX_PLAN FP-2）。
+ *   仍可提交證據、觸發 autoResolve 或 resolveByTimeout（合約位址用釘選值，）。
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { PublicClient } from 'viem'
@@ -292,7 +292,7 @@ function OpenDisputeForm({ macaroonId, onDone }: { macaroonId: string; onDone: (
 // ── 爭議明細 ────────────────────────────────────────────────────────────────
 
 /**
- * 送出前以鏈上狀態核對（FE-FIX-04）：按鈕依 Gateway 的鏡像顯示，Indexer 落後時可能與鏈上不同。
+ * 送出前以鏈上狀態核對：按鈕依 Gateway 的鏡像顯示，Indexer 落後時可能與鏈上不同。
  * 讀 getDispute 與最新區塊的時間，條件不符時不開錢包、直接說明原因；符合時再模擬一次，把其他會被拒的情況也擋在送出前。
  */
 async function checkDisputeOnChain(args: {

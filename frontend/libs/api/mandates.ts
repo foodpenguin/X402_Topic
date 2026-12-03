@@ -1,7 +1,7 @@
 import { t } from '@/libs/i18n'
 /**
- * 支出委託與代理政策的 Gateway 端點（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.3 節；Backend/docs/Gateway_interface.yaml 的 mandate 區）：
- *   GET  /mandates?owner=            擁有者的委託（鏡像與額度；公開，D18）
+ * 支出委託與代理政策的 Gateway 端點（Backend/docs/Gateway_interface.yaml 的 mandate 區）：
+ *   GET  /mandates?owner=            擁有者的委託（鏡像與額度；公開）
  *   GET  /mandates/{hash}            單一委託（含兩份簽名與登記區塊）
  *   POST /mandates/register          代送登記（擁有者簽 SpendingMandate、委派金鑰簽 DelegateAcceptance）
  *   POST /mandates/revoke            代送撤銷（擁有者簽 RevokeMandate；已登記或尚未登記的都可以）

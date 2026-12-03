@@ -1,7 +1,7 @@
 'use client'
 import { t, lazy } from '@/libs/i18n'
 
-/** 多步驟資金操作的進度（P09 步驟）：每一步獨立標示，並附上交易連結。 */
+/** 多步驟資金操作的進度（步驟列）：每一步獨立標示，並附上交易連結。 */
 import { AlertCircle, Check, LoaderCircle, Minus, X } from 'lucide-react'
 import { TxHashLink } from '@/js/components/ui/primitives'
 import type { FlowStatus, FlowStep } from '@/libs/hooks/useTxFlow'

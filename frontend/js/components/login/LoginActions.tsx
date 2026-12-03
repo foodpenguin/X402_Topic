@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 登入頁的兩個既有按鈕（TASK-FE-A2）。className 沿用原本的靜態版本。
+ * 登入頁的兩個既有按鈕。className 沿用原本的靜態版本。
  *
  * - 「連接 Web3 錢包」→ Privy 登入視窗（只顯示錢包）
  * - 「Email 登入」→ Privy 登入視窗（只顯示 Email）；Privy 會為沒有錢包的使用者建立嵌入式錢包

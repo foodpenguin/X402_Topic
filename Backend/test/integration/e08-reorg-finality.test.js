@@ -178,7 +178,7 @@ test("E8 safe 區塊不可用：Indexer 停在原地並回報 degraded，不降�
   await env.assertReconciled(assert);
 });
 
-test("E8 RPC 對已索引的區塊回傳 null（節點落後、負載平衡）：當成未知、不撤銷任何事件；恢復後照常同步（FIX_PLAN B-3）", async () => {
+test("E8 RPC 對已索引的區塊回傳 null（節點落後、負載平衡）：當成未知、不撤銷任何事件；恢復後照常同步", async () => {
   await env.mintAndDeposit("user", 1_000000n);
   await env.sync();
   await env.assertReconciled(assert);

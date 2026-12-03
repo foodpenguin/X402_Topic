@@ -5,7 +5,7 @@ import DocsLayout, { Code, CodeBlock, DocSection, DocTable } from '@/js/componen
 import { CopyButton } from '@/js/components/ui/primitives'
 
 /**
- * API 參考。依據：Backend/docs/Gateway_interface.yaml（OpenAPI 3.0，v3.0.0）與 API_v3_Frontend_Contract.md。
+ * API 參考。依據：Backend/docs/Gateway_interface.yaml（OpenAPI 3.0，v3.0.0）。
  * 端點有變更時以 Gateway_interface.yaml 為準並同步本頁。
  */
 type Endpoint = { method: 'GET' | 'POST'; path: string; desc: string; auth?: string }
@@ -34,7 +34,7 @@ const GROUPS: { id: string; title: string; note?: string; endpoints: Endpoint[] 
   {
     id: 'account',
     title: t("帳戶"),
-    note: t("讀取端點皆為公開（D18）：內容是鏈上可得或可由鏈上推導的資料。"),
+    note: t("讀取端點皆為公開：內容是鏈上可得或可由鏈上推導的資料。"),
     endpoints: [
       { method: 'GET', path: '/user/{address}/balance', desc: t("可用、圈存、待上鏈、待出金與鏈上餘額") },
       { method: 'GET', path: '/user/{address}/macaroons', desc: t("使用者的憑證（可依 status 篩選）") },

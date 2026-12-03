@@ -1,5 +1,5 @@
 // test/locks.test.js
-// 同一張憑證的呼叫互斥（規劃 §6.4）。記憶體版本一定執行；PostgreSQL advisory lock 版本需要 AGENT_TEST_DATABASE_URL。
+// 同一張憑證的呼叫互斥。記憶體版本一定執行；PostgreSQL advisory lock 版本需要 AGENT_TEST_DATABASE_URL。
 //
 // 要驗證的性質：
 //   - 互斥：同一個 key 同時只有一個 fn 在執行，依序；不同 key 互不影響；fn 拋錯鎖照樣釋放。

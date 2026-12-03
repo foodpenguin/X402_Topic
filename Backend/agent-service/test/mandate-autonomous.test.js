@@ -1,5 +1,5 @@
 // test/mandate-autonomous.test.js
-// 自主付款（規劃 AGENT_MANDATE_PLAN_2026-12 §6；AC-2、AC-5、AC-6、AC-10、AC-16 的代理服務端）：
+// 自主付款：
 //   擁有者在主控台把某個 OAuth 客戶端設為自主、有 ACTIVE 的委託、Gateway 上有擁有者簽名的政策，paid_call 才不經確認直接付款；
 //   任何一項資格不符都退回每張確認，並在結果標出 autonomous_skipped。供應商、假 Gateway（會簽發委派憑證）都是真實的 HTTP 伺服器。
 
@@ -175,10 +175,10 @@ test("自主付款：有多份 ACTIVE 委託時，挑剩餘額度最多、而且
 });
 
 // ---------------------------------------------------------------------------
-// 不是自主的客戶端：AC-1 的回歸（plan 1 AC-1：沒有擁有者簽名就付不出錢）
+// 不是自主的客戶端：回歸（沒有擁有者簽名就付不出錢）
 // ---------------------------------------------------------------------------
 
-test("AC-1 回歸：沒有開啟自主的客戶端，即使有完全合格的委託也不付款：建立待簽請求，沒有 autonomous_skipped，Gateway 沒有簽發，委派金鑰沒被碰", async () => {
+test("回歸：沒有開啟自主的客戶端，即使有完全合格的委託也不付款：建立待簽請求，沒有 autonomous_skipped，Gateway 沒有簽發，委派金鑰沒被碰", async () => {
   await run({ autonomous: false }, async ({ env, gw, ctx, call }) => {
     let used = 0;
     const orig = env.payments.agentFactory.forMandate;
@@ -628,7 +628,7 @@ test("已送出 Voucher 之後才失敗（供應商計了費卻沒有有效票�
 });
 
 // ---------------------------------------------------------------------------
-// 沿用已開的委託會話：每次呼叫前重新檢查（AC-5 緊急停用立即生效）
+// 沿用已開的委託會話：每次呼叫前重新檢查（緊急停用立即生效）
 // ---------------------------------------------------------------------------
 
 const REUSE_STOPS = [
@@ -707,10 +707,10 @@ test("政策讀取的快取：mandateCacheTtlMs 內不重複讀 Gateway（沿用
 });
 
 // ---------------------------------------------------------------------------
-// 撤銷與維護（AC-2）
+// 撤銷與維護
 // ---------------------------------------------------------------------------
 
-test("AC-2：委託在 Gateway 被撤銷 → 維護工作退役委派金鑰（清密文）並停用這份委託的全部會話；證據保留", async () => {
+test("委託在 Gateway 被撤銷 → 維護工作退役委派金鑰（清密文）並停用這份委託的全部會話；證據保留", async () => {
   await run({}, async ({ env, gw, m, ctx, call }) => {
     assert.equal((await call()).autonomous, true);
     const [row0] = await env.payRepo.listSessions({ ownerAddress: ctx.ownerAddress.toLowerCase() });
@@ -793,7 +793,7 @@ test("維護：Gateway 讀不到的那一輪不退役、不啟用任何東西（
   }
 });
 
-test("退役一份委託（owner_retired）時，它綁定的會話一併停用、金鑰銷毀（AC-2）", async () => {
+test("退役一份委託（owner_retired）時，它綁定的會話一併停用、金鑰銷毀", async () => {
   await run({}, async ({ env, api, m, ctx, call }) => {
     assert.equal((await call()).autonomous, true);
     assert.equal((await api.post(`/mandates/${m.hash}/retire`)).status, 200);
@@ -807,10 +807,10 @@ test("退役一份委託（owner_retired）時，它綁定的會話一併停用�
 });
 
 // ---------------------------------------------------------------------------
-// AC-16：委派金鑰只有一條路徑；委託模式的 Agent 仍沒有付款人的簽名者
+// 委派金鑰只有一條路徑；委託模式的 Agent 仍沒有付款人的簽名者
 // ---------------------------------------------------------------------------
 
-test("AC-16：forContext 建出的 Agent 沒有 signer、沒有 delegate；任何需要擁有者簽名的路徑都拋 signer_required", async () => {
+test("forContext 建出的 Agent 沒有 signer、沒有 delegate；任何需要擁有者簽名的路徑都拋 signer_required", async () => {
   await run({}, async ({ env, ctx }) => {
     const agent = await env.payments.agentFactory.forContext(ctx);
     assert.equal(agent.signer, null);
@@ -827,7 +827,7 @@ test("AC-16：forContext 建出的 Agent 沒有 signer、沒有 delegate；任�
   });
 });
 
-test("AC-16：forMandate 沒有資格憑據就不解密金鑰：自己湊的憑據、別份委託的憑據、過期（已退役）的金鑰都拒絕", async () => {
+test("forMandate 沒有資格憑據就不解密金鑰：自己湊的憑據、別份委託的憑據、過期（已退役）的金鑰都拒絕", async () => {
   await run({}, async ({ env, api, gw, m, ctx }) => {
     const f = env.payments.agentFactory;
     const key = await env.payRepo.getDelegateKey(m.hash);
@@ -884,7 +884,7 @@ test("AC-16：forMandate 沒有資格憑據就不解密金鑰：自己湊的憑�
   });
 });
 
-test("AC-16：原始碼層級：只有 agentFactory.js 解密委派金鑰、只有它組出帶 delegate 的 Agent", async () => {
+test("原始碼層級：只有 agentFactory.js 解密委派金鑰、只有它組出帶 delegate 的 Agent", async () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const root = path.resolve(__dirname, "..", "src");
@@ -912,7 +912,7 @@ test("AC-16：原始碼層級：只有 agentFactory.js 解密委派金鑰、只�
   }
 });
 
-test("AC-16：委託模式的 Agent 即使被呼叫端誤用也不會替擁有者簽 EIP-3009：pay_x402 的整條路徑沒有 forMandate", async () => {
+test("委託模式的 Agent 即使被呼叫端誤用也不會替擁有者簽 EIP-3009：pay_x402 的整條路徑沒有 forMandate", async () => {
   await run({}, async ({ env, ctx }) => {
     let used = 0;
     const orig = env.payments.agentFactory.forMandate;
@@ -944,7 +944,7 @@ test("沒有擁有者簽名的路徑：自主付款以外，approval 的交付�
   });
 });
 
-test("每張確認的交付路徑不接受委派簽名的憑證：即使簽名者是擁有者名下登記的委派金鑰（AC-6、AC-1 的另一面）", async () => {
+test("每張確認的交付路徑不接受委派簽名的憑證：即使簽名者是擁有者名下登記的委派金鑰", async () => {
   await run({ autonomous: false }, async ({ env, m, ctx, call }) => {
     const { consoleApprove } = require("./pay-helpers");
     const r = await call();

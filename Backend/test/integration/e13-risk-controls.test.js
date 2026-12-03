@@ -1,12 +1,12 @@
-// E13：風控與同步（FIX_PLAN 階段 2）
+// E13：風控與同步
 //
-//   B-5   到期掃描以游標往後掃：前面被略過的列不會讓後面的列永遠處理不到
-//   B-8   對帳的快照恰好對應 scannedBlock：與 Indexer 並行時不誤報
-//   BP-1  對帳發現帳本高於鏈上（或讀不到鏈上餘額）時暫停受影響帳戶的簽發與出金，比對一致後解除
-//   BP-2  /admin/metrics 的最近一次對帳由資料庫讀取（對帳在 worker 行程執行）
-//   BP-4  Exit 放款超過帳本的可用餘額時當下告警；BP-6 告警送到 ALERT_WEBHOOK_URL 並節流
-//   BP-7／N-4  /meta 與資金操作對 Indexer 健康的判斷一致
-//   BP-8  非 Vault 合約的事件無法解碼時，全部帳戶暫停（Gateway 看不到這筆 Exit 就不能繼續簽發）
+//   到期掃描以游標往後掃：前面被略過的列不會讓後面的列永遠處理不到
+//   對帳的快照恰好對應 scannedBlock：與 Indexer 並行時不誤報
+//   對帳發現帳本高於鏈上（或讀不到鏈上餘額）時暫停受影響帳戶的簽發與出金，比對一致後解除
+//   /admin/metrics 的最近一次對帳由資料庫讀取（對帳在 worker 行程執行）
+//   Exit 放款超過帳本的可用餘額時當下告警；告警送到 ALERT_WEBHOOK_URL 並節流
+//   /meta 與資金操作對 Indexer 健康的判斷一致
+//   非 Vault 合約的事件無法解碼時，全部帳戶暫停（Gateway 看不到這筆 Exit 就不能繼續簽發）
 
 "use strict";
 
@@ -60,7 +60,7 @@ async function waitFor(fn, ms = 3000) {
   }
 }
 
-test("E13 到期掃描（B-5）：最早到期的一整頁都是「鏈上已結算、事件尚未套用」時，後面的圈存仍在同一輪釋放", async () => {
+test("E13 到期掃描：最早到期的一整頁都是「鏈上已結算、事件尚未套用」時，後面的圈存仍在同一輪釋放", async () => {
   const ids = [];
   for (let i = 0; i < SCAN_BATCH + 1; i++) {
     const t = await env.issue("user", "provider", 100000n);
@@ -98,7 +98,7 @@ test("E13 到期掃描（B-5）：最早到期的一整頁都是「鏈上已結�
   await env.assertReconciled(assert);
 });
 
-test("E13 對帳發現帳本高於鏈上（BP-1）：該帳戶暫停簽發與出金；帳本低於鏈上只告警；比對一致後解除", async () => {
+test("E13 對帳發現帳本高於鏈上：該帳戶暫停簽發與出金；帳本低於鏈上只告警；比對一致後解除", async () => {
   const user = env.address("user");
   const user2 = env.address("user2");
   await env.prisma.account.update({ where: { address: user }, data: { available: { increment: 1_000000n } } });
@@ -131,7 +131,7 @@ test("E13 對帳發現帳本高於鏈上（BP-1）：該帳戶暫停簽發與出
   assert.equal(ok.res.status, 200, j(ok.res.body));
 });
 
-test("E13 對帳讀不到鏈上餘額（BP-1、D-h）：全部帳戶暫停；讀得到之後解除", async () => {
+test("E13 對帳讀不到鏈上餘額：全部帳戶暫停；讀得到之後解除", async () => {
   const selector = env.read.vault.interface.getFunction("getUserBalance").selector;
   env.faults.rules.push({ method: "eth_call", match: (p) => typeof p[0]?.data === "string" && p[0].data.startsWith(selector), mode: "error" });
   let r;
@@ -149,7 +149,7 @@ test("E13 對帳讀不到鏈上餘額（BP-1、D-h）：全部帳戶暫停；讀
   assert.equal((await env.issue("user2", "provider", 1_000000n)).res.status, 200);
 });
 
-test("E13 /admin/metrics 的最近一次對帳由資料庫讀取（BP-2）", async () => {
+test("E13 /admin/metrics 的最近一次對帳由資料庫讀取", async () => {
   await env.workers.reconciliation.runOnce();
   const m = await env.api("GET", "/admin/metrics", undefined, ADMIN);
   assert.equal(m.status, 200, j(m.body));
@@ -160,7 +160,7 @@ test("E13 /admin/metrics 的最近一次對帳由資料庫讀取（BP-2）", asy
   assert.equal(m2.body.lastReconciliation, null);
 });
 
-test("E13 對帳與 Indexer 並行（B-8）：100 輪都沒有誤報的鏈上差異，也沒有開出任何暫停", async () => {
+test("E13 對帳與 Indexer 並行：100 輪都沒有誤報的鏈上差異，也沒有開出任何暫停", async () => {
   let skipped = 0;
   for (let i = 0; i < 100; i++) {
     // 每輪兩筆入金、落在不同的區塊：Indexer 的一輪會逐事件提交，對帳可能剛好在中途取得快照
@@ -179,7 +179,7 @@ test("E13 對帳與 Indexer 並行（B-8）：100 輪都沒有誤報的鏈上差
   assert.ok(skipped >= 0);
 });
 
-test("E13 /meta 與資金操作對 Indexer 健康的判斷一致（BP-7、N-4）", async () => {
+test("E13 /meta 與資金操作對 Indexer 健康的判斷一致", async () => {
   const id = (await env.prisma.indexerState.findFirst()).id;
   // 事件處理在重試中：兩邊都不是正常
   await env.prisma.indexerState.update({ where: { id }, data: { lastError: "handler retry pending" } });
@@ -191,7 +191,7 @@ test("E13 /meta 與資金操作對 Indexer 健康的判斷一致（BP-7、N-4）
   // 進度停滯（超過 INDEXER_STALE_MS）：兩邊都不是正常。
   // updatedAt 以產品判斷停滯時用的同一個時鐘（Gateway 行程的 Date.now()；正式環境由 Prisma 的 @updatedAt 以同一種時鐘寫入）設定，
   // 並與設定的門檻保持明確的距離。原本以資料庫的 now() − 1 小時寫入，恰好等於測試環境的 INDEXER_STALE_MS（1 小時），
-  // 又混用資料庫與 Node 兩個時鐘：餘裕只有幾毫秒，資料庫時鐘稍快（例如 Docker Desktop 的 VM）就判為未停滯（第二輪審查 S-0）
+  // 又混用資料庫與 Node 兩個時鐘：餘裕只有幾毫秒，資料庫時鐘稍快（例如 Docker Desktop 的 VM）就判為未停滯
   const staleMs = env.config.indexer.staleMs;
   await env.prisma.indexerState.update({ where: { id }, data: { lastError: null, updatedAt: new Date(Date.now() - staleMs + 60_000) } });
   meta = await env.api("GET", "/meta");
@@ -209,7 +209,7 @@ test("E13 /meta 與資金操作對 Indexer 健康的判斷一致（BP-7、N-4）
   assert.equal(t.res.status, 200, j(t.res.body));
 });
 
-test("E13 非 Vault 合約的事件無法解碼（BP-8）：死信以 '*' 暫停全部帳戶；修正並重試後恢復", async () => {
+test("E13 非 Vault 合約的事件無法解碼：死信以 '*' 暫停全部帳戶；修正並重試後恢復", async () => {
   const handlers = require("../../src/indexer/handlers");
   const original = handlers.decode;
   // 模擬 ExitManager 的 ABI 與部署不符：ExitRequested 無法解碼
@@ -240,7 +240,7 @@ test("E13 非 Vault 合約的事件無法解碼（BP-8）：死信以 '*' 暫停
   await env.sync();
 });
 
-test("E13 結算交易卡在低手續費（N-13）：以同一個 nonce 提高手續費重簽；重簽的版本上鏈後結案，只扣款一次", async () => {
+test("E13 結算交易卡在低手續費：以同一個 nonce 提高手續費重簽；重簽的版本上鏈後結案，只扣款一次", async () => {
   const t = await env.issue("user", "provider", 300000n);
   assert.equal(t.res.status, 200, j(t.res.body));
   assert.equal((await env.report("provider", t.res.body.macaroonId, t.res.body.macaroonIdHash, 200000n)).status, 200);
@@ -291,7 +291,7 @@ test("E13 結算交易卡在低手續費（N-13）：以同一個 nonce 提高�
   await env.assertReconciled(assert);
 });
 
-test("E13 Exit 放款超過帳本的可用餘額（BP-4）：Indexer 套用時當下告警，並送到 ALERT_WEBHOOK_URL（BP-6）；同類告警節流", async () => {
+test("E13 Exit 放款超過帳本的可用餘額：Indexer 套用時當下告警，並送到 ALERT_WEBHOOK_URL；同類告警節流", async () => {
   const user2 = env.address("user2");
   // 帳本：圈存 5 後可用餘額少於鏈上餘額；使用者繞過 Gateway 以 Exit 領走鏈上全部
   const lock = await env.issue("user2", "provider", 5_000000n, 3600);

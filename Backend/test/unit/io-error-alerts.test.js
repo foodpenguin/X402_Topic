@@ -1,5 +1,5 @@
 // test/unit/io-error-alerts.test.js
-// 簽名或保存在途紀錄失敗時要有告警（第五輪審查 V-9）。第四輪審查 U-7 之後 txrunner 不再拋出這類錯誤，改為回傳 ioErrors；
+// 簽名或保存在途紀錄失敗時要有告警。 之後 txrunner 不再拋出這類錯誤，改為回傳 ioErrors；
 // Gasless 代送原本沒有讀取它，PostgreSQL 寫入失敗時沒有任何訊號。
 
 "use strict";
@@ -12,7 +12,7 @@ const { _test } = require("../../src/workers/gaslessRelayer");
 
 const G = 1_000_000_000n;
 
-test("V-9 Gasless 代送：寫回 RelayRequest 失敗（EIO）時發出告警並附原因，交易保持在途", async () => {
+test("Gasless 代送：寫回 RelayRequest 失敗（EIO）時發出告警並附原因，交易保持在途", async () => {
   const relayer = ethers.Wallet.createRandom();
   const raw = await relayer.signTransaction({ to: ethers.ZeroAddress, data: "0x", nonce: 7, gasLimit: 100000n, chainId: 84532, type: 2, maxFeePerGas: G, maxPriorityFeePerGas: G / 10n });
   const hash = ethers.keccak256(raw);

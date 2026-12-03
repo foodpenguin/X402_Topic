@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 產生 agent-policy-vectors.json：代理政策（sdk/common/agentPolicy.js；AGENT_MANDATE_PLAN_2026-12 第 5.3 節）的固定測試向量。
+// 產生 agent-policy-vectors.json：代理政策（sdk/common/agentPolicy.js）的固定測試向量。
 //
 // 每個案例有：原始輸入、正規化後的文件、JCS 字串、policyHash、AgentPolicy 的 typed data 與 digest（以及以公開測試金鑰簽出的簽名）；
 // 另有一組應被拒絕的輸入（欄位路徑與原因碼）。後端的 test/unit/agent-policy.test.js 與前端的政策模組用同一份檔案驗證，
@@ -170,7 +170,7 @@ async function buildVectors() {
 
   return {
     _comment:
-      "代理政策（AgentPolicy）的固定測試向量（AGENT_MANDATE_PLAN_2026-12 第 5.3 節）。由 test/fixtures/gen-agent-policy-vectors.js 產生，請勿手改。" +
+      "代理政策（AgentPolicy）的固定測試向量。由 test/fixtures/gen-agent-policy-vectors.js 產生，請勿手改。" +
       "policyHash = keccak256(UTF-8(JCS(normalized)))；digest 是 AgentPolicy 的 EIP-712 digest。測試金鑰是公開的測試值（0x01 重複 32 次），沒有任何價值，不得用於任何真實資產。",
     version: 1,
     testKey: { privateKey: TEST_PRIVATE_KEY, address: wallet.address, note: "公開測試值，僅供產生向量；絕不可存放資產" },

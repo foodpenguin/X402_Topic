@@ -2,7 +2,7 @@
 // MCP 工具。本輪只有一個不花錢的佔位工具 wallet_status；付款相關工具（paid_call、pay_x402、approval_status…）是下一輪。
 //
 // 每個工具取得的請求上下文來自通過驗證的權杖：{ ownerAddress, clientId, tokenId, familyId }。
-// 工具絕不從參數接受擁有者或客戶端：身分一律只來自權杖（AGENT_APPROVAL_PLAN §2.4）。
+// 工具絕不從參數接受擁有者或客戶端：身分一律只來自權杖。
 
 "use strict";
 

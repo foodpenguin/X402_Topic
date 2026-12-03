@@ -1,9 +1,8 @@
 // src/core/errors.js
-// 統一業務錯誤碼 — 對應設計文件 §3 錯誤碼表與 Gateway_interface.yaml
+// 統一業務錯誤碼 — 對應 Gateway_interface.yaml
 //
 // ⚠️ 三層同步要求: 此處新增/修改錯誤碼時，必須同步
 //    docs/Gateway_interface.yaml 的 ErrorResponse.code 說明
-//    docs/X402_Interface_Design.md §3 統一錯誤碼表
 //    frontend/libs/api/errors.ts 的 CODE_MESSAGES
 //
 // 標示「保留」的碼目前沒有程式丟出，但前端仍有對應訊息，保留以免舊版或日後恢復時無法顯示。
@@ -64,7 +63,7 @@ const ERRORS = {
   RECONCILIATION_HOLD:    { code: 40909, status: 409, message: "Reconciliation found the ledger above the on-chain balance (or could not read it); issuance and withdrawals are paused until it clears" },
   CONFLICTING_REPORT:     { code: 40907, status: 409, message: "A different usage amount was already reported for this credential" },
 
-  // ── 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12）：回應另帶 error（小寫蛇形原因，例如 mandate_revoked）──
+  // ── 支出委託與代理政策（規格 v3 §5.1）：回應另帶 error（小寫蛇形原因，例如 mandate_revoked）──
   INVALID_MANDATE:        { code: 40057, status: 400, message: "Invalid spending mandate fields or time window" },
   MANDATE_INVALID:        { code: 40058, status: 400, message: "The credential is outside the mandate's per-lock cap or time bounds" },
   INVALID_POLICY:         { code: 40059, status: 400, message: "Invalid agent policy document" },

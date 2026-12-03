@@ -1,5 +1,5 @@
 // test/unit/sdk-exact.test.js
-// SDK 的 x402 標準 exact scheme（D23）：供應商中介層把驗證與結算交給 facilitator，代理以 EIP-3009 付款。
+// SDK 的 x402 標準 exact scheme（規格 v3 §18.2）：供應商中介層把驗證與結算交給 facilitator，代理以 EIP-3009 付款。
 // facilitator 以本檔的假實作代替（驗簽、記錄呼叫、可設定結果）；不需要鏈、Gateway 或網路。
 // Gateway 端 facilitator 的實際行為（代送交易、冪等、鏈上狀態）由 test/integration/x06-x402-exact.test.js 驗證。
 
@@ -209,7 +209,7 @@ test("沒有設定 exact 的供應商：402 只提供 settle402-batch，收到 e
   }
 });
 
-test("call() 遇到只接受 exact 的供應商：沿用 maxPricePerCall、只探測一次、不佔開會話的名額（審查修正）", async () => {
+test("call() 遇到只接受 exact 的供應商：沿用 maxPricePerCall、只探測一次、不佔開會話的名額", async () => {
   const seen = [];
   const s = http.createServer((req, res) => {
     const paid = !!req.headers[t.HEADERS.PAYMENT_SIGNATURE.toLowerCase()];

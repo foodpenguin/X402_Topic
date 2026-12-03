@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 待簽付款的 React 接線（AGENT_APPROVAL_PLAN_2026-12 第 3、7 節）。流程本身在 libs/agent-approval-flow.ts（不含 React），
+ * 待簽付款的 React 接線。流程本身在 libs/agent-approval-flow.ts（不含 React），
  * 這裡只做三件事：
  *   - 取得這個瀏覽器的 deviceId、「核准後自動登出 Privy」的偏好（localStorage，讀寫都包 try/catch）；
  *   - 把錢包、Gateway、讀鏈、代理服務接成流程需要的 deps（簽名者在真的要簽名時才向錢包取用，並先請錢包切到部署鏈、確認是 EOA）；

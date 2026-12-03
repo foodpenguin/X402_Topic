@@ -47,7 +47,7 @@ contract X402TypesVectorTest is Test {
     bytes32 constant EXPECTED_VAULT_DOMAIN_SEPARATOR = 0x9671abeb2869f4decc6267392ab06bf88fcf7649d49e1d07b34476442e791a55;
     bytes32 constant EXPECTED_WITHDRAW_PROOF_DIGEST = 0xbf3898ec156de6d4b41293024610a1dc8c98df755f721ae6325a583a16b9ae07;
 
-    // ── 支出委託（AGENT_MANDATE_PLAN §3）：domain A、VAULT = 0xA1、chainId = 11155111 ──
+    // ── 支出委託（規格 v3 §5.1）：domain A、VAULT = 0xA1、chainId = 11155111 ──
     // 委託：owner = 0xB2、delegate = 0xE5、maxPerLock = 5_000_000、totalCap = 50_000_000、validAfter = 1_700_000_000、
     //       expiresAt = 1_700_604_800、registerBy = 1_700_003_600、salt = keccak256("mandate-salt-1")
     // 期望值由 ethers 的 TypedDataEncoder 獨立算出（Backend/test/unit/eip712-vector.test.js 使用同一組）

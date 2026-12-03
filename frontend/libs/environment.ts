@@ -1,12 +1,12 @@
 import { t } from '@/libs/i18n'
 /**
- * 啟動一致性檢查（TASK-FE-A1）：把「前端設定」與「GET /meta 的結果」收斂成單一環境狀態。
+ * 啟動一致性檢查：把「前端設定」與「GET /meta 的結果」收斂成單一環境狀態。
  * 本檔為純函式，可直接以 node 測試。
  *
  * 只有 `ready` 才允許送出業務資料查詢。其他狀態下畫面顯示原因並暫停業務資料，
  * 因為設定與 Gateway 不一致時，畫面上的任何餘額都屬於另一個環境。
  *
- * 建置時釘選部署位址（NEXT_PUBLIC_DEPLOYMENT，FIX_PLAN FP-2、F-2、N-11）時另有兩個狀態：
+ * 建置時釘選部署位址（NEXT_PUBLIC_DEPLOYMENT，）時另有兩個狀態：
  *   deployment-mismatch  `/meta` 回報的地址與釘選值不同：停止業務資料與需要 Gateway 的操作
  *   offline              從未取得 `/meta`（Gateway 停機）
  * 有釘選時，只要 Gateway 不可用或不可信（offline、deployment-mismatch、chain-mismatch、invalid-meta），
@@ -199,7 +199,7 @@ export function featureAccess(env: EnvironmentState, feature: Feature): FeatureA
 }
 
 /**
- * Gasless 與 Zap 使用的 DepositRouter（以及 Zap 報價的 QuoterV2）必須與釘選值相同（N-11）：
+ * Gasless 與 Zap 使用的 DepositRouter（以及 Zap 報價的 QuoterV2）必須與釘選值相同：
  * 只以 Router 自己回報的 vault()／usdc() 核對擋不住假 Router。沒有釘選時回傳空陣列（維持原行為並揭露）。
  */
 export function routerPinProblems(pin: PinnedDeployment | null, reported: { router: string | null | undefined; quoter?: string | null }): string[] {

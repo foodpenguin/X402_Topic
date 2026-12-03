@@ -1,5 +1,5 @@
 // src/mcp/paymentTools.js
-// MCP 工具（規劃 §6.3）。取代骨架時期的 wallet_status 佔位。
+// MCP 工具。取代骨架時期的 wallet_status 佔位。
 //
 //   不花錢：wallet_status、list_providers、quote_call、list_sessions、get_receipts、spending_history
 //   花錢（需要擁有者簽名）：paid_call、pay_x402

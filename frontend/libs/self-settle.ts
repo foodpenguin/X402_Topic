@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 供應商以證據檔自行送鏈結算（規格 v3 §3 階段二、§11「Gateway 失聯」；D14）。純函式，可直接以 node 測試。
+ * 供應商以證據檔自行送鏈結算（規格 v3 §3 階段二、§11「Gateway 失聯」）。純函式，可直接以 node 測試。
  *
  * 規則與 Backend/sdk/provider/evidence.js、settle.js 相同；合約（Vault._trySettle）才是最終判定，這裡只是事先檢查並說明：
  *   now ≤ E + SETTLEMENT_GRACE                      階段一：需要 Gateway 的結算附署；任何人可代送
@@ -27,7 +27,7 @@ export interface SettlementItem {
   settlementAttestation: Hex
 }
 
-/** 圈存授權與兩個簽名：挑戰 Exit 只需要這些，不需要用量回報（FE-REQ-02） */
+/** 圈存授權與兩個簽名：挑戰 Exit 只需要這些，不需要用量回報 */
 export interface LockItem {
   auth: SettlementItem['auth']
   userSig: Hex
@@ -221,7 +221,7 @@ export type EvidenceState =
   | 'waiting'
   | 'settled'
   | 'deadline-passed'
-  /** 用量為 0：鏈下全額釋放，不上鏈（D15） */
+  /** 用量為 0：鏈下全額釋放，不上鏈 */
   | 'zero'
   /** 沒有已簽名的用量回報：這裡無法送出 */
   | 'no-report'

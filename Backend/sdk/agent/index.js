@@ -29,7 +29,7 @@
 //               SessionKey 授權與 EIP-3009，代理以 adoptSession()／buildExact()／submitExact() 匯入，之後只用
 //               會話金鑰簽 Voucher。沒有 signer 時，任何需要擁有者簽名的路徑都拋 signer_required，不會送出付款。
 //               代管模式建議固定：call(..., { allowNewSession: false })、policy.exact.enabled=false、policy.topUp.mode="none"。
-//   委託模式    傳入 delegate: { signer, mandateHash }（支出委託，AGENT_MANDATE_PLAN_2026-12 §5.4）：沒有擁有者的 signer，
+//   委託模式    傳入 delegate: { signer, mandateHash }（支出委託，規格 v3 §5.1）：沒有擁有者的 signer，
 //               只有一把已在 Vault 登記的委派金鑰。它**只**用來簽開新會話時的 LockAuthorization（user 必須是 payer）與 SessionKey；
 //               payExact、補充餘額（Gasless、Zap）一律仍要擁有者的 signer，沒有就拋 signer_required，委派金鑰永遠不會被這些路徑取用。
 //               只對宣告 extra.delegatedSigners 的供應商開委託憑證；被拒原因是簽名不符時不自動重開。
@@ -48,7 +48,7 @@ const H = t.HEADERS;
 const coder = ethers.AbiCoder.defaultAbiCoder();
 
 // 供應商以這些原因拒絕委派簽名的憑證時，代表它不接受委派簽名（沒有宣告支援、驗不過簽名者、會話授權不是同一把金鑰簽的）：
-// 重開一張同樣由委派金鑰簽的憑證只會再被拒，還白白占用委託的額度，所以不自動重開（AGENT_MANDATE_PLAN §5.4）
+// 重開一張同樣由委派金鑰簽的憑證只會再被拒，還白白占用委託的額度，所以不自動重開（規格 v3 §5.1）
 const DELEGATION_REFUSED_REASONS = new Set(["invalid_user_signature", "session_not_signed_by_payer"]);
 const DELEGATION_REFUSED_SECONDS = 3600; // 被拒之後，這個行程多久內不再對同一個供應商開委託憑證
 
@@ -126,7 +126,7 @@ const DEFAULT_POLICY = {
     slippageBps: 100,
   },
   maxSessionsPerMinute: 4, // 對同一個供應商開新會話的頻率上限（轉送者反覆回 402 也不會一直圈存）
-  // x402 標準 exact scheme（D23）：從代理錢包裡的 USDC 直接付款給服務（不經過 Vault，沒有 Exit 與爭議保障）。
+  // x402 標準 exact scheme：從代理錢包裡的 USDC 直接付款給服務（不經過 Vault，沒有 Exit 與爭議保障）。
   // 預設關閉；開啟後 payExact() 可付款給任何接受 exact 的 x402 服務，call() 遇到只接受 exact 的供應商也改用它
   exact: {
     enabled: false,
@@ -706,7 +706,7 @@ class Agent {
           expiresAt: s.expiresAt,
           sessionKey: s.sessionWallet.address,
           adopted: !!extra.adopted,
-          // 委派簽名（支出委託）的憑證：證據包 v2 需要知道簽名者與委託編號（AGENT_MANDATE_PLAN §5.4）；其他憑證的 meta 不變
+          // 委派簽名（支出委託）的憑證：證據包 v2 需要知道簽名者與委託編號（規格 v3 §5.1）；其他憑證的 meta 不變
           ...(s.delegated ? { delegated: true, signer: s.signerAddress, mandateHash: s.mandateHash ?? null } : {}),
         },
         grant: s.grant,
@@ -1178,7 +1178,7 @@ class Agent {
     };
   }
 
-  // ── x402 exact（D23）──
+  // ── x402 exact──
 
   /** 這份付款條件（accepted）能不能簽：網路與 USDC 是代理已知的部署、金額在政策內、收款地址符合預期 */
   _checkExactAccepted(accepted, o = {}) {
@@ -1372,7 +1372,7 @@ class Agent {
   }
 
   /**
-   * 以 x402 標準 exact scheme 付款並取得資源（D23）：從代理錢包裡的 USDC 簽 EIP-3009 TransferWithAuthorization，
+   * 以 x402 標準 exact scheme 付款並取得資源：從代理錢包裡的 USDC 簽 EIP-3009 TransferWithAuthorization，
    * 款項由服務指定的 facilitator 代送、直接轉給 payTo，不經過 Vault（沒有 Exit 與爭議保障）。
    * 可用於任何 x402 服務，不限於 Registry 登記的供應商。需要 policy.exact.enabled 與 signer；
    * 沒有 signer 的代管模式改用 buildExact()＋擁有者簽名＋submitExact()。

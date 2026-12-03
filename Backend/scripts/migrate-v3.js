@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // scripts/migrate-v3.js
-// v2 → v3 資料遷移（TASK-REL-01）。完整切換順序見 docs/Runbook_v3_Cutover.md。
+// v2 → v3 資料遷移。完整切換順序見 ops/windows/README.md。
 //
-// 前提（D21）：v3 是**重新部署**的合約。新 Vault 的餘額從 0 開始，只由新 Vault 的鏈上事件產生；
+// 前提：v3 是**重新部署**的合約。新 Vault 的餘額從 0 開始，只由新 Vault 的鏈上事件產生；
 // 舊部署的資產不自動搬移、也不在 v3 帳本憑空重記。舊資料全部保留為歷史紀錄。
 //
 //   node scripts/migrate-v3.js --report            唯讀盤點：列出舊部署尚未了結的義務（切換前執行，保存輸出）

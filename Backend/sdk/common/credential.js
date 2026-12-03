@@ -18,7 +18,7 @@ const VAULT_ABI = [
   "function isSettled(bytes32) view returns (bool)",
   "function SETTLEMENT_GRACE() view returns (uint256)",
   "function SELF_SETTLE_WINDOW() view returns (uint256)",
-  // 支出委託（AGENT_MANDATE_PLAN_2026-12 第 4 節）：委派簽名的憑證要讀這些
+  // 支出委託（規格 v3 §5.1）：委派簽名的憑證要讀這些
   "function MAX_MACAROON_TTL() view returns (uint256)",
   "function REVOKE_GRACE() view returns (uint256)",
   "function getDelegateMandate(address delegate) view returns (bytes32)",
@@ -54,7 +54,7 @@ const DEFAULT_CLOCK_SKEW = 300;
  *        使 Exit 挑戰保護不到它（規格 v3 §3）。省略時不檢查（代理端採用憑證的路徑不受影響）；供應商中介層預設啟用
  * @param {number} [expect.clockSkewSeconds=300]  上一項的時鐘誤差容許
  * @param {string[]} [expect.attestationSigners]  已知有效的附署者；省略時不在此檢查（由 checkOnChain 讀鏈確認）
- * @param {"reject"|"allow"} [expect.delegation="reject"]  簽名者不是 auth.user 時怎麼處理（支出委託，AGENT_MANDATE_PLAN §5.4）。
+ * @param {"reject"|"allow"} [expect.delegation="reject"]  簽名者不是 auth.user 時怎麼處理（支出委託，規格 v3 §5.1）。
  *        "reject"（預設）：一律判為 invalid_user_signature，行為與沒有委託功能時相同。
  *        "allow"：接受，回傳 delegated: true 與還原出的 signer。這裡只做離線的簽名還原，**不證明 signer 是已登記的委派金鑰**
  *        （隨便一把金鑰簽的憑證也會還原出某個地址）；必須再用 checkOnChain 讀 Vault 的委託（或問 Gateway 的 /x402/verify）確認
@@ -114,7 +114,7 @@ function verifyPaymentPayload(payment, expect) {
  * 區塊時間早於 validAfter（13）是暫時性的，驗證時視為可接受（結算時才會成立），以 mandate.notYetValid 標示。
  *
  * **這只是輔助判斷，不是保證**：額度在驗證之後可能被其他憑證用掉，委託也可能在驗證之後才被撤銷。
- * 真正的保證是 Gateway 的附署（Gateway 簽發前檢查委託、額度占用與撤銷）；結算失敗時損失依 D22 由供應商承擔（規格 v3 §5）。
+ * 真正的保證是 Gateway 的附署（Gateway 簽發前檢查委託、額度占用與撤銷）；結算失敗時損失由供應商承擔（規格 v3 §5）。
  *
  * @param {import('ethers').Provider} provider
  * @param {string} vaultAddress
@@ -190,7 +190,7 @@ async function checkDelegation(vault, provider, { signer, authorization, amount 
   };
 }
 
-/** 供應商簽 UsageReport。同一張憑證只能簽一個金額：簽出不同金額是可被罰沒的雙簽（D14）。 */
+/** 供應商簽 UsageReport。同一張憑證只能簽一個金額：簽出不同金額是可被罰沒的雙簽。 */
 async function signUsageReport(wallet, { chainId, vault }, { macaroonId, actualAmount, reportedAt }) {
   const report = { macaroonId, actualAmount: BigInt(actualAmount), reportedAt: BigInt(reportedAt) };
   const providerSignature = await wallet.signTypedData(t.domain(chainId, vault), t.USAGE_REPORT_TYPES, report);

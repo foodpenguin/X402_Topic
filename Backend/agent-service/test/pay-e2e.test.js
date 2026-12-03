@@ -83,7 +83,7 @@ test("paid_call：沒有憑證 → approval_required（含連結）→ 擁有者
     assert.equal(first.body.approval_url, `https://console.example.com/approvals?id=${id}`);
     assert.equal(env.state.providerHits.filter((h) => h.startsWith("POST /v1/work")).length, 1, "只有探測（402）打到供應商，沒有送出內容");
 
-    // 沒有簽名之前，什麼都不會發生（AC-1）：resume_payment 只是回報狀態
+    // 沒有簽名之前，什麼都不會發生：resume_payment 只是回報狀態
     const pending = await m.call("resume_payment", { request_id: id, wait_seconds: 0 });
     assert.equal(pending.body.status, "approval_required");
     assert.equal((await m.call("approval_status", { request_id: id })).body.status, "PENDING");

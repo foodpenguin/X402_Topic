@@ -1,8 +1,8 @@
 import { t, lazy } from '@/libs/i18n'
 /**
- * Gateway API 錯誤型別與中文訊息（TASK-FE-A3）。
+ * Gateway API 錯誤型別與中文訊息。
  *
- * 契約（Backend/docs/API_v3_Frontend_Contract.md）：
+ * 契約（Backend/docs/Gateway_interface.yaml）：
  *   錯誤回應 = HTTP 狀態碼 + `{ code: number, message: string, requestId: string }`
  *   429 另帶 `Retry-After`（秒）。
  */
@@ -80,7 +80,7 @@ const CODE_MESSAGES: Record<number, string> = lazy(() => ({
   50301: t("鏈上狀態暫時無法取得，資金操作已暫停"),
   50302: t("Indexer 有未處理的缺口影響此帳戶，資金操作已暫停"),
   50303: t("這條來源鏈暫時無法使用（Gateway 尚未核對它的 RPC，或已停用），可改選其他來源鏈"),
-  // 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12；Backend/docs/X402_Interface_Design.md §3）
+  // 支出委託與代理政策
   40057: t("委託的欄位或時間不合法"),
   40058: t("憑證超出委託的單張上限或時間界線，或委託已到期"),
   40059: t("代理政策的內容不合法"),

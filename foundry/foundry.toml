@@ -14,5 +14,3 @@ remappings = [
     "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
 ]
 
-[profile.default.rpc_endpoints]
-mainnet = "https://rpc.ankr.com/eth"

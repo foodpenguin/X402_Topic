@@ -130,7 +130,7 @@ export function useAgentService(): AgentServiceState {
     try {
       const chainId = appConfig.expectedChainId
       if (chainId === null) throw new FlowError(t("前端的 NEXT_PUBLIC_CHAIN_ID 設定無效，無法登入。"))
-      // 簽名前先確認是 EOA、並請錢包切到部署鏈（D12；SIWE 訊息的 Chain ID 就是部署鏈）
+      // 簽名前先確認是 EOA、並請錢包切到部署鏈（SIWE 訊息的 Chain ID 就是部署鏈）
       const walletSession = await getSession(chainId)
       const signedIn = await client.signIn({
         address: walletSession.account,

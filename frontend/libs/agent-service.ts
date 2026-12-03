@@ -5,7 +5,7 @@ import type { MandateFields } from '@/libs/mandate'
 import { t } from '@/libs/i18n'
 
 /**
- * 代管的代理服務（Backend/agent-service）的連線模組（AGENT_APPROVAL_PLAN_2026-12 第 6.1、6.2、7 節）。
+ * 代管的代理服務（Backend/agent-service）的連線模組。
  * 純函式與一個很薄的 fetch 客戶端，不含 React，可直接以 node 測試；React 的接線在 libs/hooks/useAgentService.ts。
  *
  * 登入是 SIWE（EIP-4361）：向代理服務取一次性 nonce → 在瀏覽器組出訊息 → 以目前連線的錢包 personal_sign →
@@ -15,7 +15,7 @@ import { t } from '@/libs/i18n'
  *   - 訊息的 domain 與 uri 以「這個網站自己的 origin」為準：代理服務回傳的值只用來核對，不一致就不簽，
  *     避免被誘導簽下另一個網站的登入訊息。chainId 同理，必須等於 NEXT_PUBLIC_CHAIN_ID。
  *   - 權杖只存在記憶體（AgentSessionStore）：不用 cookie、不用 localStorage／sessionStorage，重新整理頁面後要重新登入。
- *   - 只支援 EOA（D12）：簽名必須是 65 位元組；EOA 的確認由呼叫端（useWalletSession）負責。
+ *   - 只支援 EOA：簽名必須是 65 位元組；EOA 的確認由呼叫端（useWalletSession）負責。
  * 之後的請求帶 `Authorization: Bearer`；回 401 時清掉權杖，回到登入狀態。
  *
  * 這個模組不處理任何私鑰，也不簽任何付款相關的內容。
@@ -300,7 +300,7 @@ export interface AgentSession {
 type Listener = () => void
 
 /**
- * 登入狀態的保管處（規劃 6.1、6.2：權杖只存在記憶體）。實作成可訂閱的外部 store，給 useSyncExternalStore 用；
+ * 登入狀態的保管處（權杖只存在記憶體）。實作成可訂閱的外部 store，給 useSyncExternalStore 用；
  * 狀態物件不可變，內容沒變時 get() 回傳同一個參考。
  */
 export class AgentSessionStore {
@@ -634,7 +634,7 @@ export function parseCredentials(body: unknown): AgentCredentialInfo[] {
   })
 }
 
-// ── 支出委託（AGENT_MANDATE_PLAN_2026-12；契約見 libs/agent-mandates.ts）────────────────────────
+// ── 支出委託────────────────────────
 
 function unixField(rec: Record<string, unknown>, key: string, what: string): number {
   const v = rec[key]
@@ -711,7 +711,7 @@ export function parseServiceMandates(body: unknown): ServiceMandate[] {
   })
 }
 
-/** 客戶端的種類：實際上只分得出 claude.ai 與本機的 Claude Code（規劃 6.2 的「客戶端的顯示」） */
+/** 客戶端的種類：實際上只分得出 claude.ai 與本機的 Claude Code */
 export type ClientKind = 'claude-web' | 'loopback' | 'other'
 
 export function clientKind(redirectHost: string): ClientKind {
@@ -857,7 +857,7 @@ export function createAgentServiceClient(opts: AgentServiceOptions): AgentServic
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
         signal: controller.signal,
-        // 權杖放在標頭，不使用 cookie（規劃 6.1）
+        // 權杖放在標頭，不使用 cookie
         credentials: 'omit',
         cache: 'no-store',
         redirect: 'error',
@@ -896,7 +896,7 @@ export function createAgentServiceClient(opts: AgentServiceOptions): AgentServic
       const info = parseNonceResponse(await request('GET', '/console/siwe/nonce', { auth: false }))
       const { message } = buildLoginMessage({ info, address, expected, now: new Date(now()) })
       const signature = await signMessage(message)
-      // EOA 的簽名是 65 位元組；其他長度（ERC-1271、ERC-6492 包裝）代理服務不接受（D12）
+      // EOA 的簽名是 65 位元組；其他長度（ERC-1271、ERC-6492 包裝）代理服務不接受
       if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) throw new AgentServiceError('http', { status: 401, code: 'invalid_signature' })
       const body = await request('POST', '/console/siwe/verify', { auth: false, body: { message, signature } })
       if (!isObject(body)) throw invalid('verify')

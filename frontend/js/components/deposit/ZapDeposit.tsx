@@ -4,10 +4,10 @@ import { t, lazy } from '@/libs/i18n'
 /**
  * 原子化 Zap 入金（規格 v3 §14）：一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC，存入 Vault。
  * Gateway 只提供唯讀的試算報價；交易由你的錢包送出。產出低於「最少收到」或超過期限時整筆失敗，資金不動。
- * Vault 仍只持有 USDC（D9）。測試網的池子價格是任意的，報價只是試算。
+ * Vault 仍只持有 USDC。測試網的池子價格是任意的，報價只是試算。
  *
  * 表單與報價核對與跨鏈 Zap 共用（ZapFields.tsx）。沒有釘選 QuoterV2 時無法獨立核對，正式建置停用 Zap
- * （開發環境顯示並標明風險）。有釘選部署位址時，Router 必須等於釘選的 depositRouter（N-11）。
+ * （開發環境顯示並標明風險）。有釘選部署位址時，Router 必須等於釘選的 depositRouter。
  */
 import { useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -95,7 +95,7 @@ export default function ZapDeposit() {
           ctx.detail('approve', t("ETH 輸入不需要授權"))
           return
         }
-        // 授權的代幣、對象與金額已在核對步驟確認：代幣＝輸入代幣、對象＝Router、金額＝輸入數量（N-6）
+        // 授權的代幣、對象與金額已在核對步驟確認：代幣＝輸入代幣、對象＝Router、金額＝輸入數量
         const a = quote.approval
         const need = BigInt(a.amount)
         const allowance = await session.publicClient.readContract({ address: a.token as Address, abi: ERC20_ABI, functionName: 'allowance', args: [session.account, router as Address] })

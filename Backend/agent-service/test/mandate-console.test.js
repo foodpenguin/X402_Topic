@@ -1,5 +1,5 @@
 // test/mandate-console.test.js
-// 支出委託的主控台 API（共用契約 phase3-contract §1～§4；規劃 AGENT_MANDATE_PLAN_2026-12 §6、§7）：
+// 支出委託的主控台 API：
 //   prepare 的驗證與輸出、前端可獨立驗證的簽名、每個擁有者 3 份 PREPARED 的上限、列表、丟棄（清密文、冪等、404）、
 //   客戶端的自主付款旗標（同意頁、列表、開關、撤銷時清除）。
 

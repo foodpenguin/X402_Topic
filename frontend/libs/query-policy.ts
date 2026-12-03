@@ -1,5 +1,5 @@
 /**
- * 輪詢、重試與 429 退避規則（TASK-FE-A3）。本檔只依賴 errors.ts，可直接以 node 測試。
+ * 輪詢、重試與 429 退避規則。本檔只依賴 errors.ts，可直接以 node 測試。
  *
  * 請求預算（Gateway 限流：每地址或每 IP 每 60 秒 balance 30、macaroons 30、providers 30、meta 60）：
  *
@@ -33,7 +33,7 @@ export const POLL_INTERVAL_MS = {
   featureConfig: 120_000,
   // 代送請求在進行中才需要較密的更新；完成後由呼叫端停止
   relayRequest: 4_000,
-  // 代送紀錄：有未完成的請求時每 10 秒，否則每 60 秒（FE-REQ-06）
+  // 代送紀錄：有未完成的請求時每 10 秒，否則每 60 秒
   relayListActive: 10_000,
   relayListIdle: 60_000,
   chainRead: 30_000,

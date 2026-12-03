@@ -1,4 +1,4 @@
-// E15：支出委託的 SDK 與撤銷腳本——以本機 anvil 上的真實 Vault 驗證（AGENT_MANDATE_PLAN_2026-12 §5.4、§5.6、§7.5；AC-7、AC-8、AC-11）
+// E15：支出委託的 SDK 與撤銷腳本——以本機 anvil 上的真實 Vault 驗證
 //
 // 只需要 anvil 與 foundry/out 的合約 artifact（forge build 的輸出）；不需要 PostgreSQL、Redis 或 Gateway：
 //   - 部署 MockUSDC 與 Vault（proxy），擁有者的帳戶**沒有 ETH**：撤銷由代送者付 gas（任何人憑簽名都能代送）
@@ -6,7 +6,7 @@
 //   - scripts/provider-verify.js：--allow-delegated 才接受委派簽名，輸出 signer 與委託狀態
 //   - scripts/revoke-mandate.js：--print-typed-data 給任何錢包簽；擁有者的簽名由代送者送出（revokeMandateFor）；
 //     簽名不符不花 gas、已撤銷不重送、沒有 RELAYER_KEY 不送、私鑰不出現在輸出；尚未登記的委託也能撤銷，之後不能再登記
-//   - AC-8：Gateway 不在場，供應商以既有格式的證據包（SettlementItem）自行結算委託憑證；超過額度的項目以原因碼 15 被拒、
+//   - Gateway 不在場，供應商以既有格式的證據包（SettlementItem）自行結算委託憑證；超過額度的項目以原因碼 15 被拒、
 //     SDK 把它標為最終狀態；撤銷界線外的憑證在預檢就被歸類為 MANDATE_REVOKED_BOUND
 
 "use strict";
@@ -186,7 +186,7 @@ test("scripts/provider-verify.js：預設拒絕委派簽名；--allow-delegated 
   assert.deepEqual(await providerVerify({ ...args, payment: bad.payment, allowDelegated: true }), { ok: false, reason: "invalid_user_signature" });
 });
 
-// ── scripts/revoke-mandate.js（AC-11）───────
+// ── scripts/revoke-mandate.js───────
 
 const mandateJson = (m) => ({ owner: m.owner, delegate: m.delegate, maxPerLock: m.maxPerLock.toString(), totalCap: m.totalCap.toString(), validAfter: m.validAfter.toString(), expiresAt: m.expiresAt.toString(), registerBy: m.registerBy.toString(), salt: m.salt });
 let tmpDir;
@@ -264,7 +264,7 @@ test("revoke-mandate：用法與簽名檢查——沒有 RELAYER_KEY 不送；�
   assert.equal(await vault.getMandateRevokedAt(MH), 0n);
 });
 
-test("AC-11 revoke-mandate：擁有者沒有 ETH，任何人憑擁有者的簽名代送 revokeMandateFor；私鑰不出現在輸出；重送不再上鏈", async () => {
+test("revoke-mandate：擁有者沒有 ETH，任何人憑擁有者的簽名代送 revokeMandateFor；私鑰不出現在輸出；重送不再上鏈", async () => {
   assert.equal(await provider.getBalance(owner.address), 0n, "the owner has no ETH");
   const f = writeMandate(M);
   const td = run(["--print-typed-data", "--vault", vaultAddr, "--chain-id", String(chainId), "--mandate", f]).json.typedData;
@@ -297,11 +297,11 @@ test("AC-11 revoke-mandate：擁有者沒有 ETH，任何人憑擁有者的簽�
   // 撤銷之後不能再登記（即使簽名有效、仍在 registerBy 之內）
   const ownerSig = await owner.signTypedData(domain, t.SPENDING_MANDATE_TYPES, t.normalizeMandate(M));
   const delegateSig = await delegate.signTypedData(domain, t.DELEGATE_ACCEPTANCE_TYPES, { mandateHash: MH });
-  // 已登記的委託重送回傳成功（冪等，含已撤銷者；第 4.1 節第 1 步）
+  // 已登記的委託重送回傳成功（冪等，含已撤銷者）
   await vault.registerMandate.staticCall(M, ownerSig, delegateSig);
 });
 
-test("AC-11 revoke-mandate：尚未登記的委託也能撤銷，之後不能登記（擁有者簽了卻不想用的委託可事先作廢）", async () => {
+test("revoke-mandate：尚未登記的委託也能撤銷，之後不能登記（擁有者簽了卻不想用的委託可事先作廢）", async () => {
   const delegate2 = ethers.Wallet.createRandom();
   const m2 = { ...M, delegate: delegate2.address, salt: ethers.id("never-registered") };
   const h2 = t.mandateHash(domain, m2);
@@ -317,7 +317,7 @@ test("AC-11 revoke-mandate：尚未登記的委託也能撤銷，之後不能登
   await assert.rejects(vault.registerMandate.staticCall(m2, ownerSig, delegateSig), /Vault__MandateRevoked/);
 });
 
-// ── 撤銷之後的 SDK 與自行結算（AC-8）──────
+// ── 撤銷之後的 SDK 與自行結算──────
 
 test("撤銷之後：checkOnChain 對撤銷界線內的憑證仍通過、界線外的以 mandate_revoked_bound 拒絕", async () => {
   const revokedAt = await vault.getMandateRevokedAt(MH);
@@ -331,7 +331,7 @@ test("撤銷之後：checkOnChain 對撤銷界線內的憑證仍通過、界線�
   assert.deepEqual(await credential.checkOnChain(provider, vaultAddr, vo), { ok: false, reason: "mandate_revoked_bound" });
 });
 
-test("AC-8 Gateway 不在場：供應商以既有格式的證據包自行結算委託憑證；超過額度的項目被拒（15）並標為最終狀態；撤銷界線外的在預檢歸類為 MANDATE_REVOKED_BOUND", async () => {
+test("Gateway 不在場：供應商以既有格式的證據包自行結算委託憑證；超過額度的項目被拒（15）並標為最終狀態；撤銷界線外的在預檢歸類為 MANDATE_REVOKED_BOUND", async () => {
   const revokedAt = Number(await vault.getMandateRevokedAt(MH));
   // 前三張到期時間相同（head + 600）：撤銷界線內，依序占用 100k、500k、再 500k（超過 totalCap 1M）
   const e1 = await make({ maxCap: 300_000n, report: 100_000n });

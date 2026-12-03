@@ -1,9 +1,9 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 待簽付款的錢包條件（AGENT_APPROVAL_PLAN_2026-12 第 2.3、7 節第 8 點）。純函式，可直接以 node 測試。
+ * 待簽付款的錢包條件。純函式，可直接以 node 測試。
  *
- *   - 只有「用自己的錢包」才能簽：唯讀檢視（?address=）、沒有連線、合約錢包（D12）、連在別的鏈上、沒有釘選的部署位址都不能簽。
+ *   - 只有「用自己的錢包」才能簽：唯讀檢視（?address=）、沒有連線、合約錢包、連在別的鏈上、沒有釘選的部署位址都不能簽。
  *   - Email 錢包（Privy 內嵌）必須已註冊二次確認（MFA）才能核准：沒有 MFA 時 Privy 簽名不要求任何驗證，同一個瀏覽器裡的自動化
  *     可能直接點下 Privy 頁面內的確認鈕。沒註冊就引導註冊（Privy 的 MFA 註冊視窗）。
  *     只檢查「有沒有註冊任何 MFA」：可以使用哪些驗證方式由 Privy 後台的 MFA 設定決定，使用哪一種由使用者決定。
@@ -54,7 +54,7 @@ export function signingBlockReason(input: SigningGateInput): SigningBlockReason 
   if (input.walletStatus !== 'connected' || input.viewMode !== 'wallet') return 'no_wallet'
   if (input.accountKind === 'contract') return 'contract_wallet'
   if (input.expectedChainId === null || input.walletChainId !== input.expectedChainId) return 'wrong_chain'
-  // 內嵌錢包必為 EOA；外部錢包要確認過不是合約錢包（查不到的 unknown 不放行，FP-10）
+  // 內嵌錢包必為 EOA；外部錢包要確認過不是合約錢包（查不到的 unknown 不放行）
   if (!input.isEmbedded && input.accountKind !== 'eoa') return 'kind_unknown'
   if (input.isEmbedded && !input.mfaEnrolled) return 'mfa_required'
   return null

@@ -1,5 +1,5 @@
 // test/integration/anvil-watchdog.js
-// anvil 的看守（第四輪審查 U-1；第五輪審查 V-2）。測試行程被強制結束時（SIGKILL、Windows 的 TerminateProcess）
+// anvil 的看守。測試行程被強制結束時（SIGKILL、Windows 的 TerminateProcess）
 // 任何 hook 都不會執行，所以由這個小行程每 500ms 確認測試行程還在，不在就結束 anvil。Linux、macOS 與 Windows 相同。
 //
 // 用法：node anvil-watchdog.js <測試行程 pid> <anvil 可執行檔> <前置參數 JSON> [anvil 參數…]

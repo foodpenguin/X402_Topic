@@ -2,10 +2,10 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 環境狀態提示（TASK-FE-A1）：設定錯誤、meta 無法取得、鏈不一致、部署不符時說明原因並提供重試。
+ * 環境狀態提示：設定錯誤、meta 無法取得、鏈不一致、部署不符時說明原因並提供重試。
  * 環境不是 ready 時，業務資料查詢不會送出，卡片只顯示佔位符號。
  * 有釘選位址時，Gateway 停機（offline）或不可信（部署不符、鏈不一致、內容無效）都說明哪些鏈上操作仍可使用。
- * 沒有釘選位址時，ready 狀態下揭露「合約位址信任 /meta」這個前提（FP-2）。
+ * 沒有釘選位址時，ready 狀態下揭露「合約位址信任 /meta」這個前提。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { envText } from '@/lang/app'

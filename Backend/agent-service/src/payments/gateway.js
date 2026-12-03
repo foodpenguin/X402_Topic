@@ -1,5 +1,5 @@
 // src/payments/gateway.js
-// 代理服務對 Gateway 的讀取（規劃 §5「代理服務的讀取」）。
+// 代理服務對 Gateway 的讀取。
 //
 // 代理服務和 Gateway 在同一台主機，以 localhost 呼叫它；Gateway 的 TRUST_PROXY=loopback，所以代理服務的請求全部落在同一個
 // 來源桶（ip:127.0.0.1），所有租戶共用一份限流額度。因此：
@@ -9,7 +9,7 @@
 //   - 同時在途的請求數有上限，逾時 10 秒；不是對 Gateway 的壓力測試工具。
 //   - 這個 fetch 只給 Gateway 用（Agent 的 `fetch`，不是 `providerFetch`）：Gateway 在 loopback，不能走 safeFetch。
 // 估算：每個擁有者每 TTL 秒最多一次餘額讀取。以 5 秒 TTL、Gateway 單一來源桶每分鐘數百次計，
-// 同時活躍（每 5 秒內有動作）的擁有者上限約數十位；超過時觸發「另案設計代理服務讀取配額（Gateway 變更）」（TODO）。
+// 同時活躍（每 5 秒內有動作）的擁有者上限約數十位；超過時觸發「另案設計代理服務讀取配額（Gateway 變更）」。
 
 "use strict";
 
@@ -113,9 +113,8 @@ function createCachedGatewayFetch(o = {}) {
 
 /**
  * Gateway 的特定讀取。
- *   - findTicketStatus：某張憑證是否已被取消（規劃 §3.1：裝置鎖定逾時後，先確認前一張 prepare 的憑證已是 CANCELLED，
- *     才能讓別的裝置重新 prepare，不留下沒人管的孤兒憑證）。不經快取。
- *   - getMandates／getMandate／getPolicy：支出委託與政策（AGENT_MANDATE_PLAN §5.3、§6）。公開讀取（D18）。
+ *   - findTicketStatus：某張憑證是否已被取消。不經快取。
+ *   - getMandates／getMandate／getPolicy：支出委託與政策。公開讀取。
  *     短快取（cacheTtlMs，上限 30 秒；預設 5 秒）：自主付款每次呼叫都要讀，不能每次都打 Gateway（單一來源桶，所有租戶共用）。
  *     只快取 200；錯誤與 404 都不快取（一次失敗不能讓之後的呼叫都被擋住或放行）；同一個網址同時多個請求只送一次。
  *     fresh: true 略過快取讀（維護工作與證據用）。

@@ -1,7 +1,7 @@
 // src/config.js
 // 設定：全部來自環境變數，啟動時一次檢查完；不合理的值直接拋錯，不靜默採用預設。
 //
-// 監聽位址固定是 127.0.0.1（不可設定）：對外一律經 Cloudflare Tunnel（規劃 §6.1），
+// 監聽位址固定是 127.0.0.1（不可設定）：對外一律經 Cloudflare Tunnel，
 // 且埠在作業系統臨時埠範圍（49152–65535）之外。
 
 "use strict";
@@ -128,19 +128,19 @@ function loadConfig(env = process.env, opts = {}) {
     masterKeyFile,
     consoleApprovalUrl: approvalUrl.href,
 
-    // 付款層的參數（規劃 §3、§6）
+    // 付款層的參數
     payments: Object.freeze({
       requestTtlSeconds: intEnv(env, "PENDING_REQUEST_TTL_SECONDS", 15 * 60, { min: 60, max: 3600 }), // 待簽請求有效期，預設 15 分鐘
       approvalWaitSeconds: intEnv(env, "APPROVAL_WAIT_SECONDS", 90, { min: 0, max: 180 }), // paid_call 在同一個 POST 內最多等待擁有者簽名的秒數
       keepAliveSeconds: intEnv(env, "SSE_KEEPALIVE_SECONDS", 20, { min: 1, max: 60 }), // 回應串流上的保活間隔，必須遠低於 Cloudflare 的 125 秒
       deviceLockSeconds: intEnv(env, "DEVICE_LOCK_SECONDS", 300, { min: 30, max: 1800 }), // 裝置鎖定到 prepare 完成的期限（含餘裕）
       deliverWindowSeconds: intEnv(env, "DELIVER_WINDOW_SECONDS", 600, { min: 60, max: 1800 }), // 憑證簽發後，交付 SessionKey 的期限
-      maxActivePerFamily: intEnv(env, "MAX_PENDING_PER_FAMILY", 3), // 防疲勞轟炸（規劃 §6.2）
+      maxActivePerFamily: intEnv(env, "MAX_PENDING_PER_FAMILY", 3), // 防疲勞轟炸
       maxActivePerOwner: intEnv(env, "MAX_PENDING_PER_OWNER", 10),
       maxCreatedPerFamilyPerHour: intEnv(env, "MAX_CREATED_PER_FAMILY_PER_HOUR", 20),
       maxCreatedPerOwnerPerHour: intEnv(env, "MAX_CREATED_PER_OWNER_PER_HOUR", 30),
       callTimeoutMs: intEnv(env, "CALL_TIMEOUT_MS", 60_000, { min: 1000, max: 120_000 }), // 對供應商的單次呼叫（持鎖的最長時間）
-      resultRetentionSeconds: intEnv(env, "RESULT_RETENTION_SECONDS", 2 * 3600, { min: 3600 }), // 結果至少保存 1 小時（規劃 §3.2 第 7 步）
+      resultRetentionSeconds: intEnv(env, "RESULT_RETENTION_SECONDS", 2 * 3600, { min: 3600 }), // 結果至少保存 1 小時
       terminalRetentionSeconds: intEnv(env, "REQUEST_RETENTION_SECONDS", 7 * 24 * 3600), // 已結束的請求（不含內容）保留多久才整列刪除
       sessionKeyGraceSeconds: intEnv(env, "SESSION_KEY_GRACE_SECONDS", 900), // 會話金鑰在 expiresAt 加上這個寬限後銷毀（與 Gateway 的 REPORT_GRACE_SECONDS 預設相同）
       maxResultChars: intEnv(env, "MAX_RESULT_CHARS", 100_000, { max: 140_000 }), // 單一工具結果的字元上限（claude.ai 約 150,000）
@@ -155,8 +155,8 @@ function loadConfig(env = process.env, opts = {}) {
       callsPerSession: intEnv(env, "CALLS_PER_SESSION", 10, { max: 1000 }),
       minProviderStake: BigInt(intEnv(env, "MIN_PROVIDER_STAKE", 0, { min: 0 })),
       maxExactAmount: BigInt(intEnv(env, "MAX_EXACT_AMOUNT", 1_000_000)),
-      // 支出委託與自主付款（AGENT_MANDATE_PLAN_2026-12）
-      delegatedTtlSeconds: intEnv(env, "DELEGATED_TTL_SECONDS", 600, { min: 60, max: 900 }), // 委派簽名的憑證有效期（Gateway 上限 900；自主路徑沒有人工簽名的延遲，plan §10 第 2 點）
+      // 支出委託與自主付款
+      delegatedTtlSeconds: intEnv(env, "DELEGATED_TTL_SECONDS", 600, { min: 60, max: 900 }), // 委派簽名的憑證有效期（Gateway 上限 900；自主路徑沒有人工簽名的延遲，所以比人工核准的憑證有效期短）
       mandateCacheTtlMs: intEnv(env, "MANDATE_CACHE_TTL_MS", 5_000, { min: 0, max: 30_000 }), // Gateway 的委託與政策讀取快取（上限 30 秒；緊急停用在這段時間內傳到沿用中的會話，新憑證由 Gateway 立即拒絕）
       mandateRegisterGraceSeconds: intEnv(env, "MANDATE_REGISTER_GRACE_SECONDS", 900, { min: 0, max: 3600 }), // registerBy 之後再等多久才把「從沒登記」的金鑰退役（Indexer 看到鏈上登記要時間）
     }),

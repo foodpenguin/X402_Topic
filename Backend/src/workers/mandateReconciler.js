@@ -1,5 +1,5 @@
 // src/workers/mandateReconciler.js
-// 支出委託的已用額度對帳（AGENT_MANDATE_PLAN_2026-12 第 5.1 節；AC-13、AC-14）
+// 支出委託的已用額度對帳（規格 v3 §5.1）
 //
 // SpendingMandate.used 是鏈上 mandateSpent 的鏡像，只由 Indexer 依 DelegatedSettlementApplied.spentAfter 更新。
 // 這個 worker 用鏈上的值核對它，抓出鏡像與鏈不一致（漏事件、資料庫回溯、處理器缺陷）：
@@ -15,7 +15,7 @@
 //   - 只動委託列，不鎖任何帳戶列（全域鎖順序：憑證列 → 帳戶列 → 委託列 → advisory lock；本 worker 只取委託列，所以不會形成環）。
 //   - 讀不到鏈上值（RPC 錯誤）的委託這一輪略過：未知不等於相符，也不解除任何暫停。
 //
-// 帳本回溯的保護（R4-M-6，AC-13，低優先）：偵測到「鏈上 > 鏡像」，代表 Gateway 的帳本落後鏈（例如還原了舊的 PostgreSQL 備份）。
+// 帳本回溯的保護（低優先）：偵測到「鏈上 > 鏡像」，代表 Gateway 的帳本落後鏈（例如還原了舊的 PostgreSQL 備份）。
 // 已簽發的憑證（供應商手上有，最長到 expiresAt + 4 小時還能結算）在表裡可能不存在，額度占用會低估。為該擁有者開
 // ReconciliationHold(kind = MANDATE_LEDGER_BEHIND)：簽發端見到這個 hold 就不得簽發委託憑證。解除條件有兩個，都要成立：
 // 該擁有者的所有委託這一輪都對帳相符，而且距離最近一次偵測已超過 MAX_MACAROON_TTL + 4 小時（讓未知憑證的結算期限過去）。

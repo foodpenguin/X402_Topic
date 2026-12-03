@@ -1,5 +1,5 @@
 // src/signer/index.js
-// 簽名服務（v3，TASK-BE-13）
+// 簽名服務（v3）
 //
 // 三把金鑰，權限與洩漏後果各不相同，必須分開（config.validate 於所有環境強制檢查）：
 //
@@ -12,7 +12,7 @@
 //                      洩漏只損失其 gas 餘額。
 //
 // 本模組只做簽名，不做業務判斷、不寫資料庫。稽核紀錄由呼叫端在同一個 PG 交易內寫入，
-// 避免「已簽名但稽核寫入失敗」造成補償與回收各退一次（CR-WD-04）。
+// 避免「已簽名但稽核寫入失敗」造成補償與回收各退一次。
 // 不 export 私鑰；日誌不得輸出金鑰或完整簽名以外的秘密。
 
 "use strict";
@@ -26,7 +26,7 @@ let _withdrawWallet = null;
 let _attestationWallet = null;
 let _senderWallet = null;
 
-// 滑動窗告警用的出金簽名累計：放在 Redis（多個 API 行程共享、重啟不歸零；FIX_PLAN BP-6）。
+// 滑動窗告警用的出金簽名累計：放在 Redis（多個 API 行程共享、重啟不歸零）。
 // Redis 不可用時退回行程內的視窗（只影響告警的準確度，不影響出金）
 const _localWindow = [];
 

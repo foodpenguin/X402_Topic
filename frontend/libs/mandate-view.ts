@@ -1,5 +1,5 @@
 /**
- * 支出委託的畫面資料（AGENT_MANDATE_PLAN_2026-12 第 7 節第 4 點）：合併代理服務的清單（`GET /console/mandates`，有委派金鑰與今日次數）
+ * 支出委託的畫面資料：合併代理服務的清單（`GET /console/mandates`，有委派金鑰與今日次數）
  * 與 Gateway 的鏡像（`GET /v1/mandates?owner=`，額度、撤銷、政策）。純函式，不含 React。
  *
  * 狀態：
@@ -137,7 +137,7 @@ export function policyIsEmpty(policy: PolicyDocument | null): boolean | null {
   return policy === null ? null : policy.allowedProviders.length === 0
 }
 
-/** 占用裡回報 0 的比例達到這個百分比就用警示色（規劃第 5.3 節：暫定 50%，實測後調整） */
+/** 占用裡回報 0 的比例達到這個百分比就用警示色（暫定 50%，實測後調整） */
 export const ZERO_REPORT_WARN_PERCENT = 50
 
 export const statusTone = (status: MandateStatus): 'neutral' | 'success' | 'warning' | 'danger' | 'info' =>

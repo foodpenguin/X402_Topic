@@ -1,4 +1,4 @@
-// 獨立審查發現的回歸測試（後端／API 面）
+// 加固項目的回歸測試（後端／API 面）
 //   - 任何人提交的鏈上內容（無效 UTF-8、NUL 字元）不得使 Indexer 停住
 //   - Indexer 停滯時停止簽發與出金
 //   - 限流不能以更換（未經驗證的）地址繞過
@@ -237,7 +237,7 @@ test("啟動核對：錯鏈、錯誤的簽署金鑰或被授權的凍結模組�
     env.config.chain.contracts.dispute = savedVault;
   }
 
-  // 治理把凍結的 Gas 代付角色授予某個地址：Gateway 拒絕啟動（D10）
+  // 治理把凍結的 Gas 代付角色授予某個地址：Gateway 拒絕啟動（規格 v3 §1）
   const vault = env.contracts(env.wallets.owner).vault;
   const role = await env.read.vault.ROLE_PAYMENT_GATEWAY();
   await env.send(vault.setAuthorizedContract(role, env.address("other")));

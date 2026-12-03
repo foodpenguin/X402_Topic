@@ -1,4 +1,4 @@
-// 未送出的出金憑證（F-6）：本機鍵含身分與 withdrawalId，同一帳戶可同時保存多張。
+// 未送出的出金憑證：本機鍵含身分與 withdrawalId，同一帳戶可同時保存多張。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { clearPendingProof, pendingProofKey, readPendingProofs, writePendingProof } from '../pending-withdraw.ts'

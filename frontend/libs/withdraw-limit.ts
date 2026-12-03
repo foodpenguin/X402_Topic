@@ -1,5 +1,5 @@
 /**
- * 出金上限（FE-FIX-06）。純函式，可直接以 node 測試。
+ * 出金上限。純函式，可直接以 node 測試。
  *
  * Gateway 簽出出金憑證前檢查兩個上限（Backend/src/api/services/withdrawService.js）：
  *   1. 帳本：可用 − 爭議保留（ledger.spendable）；不足回 INSUFFICIENT_BALANCE

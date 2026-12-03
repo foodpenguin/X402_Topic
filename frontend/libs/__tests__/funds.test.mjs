@@ -127,7 +127,7 @@ test('結算證據：只接受 x402-evidence-v3；證據包原樣保留；nextCu
   const parsed = parseEvidencePage(body)
   assert.equal(parsed.data[0].evidence, body.data[0].evidence)
   assert.equal(parsed.data[0].onChainStatus, 'QUEUED')
-  // N-10：不再有「下載時原樣寫入」卻沒人使用的 raw 欄位
+  // 不再有「下載時原樣寫入」卻沒人使用的 raw 欄位
   assert.equal('raw' in parsed, false)
   assert.equal(parsed.nextCursor, undefined)
   assert.equal(parseEvidencePage({ ...body, nextCursor: null }).nextCursor, null)

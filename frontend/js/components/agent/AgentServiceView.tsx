@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * Claude 代理設定頁（規劃第 7 節）：登入代理服務（SIWE）、連接器網址、白名單、支出委託（自主付款額度）、已連線的客戶端與撤銷、推播通知。
+ * Claude 代理設定頁：登入代理服務（SIWE）、連接器網址、白名單、支出委託（自主付款額度）、已連線的客戶端與撤銷、推播通知。
  * 付款核准與憑證證據在待簽付款頁（/approvals）。
  */
 import AgentLoginCard, { AgentDisabledNotice } from '@/js/components/agent/AgentLoginCard'

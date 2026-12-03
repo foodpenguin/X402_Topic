@@ -1,5 +1,5 @@
 // src/core/alerts.js
-// 告警的送出（FIX_PLAN BP-6）。
+// 告警的送出。
 //
 // 各模組照舊把 level: "alert" 的事件寫成一行 JSON 日誌；這裡另外把它送到 ALERT_WEBHOOK_URL（選填），
 // 同一類事件每 ALERT_THROTTLE_SECONDS（預設 300）秒最多送一次，避免同一個問題洗版。未設定時只有日誌。

@@ -99,7 +99,7 @@ function errorHandler(err, req, res, _next) {
  * 所有租戶的代理服務請求都落在同一個 ip:127.0.0.1 桶。其餘來源不變，所以不給任何外部來源特權（與「無須許可」不衝突）；
  * 真正限制濫用的是驗簽後以簽名者（每份委託一把委派金鑰）為鍵的桶與 Gateway 政策的每小時簽發張數，不是 IP 桶。
  * IP 取自 req.ip —— 只有設定 TRUST_PROXY 時才會採信 X-Forwarded-For。
- * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 503，避免在沒有濫用防護下簽發。
+ * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 REDIS_UNAVAILABLE（HTTP 500），避免在沒有濫用防護下簽發。
  */
 function rateLimit(routeId, options = {}) {
   return async (req, res, next) => {

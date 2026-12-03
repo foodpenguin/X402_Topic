@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/revoke-mandate.js
 // 撤銷支出委託（SpendingMandate）— 擁有者側的退路：**不需要 Gateway、代理服務，也不需要擁有者有 ETH**
-// （AGENT_MANDATE_PLAN_2026-12 第 7.5 節、AC-11；協議規格 v3 §5）
+// （；協議規格 v3 §5）
 //
 // 擁有者用任何錢包對 RevokeMandate 的 typed data 簽名（見 --print-typed-data），任何人憑這份簽名呼叫
 // Vault.revokeMandateFor(mandate, ownerSig)：由「代送者」付 gas。撤銷之後 Gateway 不再附署新的委託憑證，

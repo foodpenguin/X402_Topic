@@ -3,7 +3,7 @@ import { t } from '@/libs/i18n'
  * 經來源鏈 SourceRouter 的跨鏈入金（規格 v3 §13.2 免 gas 燒毀、§14 跨鏈 Zap）的核對。純函式，可直接以 node 測試。
  *
  * 燒毀的受益人、Circle 費用上限與 finality 由使用者的簽名或交易決定，送出後不能更改，所以送出前逐項核對 Gateway 提供的條件：
- *   - Router 要等於建置時釘選的值（N-11）：假 Router 一樣能回報真的 USDC 與 Solver。
+ *   - Router 要等於建置時釘選的值：假 Router 一樣能回報真的 USDC 與 Solver。
  *   - Router 在鏈上回報的 USDC、TokenMessenger、目標 domain 與 Solver，要等於已通過核對的跨鏈設定。
  *   - finality 依使用者選的方式決定；Circle 費用上限不得超過燒毀金額的 0.25%（BURN_MAX_FEE_BPS），
  *     Gateway 被入侵時不能把上限調高來吃掉入金。

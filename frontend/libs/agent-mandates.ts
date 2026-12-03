@@ -1,5 +1,5 @@
 /**
- * 代理服務（Backend/agent-service）的支出委託 API 型別（AGENT_MANDATE_PLAN_2026-12 第 6、7 節）。
+ * 代理服務（Backend/agent-service）的支出委託 API 型別。
  * 只有型別；解析函式與客戶端方法在 libs/agent-service.ts（它們需要 AgentServiceError）。
  *
  *   POST /console/mandates/prepare        產生新的委派金鑰、簽 DelegateAcceptance，回傳候選委託（主控台核對後才請錢包簽名）

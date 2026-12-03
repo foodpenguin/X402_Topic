@@ -48,7 +48,7 @@ test('憑證狀態：協議定義的值有對應文字，未知值顯示為未�
   assert.equal(ticketStatusInfo('SOMETHING_NEW').label, '未知')
 })
 
-test('上鏈狀態：0 元結算不上鏈（D15），未知值顯示為未知', () => {
+test('上鏈狀態：0 元結算不上鏈，未知值顯示為未知', () => {
   assert.equal(onChainStatusInfo({ status: 'SETTLED', onChainStatus: 'NONE', actualAmount: '0' }).label, '不需上鏈')
   assert.equal(onChainStatusInfo({ status: 'LOCKED', onChainStatus: 'NONE', actualAmount: null }).label, '尚未結算')
   assert.equal(onChainStatusInfo({ status: 'SETTLED', onChainStatus: 'QUEUED', actualAmount: '1' }).label, '等待上鏈')

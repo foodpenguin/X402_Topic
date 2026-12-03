@@ -7,7 +7,7 @@ import {Vault} from "../../src/Vault.sol";
 import {X402Types} from "../../src/lib/X402Types.sol";
 
 /**
- * @dev 支出委託測試的共用輔助（AGENT_MANDATE_PLAN §4）。
+ * @dev 支出委託測試的共用輔助（規格 v3 §5.1）。
  *      簽名 digest 一律在這裡獨立組出（不使用 X402Types 的委託函式），讓測試能發現合約與 library 一起寫錯的情況；
  *      跨語言的固定向量另在 X402TypesVector.t.sol。
  */

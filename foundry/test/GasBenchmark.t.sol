@@ -15,7 +15,7 @@ import {X402Types} from "../src/lib/X402Types.sol";
  *   distinct     每一筆都是不同的使用者與供應商（每筆都要讀寫冷的儲存槽，供應商餘額由 0 變為非 0：最差情況）
  * 實際的批次介於兩者之間。
  *
- * 委派簽名（支出委託，AGENT_MANDATE_PLAN §4.7）另以 GASBENCH_DELEGATED 列量測（欄位相同；刻意不用 GASBENCH 前綴，
+ * 委派簽名（支出委託，規格 v3 §5.1）另以 GASBENCH_DELEGATED 列量測（欄位相同；刻意不用 GASBENCH 前綴，
  * 避免影響既有的 exp3-gas.js 解析）：
  *   dsame        整批是同一份委託（委託與已用額度的儲存槽在第一筆之後是暖的）
  *   ddistinct    每一筆都是不同的擁有者、委派金鑰與委託（最差情況：每筆多 5 次冷讀、1 次由 0 變非 0 的寫入與 1 個事件）

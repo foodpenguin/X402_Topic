@@ -1,5 +1,5 @@
 // test/unit/mandate-vector.test.js
-// 支出委託（AGENT_MANDATE_PLAN_2026-12 第 3 節）的跨語言 EIP-712 向量：SpendingMandate、DelegateAcceptance、RevokeMandate。
+// 支出委託的跨語言 EIP-712 向量：SpendingMandate、DelegateAcceptance、RevokeMandate。
 //
 // 期望值與 foundry 的 Solidity 向量測試使用同一組輸入（沿用 eip712-vector.test.js 的 domain A：
 // verifyingContract = 0x…a1、chainId = 11155111），兩邊各自斷言；常數是寫死的，不是由被測程式碼算出來的。

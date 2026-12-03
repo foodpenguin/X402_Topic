@@ -190,7 +190,7 @@ async function _serializeMany(prisma, rows) {
         crossChainDepositId: r.txHash ? crossByTx.get(`${r.chainId}:${r.txHash}`) || null : null,
       };
     } else if (r.kind === KIND.EXACT) {
-      // x402 exact（D23）：款項從付款人直接轉給 payTo（beneficiary），不經過 Vault，與帳本無關
+      // x402 exact：款項從付款人直接轉給 payTo（beneficiary），不經過 Vault，與帳本無關
       out.exact = { payTo: r.beneficiary };
     } else if (gasless.isMandateKind(r.kind)) {
       // 支出委託的登記／撤銷代送：沒有資金效果（amount 只是資料表必填的佔位值 1，fee 恆為 0）；mandateHash 在 authNonce
@@ -305,7 +305,7 @@ async function _submitTransfer(kind, body, requestId) {
     nonce = gasless.depositNonce({ beneficiary, fee, feeRecipient, salt });
   }
 
-  // 簽名必須出自 from（EOA；D12）。簽名涵蓋 Router 位址、金額、期限與上面算出的 nonce
+  // 簽名必須出自 from（EOA）。簽名涵蓋 Router 位址、金額、期限與上面算出的 nonce
   let sig;
   let recovered;
   try {
@@ -341,7 +341,7 @@ async function _submitTransfer(kind, body, requestId) {
   if (balance < amount) throw new ApiError("INSUFFICIENT_WALLET_BALANCE", undefined, { balance: balance.toString() });
 
   if (existing) {
-    // 重新排入與新的請求走同一條檢查（FIX_PLAN B-10）：同一帳戶串行化，且不得超過排隊上限
+    // 重新排入與新的請求走同一條檢查：同一帳戶串行化，且不得超過排隊上限
     const count = await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))`, `relay:${from}`);
       const pending = await tx.relayRequest.count({ where: { account: from, kind: { notIn: [KIND.EXACT, ...gasless.MANDATE_KINDS] }, status: { in: PENDING } } }); // x402 exact（src/x402/exact.js）與委託代送（src/api/services/mandateService.js）另計
@@ -420,7 +420,7 @@ async function enqueueWithdraw(tx, w, consent, requestId) {
     throw new ApiError("RELAY_LIMIT_REACHED", "Free relayed withdrawals for this account are used up for today; request the proof without relay and send it yourself");
   }
   // 全部帳戶合計的上限：免費代送花的是 Gateway 的 gas，帳戶可以無限建立。
-  // 以每日一列的計數原子遞增（FIX_PLAN B-9）：呼叫端只鎖了這個帳戶的列，不同帳戶並行時「先數再建」會一起通過
+  // 以每日一列的計數原子遞增：呼叫端只鎖了這個帳戶的列，不同帳戶並行時「先數再建」會一起通過
   const day = utcDay(new Date());
   if (!(await takeBudget(tx, w.chainId, KIND.WITHDRAW, day, config.gasless.withdrawGlobalDailyLimit))) {
     throw new ApiError("RELAY_LIMIT_REACHED", "The free relay budget of this gateway is used up for today; request the proof without relay and send it yourself");
@@ -480,10 +480,10 @@ async function takeBudget(tx, chainId, kind, day, limit) {
 /**
  * 請求最後沒有上鏈（FAILED、EXPIRED、CANCELLED）時退回名額；以 budgetRefunded 保證只退一次。
  * 必須與把請求改成終態的更新在同一個 PG 交易內呼叫。是否「沒有上鏈」由呼叫端判斷（gaslessRelayer.finish：
- * 有交易被打包或結果未判明時不呼叫；審查 R-4）；這裡另外拒絕已標記 gasSpent 的請求，作為第二道保護。
+ * 有交易被打包或結果未判明時不呼叫）；這裡另外拒絕已標記 gasSpent 的請求，作為第二道保護。
  */
 async function refundBudget(tx, r) {
-  // 有每日名額的種類：免費代送出金、x402 exact（D23；Gateway 付 gas）、委託的登記與撤銷代送
+  // 有每日名額的種類：免費代送出金、x402 exact（Gateway 付 gas）、委託的登記與撤銷代送
   if (r.kind !== KIND.WITHDRAW && r.kind !== KIND.EXACT && !gasless.isMandateKind(r.kind)) return false;
   const flagged = await tx.relayRequest.updateMany({ where: { id: r.id, budgetRefunded: false, gasSpent: false, budgetDay: { not: null } }, data: { budgetRefunded: true } });
   if (flagged.count !== 1) return false;

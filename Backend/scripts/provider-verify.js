@@ -8,10 +8,10 @@
 // 用法：
 //   node scripts/provider-verify.js --rpc <url> --payment <payload.json> --provider <address> [--min-cap <最小單位>] [--allow-delegated]
 //
-// 委派簽名的憑證（支出委託，AGENT_MANDATE_PLAN_2026-12 §5.4）：LockAuthorization 不是擁有者（auth.user）而是 Vault 上登記的委派金鑰簽的。
+// 委派簽名的憑證（支出委託，規格 v3 §5.1）：LockAuthorization 不是擁有者（auth.user）而是 Vault 上登記的委派金鑰簽的。
 // 預設一律拒絕（invalid_user_signature，與沒有委託功能時相同，這是破壞性變更的保守預設）；供應商宣告 delegatedSigners 之後加 --allow-delegated：
 // 還原簽名者後讀鏈確認它是已登記的委派金鑰，並依合約相同的規則檢查委託（擁有者、單張上限、期限、撤銷界線、剩餘額度）。
-// 這是輔助判斷：額度與撤銷在驗證之後仍可能改變，真正的保證是 Gateway 的附署；結算失敗的損失依 D22 由供應商承擔。
+// 這是輔助判斷：額度與撤銷在驗證之後仍可能改變，真正的保證是 Gateway 的附署；結算失敗的損失由供應商承擔。
 //
 // 輸出 JSON：{ ok, reason?, payer, signer, delegated, macaroonId, maxCap, expiresAt, attester, alreadySettled, mandate? }
 //   payer 是 auth.user（被扣款的帳戶）；signer 是還原出的簽名者；mandate（只有委派簽名時）= { hash, owner, remaining, revokedAt, notYetValid }

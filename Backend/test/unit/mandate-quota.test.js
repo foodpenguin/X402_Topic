@@ -1,5 +1,5 @@
 // test/unit/mandate-quota.test.js
-// 支出委託的額度（AGENT_MANDATE_PLAN 第 5.1 節）：used／open／remaining 的算法與簽發條件。
+// 支出委託的額度：used／open／remaining 的算法與簽發條件。
 // 純函式與 SQL 的參數／結果轉換；SQL 本身的語意（哪些憑證狀態計入 open）由 test/integration/mandate-gateway.test.js 以真實 PostgreSQL 驗證。
 
 "use strict";

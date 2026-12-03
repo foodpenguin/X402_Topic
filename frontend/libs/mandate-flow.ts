@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 支出委託的主控台流程（AGENT_MANDATE_PLAN_2026-12 第 7 節）。不含 React；代理服務、Gateway、錢包與時間都由 deps 注入，
+ * 支出委託的主控台流程。不含 React；代理服務、Gateway、錢包與時間都由 deps 注入，
  * 可直接以 node 測試。三個流程：
  *
  *   createMandate   prepare → 核對 → 錢包簽 SpendingMandate → Gateway 登記 → 等代送確認 → 等 Gateway 鏡像登記完成

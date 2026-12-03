@@ -3,8 +3,8 @@
 //
 // 兩種用途：
 //   ReceiveWithAuthorization   Gasless 入金與跨鏈燒毀（規格 v3 §13）：收款人是 Router 合約，nonce 由 Router 依條件重算
-//   TransferWithAuthorization  x402 標準 `exact` scheme（D23）：收款人是 payTo，nonce 是隨機的 32 bytes
-// 兩者欄位相同、型別名稱不同，簽名不能互相冒用。只支援 EOA 簽名（D12）。
+//   TransferWithAuthorization  x402 標準 `exact` scheme：收款人是 payTo，nonce 是隨機的 32 bytes
+// 兩者欄位相同、型別名稱不同，簽名不能互相冒用。只支援 EOA 簽名。
 
 "use strict";
 

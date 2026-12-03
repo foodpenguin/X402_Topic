@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 帳戶餘額（GET /user/{addr}/balance；TASK-FE-A4）。
+ * 帳戶餘額（GET /user/{addr}/balance）。
  *
  * 帳本分桶（規格 v3 §7）：鏈上餘額 = 可用 + 圈存 + 已消費待上鏈 + 待出金。
  * 可用餘額才能取得新憑證或出金；鏈上餘額要等 Indexer 依 safe 區塊同步後才會反映入金。

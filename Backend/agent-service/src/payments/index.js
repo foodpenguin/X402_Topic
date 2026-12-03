@@ -11,7 +11,7 @@ const { createMandateManager } = require("./mandates");
 const { createMemoryRateLimiter } = require("../http/rateLimit");
 
 /**
- * 包裝身分層的 repository：撤銷授權家族時，立刻停用它綁定的會話、銷毀會話金鑰、取消它的待簽請求（AC-2）。
+ * 包裝身分層的 repository：撤銷授權家族時，立刻停用它綁定的會話、銷毀會話金鑰、取消它的待簽請求。
  * 掛鉤失敗不影響撤銷本身（撤銷一定要成功），定期對帳（service.reconcileFamilies）是後盾。
  */
 function hookRevocations(repo, onRevoked, log = console.error) {

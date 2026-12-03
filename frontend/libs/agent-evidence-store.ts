@@ -2,10 +2,10 @@ import { AGENT_EVIDENCE_VERSION, AGENT_EVIDENCE_VERSION_V2, evidenceBundleHash, 
 import type { AgentCredentialInfo } from '@/libs/agent-service'
 
 /**
- * 代理服務的證據，同步到瀏覽器本機並匯出（AGENT_APPROVAL_PLAN_2026-12.md §6.5「擁有者取得證據的方式」、AC-8 的前端部分）。
+ * 代理服務的證據，同步到瀏覽器本機並匯出。
  *
  * 為什麼存在瀏覽器：爭議時擁有者要出示 SessionKey 授權、Voucher 與供應商簽的 Receipt；這些在代理服務（營運方）那裡，
- * 但營運方可能不在線上或不配合（AGENTS.md「降低信任依賴」）。主控台開啟時把證據抄一份到 IndexedDB，並提示匯出成檔案。
+ * 但營運方可能不在線上或不配合（降低對營運方的信任依賴）。主控台開啟時把證據抄一份到 IndexedDB，並提示匯出成檔案。
  *
  * 規則：
  *   - 以憑證編號（macaroonId）為鍵，**只增不刪**：這個模組沒有任何刪除的介面。

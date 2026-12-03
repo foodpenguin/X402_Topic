@@ -1,7 +1,7 @@
 // test/unit/agent-quote.test.js
 // sdk/agent 的三項小改動（quote、ledger、receiptsOf）。單元測試：不需要資料庫、Redis 或鏈。
 // 402 的供應商與 Gateway 的餘額端點是真實的 HTTP 伺服器；鏈上的部分（init 讀 Vault）以預先填好的 init 結果代替，
-// 真實的鏈與 Gateway 由 examples/agent-mcp 的整合測試驗證。
+// 真實的鏈與 Gateway 由 test/integration/x05-agent-loop.test.js 驗證。
 //
 //   - quote：回傳價格與付款條件；價格超過政策時不拋錯（withinPolicy: false）；收款人、Vault 等核對不放寬
 //   - call()／_openSession 仍沿用原本會拋 PRICE_ABOVE_POLICY 的路徑，錯誤訊息不變
@@ -116,7 +116,7 @@ test("quote：收款人、Vault、付款方式、非 402 的核對不放寬，�
   await assert.rejects(agent.quote(provider(), "/x"), code("PAYEE_MISMATCH"));
   behavior = { requirements: () => requirements({ vault: USDC }) };
   await assert.rejects(agent.quote(provider(), "/x"), code("VAULT_MISMATCH"));
-  // 只接受 x402 標準 exact 的供應商：quote 不改用 exact（那是 call()／payExact 依政策決定的事），以 EXACT_ONLY 告知（D23）
+  // 只接受 x402 標準 exact 的供應商：quote 不改用 exact（那是 call()／payExact 依政策決定的事），以 EXACT_ONLY 告知
   behavior = { requirements: () => requirements({ accepted: { scheme: "exact" } }) };
   await assert.rejects(agent.quote(provider(), "/x"), code("EXACT_ONLY"));
   behavior = { requirements: () => requirements({ accepted: { scheme: "upto" } }) };

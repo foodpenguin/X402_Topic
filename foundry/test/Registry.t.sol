@@ -9,8 +9,8 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
 
 /**
  * @dev 回歸對應：
- *   CR-REG-02 → test_CR_REG_02_*   爭議窗口內不能取回質押
- *   CR-REG-03 → test_CR_REG_03_*   冷卻期內不能重新啟用
+ *   test_CR_REG_02_*   爭議窗口內不能取回質押
+ *   test_CR_REG_03_*   冷卻期內不能重新啟用
  */
 contract RegistryTest is TestSetup {
     bytes32 constant M1 = keccak256("m1");

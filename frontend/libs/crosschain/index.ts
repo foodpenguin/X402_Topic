@@ -304,7 +304,7 @@ export function sourceFeeSource(config: Extract<CrossChainConfig, { enabled: tru
   return null
 }
 
-// ── 自行送出入帳交易（Gateway 停機時的退路；FIX_PLAN FP-3、N-8）────────────────
+// ── 自行送出入帳交易（Gateway 停機時的退路；）────────────────
 
 const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/
 
@@ -377,7 +377,7 @@ export type SelfSettleTxHash =
 
 /**
  * 決定要用哪一筆來源鏈交易：手動輸入（有填就以它為準，格式錯誤即報錯）→ Gateway 的入金紀錄 →
- * 本頁剛送出的交易 → 本機（localStorage，libs/pending-store.ts）保存的雜湊（N-8：Gateway 停機後重新整理或關掉分頁再回來，入金紀錄拿不到時仍可接續）。
+ * 本頁剛送出的交易 → 本機（localStorage，libs/pending-store.ts）保存的雜湊（Gateway 停機後重新整理或關掉分頁再回來，入金紀錄拿不到時仍可接續）。
  */
 export function selfSettleTxHash(args: { manual: string; deposit: string | null; flow: string | null; session: string | null }): SelfSettleTxHash {
   if (args.manual.trim() !== '') {

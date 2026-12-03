@@ -1,5 +1,5 @@
 // test/unit/mandate-settlement-poster.test.js
-// settlementPoster 的委託憑證預檢（AGENT_MANDATE_PLAN_2026-12 第 5.6 節；AC-7）：
+// settlementPoster 的委託憑證預檢：
 //   模擬被拒時讀鏈上委託狀態，以共用的 classifyDelegated 歸類成 11～16，記入 lastRejectReason，不再一律記 0；
 //   永久原因告警一次、之後排除出批次；13 是暫時原因，info 等級、每輪重試。
 // 單元測試：鏈與資料庫以替身代替（真實結算見 test/integration/m01-mandate-indexer.test.js）。

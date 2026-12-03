@@ -3,7 +3,7 @@
 import { t, lazy } from '@/libs/i18n'
 import DocsLayout from '@/js/components/docs/DocsLayout'
 
-/** 更新紀錄。依據：git 歷史、TODO.md §13～§15、IMPLEMENTATION_PROGRESS.md 的各階段交付紀錄。 */
+/** 更新紀錄。依據：git 歷史。 */
 const ENTRIES = lazy(() => ([
   {
     date: '2026-11-08',
@@ -91,7 +91,7 @@ const ENTRIES = lazy(() => ([
   {
     date: '2026-10-03',
     title: t("完整審查與實作決策"),
-    items: [t("後端與合約完整審查，採納 D1～D22 的實作方向")],
+    items: [t("後端與合約完整審查，確定結算、爭議與 Exit 的實作方向")],
   },
   {
     date: '2026-07-21',

@@ -1,15 +1,15 @@
 // src/payments/mandates.js
-// 支出委託的管理與「能不能自主付款」的判斷（AGENT_MANDATE_PLAN_2026-12 §2、§5.3、§6；共用契約 phase3-contract §1～§4）。
+// 支出委託的管理與「能不能自主付款」的判斷。
 //
 //   prepare   產生新的委派金鑰（每份委託一把、永不重用）、算 mandateHash、以委派金鑰簽 DelegateAcceptance、金鑰信封加密存放。
 //             擁有者在主控台簽 SpendingMandate、登記（Gateway 代送或自己送）之後，服務才看得到它已登記（ACTIVE）。
 //   list／retire／runMaintenance   狀態：PREPARED → ACTIVE → RETIRED。退役同一個更新清掉密文；撤銷、到期、沒登記時自己退役。
 //   evaluate  自主付款的資格檢查（paidCall 用）：全部通過才發出「資格憑據」（eligibility.js），agentFactory.forMandate 憑它才解密金鑰。
-//   reuseGate 沿用已開的委託會話之前的檢查（緊急停用要立即生效，AC-5）。
+//   reuseGate 沿用已開的委託會話之前的檢查（緊急停用要立即生效）。
 //
 // 資料來源：委託狀態與額度來自 Gateway（GET /mandates、/mandates/{hash}，Indexer 的鏡像；短快取）；政策來自 Gateway（GET /policies/{hash}），
 // 服務自己驗擁有者簽名與 policyHash（不信 Gateway 回傳的文件），不保存另一份。
-// 不處理 exact：agent.exactHosts 不用於自主付款（委派金鑰簽不出擁有者的 EIP-3009，plan §2 第 9 點、§6.4）；pay_x402 一律要擁有者逐張簽名。
+// 不處理 exact：agent.exactHosts 不用於自主付款（委派金鑰簽不出擁有者的 EIP-3009）；pay_x402 一律要擁有者逐張簽名。
 
 "use strict";
 
@@ -70,7 +70,7 @@ function createMandateManager(deps) {
   // 建立（prepare）、列表、丟棄
   // ---------------------------------------------------------------------------
 
-  /** 驗證 prepare 的輸入（契約 §1）。第一個不符的欄位就是 error_description 的開頭 */
+  /** 驗證 prepare 的輸入。第一個不符的欄位就是 error_description 的開頭 */
   function validatePrepare(body) {
     if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("body", "必須是 JSON 物件");
     const maxPerLock = parseAmountField(body.maxPerLock, "maxPerLock");
@@ -89,7 +89,7 @@ function createMandateManager(deps) {
   }
 
   /**
-   * 契約 §1：產生新的委派金鑰、算 mandateHash、簽 DelegateAcceptance、金鑰信封加密存放。擁有者來自主控台工作階段，不來自 body。
+   * 產生新的委派金鑰、算 mandateHash、簽 DelegateAcceptance、金鑰信封加密存放。擁有者來自主控台工作階段，不來自 body。
    * 回傳（201）{ mandate, mandateHash, delegateSignature }；前端必須自己重算 mandateHash、核對 owner 與委派簽名，才請錢包簽名。
    */
   async function prepare(ownerAddress, body) {
@@ -128,7 +128,7 @@ function createMandateManager(deps) {
     return { mandate, mandateHash, delegateSignature };
   }
 
-  /** 一列 DelegateKey → 契約 §2 的項目 */
+  /** 一列 DelegateKey → 列表回傳的項目 */
   async function viewOf(row, day) {
     return {
       mandateHash: row.mandateHash,
@@ -143,7 +143,7 @@ function createMandateManager(deps) {
     };
   }
 
-  /** 契約 §2：新的在前，最多 50 筆。先與 Gateway 同步狀態（讀失敗不影響列表，只是狀態可能慢一輪） */
+  /** 列表：新的在前，最多 50 筆。先與 Gateway 同步狀態（讀失敗不影響列表，只是狀態可能慢一輪） */
   async function list(ownerAddress) {
     const owner = lower(ownerAddress);
     try {
@@ -159,7 +159,7 @@ function createMandateManager(deps) {
   }
 
   /**
-   * 契約 §3：永久丟棄委派金鑰（RETIRED、清除密文），並停用它綁定的會話。冪等。
+   * 永久丟棄委派金鑰（RETIRED、清除密文），並停用它綁定的會話。冪等。
    * 不在鏈上撤銷（那是擁有者的錢包交易）。別人的或不存在的一律 404。
    */
   async function retire(ownerAddress, hash, reason = "owner_retired") {
@@ -372,7 +372,7 @@ function createMandateManager(deps) {
   }
 
   /**
-   * 沿用已開的委託會話之前的檢查（每次呼叫，快取最多 mandateCacheTtlMs；緊急停用要在下一次呼叫就生效，AC-5）：
+   * 沿用已開的委託會話之前的檢查（每次呼叫，快取最多 mandateCacheTtlMs；緊急停用要在下一次呼叫就生效）：
    * 客戶端仍是自主的、委託沒被撤銷／暫停／到期、政策仍有效而且供應商仍在允許清單、單價沒有超過政策上限、委託的金鑰還是 ACTIVE。
    * @returns {Promise<{ ok: true, maxCallsPerDay: number, remaining: string|null } | { ok: false, reason: string, retire: boolean }>}
    *   retire：確定不能再用（停用會話）；false 表示只是現在無法確認（Gateway 讀不到），保留會話但這次不付款

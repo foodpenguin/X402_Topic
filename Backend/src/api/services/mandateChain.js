@@ -3,7 +3,7 @@
 //
 // 與 src/chain 相同的約定：任何錯誤或逾時都回傳 null（未知），呼叫端依 fail-closed 處理（簽發：mandate_status_unavailable；登記：chain_unavailable）。
 //
-// D20 的例外：Indexer 以 safe 區塊鏡像帳本，但「撤銷狀態」在簽發前以 **latest** 區塊讀取（AGENT_MANDATE_PLAN 第 5.2 節第 1 點）。
+// Indexer 使用 safe 區塊的例外：Indexer 以 safe 區塊鏡像帳本，但「撤銷狀態」在簽發前以 **latest** 區塊讀取（規格 v3 §5.1）。
 // 這是只會拒絕的讀取，不是帳本來源：讀到已撤銷就拒絕簽發；latest 讀到的撤銷若被重組掉，最壞只是多拒絕一次（可重試），
 // 不會多簽發。交易期間撤銷才落地的情況，由合約的 REVOKE_GRACE 涵蓋（鏈上保證的界線不依賴 Gateway 是否即時看到撤銷）。
 

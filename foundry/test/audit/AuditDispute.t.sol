@@ -9,18 +9,17 @@ import {X402Types} from "../../src/lib/X402Types.sol";
 
 /**
  * @title AuditDispute
- * @dev AI 審查報告（20261203-110609）中 Dispute／Vault 爭議退款／結算與保留額 相關發現的回歸測試。
+ * @dev Dispute、Vault 爭議退款、結算與保留額的回歸測試。
  *
- * 這個檔案原本是 PoC（證明舊行為）；合約修正後改成驗證「修正後」的行為
- * （分類與決策見 AUDIT_TRIAGE_2026-12-03.md：已修 #1 #4 #5 #10；#6 接受並於規格揭露；其餘為設計如此或另案）。
+ * 這個檔案原本是 PoC（證明舊行為）；合約修正後改成驗證「修正後」的行為。
  *
- * 命名：test_F<編號>_*（F1 = 發現 #1 ...）；lead 以 test_LEAD_* 命名。
- *   #1  補償動用質押須等「沒有進行中爭議，且最後一筆結算的爭議窗口已過」；餘額部分只付可用餘額，立即支付
- *   #4  Vault.executeDisputeRefund 只付可用餘額（扣除保留額），不動用其他爭議的保留額
- *   #5  Dispute._close 結案時一併支付已證明的雙簽補償（供應商來不及先解質押）
- *   #6  未修（接受）：autoResolve 仍可能由質押支付（但先付可用餘額，不再碰其他爭議的保留額）
- *   #10 _owed 不再溢位
- *   #13 已修（罰沒為 0 不標記）；#7 #11 #12 與 lead：設計如此或未修，行為描述見各測試
+ * 命名：test_F<編號>_*，編號只是本檔內的序號（下方清單與各測試註解使用同一組編號）；lead 以 test_LEAD_* 命名。
+ *   F1  補償動用質押須等「沒有進行中爭議，且最後一筆結算的爭議窗口已過」；餘額部分只付可用餘額，立即支付
+ *   F4  Vault.executeDisputeRefund 只付可用餘額（扣除保留額），不動用其他爭議的保留額
+ *   F5  Dispute._close 結案時一併支付已證明的雙簽補償（供應商來不及先解質押）
+ *   F6  未修（接受）：autoResolve 仍可能由質押支付（但先付可用餘額，不再碰其他爭議的保留額）
+ *   F10 _owed 不再溢位
+ *   F13 已修（罰沒為 0 不標記）；F7 F11 F12 與 lead：設計如此，行為描述見各測試
  * 仍然通過、描述設計行為的測試（F4_pure…、F6_…_fixWouldDeadlock、F7、F11、LEAD）維持原樣。
  *
  * 共同的角色：
@@ -115,7 +114,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #1 自我舉證雙簽（已修）：質押補償延後，餘額補償只付可用餘額
+    // F1 自我舉證雙簽（已修）：質押補償延後，餘額補償只付可用餘額
     // ════════════════════════════════════════════
 
     /// @dev 攻擊前提：P 控制付款人 acc（acc 的資金是自己的），洗一筆 1030（= 保留 30 + 質押 1000）後自報雙簽，
@@ -195,7 +194,7 @@ contract AuditDisputeTest is TestSetup {
         assertEq(d.unpaid, 0, "V is paid in full");
     }
 
-    /// @dev 報告建議的修法（_activeDisputeCount == 0 才補償）擋不住：V 的爭議窗口還沒開（72 小時內）時，
+    /// @dev 另一種修法（_activeDisputeCount == 0 才補償）擋不住：V 的爭議窗口還沒開（72 小時內）時，
     ///      P 沒有任何進行中的爭議。現在多了「最後一筆結算的窗口已過」的條件：質押不動用，V 之後開爭議仍領得到。
     function test_F1_noActiveDisputeYet_stillDeferredWithinWindow_victimStillPaid() public {
         _settle(M1, 50e6, 40e6);                       // V 付 P 40，尚未開爭議
@@ -228,7 +227,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #4 executeDisputeRefund 不看 _reserved（只在雙簽補償路徑上實際越過保留額）
+    // F4 executeDisputeRefund 不看 _reserved（只在雙簽補償路徑上實際越過保留額）
     // ════════════════════════════════════════════
 
     /// @dev 誠實情境：對另一憑證（M2）的雙簽補償，不再把餘額付到低於「另一筆爭議的保留額」。
@@ -330,7 +329,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #5 爭議結案時一併支付雙簽補償（已修）：供應商來不及在領取前解質押
+    // F5 爭議結案時一併支付雙簽補償（已修）：供應商來不及在領取前解質押
     // ════════════════════════════════════════════
 
     /// @dev 爭議進行中舉證雙簽 → 補償延後；爭議逾時結案（P 自己觸發）時，同一筆交易內補償先由釋放後的餘額支付，
@@ -411,11 +410,11 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #6 供應商忽略共犯的爭議 → autoResolve 由質押支付（接受，規格揭露）；#4 修正後不再吃掉受害者的保留餘額
+    // F6 供應商忽略共犯的爭議 → autoResolve 由質押支付（接受，規格揭露）；F4 修正後不再吃掉受害者的保留餘額
     // ════════════════════════════════════════════
 
     /// @dev 殘餘行為（未修、接受）：共犯對洗交易開爭議，P 沉默 → autoResolve 仍可動用質押，
-    ///      質押是所有爭議共同的兜底，V 的爭議可能因此兜底不足。修正 #4 後：共犯的退款只動用可用餘額，
+    ///      質押是所有爭議共同的兜底，V 的爭議可能因此兜底不足。修正 F4 後：共犯的退款只動用可用餘額，
     ///      不再拿走 V 的保留餘額，V 的爭議仍由自己的保留額付清。
     function test_F6_autoResolveOfSybilDispute_stillDrawsStake_butNotVictimsReservedBalance() public {
         _settle(M1, 50e6, 40e6);
@@ -433,8 +432,8 @@ contract AuditDisputeTest is TestSetup {
         dispute.autoResolve(dA);
 
         IDispute.DisputeInfo memory a = dispute.getDispute(dA);
-        assertEq(a.paidFromBalance, 0, "V's reserved balance is no longer taken (#4 fixed)");
-        assertEq(a.paidFromStake, 1000e6, "residual (#6, accepted): the whole stake is still drawn");
+        assertEq(a.paidFromBalance, 0, "V's reserved balance is no longer taken (F4 fixed)");
+        assertEq(a.paidFromStake, 1000e6, "residual (F6, accepted): the whole stake is still drawn");
         assertEq(a.unpaid, 30e6);
         assertEq(registry.getProvider(provider1).stakeAmount, 0);
         assertEq(vault.getUserBalance(provider1), 30e6, "V's reserve intact");
@@ -447,7 +446,7 @@ contract AuditDisputeTest is TestSetup {
         assertEq(v.unpaid, 0, "V is paid from its own reserve even though the stake is gone");
     }
 
-    /// @dev 報告建議的修法（_activeDisputeCount > 1 時 autoResolve revert）會讓兩筆都沉默的爭議互相卡死：
+    /// @dev 另一種修法（_activeDisputeCount > 1 時 autoResolve revert）會讓兩筆都沉默的爭議互相卡死：
     ///      count 為 2 時兩筆都不能 autoResolve；而 resolveByTimeout 又要求供應商已回應。目前的行為：兩筆都能 autoResolve。
     function test_F6_currentBehavior_twoSilentDisputesBothAutoResolve_fixWouldDeadlock() public {
         _settle(M1, 50e6, 40e6);
@@ -466,7 +465,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #7 結算不扣 _reserved（階段一與階段二都一樣）——設計如此
+    // F7 結算不扣 _reserved（階段一與階段二都一樣）——設計如此
     // ════════════════════════════════════════════
 
     function test_F7_settlementSpendsReservedBalance_bothPhases_byDesign() public {
@@ -490,7 +489,7 @@ contract AuditDisputeTest is TestSetup {
         assertEq(d.unpaid, 0);
     }
 
-    /// @dev 報告修法的副作用：若結算改扣 _reserved，被爭議的付款人（身兼供應商）就能阻擋他人已附署的結算。
+    /// @dev 另一種修法的副作用：若結算改扣 _reserved，被爭議的付款人（身兼供應商）就能阻擋他人已附署的結算。
     ///      這裡展示現況下「無辜供應商」仍能收款——Vault 註解與規格 §6.3 把這當作刻意的取捨。
     function test_F7_innocentProviderStillPaidWhilePayerIsDisputed() public {
         // acc 是正當的供應商（收款方）；P 同時是別人的供應商（被爭議）與 acc 的付款人
@@ -502,7 +501,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #10 UsageReport 金額極大（已修）：_owed 不再溢位
+    // F10 UsageReport 金額極大（已修）：_owed 不再溢位
     // ════════════════════════════════════════════
 
     function test_F10_hugeProvenAmount_noOverflow_disputeStillResolves() public {
@@ -539,7 +538,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #11 全額退款：供應商吸收結算手續費（毛額退款），國庫保留手續費
+    // F11 全額退款：供應商吸收結算手續費（毛額退款），國庫保留手續費
     // ════════════════════════════════════════════
 
     function test_F11_refundIsGross_providerAbsorbsFee() public {
@@ -562,7 +561,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #12 爭議進行中舉證雙簽：補償延後（設計如此）；罰沒改以「質押 − 尚未付清的應補」計算，受害者的退款不再因此短少
+    // F12 爭議進行中舉證雙簽：補償延後（設計如此）；罰沒改以「質押 − 尚未付清的應補」計算，受害者的退款不再因此短少
     // ════════════════════════════════════════════
 
     function test_F12_slashDuringActiveDispute_victimPriorityOverTreasury() public {
@@ -590,7 +589,7 @@ contract AuditDisputeTest is TestSetup {
     }
 
     // ════════════════════════════════════════════
-    // #13 罰沒為 0 不再標記「已罰沒」：受害者領取後再次舉證，仍會罰沒（含重新註冊後的質押）
+    // F13 罰沒為 0 不再標記「已罰沒」：受害者領取後再次舉證，仍會罰沒（含重新註冊後的質押）
     // ════════════════════════════════════════════
 
     function test_F13_zeroSlashDoesNotMarkPunished_laterProofSlashes() public {
@@ -622,7 +621,7 @@ contract AuditDisputeTest is TestSetup {
         vm.stopPrank();
         _register(provider1, 1000e6);
 
-        // 同一份舊證據再次出示：受害者已全額補償，這次罰沒新質押的 10%（#13 修正）；之後不再重複罰沒
+        // 同一份舊證據再次出示：受害者已全額補償，這次罰沒新質押的 10%（F13 修正）；之後不再重複罰沒
         dispute.slashEquivocation(low, lowSig, high, highSig);
         assertEq(registry.getProvider(provider1).stakeAmount, 900e6, "the offence is punished once the victim is paid");
         assertEq(vault.getTreasuryBalance(), 100e6);
@@ -637,7 +636,7 @@ contract AuditDisputeTest is TestSetup {
 
     /// @dev P 自付自收 → 以「使用者」身分對自己開爭議：submitEvidence 永遠落在 user 分支，providerEvidenceHash 不會被設，
     ///      autoResolve 恆可觸發；質押經 Registry.compensate → Vault.depositFor(P) 轉進 P 自己的 Vault 餘額並可出金，
-    ///      不需要 7 天冷卻。結果與 #6 相同，只是不需要共犯地址（而有共犯地址時 vault 檢查本來就擋不住）。
+    ///      不需要 7 天冷卻。結果與 F6 相同，只是不需要共犯地址（而有共犯地址時 vault 檢查本來就擋不住）。
     function test_LEAD_selfSettlement_selfDispute_bypassesUnstakeCooldown() public {
         _deposit(provider1, 500e6);
         X402Types.SettlementItem memory item =

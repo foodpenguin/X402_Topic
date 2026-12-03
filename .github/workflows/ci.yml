@@ -1,12 +1,12 @@
 name: CI
 
-# GitHub 只讀 repo 根目錄的 .github/；原本放在 foundry/.github 的 workflow 從未執行（FIX_PLAN N-1）。
+# GitHub 只讀 repo 根目錄的 .github/；原本放在 foundry/.github 的 workflow 從未執行。
 #
 # 工作：
 #   contracts              forge build／test 與 storage layout 檢查（Linux）
 #   backend                ABI 與 OpenAPI 一致性、後端單元測試（Linux）
-#   backend-integration    整合測試全部（anvil＋PostgreSQL＋Redis 容器；Linux），以及 dev-stack 以 Ctrl-C 結束時的清理檢查（V-8）
-#   backend-windows        後端單元測試與整合測試（Windows；第五輪審查 V-1）。Windows 執行環境的 Docker 不能跑 Linux 容器，
+#   backend-integration    整合測試全部（anvil＋PostgreSQL＋Redis 容器；Linux），以及 dev-stack 以 Ctrl-C 結束時的清理檢查
+#   backend-windows        後端單元測試與整合測試（Windows）。Windows 執行環境的 Docker 不能跑 Linux 容器，
 #                          所以改用映像內建的 PostgreSQL 17（服務預設停用，這裡啟動）與 Redis 相容的 Memurai（Chocolatey 安裝）；
 #                          E7 的備份還原改用內建的 pg_dump／pg_restore（TEST_PG_BIN）。涵蓋範圍見該工作的註解
 #   frontend               前端單元測試與建置（Linux）
@@ -53,7 +53,7 @@ jobs:
       - name: Test
         run: forge test
 
-      - name: Storage layout（UUPS 升級門檻，CP-11）
+      - name: Storage layout（UUPS 升級門檻）
         run: node scripts/check-storage-layout.js
 
   backend:
@@ -134,22 +134,14 @@ jobs:
         working-directory: Backend
         run: npm run test:int
 
-      # 代理錢包的 MCP server（Backend/examples/agent-mcp：自己的相依與 lockfile；sdk 的 ethers 由 Backend/node_modules 解析，所以要在上面的 npm ci 之後）
-      - name: Agent MCP server (npm ci, unit, integration)
-        working-directory: Backend/examples/agent-mcp
-        run: |
-          npm ci
-          npm test
-          npm run test:int
-
-      # 第五輪審查 V-8：dev-stack 收到 SIGINT 後，本次建立的資料庫被刪除、Redis 連線關閉、anvil 結束
+      # dev-stack 收到 SIGINT 後，本次建立的資料庫被刪除、Redis 連線關閉、anvil 結束
       #（Windows 無法對其他行程送 SIGINT，這個檢查只在這裡執行）
       - name: dev-stack cleanup on Ctrl-C
         working-directory: Backend
         run: node test/integration/dev-stack-shutdown.check.js
 
-  # Windows（第五輪審查 V-1）：測試環境的子行程清理（H01）與 Windows 上的命令執行方式都要在這裡驗證。
-  # 涵蓋：後端單元測試全部；整合測試全部（test:int，含 H01 的子行程清理與命令執行）。不涵蓋：schema-paths.check.js
+  # Windows：測試環境的子行程清理與 Windows 上的命令執行方式都要在這裡驗證。
+  # 涵蓋：後端單元測試全部；整合測試全部（test:int，含子行程清理與命令執行）。不涵蓋：schema-paths.check.js
   #（手動檢查用的腳本，不在 test:int 中）與 dev-stack-shutdown.check.js（需要對其他行程送 SIGINT，Windows 做不到；在 Linux 工作執行）。
   # PostgreSQL 與 Redis 不是容器：PostgreSQL 17 為映像內建（postgres／root），Redis 改用 Redis 7 相容的 Memurai Developer。
   backend-windows:

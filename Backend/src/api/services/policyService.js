@@ -1,5 +1,5 @@
 // src/api/services/policyService.js
-// 代理政策（AgentPolicy；AGENT_MANDATE_PLAN_2026-12 第 5.3 節）：上傳、讀回，以及簽發時的執行。
+// 代理政策（AgentPolicy；規格 v3 §5.1）：上傳、讀回，以及簽發時的執行。
 //
 // 政策以 Gateway 為準，由主控台直接把擁有者的簽名送來（不經代理服務）。以 (owner, mandateHash) 為鍵，沒有 agentId。
 // 現行政策 = 同一份委託 version 最大的一列；新版本必須恰好等於現行版本加 1（第一份為 1）：
@@ -111,7 +111,7 @@ async function upload({ policy, signature, requestId }) {
 }
 
 /**
- * GET /policies/:mandateHash[?version=n]：公開（D18；政策內容是擁有者簽名的設定，簽名可驗證）。
+ * GET /policies/:mandateHash[?version=n]：公開（政策內容是擁有者簽名的設定，簽名可驗證）。
  */
 async function get(mandateHash, version) {
   if (typeof mandateHash !== "string" || !HASH_RE.test(mandateHash)) throw mandateError("BAD_REQUEST", "mandateHash must be a 32-byte hex string");

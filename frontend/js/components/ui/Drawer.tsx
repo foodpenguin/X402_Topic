@@ -2,7 +2,7 @@
 import { getLang, t } from '@/libs/i18n'
 
 /**
- * 右側明細抽屜（版面圖鑑 P02 的「點一列從右側抽屜看明細」）。
+ * 右側明細抽屜（點一列從右側抽屜看明細）。
  * Esc 或點遮罩關閉；開啟時焦點移到抽屜、Tab 只在抽屜內循環，關閉後回到原本的元素；桌面寬 420px，手機全寬。
  */
 import { useEffect, useRef, type ReactNode } from 'react'

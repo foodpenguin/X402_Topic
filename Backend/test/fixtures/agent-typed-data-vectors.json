@@ -1,5 +1,5 @@
 {
-  "_comment": "代理付款核准的 EIP-712 固定測試向量（AGENT_APPROVAL_PLAN_2026-12 第 7 節第 6 點）。由 test/fixtures/gen-agent-typed-data-vectors.js 產生，請勿手改。測試金鑰是公開的測試值（0x01 與 0x02 各重複 32 次），沒有任何價值，不得用於任何真實資產。",
+  "_comment": "代理付款核准的 EIP-712 固定測試向量。由 test/fixtures/gen-agent-typed-data-vectors.js 產生，請勿手改。測試金鑰是公開的測試值（0x01 與 0x02 各重複 32 次），沒有任何價值，不得用於任何真實資產。",
   "version": 1,
   "testKey": {
     "privateKey": "0x0101010101010101010101010101010101010101010101010101010101010101",

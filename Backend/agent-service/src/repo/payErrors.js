@@ -13,7 +13,7 @@ class UniqueViolation extends Error {
   }
 }
 
-/** 待簽請求的狀態（規劃 §3.1） */
+/** 待簽請求的狀態 */
 const STATUS = Object.freeze({
   PENDING: "PENDING",
   DEVICE_LOCKED: "DEVICE_LOCKED",

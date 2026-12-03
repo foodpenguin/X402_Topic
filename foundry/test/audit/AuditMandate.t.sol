@@ -5,7 +5,7 @@ import {MandateHelpers} from "../helpers/MandateHelpers.sol";
 import {X402Types} from "../../src/lib/X402Types.sol";
 
 /**
- * @dev 審計報告 20261203-110609 第 2、3 項的回歸測試（修法：AUDIT_TRIAGE_2026-12-03 §2.1 選項 A）。
+ * @dev 委派挑戰的 Exit 保留額（第 2、3 項）的回歸測試：委派挑戰與本人簽的一樣保留全額，不再略過「額度用完」。
  *      原本的 PoC 證明問題存在；修法後改為驗證修正後的行為。
  *      前提（兩項共通）：被挑戰的憑證是 Exit 發起後才簽發的（結算期限不早於 claimableAt），
  *      誠實的 Gateway 不會簽發；這是 Gateway 落後或被入侵時才會出現的情況。

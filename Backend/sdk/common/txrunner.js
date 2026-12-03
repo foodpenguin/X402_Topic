@@ -4,11 +4,11 @@
 // 只依賴 sdk/common/txpool.js；sdk 不引用 Backend/src，Gateway 引用這裡。
 //
 // 觀察的順序固定：先 nonce、再（同時）查各版本的收據。若 nonce 是被我們自己的某個版本用掉的，查收據時它一定已經上鏈；
-// 被取代的判定另外要等寬限期、在之後的一輪再查一次收據（規則 5）。交易池、行情與鏈上時間只在狀態機要求時才讀（第四輪審查 U-9）。
+// 被取代的判定另外要等寬限期、在之後的一輪再查一次收據（規則 5）。交易池、行情與鏈上時間只在狀態機要求時才讀。
 //
 // 比較後寫入（規則 6）：io.save 在紀錄已被別的行程改動時拋出 code === "STORE_CONFLICT"。這時丟棄這一輪的結論，
 // 重新讀取、重新觀察、重新判定；新版本保存失敗時不廣播它。
-// 簽名或保存的其他錯誤（逾時、磁碟 I/O）不拋出：計入 ioErrors，這一輪以 pending 結束，下一輪重試（第四輪審查 U-7）。
+// 簽名或保存的其他錯誤（逾時、磁碟 I/O）不拋出：計入 ioErrors，這一輪以 pending 結束，下一輪重試。
 // 已保存的版本（含已廣播的）不因此遺失；沒保存成功的新版本不廣播。
 
 "use strict";
@@ -59,7 +59,7 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
   const broadcasts = [];
   let rpcErrors = 0;
   let ioErrors = 0;
-  let ioError = null; // 最後一次簽名、保存或讀取錯誤的訊息（呼叫端告警用；第五輪審查 V-9）
+  let ioError = null; // 最後一次簽名、保存或讀取錯誤的訊息（呼叫端告警用）
   let rec = record;
   let nonce = null;
   const ioFailed = (e) => {
@@ -103,7 +103,7 @@ async function runRound(io, record, policy, { maxAttempts = 3 } = {}) {
     const found = receipts.findIndex((r) => r !== null);
     if (found >= 0) obs.receipt = { hash: rec.versions[found].hash, receipt: receipts[found] };
 
-    // 寫回這一輪的紀錄（有變動時）。保存的其他錯誤：這一輪停在 pending（U-7）
+    // 寫回這一輪的紀錄（有變動時）。保存的其他錯誤：這一輪停在 pending
     const flush = async () => {
       if (same(rec, saved)) return "ok";
       try {

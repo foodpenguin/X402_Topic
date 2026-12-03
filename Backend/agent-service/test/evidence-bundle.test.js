@@ -1,5 +1,5 @@
 // test/evidence-bundle.test.js
-// 證據包的 RFC 8785（JCS）序列化與雜湊（Protocol_Spec_v3 §15「證據包」；規劃 §6.5、AC-8）：
+// 證據包的 RFC 8785（JCS）序列化與雜湊（Protocol_Spec_v3 §15「證據包」）：
 //   - 與共用向量（Backend/test/fixtures/agent-evidence-vectors.json）逐案比對（前端 libs/__tests__/agent-evidence-hash.test.mjs 比對同一份）；
 //   - JCS 的邊界行為；
 //   - GET /console/credentials/:macaroonId/evidence 的 bundleHash 是依規格計算的雜湊，第三方可以只用回應內容重算。

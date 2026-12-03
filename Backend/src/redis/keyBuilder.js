@@ -2,7 +2,7 @@
 // Redis key 命名空間（v3）
 //
 // 前綴包含協議版本、chainId 與 Vault 地址：重新部署合約後自動換到新的命名空間，
-// 新舊部署的投影資料不會混用（TASK-OPS-02）。Redis 內所有資料都可由 PostgreSQL 重建。
+// 新舊部署的投影資料不會混用。Redis 內所有資料都可由 PostgreSQL 重建。
 
 "use strict";
 

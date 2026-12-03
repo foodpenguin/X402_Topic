@@ -21,15 +21,15 @@ import {X402Types} from "./lib/X402Types.sol";
  *
  * 扣款授權模型（規格 v3 §5）：
  *   - 結算扣款：每筆需使用者簽名 + Gateway 圈存附署 + 供應商用量簽名；任何人可代送，不受 pause 影響。
- *     「使用者簽名」也可以是使用者登記的委派金鑰（支出委託，AGENT_MANDATE_PLAN §4）：委託在鏈上強制單張上限、
+ *     「使用者簽名」也可以是使用者登記的委派金鑰（支出委託，規格 v3 §5.1）：委託在鏈上強制單張上限、
  *     總額、期限與撤銷，所有有效委託的 totalCap 加總是委派金鑰洩漏時的最壞損失；撤銷與結算不受 pause 影響，
- *     登記受 pause 影響。委託不需要任何 Vault 角色（D10），只支援 EOA（D12）。
+ *     登記受 pause 影響。委託不需要任何 Vault 角色，只支援 EOA。
  *   - 出金：Gateway 出金簽署者的 WithdrawProof，受帳戶可用餘額限制。
  *   - Exit：ExitManager 依挑戰期規則放款，不受 pause 影響。
  *   - 在 owner 誠實的前提下，沒有任何角色可以在缺少使用者簽名的情況下把使用者餘額轉給他人
  *     （ROLE_CROSS_CHAIN／ROLE_PAYMENT_GATEWAY 為凍結模組，本階段部署不授予）。
  *
- * 信任前提（FIX_PLAN CP-1、CP-2；D17）：`pause()` 不影響逐筆結算與 Exit，但這不等於 owner 無法影響它們。
+ * 信任前提：`pause()` 不影響逐筆結算與 Exit，但這不等於 owner 無法影響它們。
  * owner（測試網為單一 EOA、無 timelock）仍可移動資金或阻斷這些路徑：
  *   - setAuthorizedContract 把 ROLE_DISPUTE／ROLE_EXIT 或凍結角色指派給任意地址（可直接改動或轉出餘額）；
  *   - Registry.setVault／setDisputeContract 改變質押與罰沒的去向；
@@ -71,13 +71,13 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
 
     /// @notice 憑證最大存續期（秒）
     uint256 public constant MAX_MACAROON_TTL = 3600;
-    /// @notice 階段一：expiresAt 之後仍需 Gateway 結算附署才能上鏈的期間（D4）
+    /// @notice 階段一：expiresAt 之後仍需 Gateway 結算附署才能上鏈的期間
     uint256 public constant SETTLEMENT_GRACE = 2 hours;
-    /// @notice 階段二：寬限期後供應商可不經 Gateway 自行送鏈的期間（D14）
+    /// @notice 階段二：寬限期後供應商可不經 Gateway 自行送鏈的期間
     uint256 public constant SELF_SETTLE_WINDOW = 2 hours;
     /// @dev 代送出金時，帳戶的出金請求簽名在這段時間內有效（涵蓋 proof 的有效期）
     uint256 public constant RELAY_CONSENT_WINDOW = 2 hours;
-    /// @dev 代送出金的同意可容許的未來時間（秒）；與 Gateway 的 SIGNATURE_WINDOW_SECONDS 一致（FIX_PLAN C-7）
+    /// @dev 代送出金的同意可容許的未來時間（秒）；與 Gateway 的 SIGNATURE_WINDOW_SECONDS 一致
     uint256 public constant RELAY_CONSENT_MAX_SKEW = 300;
     /// @notice 平台手續費上限（basis points）
     uint256 public constant MAX_SETTLEMENT_FEE_BPS = 1000;
@@ -97,7 +97,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     uint8 internal constant R_DEADLINE_PASSED = 8;
     uint8 internal constant R_INVALID_SETTLEMENT_ATTESTATION = 9;
     uint8 internal constant R_INSUFFICIENT_BALANCE = 10;
-    // 委派簽名（支出委託）的拒絕原因（AGENT_MANDATE_PLAN §4.2）。13 是暫時性（區塊時間追上就成立），其餘為永久
+    // 委派簽名（支出委託）的拒絕原因（規格 v3 §5.1）。13 是暫時性（區塊時間追上就成立），其餘為永久
     uint8 internal constant R_MANDATE_OWNER_MISMATCH = 11;
     uint8 internal constant R_MANDATE_CAP_PER_LOCK = 12;
     uint8 internal constant R_MANDATE_NOT_YET_VALID = 13;
@@ -124,24 +124,24 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     mapping(address => uint256) private _dailyResetAt;
 
     mapping(bytes32 => address) private _authorizedContracts;
-    mapping(address => bool) private __deprecated_supportedTokens;   // v2: 多代幣入金（D9 移除）
+    mapping(address => bool) private __deprecated_supportedTokens;   // v2: 多代幣入金（已移除）
 
     address private _withdrawSigner;
 
-    mapping(bytes32 => bool) private __deprecated_postedBatches;     // v2: 角色制批次冪等（F16 移除）
+    mapping(bytes32 => bool) private __deprecated_postedBatches;     // v2: 角色制批次冪等（已移除）
 
     // ── v3 新增 ──
-    mapping(bytes32 => SettlementRecord) private _settlements;       // macaroonId → 逐筆結算紀錄（D13）
+    mapping(bytes32 => SettlementRecord) private _settlements;       // macaroonId → 逐筆結算紀錄
     mapping(address => uint64) private _lastSettledAt;               // 供應商最後一筆結算時間
-    mapping(address => bool) private _validAttestationSigners;       // Gateway 附署者集合（F17）
+    mapping(address => bool) private _validAttestationSigners;       // Gateway 附署者集合
     address private _attestationSigner;                              // 目前用於簽發的附署者
     uint256 private _settlementFeeBps;
     mapping(address => uint256) private _reserved;                   // 爭議保留額（不可出金／Exit；已附署的結算仍可扣款，見 _trySettle）
     mapping(bytes32 => Bond) private _bonds;                         // disputeId → 保證金
     uint256 private _totalBondHeld;
     // ── 2026-10 新增（只能附加在既有變數之後）──
-    mapping(bytes32 => bool) private _usedRelayConsent;              // 已用過的代送出金同意（FIX_PLAN C-7）
-    // ── 2026-12 支出委託（AGENT_MANDATE_PLAN §4.1）──
+    mapping(bytes32 => bool) private _usedRelayConsent;              // 已用過的代送出金同意
+    // ── 2026-12 支出委託（規格 v3 §5.1）──
     mapping(bytes32 => MandateRecord) private _mandates;             // mandateHash → 委託（2 slots）
     mapping(bytes32 => uint256) private _mandateSpent;               // mandateHash → 已用額度（毛額，含手續費）
     mapping(bytes32 => uint64) private _mandateRevokedAt;            // mandateHash → 第一次撤銷時間（與是否已登記無關）
@@ -186,7 +186,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         _;
     }
 
-    // ── 入金（僅 USDC，D9）─────────────────────
+    // ── 入金（僅 USDC）─────────────────────
 
     /// @notice USDC 入金
     function deposit(uint256 amount) external whenNotPaused nonReentrant {
@@ -276,8 +276,8 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit UserWithdrawn(user, amount, nonce);
     }
 
-    /// @dev 代送出金的同意：帳戶本人對 WithdrawRequest 的簽名（EOA；D12），簽名時間在視窗內，且未用過。
-    ///      未來時間戳的同意會讓視窗從未來才開始計算，等於長期有效，因此只容許時鐘誤差（C-7）。
+    /// @dev 代送出金的同意：帳戶本人對 WithdrawRequest 的簽名（EOA），簽名時間在視窗內，且未用過。
+    ///      未來時間戳的同意會讓視窗從未來才開始計算，等於長期有效，因此只容許時鐘誤差。
     function _checkRelayConsent(address account, uint256 amount, uint256 requestTimestamp, bytes calldata accountSignature)
         private
     {
@@ -306,7 +306,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit TreasuryWithdrawn(to, amount, block.timestamp);
     }
 
-    // ── 逐筆授權結算（F16／D13／D14／D16）─────────
+    // ── 逐筆授權結算─────────
 
     /// @notice 送出逐筆結算。任何人可呼叫；**不受 pause 影響**。
     /// @dev 任一筆驗證失敗只跳過該筆並發出 SettlementItemRejected，不影響其他項目。
@@ -402,7 +402,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         return 0;
     }
 
-    /// @dev 委派簽名的結算檢查（AGENT_MANDATE_PLAN §4.2）。只比較、不寫入任何狀態。
+    /// @dev 委派簽名的結算檢查（規格 v3 §5.1）。只比較、不寫入任何狀態。
     ///      永久原因排在暫時原因（13）之前：同時違反 15 與 13 的憑證重送也不會成功，要回報永久的那個。
     ///      比較一律寫成不會溢位或下溢的形式：任何惡意輸入只讓單筆被拒，不會讓整批 revert。
     /// @return reason 0 通過；5 簽名者不是已登記的委派金鑰；11～16 見規格 §5
@@ -431,9 +431,9 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         return (0, h);
     }
 
-    // ── 支出委託（AGENT_MANDATE_PLAN §4.1、§4.4）────
+    // ── 支出委託（規格 v3 §5.1）────
 
-    /// @notice 登記委託。任何人可代送；受 pause 限制（登記是新增一項支出授權，不是資金進出；撤銷與結算不受 pause 影響，D16）。
+    /// @notice 登記委託。任何人可代送；受 pause 限制（登記是新增一項支出授權，不是資金進出；撤銷與結算不受 pause 影響）。
     /// @dev 檢查順序刻意如下：
     ///      1. 已登記：直接成功返回，不寫狀態、不驗簽（同一個 mandateHash 即內容完全相同）。必須在「已撤銷」之前，
     ///         冪等才成立：已登記又已撤銷的委託重送也成功，實際狀態看 MandateRegistered 與 MandateRevoked 事件。
@@ -537,7 +537,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     }
 
     /// @notice Exit 釋放用（見 IVault）：挑戰已確定無法結算（委託已撤銷且憑證超出撤銷界線）。
-    ///         刻意不含「額度用完」：額度可被擁有者自己用完，不能作為提早釋放的條件（審計 20261203 第 2 項）
+    ///         刻意不含「額度用完」：額度可被擁有者自己用完，不能作為提早釋放的條件
     function mandateReleasable(bytes32 mandateHash, uint256 settleDeadline) external view returns (bool) {
         uint256 revokedAt = _mandateRevokedAt[mandateHash];
         // 挑戰的 settleDeadline = 憑證 expiresAt + SETTLEMENT_GRACE + SELF_SETTLE_WINDOW，所以由它換算撤銷界線，
@@ -554,7 +554,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
 
     // ── 爭議（僅 ROLE_DISPUTE）─────────────────
 
-    /// @notice 爭議退款與雙簽補償：由供應商的可用餘額（扣除爭議保留額）支付，不足時只付到可用餘額為止並回傳實付額（不 revert，F18）
+    /// @notice 爭議退款與雙簽補償：由供應商的可用餘額（扣除爭議保留額）支付，不足時只付到可用餘額為止並回傳實付額（不 revert）
     function executeDisputeRefund(
         bytes32 disputeId,
         address user,
@@ -563,7 +563,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     ) external onlyRole(ROLE_DISPUTE) nonReentrant returns (uint256 paid) {
         if (user == address(0) || provider == address(0)) revert Vault__ZeroAddress();
 
-        // 只動用可用餘額（審計 20261203 第 4 項）：其他爭議的保留額要留給那些爭議。Dispute 結案時先釋放本筆的保留額再呼叫
+        // 只動用可用餘額：其他爭議的保留額要留給那些爭議。Dispute 結案時先釋放本筆的保留額再呼叫
         uint256 available = _availableOf(provider);
         paid = refundAmount < available ? refundAmount : available;
         if (paid != 0) {
@@ -587,7 +587,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit DisputeReserveChanged(provider, reserved - amount);
     }
 
-    /// @notice 收取爭議保證金（D2）：自付款人的**錢包**轉入（需事先對 Vault approve），不動用其 Vault 餘額。
+    /// @notice 收取爭議保證金：自付款人的**錢包**轉入（需事先對 Vault approve），不動用其 Vault 餘額。
     /// @dev Vault 餘額可能已被鏈下圈存（Gateway 已向供應商附署）。若保證金從 Vault 餘額扣除，
     ///      使用者就能以開爭議的方式抽走圈存的擔保，使供應商的結算因餘額不足而失敗。
     ///      除 Exit（受挑戰保護）與已簽名的結算外，鏈上沒有任何由帳戶持有人單方發起、會減少其 Vault 餘額的動作。
@@ -622,7 +622,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit DisputeBondReleased(disputeId, recipient, amount);
     }
 
-    // ── 凍結模組的餘額操作（本階段部署不授予角色，D10／D11）──
+    // ── 凍結模組的餘額操作（本階段部署不授予角色）──
 
     /// @notice 使用者入帳（僅 ROLE_CROSS_CHAIN）
     function creditUser(address user, uint256 amount) external onlyRole(ROLE_CROSS_CHAIN) {
@@ -687,7 +687,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit WithdrawSignerUpdated(oldSigner, signer);
     }
 
-    /// @notice 新增並切換目前的附署者；舊附署者仍有效，直到顯式撤銷（F13／F17）
+    /// @notice 新增並切換目前的附署者；舊附署者仍有效，直到顯式撤銷
     function setAttestationSigner(address signer) external onlyOwner {
         if (signer == address(0)) revert Vault__ZeroAddress();
         address oldSigner = _attestationSigner;
@@ -711,7 +711,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
         emit SettlementFeeUpdated(oldBps, bps);
     }
 
-    /// @notice 暫停入金與出金。逐筆結算與 Exit 不受影響（D16）。
+    /// @notice 暫停入金與出金。逐筆結算與 Exit 不受影響。
     function pause() external onlyOwner {
         _pause();
     }
@@ -844,7 +844,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     }
 
     /// @dev 24 小時出金限額檢查。固定時間窗（自窗口內第一筆出金起算 24 小時後整筆重設），不是滑動窗口：
-    ///      跨重設點最多可在短時間內出金約兩倍限額（審計 20261203 第 18 項，接受）
+    ///      跨重設點最多可在短時間內出金約兩倍限額（已知且接受）
     function _checkDailyLimit(address account, uint256 amount) private {
         if (_dailyWithdrawLimit == 0) return; // 0 = 無限制
 

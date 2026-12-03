@@ -1,7 +1,7 @@
 'use client'
 import { t } from '@/libs/i18n'
 
-/** 鏈上活動（P06 事件時間軸）：Indexer 鏡像的入金、逐筆結算、出金與 Exit；下方是代送請求的進度（FE-REQ-06）。 */
+/** 鏈上活動（事件時間軸）：Indexer 鏡像的入金、逐筆結算、出金與 Exit；下方是代送請求的進度。 */
 import { useEffect, useState } from 'react'
 import AccountBar from '@/js/components/account/AccountBar'
 import ActivityTimeline from '@/js/components/dashboard/ActivityTimeline'

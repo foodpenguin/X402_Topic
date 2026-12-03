@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 「目前使用哪一個錢包」的選擇規則（TASK-FE-A2）。純函式，可直接以 node 測試。
+ * 「目前使用哪一個錢包」的選擇規則。純函式，可直接以 node 測試。
  *
  * 依據（@privy-io/react-auth 1.99.1，讀自安裝版本的 dist 原始碼與型別註解）：
  * - `useWallets().wallets` 是「所有已連線的錢包」，不等於「登入者的錢包」：瀏覽器裡先前連過的注入式錢包
@@ -98,7 +98,7 @@ export function isUserRejection(error: unknown): boolean {
 export type AccountKind = 'eoa' | 'contract' | 'unknown'
 
 /**
- * 依 `eth_getCode` 的結果判斷帳戶型別（D12：本階段只支援 EOA，不支援 ERC-1271 合約錢包）。
+ * 依 `eth_getCode` 的結果判斷帳戶型別（本階段只支援 EOA，不支援 ERC-1271 合約錢包）。
  * - `0x`：EOA。
  * - `0xef0100` ＋ 20 bytes：EIP-7702 委派標記。帳戶仍由私鑰以 ECDSA 簽名，視為 EOA。
  * - 其他非空程式碼：合約錢包。
@@ -112,10 +112,10 @@ export function classifyAccountCode(code: unknown): AccountKind {
 }
 
 export const EOA_CHECK_FAILED_MESSAGE = '無法確認這個錢包是 EOA（讀取帳戶程式碼失敗），沒有簽名。請確認錢包的網路連線後再試。'
-export const CONTRACT_WALLET_MESSAGE = '此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名（D12），沒有簽名。'
+export const CONTRACT_WALLET_MESSAGE = '此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名，沒有簽名。'
 
 /**
- * 簽名前的帳戶型別確認（D12、FP-10）：只有確定是 EOA 才放行；合約錢包與「無法判讀」都不放行。
+ * 簽名前的帳戶型別確認：只有確定是 EOA 才放行；合約錢包與「無法判讀」都不放行。
  * `request` 是錢包在「要簽名的那條鏈」上的 EIP-1193 request（合約錢包的程式碼是逐鏈部署的，
  * 所以必須在切換到目標鏈之後才查）。嵌入式錢包必為 EOA，由呼叫端略過。
  * 不符時拋出 Error（訊息已是中文）。

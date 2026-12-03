@@ -4,8 +4,8 @@ import { t, tn } from '@/libs/i18n'
 import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
 /**
- * 隱私說明（FE-REQ-10）。依據：AGENTS.md 的 D18（既有公開讀取端點維持公開並記錄隱私影響）、
- * Backend/docs/Gateway_interface.yaml（各端點的認證方式）、Backend/docs/System_Review_and_Plan.md §4.1「讀取端點的隱私模型」、
+ * 隱私說明。既有的公開讀取端點維持公開，本頁如實記錄其隱私影響。依據：
+ * Backend/docs/Gateway_interface.yaml（各端點的認證方式）、
  * foundry/src/interface 的事件定義，以及前端本身寫入瀏覽器儲存空間的項目。
  */
 export default function PrivacyPage() {
@@ -107,7 +107,7 @@ export default function PrivacyPage() {
         </DocSection>
 
         <DocSection id="why" title={t("為什麼不加認證")}>
-          <p>{t("讀取端點維持公開是設計決定（D18），原因有二：")}</p>
+          <p>{t("讀取端點維持公開是設計決定，原因有二：")}</p>
           <ul className="list-disc space-y-2 pl-5">
             <li>{t("這些資料大多已經公開在鏈上。為讀取端點加上認證，擋不住任何人直接讀區塊鏈。")}</li>
             <li>{t("安全不能靠「別人不知道編號」：憑證編號也會經過供應商與各種紀錄流出。支付的安全來自簽名驗證與冪等檢查，而不是隱藏編號。")}</li>

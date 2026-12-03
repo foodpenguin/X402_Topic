@@ -1,5 +1,5 @@
 {
-  "_comment": "代理政策（AgentPolicy）的固定測試向量（AGENT_MANDATE_PLAN_2026-12 第 5.3 節）。由 test/fixtures/gen-agent-policy-vectors.js 產生，請勿手改。policyHash = keccak256(UTF-8(JCS(normalized)))；digest 是 AgentPolicy 的 EIP-712 digest。測試金鑰是公開的測試值（0x01 重複 32 次），沒有任何價值，不得用於任何真實資產。",
+  "_comment": "代理政策（AgentPolicy）的固定測試向量。由 test/fixtures/gen-agent-policy-vectors.js 產生，請勿手改。policyHash = keccak256(UTF-8(JCS(normalized)))；digest 是 AgentPolicy 的 EIP-712 digest。測試金鑰是公開的測試值（0x01 重複 32 次），沒有任何價值，不得用於任何真實資產。",
   "version": 1,
   "testKey": {
     "privateKey": "0x0101010101010101010101010101010101010101010101010101010101010101",

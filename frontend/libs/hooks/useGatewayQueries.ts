@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 業務資料查詢 hooks（TASK-FE-A3～A6）。
+ * 業務資料查詢 hooks。
  *
  * 共同規則：
  * - 只有在環境為 ready（部署範圍已知）且具備所需地址時才送出請求。
@@ -251,7 +251,7 @@ export function useRelayRequest(scope: DeploymentScope | null, id: string | null
 }
 
 /**
- * 帳戶的代送紀錄（FE-REQ-06）。有未完成的請求時 active 為 true，輪詢較密；
+ * 帳戶的代送紀錄。有未完成的請求時 active 為 true，輪詢較密；
  * 離開入金或出金頁之後，仍能在這裡看到請求走到哪一步。
  */
 export function useUserRelayRequests(

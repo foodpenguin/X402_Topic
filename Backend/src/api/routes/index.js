@@ -1,10 +1,10 @@
 // src/api/routes/index.js
-// Gateway API v3 路由（契約：docs/Gateway_interface.yaml、docs/API_v3_Frontend_Contract.md）
+// Gateway API v3 路由（契約：docs/Gateway_interface.yaml）
 //
 // 資料來源：
 //   - 資金判斷（簽發、回報、出金）只在服務層以 PostgreSQL 帳本進行。
 //   - 餘額讀取端點先讀 Redis 投影，未命中時讀 PostgreSQL 並回填；兩者不一致由對帳修復。
-//   - 讀取端點為公開（D18）：內容都是鏈上可得或可由鏈上推導的資料。
+//   - 讀取端點為公開：內容都是鏈上可得或可由鏈上推導的資料。
 //     結算證據（含簽名）需以 AuthQuery 簽名證明是當事人才可取得。
 
 "use strict";
@@ -222,7 +222,7 @@ router.get(
         attestation: signer.getAddresses().attestationSigner,
         withdraw: signer.getAddresses().withdrawSigner,
       },
-      // 已揭露的信任假設（D17）：測試網沒有 timelock，owner 可即時升級與變更設定
+      // 已揭露的信任假設：測試網沒有 timelock，owner 可即時升級與變更設定
       governance: { timelock: false },
       // 跨鏈入金（規格 v3 §12）；完整設定見 GET /crosschain/config
       crosschain: xc,
@@ -340,7 +340,7 @@ function _decodeCursor(text) {
  * 整批匯出：供應商備份自己的證據以便 Gateway 失聯時自行結算；AuthQuery.macaroonId = "*"
  * - onChainStatus 可用逗號分隔多個值（例如 QUEUED,SENDING：等待上鏈與交易在途，Gateway 停機時最需要的兩種）
  * - 帶 cursor（空字串為第一頁）時以 (createdAt, macaroonId) 的游標分頁，回應帶 nextCursor（null 表示沒有下一頁）：
- *   匯出期間有憑證新增或狀態改變時，offset 分頁會漏掉或重複，游標不會（FIX_PLAN F-4）。不帶 cursor 時維持頁碼分頁
+ *   匯出期間有憑證新增或狀態改變時，offset 分頁會漏掉或重複，游標不會。不帶 cursor 時維持頁碼分頁
  * - 每頁最多 200 筆（減少頁數；AuthQuery 簽名的時間窗只有 SIGNATURE_WINDOW_SECONDS）
  */
 router.get(
@@ -546,7 +546,7 @@ router.get(
     const [account, activeDisputeCount] = await Promise.all([
       _readAccount(addr),
       // 合約只寫入 EVIDENCE_PERIOD 與各種結案狀態（OPENED、ARBITRATION 是保留值，仲裁期以時間判定）；
-      // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期（FIX_PLAN CP-13）
+      // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期
       prisma.dispute.count({ where: { providerAddress: addr, status: "EVIDENCE_PERIOD" } }),
     ]);
     res.json({
@@ -673,7 +673,7 @@ router.get(
               // 鏈上結算額扣掉已因雙簽補償的金額（與 Dispute.openDispute 的上限相同）
               maxDisputableAmount: limits.maxDisputableAmount.toString(),
               windowEndsAt: rec.postedAt + params.disputeWindow,
-              // 以上限爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)（D2），由合約計算
+              // 以上限爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)，由合約計算
               bondForFullAmount: limits.bondForFullAmount.toString(),
             }
           : null,
@@ -758,8 +758,8 @@ router.get(
 );
 
 // ============================================================
-// 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12）
-//   委託的鏈上狀態以 Vault 為準；GET 讀 Indexer 的鏡像（公開，D18：資料本來就在鏈上事件裡，不以簽名隱藏）。
+// 支出委託與代理政策（規格 v3 §5.1）
+//   委託的鏈上狀態以 Vault 為準；GET 讀 Indexer 的鏡像（公開：資料本來就在鏈上事件裡，不以簽名隱藏）。
 //   register／revoke 把擁有者簽名的內容交給代送者送上鏈（沒有 Vault 角色，只付 gas）；進度用 GET /gasless/requests/{relayId} 查。
 //   政策由主控台直接上傳擁有者的簽名（不經代理服務）。簽發時的執行見 services/issuanceService.js。
 // ============================================================
@@ -819,7 +819,7 @@ router.get(
 );
 
 // ============================================================
-// x402 Facilitator（D23）
+// x402 Facilitator
 //   settle402-batch  本專案的 scheme（舊名 batch-settlement 在過渡期仍接受）：Vault 帳戶加鏈下圈存，
 //                    settle 是圈存並附署，不廣播交易；價值在之後的批次結算上鏈時移轉。
 //   exact            x402 標準 scheme（EIP-3009）：Gateway 代送付款人簽名的 transferWithAuthorization 並付 gas，

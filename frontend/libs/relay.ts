@@ -1,5 +1,5 @@
 /**
- * Gateway 代送請求（規格 v3 §13：Gasless 入金、代送出金）的共用輪詢，以及各流程共用的小工具（F-9）。
+ * Gateway 代送請求（規格 v3 §13：Gasless 入金、代送出金）的共用輪詢，以及各流程共用的小工具。
  * 純函式（查詢、等待與時鐘都由呼叫端注入），可直接以 node 測試。
  *
  * 代送請求的終態：CONFIRMED（交易已上鏈且成功）、FAILED／EXPIRED／CANCELLED（沒有完成，資金沒有變動）。
@@ -117,7 +117,7 @@ export interface ReceiptReader {
 }
 
 /**
- * 代送回報 CONFIRMED 後，以瀏覽器自己的 RPC 取得收據（F-5）。公開節點可能還沒看到這筆交易，
+ * 代送回報 CONFIRMED 後，以瀏覽器自己的 RPC 取得收據。公開節點可能還沒看到這筆交易，
  * 查不到時等待後重試；全部查不到回傳 null（代表「已確認，等待節點同步」，不是失敗）。
  */
 export async function waitForRelayedReceipt(

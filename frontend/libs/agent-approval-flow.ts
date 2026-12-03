@@ -34,7 +34,7 @@ import { guardTypedData } from '@/libs/typed-data-guard'
 import { isUserRejection } from '@/libs/wallet-select'
 
 /**
- * 待簽付款的核准流程（AGENT_APPROVAL_PLAN_2026-12 第 2.2、2.3、3.1～3.4 節）。
+ * 待簽付款的核准流程。
  * 一個不含 React 與瀏覽器 API 的狀態機（ApprovalFlow）加上它用到的純函式；錢包、Gateway、代理服務、讀鏈都由 deps 注入，
  * 測試用假的實作取代（libs/__tests__/agent-approval-flow.test.mjs），React 的接線在 libs/hooks/useAgentApprovals.ts。
  *
@@ -64,7 +64,7 @@ import { isUserRejection } from '@/libs/wallet-select'
 
 // ── 常數 ────────────────────────────────────────────────────────────────────
 
-/** prepare 的有效期（秒）：規劃 3.4，預設 1200，可用時間約 1050 秒 */
+/** prepare 的有效期（秒）：預設 1200，可用時間約 1050 秒 */
 export const DEFAULT_TTL_SECONDS = 1200
 /** 註冊不到這麼久的供應商視為新註冊（強警示） */
 export const NEW_PROVIDER_SECONDS = 7 * 24 * 3600
@@ -337,7 +337,7 @@ export function parseCapInput(range: CapRange, text: string): { ok: true; cap: b
 // ── 供應商與收款方的核對 ────────────────────────────────────────────────────
 
 /**
- * 以鏈上資料評估 settle402 的供應商（規劃 2.2 第 3 點、3.2 第 2 步）。
+ * 以鏈上資料評估 settle402 的供應商。
  * 主機名稱以鏈上登記的端點為準；請求（代理服務轉述）的端點與鏈上不同就擋下。
  * onchain 為 null 表示讀鏈失敗：不能核對就不核准。
  */
@@ -389,7 +389,7 @@ export function assessProvider(input: {
 }
 
 /**
- * exact 的收款地址由代理服務轉述，主控台無法獨立驗證：預設要擁有者自己確認（規劃 2.2 第 3 點、3.3）。
+ * exact 的收款地址由代理服務轉述，主控台無法獨立驗證：預設要擁有者自己確認。
  * 收款地址或目標網址的主機在擁有者的白名單內時，改為資訊提示、不需要勾選（地址是擁有者自己存的，不是轉述的）。
  * 轉述的地址與白名單的網址項目只靠主機相符：擁有者若只存了網址，換掉收款地址的請求也會相符，
  * 這是白名單「地址或網址擇一」的取捨；收款地址在畫面上仍完整顯示，改變時另有變更提示。
@@ -528,7 +528,7 @@ function decimalOf(v: unknown): string | null {
 }
 
 /**
- * 核對代理服務給的 EIP-3009 typed data（規劃 3.3）：付款人是擁有者、收款人與金額就是擁有者確認的、
+ * 核對代理服務給的 EIP-3009 typed data：付款人是擁有者、收款人與金額就是擁有者確認的、
  * domain 是部署鏈上的 USDC、有效期短而且還沒過期。只檢查內容；欄位定義由 guardTypedData 檢查。
  * 通過時回傳要簽的 message（全部是十進位字串與小寫 nonce），簽名一律以它重建 typed data，不直接轉手代理服務給的物件。
  */
@@ -1237,7 +1237,7 @@ export class ApprovalFlow {
     if (!sameAddress(recovered, this.deps.owner)) throw new FlowProblem('signature_mismatch')
   }
 
-  /** settle402-batch 的簽發流程（規劃 3.2 第 3～6 步） */
+  /** settle402-batch 的簽發流程 */
   private async runSettle(): Promise<void> {
     const run = this.run
     const { service, gateway, deviceId, owner } = this.deps
@@ -1420,7 +1420,7 @@ export class ApprovalFlow {
     await this.releaseWallet(true)
   }
 
-  /** exact 的流程（規劃 3.3） */
+  /** exact 的流程 */
   private async runExact(): Promise<void> {
     const run = this.run
     const { service, gateway, deviceId, owner } = this.deps

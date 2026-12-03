@@ -1,5 +1,5 @@
 // src/api/services/mandateQuota.js
-// 支出委託的額度（AGENT_MANDATE_PLAN_2026-12 第 5.1 節）。
+// 支出委託的額度（規格 v3 §5.1）。
 //
 //   used          鏈上已用額度的鏡像（SpendingMandate.used；只由 DelegatedSettlementApplied.spentAfter 更新）
 //   open          尚未反映在 used 的委託憑證的 maxCap 加總（額度占用）。一張憑證在下列狀態時計入，直到結案：
@@ -10,7 +10,7 @@
 //                 正在簽發的那一張還是 PREPARED，所以自然不計入（呼叫端也可用 excludeMacaroonId 明確排除）。
 //   openZeroReport  open 之中，來自 SETTLED 且 actualAmount = 0 的部分（對「回報 0 吃額度」告警，第 5.3 節）。
 //   remaining     totalCap − used − open；**可以是負值**（鏈上讀值大於鏡像、鏡像尚未追上時），不截斷成 0：
-//                 負值代表帳務不一致或尚未同步，截成 0 會掩蓋它（AGENTS.md）。
+//                 負值代表帳務不一致或尚未同步，截成 0 會掩蓋它。
 //
 // 簽發條件：used + open + 這張的 maxCap ≤ totalCap。
 //

@@ -116,7 +116,7 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
   ],
 }))
 
-/** 目前部署實際使用的鏈（D7、D11）。 */
+/** 目前部署實際使用的鏈。 */
 export const supportedChains = lazy(() => ([
   { name: 'Base Sepolia', role: t("結算鏈（Vault 所在）") },
   { name: 'Ethereum Sepolia', role: t("跨鏈入金來源") },

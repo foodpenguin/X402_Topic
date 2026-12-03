@@ -1,5 +1,5 @@
 // test/unit/agent-typed-data-vector.test.js
-// 代理付款核准的三種 EIP-712 型別（AGENT_APPROVAL_PLAN_2026-12 第 7 節第 6 點）：後端、SDK、Gateway 的 exact
+// 代理付款核准的三種 EIP-712 型別：後端、SDK、Gateway 的 exact
 // 對同一份固定向量（test/fixtures/agent-typed-data-vectors.json）必須得到相同的 digest 與簽名。
 //
 //   LockAuthorization          Solidity（解析 X402TypesVector.t.sol 的常數）、後端、SDK；前端見 frontend/libs/__tests__/agent-typed-data.test.mjs

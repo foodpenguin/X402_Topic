@@ -1,5 +1,5 @@
 // sdk/agent/store.js
-// 代理端會話與證據的保存介面（規劃 AGENT_APPROVAL_PLAN §6.4、§6.5），風格比照 sdk/provider/store.js。
+// 代理端會話與證據的保存介面（§6.5），風格比照 sdk/provider/store.js。
 // 預設是記憶體版本（MemorySessionStore），行為與原本的 `agent.sessions`（providerAddress → session 的 Map）相同；
 // 代管模式的代理服務以自己的資料庫實作同一組方法（資料庫版本放在 agent-service，不在 SDK 內）。
 //

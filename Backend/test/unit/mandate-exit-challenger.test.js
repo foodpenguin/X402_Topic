@@ -1,5 +1,5 @@
 // test/unit/mandate-exit-challenger.test.js
-// exitChallenger 的委託憑證支援（AGENT_MANDATE_PLAN_2026-12 第 4.6、5.6 節；審計 20261203 第 2、3 項後的規則；AC-3）：
+// exitChallenger 的委託憑證支援：
 //   委派挑戰與擁有者簽的挑戰相同，保留全額 maxCap，沒有委託層級的額度上限（不延後、不釋放再重試）；
 //   送出前預測合約會不會略過（撤銷超出界線、額度用完），預期被略過的不送；
 //   runOnce({ urgentOnly }) 只做已回報債務的立即結算。

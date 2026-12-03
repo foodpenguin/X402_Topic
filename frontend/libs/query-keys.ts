@@ -1,5 +1,5 @@
 /**
- * React Query 快取鍵（TASK-FE-A2／A3）。本檔不依賴任何套件。
+ * React Query 快取鍵。本檔不依賴任何套件。
  *
  * 規則：
  * - 所有業務資料的鍵都包含「部署範圍」＝ chainId ＋ Vault 地址。合約重新部署（Vault 地址改變）

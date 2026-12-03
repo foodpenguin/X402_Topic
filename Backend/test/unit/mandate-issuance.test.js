@@ -1,5 +1,5 @@
 // test/unit/mandate-issuance.test.js
-// 委託簽發的判斷順序與每一個拒絕原因（AGENT_MANDATE_PLAN 第 5.2 節；AC-4、AC-5、AC-10 的 Gateway 部分）。
+// 委託簽發的判斷順序與每一個拒絕原因。
 // 資料庫、鏈與簽章服務以替身代替，只驗證 issuanceService.issue 的邏輯與「呼叫順序」（撤銷讀取在 PG 交易之前、
 // 鎖順序：憑證列 → 帳戶列 → 委託列 → 供應商 advisory lock）；真實 PostgreSQL 的並行與 anvil 的撤銷由
 // test/integration/mandate-gateway.test.js 驗證。

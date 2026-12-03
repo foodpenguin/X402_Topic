@@ -1,21 +1,21 @@
 // src/payments/service.js
-// 付款流程的業務邏輯（規劃 §3、§6.3、§6.4、§6.6）：待簽請求的狀態機、MCP 工具與主控台 API 共用。
+// 付款流程的業務邏輯：待簽請求的狀態機、MCP 工具與主控台 API 共用。
 //
 // 安全不變式（每一條都有對應的測試）：
-//   AC-1  沒有擁有者的簽名，任何路徑都開不出憑證、付不出錢：託管的 Agent 沒有 signer；呼叫一律 allowNewSession:false；
-//         付款只發生在主控台交付「擁有者簽好的憑證與 SessionKey 授權」（deliver）或「擁有者簽好的 EIP-3009」（exactSubmit）之後。
-//   AC-2  會話以 familyId 綁定：別的家族讀不到、用不到（store 綁定）；撤銷家族後會話停用、金鑰銷毀、它的待簽請求取消。
-//   AC-3  嚴格模式（圈存上限 = 單次價格）的憑證只嘗試一次：執行一次後不論成敗都停用；也不接受直接路徑再使用它。
-//   AC-4  同一個請求只綁定一張憑證：裝置鎖定與 compare-and-set；逾時後若已有 macaroonId，先向 Gateway 確認那張已是 CANCELLED。
-//   AC-5  價格在建立、prepare、執行之間改變：重新探測（reprobe 更新並提示）、執行前再探測，不同就 FAILED、不送出。
-//   AC-6  並行呼叫由鎖（同一張憑證）排隊；送出途中當機：啟動時恢復，標為 UNKNOWN、保留證據、不重送。
-//   AC-7  每個核准的請求只在擁有者為它簽的那張憑證上執行：憑證採用到請求專屬的槽位（sessionStore.slotClientId），
-//         執行完、仍有額度的非嚴格憑證才升為家族的目前憑證（SDK 的 promoteSession）。
-//   AC-16 委託模式（規劃（二）§6、§9）：自主付款只經 agentFactory.forMandate（唯一解密委派金鑰的路徑，要出示資格憑據）；其餘路徑
-//         （forContext、pay_x402、補充餘額）永遠沒有任何簽名者；委託模式的 Agent 上 payExact 與補充餘額仍拋 signer_required。
-//         只有「擁有者在主控台把這個客戶端設為自主」才會嘗試；任何一項資格不符都退回上面的每張確認，並在結果標出 autonomous_skipped。
-//   AC-8  結果不確定就標 UNKNOWN，不標 FAILED（FAILED 會讓 Claude 再問一次、擁有者再付一次）：
-//         是否已送出以「這張憑證上的 Voucher 證據」判斷，不看會話目前的狀態（撤銷、退役都不會洗掉證據）。
+//   - 沒有擁有者的簽名，任何路徑都開不出憑證、付不出錢：託管的 Agent 沒有 signer；呼叫一律 allowNewSession:false；
+//     付款只發生在主控台交付「擁有者簽好的憑證與 SessionKey 授權」（deliver）或「擁有者簽好的 EIP-3009」（exactSubmit）之後。
+//   - 會話以 familyId 綁定：別的家族讀不到、用不到（store 綁定）；撤銷家族後會話停用、金鑰銷毀、它的待簽請求取消。
+//   - 嚴格模式（圈存上限 = 單次價格）的憑證只嘗試一次：執行一次後不論成敗都停用；也不接受直接路徑再使用它。
+//   - 同一個請求只綁定一張憑證：裝置鎖定與 compare-and-set；逾時後若已有 macaroonId，先向 Gateway 確認那張已是 CANCELLED。
+//   - 價格在建立、prepare、執行之間改變：重新探測（reprobe 更新並提示）、執行前再探測，不同就 FAILED、不送出。
+//   - 並行呼叫由鎖（同一張憑證）排隊；送出途中當機：啟動時恢復，標為 UNKNOWN、保留證據、不重送。
+//   - 每個核准的請求只在擁有者為它簽的那張憑證上執行：憑證採用到請求專屬的槽位（sessionStore.slotClientId），
+//     執行完、仍有額度的非嚴格憑證才升為家族的目前憑證（SDK 的 promoteSession）。
+//   - 委託模式：自主付款只經 agentFactory.forMandate（唯一解密委派金鑰的路徑，要出示資格憑據）；其餘路徑
+//     （forContext、pay_x402、補充餘額）永遠沒有任何簽名者；委託模式的 Agent 上 payExact 與補充餘額仍拋 signer_required。
+//     只有「擁有者在主控台把這個客戶端設為自主」才會嘗試；任何一項資格不符都退回上面的每張確認，並在結果標出 autonomous_skipped。
+//   - 結果不確定就標 UNKNOWN，不標 FAILED（FAILED 會讓 Claude 再問一次、擁有者再付一次）：
+//     是否已送出以「這張憑證上的 Voucher 證據」判斷，不看會話目前的狀態（撤銷、退役都不會洗掉證據）。
 //
 // 狀態轉移一律是 compare-and-set（repo.casPendingRequest）：讀到的 version 沒變才寫入；衝突就重讀重算。
 
@@ -433,7 +433,7 @@ function createPaymentsService(deps) {
       totals: {
         credential_spent: str(spent),
         exact_spent: str(exactSpent),
-        // 供應商最多可以回報到每張憑證的圈存上限：開出而尚未過期的憑證的上限總和是最壞損失（規劃 §2.2 第 4 點）
+        // 供應商最多可以回報到每張憑證的圈存上限：開出而尚未過期的憑證的上限總和是最壞損失
         live_credentials_worst_case_loss: str(liveCommitted),
       },
       credentials: sessions.slice(0, limit).map((s) => sessionSummary(s)),
@@ -615,7 +615,7 @@ function createPaymentsService(deps) {
     const provider = await resolveActiveProvider(agent, input.provider);
     let autonomousSkipped = null;
 
-    // 1. 已有可用的會話：直接呼叫。嚴格模式的憑證只給它自己的那次執行用，不走這條路（AC-3）
+    // 1. 已有可用的會話：直接呼叫。嚴格模式的憑證只給它自己的那次執行用，不走這條路
     const curId = await payRepo.getCurrent(ctx.familyId, provider.address);
     const curRow = curId ? await payRepo.getSession(curId) : null;
     // 已過期（或離到期不到 90 秒）、額度用完的會話不走這條路：SDK 也不會用它，只會丟 NEW_SESSION_NOT_ALLOWED
@@ -625,7 +625,7 @@ function createPaymentsService(deps) {
       if (input.maxPrice !== undefined && curRow.price > input.maxPrice) {
         throw new ServiceError(422, "PRICE_ABOVE_LIMIT", `既有憑證的單次價格 ${curRow.price} 超過這次呼叫的上限 ${input.maxPrice}，沒有送出`);
       }
-      // 委派金鑰簽的憑證（自主付款）：每次呼叫前重新確認委託與政策（緊急停用要在下一次呼叫就生效，AC-5），並保留今日名額
+      // 委派金鑰簽的憑證（自主付款）：每次呼叫前重新確認委託與政策（緊急停用要在下一次呼叫就生效），並保留今日名額
       // （只有真的送出的呼叫才算一次：沒有送出就退還，見下面的 catch）
       let gate = { ok: true };
       if (curRow.delegated) {
@@ -710,7 +710,7 @@ function createPaymentsService(deps) {
   }
 
   // ---------------------------------------------------------------------------
-  // 自主付款（規劃（二）§6）
+  // 自主付款
   // ---------------------------------------------------------------------------
 
   /** 記下供應商以簽名不符拒絕了委派簽名（之後一小時不再對它自主付款） */
@@ -973,7 +973,7 @@ function createPaymentsService(deps) {
   }
 
   // ---------------------------------------------------------------------------
-  // 主控台：鎖定（AC-4）
+  // 主控台：鎖定
   // ---------------------------------------------------------------------------
 
   const lockExpired = (r) => !r.lockExpiresAt || now() >= r.lockExpiresAt;
@@ -1043,7 +1043,7 @@ function createPaymentsService(deps) {
   }
 
   // ---------------------------------------------------------------------------
-  // 主控台：重新探測價格（AC-5）
+  // 主控台：重新探測價格
   // ---------------------------------------------------------------------------
 
   /** Claude 在請求時給的單次價格上限（存在加密的請求原文裡）；沒有就 null */
@@ -1245,7 +1245,7 @@ function createPaymentsService(deps) {
   async function executeClaimed(claimed, deviceId, { paymentPayload, grant, macaroonId, expiresAt, maxCap }, handoff) {
     const id = claimed.id;
     // 每個核准的請求都用請求專屬的槽位（見 sessionStore.slotClientId）：憑證採用到自己的槽位、在它上面執行，
-    // 不進家族的目前憑證、不取代家族對同一供應商原本的會話，也不會被同一家族並行的另一個請求取代（AC-7）。
+    // 不進家族的目前憑證、不取代家族對同一供應商原本的會話，也不會被同一家族並行的另一個請求取代。
     // 建立會話時就帶著 requestId 與 strict
     const ctx = { ownerAddress: claimed.ownerAddress, familyId: claimed.familyId, clientId: claimed.clientId, requestId: claimed.id, strict: claimed.strict };
     let agent;
@@ -1268,7 +1268,7 @@ function createPaymentsService(deps) {
     } catch (e) {
       return revertOrFail(id, e, "價格探測失敗");
     }
-    // 執行前再探測一次（AC-5）：價格不同，Voucher 的金額就會與憑證不符，不送
+    // 執行前再探測一次：價格不同，Voucher 的金額就會與憑證不符，不送
     if (q.price !== claimed.pricePerCall) {
       await failRequest(id, "price_changed", `價格從 ${claimed.pricePerCall} 變成 ${q.price}，沒有送出`);
       throw new ServiceError(409, "price_changed", `價格在核准之後改變了（${claimed.pricePerCall} → ${q.price}），沒有送出請求`, { expected: str(claimed.pricePerCall), actual: str(q.price) });
@@ -1379,7 +1379,7 @@ function createPaymentsService(deps) {
       } catch (e) {
         outcome = await classifyFailure(e, adopted);
       }
-      // 嚴格模式：只嘗試一次，不論成敗都不再沿用（AC-3）。先停用，再公布結果，避免 Claude 看到結果的瞬間又用了它。
+      // 嚴格模式：只嘗試一次，不論成敗都不再沿用。先停用，再公布結果，避免 Claude 看到結果的瞬間又用了它。
       // 非嚴格：還有額度就讓整個家族用（取代原本的目前憑證）。這一步不影響結果的寫回，失敗只記錄
       try {
         if (row.strict) await retrying(() => retireSession(adopted.macaroonIdHash, "strict_single_use"));
@@ -1497,7 +1497,7 @@ function createPaymentsService(deps) {
 
   /**
    * 結案一個沒有執行中任務的 EXECUTING 請求（上一個行程留下的，或結局寫回失敗的），依這張憑證的 Voucher 證據決定：
-   * 確定沒有送出 → FAILED；已送出或已計入而結果不明 → UNKNOWN；供應商明確拒絕 → FAILED。exact 沒有 Voucher 證據，一律 UNKNOWN（AC-8）。
+   * 確定沒有送出 → FAILED；已送出或已計入而結果不明 → UNKNOWN；供應商明確拒絕 → FAILED。exact 沒有 Voucher 證據，一律 UNKNOWN。
    * @param {object} r  請求列
    * @param {"restart"|"orphan"} why
    */
@@ -1692,7 +1692,7 @@ function createPaymentsService(deps) {
       key_destroyed_at: iso(s.keyDestroyedAt),
       deactivated_at: iso(s.deactivatedAt),
       client_id_hash: undefined,
-      // 委託模式（契約 §5）：委派金鑰簽的憑證才有 mandateHash 與 signer
+      // 委託模式：委派金鑰簽的憑證才有 mandateHash 與 signer
       delegated: !!s.delegated,
       mandateHash: s.delegated && s.mandateHash ? s.mandateHash : null,
       signer: s.delegated && s.signerAddress ? ethers.getAddress(s.signerAddress) : null,
@@ -1770,7 +1770,7 @@ function createPaymentsService(deps) {
   // 撤銷、維護、恢復
   // ---------------------------------------------------------------------------
 
-  /** 授權家族被撤銷（或過期）：它綁定的會話停用並銷毀金鑰，尚未執行的請求取消（AC-2） */
+  /** 授權家族被撤銷（或過期）：它綁定的會話停用並銷毀金鑰，尚未執行的請求取消 */
   async function deactivateFamilies(familyIds, reason = "family_revoked") {
     let sessions = 0;
     let requests = 0;
@@ -1847,7 +1847,7 @@ function createPaymentsService(deps) {
       await mutate(r.id, (x) => (x.resultCipher ? { resultCipher: null } : null));
       out.resultsWiped++;
     }
-    // 會話金鑰：expiresAt + 回報寬限之後銷毀；已停用或壞掉的立即銷毀（營運方之後不能再補簽 Voucher，規劃 §6.5）
+    // 會話金鑰：expiresAt + 回報寬限之後銷毀；已停用或壞掉的立即銷毀（營運方之後不能再補簽 Voucher）
     const graceMs = pc.sessionKeyGraceSeconds * 1000;
     for (const s of await payRepo.listSessionsDueForKeyDestroy({ expiredBefore: new Date(t0.getTime() - graceMs) })) {
       const reason = s.deactivatedAt ? s.deactivatedReason || "deactivated" : s.broken ? s.broken : "expired";

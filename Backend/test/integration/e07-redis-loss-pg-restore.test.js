@@ -27,7 +27,7 @@ before(async () => {
   const c = await env.issue("user", "provider", 1_000000n);
   await env.report("provider", c.res.body.macaroonId, c.res.body.macaroonIdHash, 500000n);
   // 出金請求以 (帳戶, 金額, 時間戳) 識別：相同的請求是同一個請求的重送，Gateway 回傳同一張 proof（冪等）。
-  // 之後的請求以這個時間戳為基準各自加 1、2 秒，不依經過的時間決定，才不會意外與這一張相同（第四輪審查 U-0）
+  // 之後的請求以這個時間戳為基準各自加 1、2 秒，不依經過的時間決定，才不會意外與這一張相同
   const wTs = env.clock.nowSec();
   const w = await env.requestWithdraw("user", "user", 1_000000n, wTs);
   assert.equal(w.status, 200, j(w.body));

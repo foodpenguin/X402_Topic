@@ -199,7 +199,7 @@ export function splitSignature(signature: Hex): { v: number; r: Hex; s: Hex } {
 
 // ── 爭議（§2、§6）─────────────────────────────────────────────────────────────
 
-export const MIN_DISPUTE_BOND = BigInt(100_000) // 0.1 USDC（D2）
+export const MIN_DISPUTE_BOND = BigInt(100_000) // 0.1 USDC
 
 /** 保證金 = max(0.1 USDC, 爭議金額 / 10)，整數除法（與 Dispute.computeBond 相同）。 */
 export function disputeBond(disputedAmount: bigint): bigint {
@@ -235,7 +235,7 @@ export interface DisputeTimeline {
   evidenceDeadline: number | null
   /** 供應商未提交證據時，證據期滿後任何人可 autoResolve（全額退款） */
   canAutoResolveAfter: number | null
-  /** 供應商已提交證據時，證據期滿再加仲裁期 7 天後任何人可 resolveByTimeout（不退款、退還保證金，D1） */
+  /** 供應商已提交證據時，證據期滿再加仲裁期 7 天後任何人可 resolveByTimeout（不退款、退還保證金） */
   canTimeoutAfter: number | null
 }
 
@@ -270,7 +270,7 @@ export interface ChainDisputeState {
 }
 
 /**
- * 送出前以鏈上狀態核對爭議操作（FE-FIX-04）。條件與 Dispute.sol 相同：
+ * 送出前以鏈上狀態核對爭議操作。條件與 Dispute.sol 相同：
  *   三個操作都要求狀態仍是 EVIDENCE_PERIOD（_getOpenDispute）；
  *   submitEvidence：鏈上時間 ≤ 證據期截止，且呼叫者是使用者或供應商；
  *   autoResolve：鏈上時間 > 證據期截止，且供應商沒有提交證據；
@@ -335,7 +335,7 @@ export function exitPhase(status: number | null, claimableAt: number | null, now
 
 /**
  * 進行中 Exit 的進度（0～100）。只用這次 Exit 自己的 requestedAt 與 claimableAt：
- * 挑戰期在 Exit 進行中被調整時，已發起的 Exit 可領取時間不變，進度也不能跟著變（F-8）。
+ * 挑戰期在 Exit 進行中被調整時，已發起的 Exit 可領取時間不變，進度也不能跟著變。
  */
 export function exitProgress(requestedAt: number, claimableAt: number, nowSec: number): number {
   const span = claimableAt - requestedAt
@@ -344,7 +344,7 @@ export function exitProgress(requestedAt: number, claimableAt: number, nowSec: n
 }
 
 /**
- * Exit 的挑戰項目（FIX_PLAN C-1／C-2 的新版 ExitManager）：挑戰不再扣減申報金額，只把該圈存的上限記為「未釋放」；
+ * Exit 的挑戰項目（的新版 ExitManager）：挑戰不再扣減申報金額，只把該圈存的上限記為「未釋放」；
  * 領取時支付 min(amount, 可用餘額 − 未釋放的挑戰上限)（飽和減法）。項目在鏈上已結算、或已過結算期限時可以釋放。
  */
 export interface ExitChallengeItem {
@@ -441,7 +441,7 @@ export function requestTimestamp(serverTime: number | null | undefined, fetchedA
 }
 
 /**
- * 所有簽名時間戳（AuthQuery、出金申請）的單一入口：以 `/meta` 的 serverTime 與取得時間校正本機時鐘（F-3）。
+ * 所有簽名時間戳（AuthQuery、出金申請）的單一入口：以 `/meta` 的 serverTime 與取得時間校正本機時鐘。
  * Gateway 以 SIGNATURE_WINDOW_SECONDS（300 秒）檢查時間戳；電腦時鐘偏差超過這個值時，未校正的簽名一律被拒。
  */
 export function signatureTimestamp(meta: { serverTime: number | null; fetchedAtMs: number | null } | null | undefined, nowMs: number): number {

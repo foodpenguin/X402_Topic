@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 產生 agent-typed-data-vectors.json：代理付款核准（AGENT_APPROVAL_PLAN_2026-12 第 7 節第 6 點）要簽的三種 EIP-712 型別的
+// 產生 agent-typed-data-vectors.json：代理付款核准要簽的三種 EIP-712 型別的
 // 固定測試向量：domain、訊息、期望的 digest，以及用公開測試金鑰簽出的簽名。
 //
 // 同一份 JSON 由各層驗證，型別、欄位順序或 domain 任一處改動，其中一層的測試就會失敗：
@@ -109,7 +109,7 @@ async function buildVectors() {
 
   return {
     _comment:
-      "代理付款核准的 EIP-712 固定測試向量（AGENT_APPROVAL_PLAN_2026-12 第 7 節第 6 點）。由 test/fixtures/gen-agent-typed-data-vectors.js 產生，請勿手改。" +
+      "代理付款核准的 EIP-712 固定測試向量。由 test/fixtures/gen-agent-typed-data-vectors.js 產生，請勿手改。" +
       "測試金鑰是公開的測試值（0x01 與 0x02 各重複 32 次），沒有任何價值，不得用於任何真實資產。",
     version: 1,
     testKey: { privateKey: TEST_PRIVATE_KEY, address: wallet.address, note: "公開測試值，僅供產生向量；絕不可存放資產" },

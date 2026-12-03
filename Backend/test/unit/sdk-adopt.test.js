@@ -1,5 +1,5 @@
 // test/unit/sdk-adopt.test.js
-// 代管模式的 SDK（AGENT_APPROVAL_PLAN §6.4）：代理沒有擁有者的私鑰，只匯入擁有者在主控台簽好的憑證與 SessionKey 授權。
+// 代管模式的 SDK：代理沒有擁有者的私鑰，只匯入擁有者在主控台簽好的憑證與 SessionKey 授權。
 // 單元測試：不需要資料庫、Redis 或鏈。供應商是 sdk/provider 起的真實 HTTP 伺服器（鏈上核對以注入的函式代替），
 // Gateway 是只回餘額的假伺服器；init() 讀鏈的部分以預先填好的結果代替（同 agent-quote.test.js）。
 //

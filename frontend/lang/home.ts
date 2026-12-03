@@ -1,7 +1,7 @@
 import { t, lazy } from '@/libs/i18n'
 /**
- * 首頁文案。依據：AGENTS.md（產品定位與三項原則）、Backend/docs/Protocol_Spec_v3.md、
- * Backend/docs/Evaluation_Report.md（2026-10 的本機與 Base Sepolia 量測）、IMPLEMENTATION_PROGRESS.md。
+ * 首頁文案。依據：Backend/docs/Protocol_Spec_v3.md、
+ * Backend/experiments/README.md（2026-10 的本機與 Base Sepolia 量測）。
  * 修改數字時請一併核對來源文件；不要放沒有量測依據的數字。
  */
 export const homeText = lazy(() => ({

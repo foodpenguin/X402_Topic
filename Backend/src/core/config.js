@@ -2,8 +2,8 @@
 // 統一環境設定與啟動時驗證（v3）
 //
 // 原則: 缺少關鍵設定時**啟動即失敗**，而非執行到一半才炸。
-// 鏈與合約設定優先取自部署 manifest（foundry/deployments/<chainId>.json，TASK-SC-09），
-// 避免手動抄寫地址造成新舊部署混用（TASK-OPS-02）。
+// 鏈與合約設定優先取自部署 manifest（foundry/deployments/<chainId>.json），
+// 避免手動抄寫地址造成新舊部署混用。
 
 "use strict";
 
@@ -112,7 +112,7 @@ if (depositRouterManifest) {
 }
 const gaslessEnabled = optional("GASLESS_ENABLED", "false") === "true";
 
-const chainId = manifest ? Number(manifest.chainId) : int("CHAIN_ID", 84532); // 預設 Base Sepolia（D7）
+const chainId = manifest ? Number(manifest.chainId) : int("CHAIN_ID", 84532); // 預設 Base Sepolia
 if (manifest && process.env.CHAIN_ID && Number(process.env.CHAIN_ID) !== chainId) {
   throw new Error(`CHAIN_ID (${process.env.CHAIN_ID}) 與部署 manifest 的 chainId (${chainId}) 不一致`);
 }
@@ -182,9 +182,9 @@ const config = {
       return `eip155:${this.chainId}`;
     },
     contracts,
-    // manifest 的部署區塊；未使用 manifest 時必須以 INDEXER_START_BLOCK 明確指定（TASK-IX-05）
+    // manifest 的部署區塊；未使用 manifest 時必須以 INDEXER_START_BLOCK 明確指定
     deployBlock: manifest ? Number(manifest.deployBlock) : null,
-    // manifest 記錄的後端 ABI 檔雜湊（FIX_PLAN CP-8）；舊 manifest 沒有此欄位時為 null，不核對
+    // manifest 記錄的後端 ABI 檔雜湊；舊 manifest 沒有此欄位時為 null，不核對
     abiVersion: manifest && manifest.abiVersion && manifest.abiVersion !== "unrecorded" ? manifest.abiVersion : null,
     protocolVersion: "v3",
     usdcDecimals: 6,
@@ -196,18 +196,18 @@ const config = {
     minTtlSeconds: 60,
     prepareTtlSeconds: int("MACAROON_PREPARE_TTL", 120), // PREPARED 逾時未簽發即取消
     reportGraceSeconds: int("REPORT_GRACE_SECONDS", 900), // 規格 v3 §2
-    // D6: 供應商曝險上限 = 質押 × 倍數（Gateway 風控，不是鏈上保證）
+    // 供應商曝險上限 = 質押 × 倍數（Gateway 風控，不是鏈上保證）
     providerExposureMultiplier: int("PROVIDER_EXPOSURE_MULTIPLIER", 10),
-    // 委派金鑰簽的憑證（支出委託；AGENT_MANDATE_PLAN 第 10 節第 2 點）：預設 TTL 沿用 defaultTtlSeconds（600 秒），上限 900 秒。
+    // 委派金鑰簽的憑證（支出委託；規格 v3 §5.1）：預設 TTL 沿用 defaultTtlSeconds（600 秒），上限 900 秒。
     // 自主路徑沒有人工簽名的延遲，較短的 TTL 只降低「簽了沒用到」的圈存與額度占用（對雙重入侵幾乎沒有效果，見該節）。
     delegatedMaxTtlSeconds: int("MACAROON_DELEGATED_MAX_TTL", 900),
   },
 
-  // 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12）
+  // 支出委託與代理政策（規格 v3 §5.1）
   mandate: {
     // 回報 0 的憑證占用額度的比例（openZeroReport / totalCap）超過這個值時，簽發當下發告警（同一份委託依告警節流）。暫定 50%
     zeroReportAlertRatio: Number(optional("MANDATE_ZERO_REPORT_ALERT_RATIO", "0.5")),
-    // 登記與撤銷的代送（Gateway 付 gas，手續費 0；比照 D23 exact）：每個 UTC 日各自的全體筆數預算、授權的最短剩餘有效時間
+    // 登記與撤銷的代送（Gateway 付 gas，手續費 0；比照 x402 exact）：每個 UTC 日各自的全體筆數預算、授權的最短剩餘有效時間
     relay: {
       enabled: optional("MANDATE_RELAY_ENABLED", process.env.GASLESS_RELAYER_KEY || process.env.SETTLEMENT_POSTER_KEY ? "true" : "false") === "true",
       dailyTxBudget: int("MANDATE_RELAY_DAILY_TX_BUDGET", 500),
@@ -215,7 +215,7 @@ const config = {
     },
   },
 
-  // 代理服務（agent-service）從同一台主機的 loopback 呼叫 Gateway，所有租戶落在同一個 `ip:127.0.0.1` 桶（AGENT_MANDATE_PLAN 第 10 節第 6 點）。
+  // 代理服務（agent-service）從同一台主機的 loopback 呼叫 Gateway，所有租戶落在同一個 `ip:127.0.0.1` 桶。
   // loopbackIpFactor：只有「來源是 loopback 而且沒有 proxy 標頭」的請求，IP 桶的上限乘上這個倍數，其餘來源完全不變。
   // 預設 1（關閉）：判斷依賴「前面的反向代理一定會加上 X-Forwarded-For／Forwarded／CF-Connecting-IP」，
   // 沒有加這些標頭的代理（例如 nginx 只寫 proxy_pass、SSH 或 TCP 轉送）會讓所有外部請求都被當成本機。
@@ -229,7 +229,7 @@ const config = {
   },
 
   settlement: {
-    intervalMs: int("SETTLEMENT_INTERVAL_MS", 60 * 60 * 1000), // 每小時（D19）
+    intervalMs: int("SETTLEMENT_INTERVAL_MS", 60 * 60 * 1000), // 每小時
     // 單筆交易的項目數上限。EXP-3 實測每筆 87k（同一對帳戶）～137k gas（各不相同）、calldata 約 1 KB；
     // 50 筆約 4.4M～6.9M gas、50 KB。啟動時檢查不超過單筆交易的 gas 與大小上限（見 validate）。
     batchSize: int("SETTLEMENT_BATCH_SIZE", 50),
@@ -255,7 +255,7 @@ const config = {
     stuckSweepMs: int("SETTLEMENT_STUCK_SWEEP_MS", 120000),
   },
 
-  // 告警（FIX_PLAN BP-6）：level "alert" 的事件另外 POST 到這個網址；同一類每 throttleSeconds 秒最多一次。未設定時只寫日誌
+  // 告警：level "alert" 的事件另外 POST 到這個網址；同一類每 throttleSeconds 秒最多一次。未設定時只寫日誌
   alerts: {
     webhookUrl: optional("ALERT_WEBHOOK_URL", "") || null,
     throttleSeconds: int("ALERT_THROTTLE_SECONDS", 300),
@@ -271,7 +271,7 @@ const config = {
   },
 
   indexer: {
-    // "safe"（預設，D20）｜"finalized"｜"latest"（僅限明確指定；不會自動降級）
+    // "safe"（預設）｜"finalized"｜"latest"（僅限明確指定；不會自動降級）
     finality: optional("INDEXER_FINALITY", "safe"),
     pollMs: int("INDEXER_POLL_MS", 3000),
     maxRange: int("INDEXER_MAX_RANGE", 2000),
@@ -294,7 +294,7 @@ const config = {
     // 到期與回收掃描每頁的列數（以游標往後掃，見 expiryCron／reclaimCron）
     scanBatchSize: int("WORKER_SCAN_BATCH_SIZE", 200),
     reconciliationMs: int("RECONCILIATION_MS", 10 * 60 * 1000),
-    // 委託已用額度與鏈上 mandateSpent 的對帳（mandateReconciler；AGENT_MANDATE_PLAN 第 5.1 節）
+    // 委託已用額度與鏈上 mandateSpent 的對帳（mandateReconciler；規格 v3 §5.1）
     mandateReconcilerMs: int("MANDATE_RECONCILER_MS", 5 * 60 * 1000),
     exitChallengerMs: int("EXIT_CHALLENGER_MS", 30 * 1000),
     // 行程啟動後多久跑各個 worker 的第一輪（之後依各自的間隔）。不等滿一個間隔：每小時的結算在重啟後要先處理累積的項目
@@ -306,7 +306,7 @@ const config = {
     signatureWindowSeconds: int("SIGNATURE_WINDOW_SECONDS", 300),
   },
 
-  // 三把金鑰必須分開（TASK-BE-13）：
+  // 三把金鑰必須分開：
   //   withdrawKey     簽 WithdrawProof
   //   attestationKey  圈存附署與結算附署
   //   senderKey       付 gas 送出結算與 Exit 挑戰交易；**沒有任何鏈上特權**
@@ -418,14 +418,14 @@ const config = {
     maxAttempts: int("GASLESS_MAX_ATTEMPTS", 3),
     // 授權已被使用但找不到 Router 的事件時，隔這麼久再查一次仍沒有才判定為使用者自行取消（公開 RPC 的節點可能落後）
     cancelConfirmMs: int("GASLESS_CANCEL_CONFIRM_MS", 30000),
-    // 代送出金時 Vault 只接受晚於區塊時間不超過 RELAY_CONSENT_MAX_SKEW（300 秒，合約常數；FIX_PLAN C-7）的同意。
-    // 區塊時間可能落後伺服器時鐘，所以 Gateway 再留 60 秒的安全邊際：代送請求的時間戳不得晚於伺服器時間 + 240 秒（審查 R-5）。
+    // 代送出金時 Vault 只接受晚於區塊時間不超過 RELAY_CONSENT_MAX_SKEW（300 秒，合約常數）的同意。
+    // 區塊時間可能落後伺服器時鐘，所以 Gateway 再留 60 秒的安全邊際：代送請求的時間戳不得晚於伺服器時間 + 240 秒。
     // 啟動時 verifyDeployment 會比對 Vault 的值（有這個常數的部署）。
     relayConsentMaxSkewSeconds: 300,
     relayConsentSafetySeconds: 60,
   },
 
-  // x402 標準 `exact` scheme 的 facilitator（D23）：驗證使用者對 USDC 的 EIP-3009 TransferWithAuthorization，
+  // x402 標準 `exact` scheme 的 facilitator：驗證使用者對 USDC 的 EIP-3009 TransferWithAuthorization，
   // 由 Gateway 的代送者送出 transferWithAuthorization 並付 gas，款項直接從付款人轉給收款方（payTo），不經過 Vault。
   // 代送者沒有任何 Vault 角色；與 Gasless 共用代送者金鑰與 gaslessRelayer 的送出流程（RelayRequest.kind = EXACT）。
   // Gateway 不收手續費（gas 由 Gateway 負擔），所以以單筆金額上下限、限流與每日筆數預算限制濫用。
@@ -504,7 +504,7 @@ function validate(role) {
     throw new Error(`INDEXER_FINALITY 必須是 safe、finalized 或 latest: ${config.indexer.finality}`);
   }
   if (config.isProduction && config.indexer.finality === "latest") {
-    throw new Error("生產環境不得使用 INDEXER_FINALITY=latest（D20）");
+    throw new Error("生產環境不得使用 INDEXER_FINALITY=latest");
   }
 
   if (config.gasless.enabled) {
@@ -544,7 +544,7 @@ function validate(role) {
     if (!u || !(u.protocol === "https:" || (local && u.protocol === "http:"))) throw new Error("ALERT_WEBHOOK_URL 必須是 https 網址（本機可用 http）");
   }
 
-  // 結算批次不得超過單筆交易的上限（FIX_PLAN N-3）：Base 的單筆交易 gas 上限 16,777,216、交易池約 128 KiB。
+  // 結算批次不得超過單筆交易的上限：Base 的單筆交易 gas 上限 16,777,216、交易池約 128 KiB。
   // 以每筆最壞情況 137k gas、1 KB 估算，留出估算誤差：一批超過上限時整批送不出去，積壓的憑證會一路逼近結算期限
   const b = config.settlement.batchSize;
   if (!Number.isInteger(b) || b < 1) throw new Error("SETTLEMENT_BATCH_SIZE 至少為 1");
@@ -558,7 +558,7 @@ function validate(role) {
   if (!(config.settlement.maxFeeMultiplier >= 2)) throw new Error("SETTLEMENT_MAX_FEE_MULTIPLIER 至少為 2");
   if (!(config.settlement.maxRejections >= 1) || !(config.gasless.maxRejections >= 1)) throw new Error("SETTLEMENT_MAX_REJECTIONS、GASLESS_MAX_REJECTIONS 至少為 1");
 
-  // 代送出金的簽名窗口（審查 R-5）：Gateway 對代送請求另以 RELAY_CONSENT_MAX_SKEW − 60 秒為未來時間的上限，
+  // 代送出金的簽名窗口：Gateway 對代送請求另以 RELAY_CONSENT_MAX_SKEW − 60 秒為未來時間的上限，
   // 所以較寬的 SIGNATURE_WINDOW_SECONDS 不會讓 Vault 拒絕代送；但不代送的請求與代送請求的容許值不同，啟動時提醒
   if (config.gasless.withdraw && config.auth.signatureWindowSeconds > config.gasless.relayConsentMaxSkewSeconds) {
     console.warn(

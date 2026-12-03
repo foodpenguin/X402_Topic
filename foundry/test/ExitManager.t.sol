@@ -15,10 +15,10 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
  * @dev 鏈上退出路徑（規格 v3 §3）
  *
  * 回歸對應：
- *   F19／I5    → test_F19_*          Exit 不能帶走應付款；結算期限早於可領取時間
- *   CR-VLT-04  → test_D16_*          暫停時結算與 Exit 都可用，且應付款不被帶走
- *   CR-SIG-01  → test_CR_SIG_01_*    64-byte 簽名在鏈上被拒
- *   F18-3      → test_F18_*          供應商有爭議時只保留爭議額
+ *   test_F19_*          Exit 不能帶走應付款；結算期限早於可領取時間
+ *   test_D16_*          暫停時結算與 Exit 都可用，且應付款不被帶走
+ *   test_CR_SIG_01_*    64-byte 簽名在鏈上被拒
+ *   test_F18_*          供應商有爭議時只保留爭議額
  */
 contract ExitManagerTest is TestSetup {
     uint256 constant EXIT_WINDOW = 3600 + CHALLENGE_PERIOD;
@@ -287,7 +287,7 @@ contract ExitManagerTest is TestSetup {
         assertEq(exitManager.getExit(user1).claimable, 60e6);
     }
 
-    // ── F17：附署者由 Vault 統一管理 ─────────────
+    // ── 附署者由 Vault 統一管理 ─────────────
 
     function test_F17_rotatedSigner_oldAttestationStillChallengeable() public {
         X402Types.LockAuthorization memory auth = _liveAuth(keccak256("m1"), 40e6, block.timestamp + EXIT_WINDOW);
@@ -317,7 +317,7 @@ contract ExitManagerTest is TestSetup {
         _challenge(auth);
     }
 
-    // ── F19／I5：Exit 不能帶走應付款 ─────────────
+    // ── Exit 不能帶走應付款 ─────────────
 
     /// @dev 消費後立刻 Exit：債務在 claimableAt 前上鏈，領取額只剩餘額
     function test_F19_spendThenExit_settlementLandsBeforeClaimable() public {
@@ -377,9 +377,9 @@ contract ExitManagerTest is TestSetup {
         assertEq(exitManager.getExit(user1).claimableAt, claimableAt);
     }
 
-    // ── D16：pause ──────────────────────────────
+    // ── pause ──────────────────────────────
 
-    /// @dev CR-VLT-04：暫停期間結算照常上鏈，Exit 照常可領，且應付款沒有被帶走
+    /// @dev 暫停期間結算照常上鏈，Exit 照常可領，且應付款沒有被帶走
     function test_D16_pause_settlementAndExitBothWork_debtNotEscaped() public {
         X402Types.SettlementItem memory item = _makeItem(_makeLockAuth(keccak256("m1"), 40e6), 40e6);
         vm.prank(user1);
@@ -399,7 +399,7 @@ contract ExitManagerTest is TestSetup {
         assertEq(vault.getUserBalance(provider1), 40e6);
     }
 
-    // ── F18-3：供應商 Exit 與爭議保留 ────────────
+    // ── 供應商 Exit 與爭議保留 ────────────
 
     function test_F18_providerExit_onlyDisputedAmountWithheld() public {
         _register(provider1, 1000e6);
@@ -441,14 +441,14 @@ contract ExitManagerTest is TestSetup {
         assertEq(usdc.balanceOf(address(vault)), vault.getUserBalance(user1) + vault.getTreasuryBalance());
     }
 
-    // ── FIX_PLAN C-1／C-2：挑戰只在領取時保留一次，已結算或已過期的挑戰可以釋放 ──
+    // ── 挑戰只在領取時保留一次，已結算或已過期的挑戰可以釋放 ──
 
     function _ids(bytes32 a) internal pure returns (bytes32[] memory ids) {
         ids = new bytes32[](1);
         ids[0] = a;
     }
 
-    /// @dev C-1：部分 Exit 被挑戰時，挑戰額不再同時扣減申報額與可用餘額。
+    /// @dev 部分 Exit 被挑戰時，挑戰額不再同時扣減申報額與可用餘額。
     ///      修正前：餘額 100、申報 50、挑戰 30 → 付 min(50 − 30, 100 − 30) = 20。
     function test_C1_partialExit_challengeNotSubtractedTwice() public {
         vm.prank(user1);
@@ -465,7 +465,7 @@ contract ExitManagerTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 50e6);
     }
 
-    /// @dev C-2：被挑戰的圈存在領取前上鏈結算後，釋放挑戰，已扣款的債務不再重複保留。
+    /// @dev 被挑戰的圈存在領取前上鏈結算後，釋放挑戰，已扣款的債務不再重複保留。
     ///      修正前：申報 100、挑戰 30、之後結算 30 → 付 min(70, 70 − 30) = 40。
     function test_C2_challengedThenSettled_releaseAvoidsDoubleCount() public {
         vm.prank(user1);

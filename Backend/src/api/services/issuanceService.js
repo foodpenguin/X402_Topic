@@ -1,21 +1,21 @@
 // src/api/services/issuanceService.js
-// 憑證簽發（規格 v3 §4、§7、§8；TASK-BE-03／BE-02／BE-16）
+// 憑證簽發（規格 v3 §4、§7、§8）
 //
 // 兩段式：
 //   prepare  伺服器產生 UUID 與待簽的 LockAuthorization，寫入 PREPARED 紀錄（無資金效果）。
-//            ID 由伺服器配發並與使用者、供應商、金額、期限綁定 —— 用戶端不能指定他人的 ID（CR-ISS-01）。
+//            ID 由伺服器配發並與使用者、供應商、金額、期限綁定 —— 用戶端不能指定他人的 ID。
 //   issue    驗證使用者簽名與 PREPARED 紀錄完全相符 → 在同一個 PG 交易內鎖定帳戶、檢查可動用額、
 //            寫入圈存分錄、把憑證改為 LOCKED、保存雙簽。PG 提交成功才回傳憑證。
 //
 // 沒有任何 Redis 寫入；失敗即交易回滾，不存在「Redis 已圈存、PG 沒紀錄」或補償誤刪他人資料的情況。
 //
-// 委託簽發（AGENT_MANDATE_PLAN_2026-12 第 5.2 節）：LockAuthorization 的簽名者不是 auth.user 時，只有「登記給 auth.user 的委派金鑰」才算數
+// 委託簽發（規格 v3 §5.1）：LockAuthorization 的簽名者不是 auth.user 時，只有「登記給 auth.user 的委派金鑰」才算數
 // （SpendingMandate.delegateAddress = 簽名者，registered，owner = auth.user）；查不到就維持原本的 INVALID_LOCK_AUTH。依序：
 //   1. 開 PG 交易之前，以 latest 區塊（statusReadTimeoutMs）讀撤銷狀態；讀取失敗或已撤銷就拒絕。這是只會拒絕的讀取，不是帳本來源，
-//      屬於 D20（Indexer 使用 safe）之外的例外，見 mandateChain.js；交易期間撤銷才落地的情況由合約的 REVOKE_GRACE 涵蓋。
+//      屬於「Indexer 使用 safe 區塊」之外的例外，見 mandateChain.js；交易期間撤銷才落地的情況由合約的 REVOKE_GRACE 涵蓋。
 //   2. 既有檢查全部重用（assertAccountOperable、assertNoActiveExit、assertProviderExposure）；另外委託列的 pausedReason 不為空、
 //      或有未解除的 MANDATE_LEDGER_BEHIND hold 就拒絕。
-//   3. 鎖順序（全域一致，R4-L-6）：憑證列 → 帳戶列 → SpendingMandate 列（FOR UPDATE）→ 供應商 advisory lock。不可反向。
+//   3. 鎖順序（全域一致）：憑證列 → 帳戶列 → SpendingMandate 列（FOR UPDATE）→ 供應商 advisory lock。不可反向。
 //   4. 時間與上限：auth.expiresAt ∈ (validAfter, 委託 expiresAt + MAX_MACAROON_TTL]（與合約相同）、現在不早於 validAfter 且委託未到期、maxCap ≤ maxPerLock。
 //   5. 額度：used + open + maxCap ≤ totalCap（mandateQuota.js）。
 //   6. 政策：有現行政策、供應商在允許清單內（空 = 不允許）、最近 60 分鐘的簽發張數未超過兩個上限（policyService.js）。
@@ -91,7 +91,7 @@ async function _isReplay(client, macaroonIdHash, userSig, user) {
 
 /**
  * 開 PG 交易之前的撤銷檢查：鏡像已標示撤銷就直接拒絕；否則讀鏈上 latest 的撤銷時間，讀取失敗（含逾時）也拒絕。
- * 這是只會拒絕的讀取（D20 的例外，見 mandateChain.js）。
+ * 這是只會拒絕的讀取（這是「Indexer 使用 safe 區塊」的例外，見 mandateChain.js）。
  */
 async function _assertNotRevoked(mandate) {
   if (mandate.revokedAt !== null) throw mandateError("MANDATE_REVOKED", undefined, { revokedAt: Number(mandate.revokedAt) });
@@ -182,7 +182,7 @@ async function prepare({ userAddress, providerAddress, maxCapAmount, chainId, tt
   const macaroonIdHash = eip712.macaroonIdToBytes32(uuid);
   const nowSec = clock.nowSec();
   const expiresAt = nowSec + ttl;
-  // nonce 為保留欄位（鏈上以 macaroonId 防重放，D13）；取 ID 的低 62 位元（PG BIGINT 可容納）以維持既有格式
+  // nonce 為保留欄位（鏈上以 macaroonId 防重放）；取 ID 的低 62 位元（PG BIGINT 可容納）以維持既有格式
   const nonce = BigInt(macaroonIdHash) % 2n ** 62n;
   const span = chain.getParams().settleSpan;
 
@@ -441,4 +441,4 @@ async function issue({ lockAuthorization, userSignature, allowUnprepared = false
   };
 }
 
-module.exports = { prepare, issue, findDelegation: _findDelegation, assertMandateNotRevoked: _assertNotRevoked };
+module.exports = { prepare, issue, findDelegation: _findDelegation };

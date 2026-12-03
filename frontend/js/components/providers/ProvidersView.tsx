@@ -7,7 +7,7 @@ import { t, tc, tn } from '@/libs/i18n'
  * 「運行中」只代表已質押註冊、可接受新憑證，不代表服務健康或經人工審核（無須許可加入）。
  * endpointUrl 由供應商自填，只顯示文字、不做成可點擊的連結。
  * 分享連結 `?p=` 指定的供應商不在已載入的第一頁時，直接以 GET /providers/{address} 取得；
- * 找不到時顯示「找不到這個供應商」，絕不改顯示清單中的另一個供應商（FP-7）。
+ * 找不到時顯示「找不到這個供應商」，絕不改顯示清單中的另一個供應商。
  */
 import { useMemo, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'

@@ -2,8 +2,8 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 主控台總覽（P01 指標儀表板）：Vault 餘額 → 常用操作 → 最近的憑證（點選看明細）＋ 最近的鏈上活動。
- * 完整清單在「支付憑證」與「鏈上活動」頁。環境不是 ready 時不送出任何業務查詢（TASK-FE-A1）。
+ * 主控台總覽（指標儀表板）：Vault 餘額 → 常用操作 → 最近的憑證（點選看明細）＋ 最近的鏈上活動。
+ * 完整清單在「支付憑證」與「鏈上活動」頁。環境不是 ready 時不送出任何業務查詢。
  */
 import { useEffect, useState } from 'react'
 import Link from 'next/link'

@@ -31,7 +31,7 @@ export function ticketStatusInfo(status: string): StatusInfo {
     case 'EXPIRED':
       return { label: t("已釋放"), tone: 'neutral', hint: t("結算期限內沒有任何結算，圈存全額回到可用餘額。") }
     case 'VOID':
-      return { label: t("已沖銷"), tone: 'danger', hint: t("已在鏈下結算，但期限內始終無法上鏈，依規則沖銷，由供應商承擔（D22）。") }
+      return { label: t("已沖銷"), tone: 'danger', hint: t("已在鏈下結算，但期限內始終無法上鏈，依規則沖銷，由供應商承擔。") }
     case 'DISPUTED':
       return { label: t("爭議中（舊部署）"), tone: 'warning', hint: t("舊部署的狀態；v3 的爭議不改變憑證狀態。") }
     default:
@@ -52,7 +52,7 @@ export function onChainStatusInfo(ticket: Pick<Ticket, 'status' | 'onChainStatus
       return { label: t("不會上鏈"), tone: 'danger', hint: t("已超過結算期限仍未上鏈。") }
     case 'NONE':
       if (ticket.status === 'SETTLED' && parseAmount(ticket.actualAmount) === BigInt(0)) {
-        return { label: t("不需上鏈"), tone: 'neutral', hint: t("用量為 0，鏈下全額釋放，不送鏈上結算（D15）。") }
+        return { label: t("不需上鏈"), tone: 'neutral', hint: t("用量為 0，鏈下全額釋放，不送鏈上結算。") }
       }
       if (ticket.status === 'LOCKED') return { label: t("尚未結算"), tone: 'neutral', hint: t("供應商回報後才會排入上鏈。") }
       if (ticket.status === 'EXPIRED') return { label: t("不需上鏈"), tone: 'neutral', hint: t("沒有用量，圈存已全額釋放。") }

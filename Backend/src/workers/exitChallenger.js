@@ -1,5 +1,5 @@
 // src/workers/exitChallenger.js
-// Exit 挑戰服務（規格 v3 §3；F19；TASK-BE-11）
+// Exit 挑戰服務（規格 v3 §3）
 //
 // 帳戶發起 Exit 後，在可領取前把它尚未上鏈的債務反映到鏈上：
 //   1. 已回報金額的憑證：立即送鏈結算（扣的是實際金額 X）。
@@ -14,7 +14,7 @@
 // 不逐一查詢所有使用者。每個帳戶的憑證分頁處理；送出前逐筆 eth_call 模擬，
 // 一筆無效的授權不會讓整批挑戰 revert。挑戰在合約內以 (exitId, macaroonId) 冪等。
 //
-// 支出委託的憑證（委派金鑰簽名，AGENT_MANDATE_PLAN_2026-12 第 4.6 節；審計 20261203 第 2、3 項後的規則）：
+// 支出委託的憑證（委派金鑰簽名，規格 v3 §5.1）：
 // 合約接受它們走同一個 challenge()（ABI 不變），保留額與擁有者本人簽的憑證完全相同：每張保留全額 maxCap，
 // 沒有委託層級的額度上限（不再有 getOutstandingByMandate，也沒有 quota 略過）。只有兩種情形會被略過
 // （不 revert、不記帳，只發 MandateChallengeSkipped）：

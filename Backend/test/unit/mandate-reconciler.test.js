@@ -1,5 +1,5 @@
 // test/unit/mandate-reconciler.test.js
-// 支出委託的已用額度對帳（src/workers/mandateReconciler.js；AGENT_MANDATE_PLAN_2026-12 第 5.1 節；AC-13、AC-14）。
+// 支出委託的已用額度對帳（src/workers/mandateReconciler.js）。
 // 單元測試：資料庫與鏈以替身代替；真實的 PG 與 anvil 見 test/integration/m01-mandate-indexer.test.js。
 
 "use strict";

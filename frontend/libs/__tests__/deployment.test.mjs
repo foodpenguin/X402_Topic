@@ -1,4 +1,4 @@
-// 釘選部署位址（NEXT_PUBLIC_DEPLOYMENT；FIX_PLAN FP-2、F-2、N-11）：設定解析、環境狀態與各功能能否使用。
+// 釘選部署位址（NEXT_PUBLIC_DEPLOYMENT；）：設定解析、環境狀態與各功能能否使用。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ApiError } from '../api/errors.ts'
@@ -249,7 +249,7 @@ test('環境：未設定釘選 → 現行行為（取不到 meta 即 unavailable
   assert.equal(featureAccess(ready, 'exit').deployment.pinned, false)
 })
 
-test('Gasless／Zap 的 Router 與 Quoter 必須等於釘選值（N-11）', () => {
+test('Gasless／Zap 的 Router 與 Quoter 必須等於釘選值', () => {
   const { deployment } = parseDeploymentPin(JSON.stringify(PIN), 84532)
   assert.deepEqual(routerPinProblems(null, { router: OTHER }), [])
   assert.deepEqual(routerPinProblems(deployment, { router: PIN.depositRouter.toLowerCase(), quoter: PIN.quoter }), [])

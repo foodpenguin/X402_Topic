@@ -1,5 +1,5 @@
 // test/unit/mandate-classify.test.js
-// classifyDelegated（AGENT_MANDATE_PLAN_2026-12 第 4.2、5.6 節）：委託憑證被拒時的原因歸類，順序必須與鏈上 _trySettle 相同。
+// classifyDelegated：委託憑證被拒時的原因歸類，順序必須與鏈上 _trySettle 相同。
 // 單元測試：純函式，不需要資料庫、Redis 或鏈。
 
 "use strict";

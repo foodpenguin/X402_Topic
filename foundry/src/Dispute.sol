@@ -14,8 +14,8 @@ import {X402Types} from "./lib/X402Types.sol";
 /**
  * @title Dispute
  * @dev 支付爭議（規格 v3 §6）
- * @notice 爭議綁定 Vault 的鏈上逐筆結算紀錄（F20），賠付由餘額再到質押（F18），
- *         每筆爭議有確定的結案期限（D1、D5），並可舉證供應商雙簽（D14）。
+ * @notice 爭議綁定 Vault 的鏈上逐筆結算紀錄，賠付由餘額再到質押，
+ *         每筆爭議有確定的結案期限，並可舉證供應商雙簽。
  *
  * 資金移動全部經 Vault／Registry 執行並由它們發事件；本合約的事件只描述爭議狀態。
  */
@@ -51,11 +51,11 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     uint256 private constant MIN_EVIDENCE_PERIOD = 1 days;
     uint256 private constant MAX_EVIDENCE_PERIOD = 7 days;
 
-    /// @notice 爭議窗口：結算上鏈後 72 小時（D3）
+    /// @notice 爭議窗口：結算上鏈後 72 小時
     uint256 public constant DISPUTE_WINDOW = 72 hours;
-    /// @notice 仲裁期限：證據期結束後 7 天（D5）
+    /// @notice 仲裁期限：證據期結束後 7 天
     uint256 public constant ARBITRATION_PERIOD = 7 days;
-    /// @notice 保證金下限 0.1 USDC 與比例 10%（D2）
+    /// @notice 保證金下限 0.1 USDC 與比例 10%
     uint256 public constant MIN_BOND = 100_000;
     uint256 public constant BOND_DIVISOR = 10;
     /// @notice 雙簽罰沒比例（質押的 10%，另受 Registry.maxSlashBps 限制）
@@ -64,7 +64,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
 
     // ── Storage ────────────────────────────────
     // 注意: UUPS 升級時不得刪除或重排；新增變數一律附加於最後。
-    // slot 6、7 為 v2 遺留欄位（附署者集合已移至 Vault，F17），保留佔位。
+    // slot 6、7 為 v2 遺留欄位（附署者集合已移至 Vault），保留佔位。
     IVault private _vault;
     IRegistry private _registry;
     uint256 private _evidencePeriod;
@@ -80,13 +80,13 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     mapping(bytes32 => uint256) private _compensated;          // macaroonId → 已因雙簽補償的金額
     mapping(bytes32 => bool) private _equivocationPunished;    // keccak256(macaroonId, provider) → 已罰沒
 
-    // ── FIX_PLAN C-3／C-4 附加（只附加在既有變數之後）──
+    // ── 附加（只附加在既有變數之後）──
     /// @dev keccak256(macaroonId, provider) → 已證明的較低金額（所有已出示的雙簽中最小者）
     mapping(bytes32 => ProvenAmount) private _provenLower;
     /// @dev macaroonId → 爭議實際退還使用者的金額（供應商餘額＋質押）；雙簽補償扣除這個金額，總額不超過結算額
     mapping(bytes32 => uint256) private _disputeRefunded;
 
-    // ── 審計 20261203 第 1 項附加（只附加在既有變數之後）──
+    // ── 附加（只附加在既有變數之後）──
     /// @dev macaroonId → 雙簽補償的質押部分正在延後（_stakeCompensationOpen 尚未成立）
     mapping(bytes32 => bool) private _stakeCompDeferred;
     /// @dev provider → 延後中的筆數。Registry.completeUnstake 要求為 0：延後的補償開放領取的條件與解除質押相同，
@@ -196,7 +196,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     // ── 結案 ───────────────────────────────────
 
     /// @notice 仲裁者裁決
-    /// @dev 裁決類型與金額必須一致（CR-DSP-01）：
+    /// @dev 裁決類型與金額必須一致：
     ///      FULL_REFUND      → refund == disputedAmount，slash == 0
     ///      PARTIAL_REFUND   → 0 < refund < disputedAmount，slash == 0
     ///      NO_REFUND        → refund == 0，slash == 0（保證金歸供應商）
@@ -240,7 +240,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         _close(d, DisputeStatus.AUTO_RESOLVED, Resolution.FULL_REFUND, d.disputedAmount, 0, false);
     }
 
-    /// @notice 供應商已回應但仲裁者逾期未裁決：任何人可觸發，不退款、保證金退還（D1）
+    /// @notice 供應商已回應但仲裁者逾期未裁決：任何人可觸發，不退款、保證金退還
     function resolveByTimeout(bytes32 disputeId) external nonReentrant {
         DisputeInfo storage d = _getOpenDispute(disputeId);
         if (d.providerEvidenceHash == bytes32(0)) revert Dispute__ProviderHasNotResponded();
@@ -270,10 +270,10 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         _vault.releaseDisputeAmount(provider, d.disputedAmount);
         _payRefund(d, refundAmount);
         _disputeRefunded[d.macaroonId] += d.paidFromBalance + d.paidFromStake;
-        // 已證明的雙簽補償在結案時一併支付（審計 20261203 第 5 項）：否則同一筆交易接著解除質押時，延後的補償會落空
+        // 已證明的雙簽補償在結案時一併支付：否則同一筆交易接著解除質押時，延後的補償會落空
         _tryCompensate(d.macaroonId, provider);
 
-        // 罰沒截到「補償之後」的質押上限（FIX_PLAN C-6）：退款可能已動用質押，原本的上限會讓整筆裁決 revert。
+        // 罰沒截到「補償之後」的質押上限：退款可能已動用質押，原本的上限會讓整筆裁決 revert。
         // 實際罰沒額寫入紀錄與事件；仲裁者可先以 previewResolution 查看
         uint256 slashed = slashAmount == 0 ? 0 : _cappedSlash(provider, slashAmount);
         if (slashed != 0) _registry.slash(provider, slashed, d.userEvidenceHash, disputeId);
@@ -306,7 +306,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         d.unpaid = refundAmount - paidFromBalance - paidFromStake;
     }
 
-    // ── 雙簽罰沒與補償（D14；FIX_PLAN C-3、C-4、CP-5、CP-6）──────────
+    // ── 雙簽罰沒與補償──────────
 
     /// @notice 出示同一供應商對同一憑證的兩份不同金額 UsageReport 簽名
     /// @dev 金額相同（僅 reportedAt 不同）是合法重試，不構成衝突。
@@ -348,7 +348,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         uint256 slashAmount;
         if (!_equivocationPunished[key] && _registry.isRegistered(provider)) {
             slashAmount = _slashForEquivocation(macaroonId, provider, keccak256(abi.encode(sigA, sigB)), _owedTo(macaroonId, provider));
-            // 實際罰到才標記：尚未付清的應補大於等於質押時罰沒為 0，受害者領取後再次舉證仍可罰沒（審計 20261203 第 13 項）
+            // 實際罰到才標記：尚未付清的應補大於等於質押時罰沒為 0，受害者領取後再次舉證仍可罰沒
             if (slashAmount != 0) _equivocationPunished[key] = true;
         }
 
@@ -411,7 +411,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     {
         ProvenAmount storage proven = _provenLower[keccak256(abi.encode(macaroonId, rec.provider))];
         if (!proven.set) return 0;
-        // 先比較再相加（審計 20261203 第 10 項）：供應商可自簽天文數字的回報，相加會溢位。
+        // 先比較再相加：供應商可自簽天文數字的回報，相加會溢位。
         // _close 結案時也會計算應補，溢位會讓爭議無法結案
         uint256 settled = uint256(rec.amount);
         if (proven.amount >= settled) return 0;
@@ -454,7 +454,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     }
 
     /// @dev 雙簽補償可動用質押的條件，與 Registry.completeUnstake 相同：沒有進行中的爭議，且供應商最後一筆結算的
-    ///      爭議窗口已過（審計 20261203 第 1 項）。質押是所有使用者爭議的共同兜底，不能讓供應商用分身做假結算再自報雙簽，
+    ///      爭議窗口已過。質押是所有使用者爭議的共同兜底，不能讓供應商用分身做假結算再自報雙簽，
     ///      在其他使用者還能開爭議時把質押轉走。代價：真正的受害者要等到條件成立才拿到質押支付的部分（餘額部分立即支付）。
     function _stakeCompensationOpen(address provider) private view returns (bool) {
         return _stakeCompensationOpenWith(provider, _activeDisputeCount[provider]);
@@ -548,7 +548,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         return _disputeRefunded[macaroonId];
     }
 
-    /// @notice 裁決的預覽（FIX_PLAN C-6）：以目前的餘額與質押計算退款來源與實際罰沒額，不改變狀態
+    /// @notice 裁決的預覽：以目前的餘額與質押計算退款來源與實際罰沒額，不改變狀態
     function previewResolution(bytes32 disputeId, uint256 refundAmount, uint256 slashAmount)
         external
         view

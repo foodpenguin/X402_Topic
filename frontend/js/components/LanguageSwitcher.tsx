@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 語言切換（STYLE_DESIGN §9）：沙色膠囊按鈕「文A＋目前語言＋▾」，選單是深色標題列的浮層，
+ * 語言切換：沙色膠囊按鈕「文A＋目前語言＋▾」，選單是深色標題列的浮層，
  * 選項顯示語言代碼、該語言自己的名稱與打勾；點外面、按 Esc 或選完即關閉。
  */
 import { useEffect, useRef, useState } from 'react'

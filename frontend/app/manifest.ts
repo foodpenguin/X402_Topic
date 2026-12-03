@@ -4,7 +4,7 @@ import type { MetadataRoute } from 'next'
  * PWA manifest（Next.js 會自動提供 /manifest.webmanifest，並在 <head> 加上 <link rel="manifest">）。
  *
  * 用途：讓擁有者把主控台加到手機主畫面，才能收到代理服務的 Web Push（iOS 16.4 以上只有主畫面的
- * standalone Web App 才有推播，見 AGENT_APPROVAL_PLAN_2026-12.md §6.7）。這裡只提供「可安裝」所需的欄位；
+ * standalone Web App 才有推播）。這裡只提供「可安裝」所需的欄位；
  * 不做離線功能，service worker（public/sw.js）也不快取任何頁面或 API。
  *
  * 顏色與 css/globals.css 的 --c-brand（#FA8112）、--c-surface-subtle（#FAF3E1）相同。

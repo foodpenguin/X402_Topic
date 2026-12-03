@@ -1,10 +1,10 @@
 // src/api/services/settlementService.js
-// 用量回報與鏈下結算（規格 v3 §3、§7；TASK-BE-01／BE-04／BE-18）
+// 用量回報與鏈下結算（規格 v3 §3、§7）
 //
 // 供應商提供服務後回報實際用量 X（0 ≤ X ≤ maxCap）。Gateway 接受後：
 //   - 同一個 PG 交易：憑證 LOCKED → SETTLED、帳本分錄（消費 X、釋放 cap − X）、保存證據。
-//   - X > 0：簽出結算附署並排入代送；X = 0：全額釋放、不上鏈（D15）。
-//   - 回應包含完整證據包；供應商保存後可在 Gateway 失聯時自行送鏈（D14）。
+//   - X > 0：簽出結算附署並排入代送；X = 0：全額釋放、不上鏈。
+//   - 回應包含完整證據包；供應商保存後可在 Gateway 失聯時自行送鏈。
 //
 // 一張憑證只接受一個金額。相同金額的重送回傳相同結果；不同金額一律拒絕並**保存為衝突證據**
 // （即使回應是錯誤，證據也已提交 —— 不會因交易回滾而消失）。
@@ -268,7 +268,7 @@ async function reportUsageBatch({ reports, requestId }) {
 /**
  * 開爭議的上限與全額爭議的保證金（GET /settlements/{id} 的 disputeParams）。
  * 與 Dispute.openDispute 相同：可爭議額 = 鏈上結算額 − 已因雙簽補償的金額（規格 v3 §6.1、§6.4）；
- * 保證金 = max(0.1 USDC, 爭議額 / 10)（D2，整數除法，與 Dispute.computeBond 相同）。
+ * 保證金 = max(0.1 USDC, 爭議額 / 10)（整數除法，與 Dispute.computeBond 相同）。
  * @param {bigint} amount       鏈上結算紀錄的金額
  * @param {bigint} compensated  Dispute.getCompensated
  */

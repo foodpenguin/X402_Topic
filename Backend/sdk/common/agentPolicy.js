@@ -1,5 +1,5 @@
 // sdk/common/agentPolicy.js
-// 代理政策（AgentPolicy）：文件格式、驗證與正規化、policyHash、EIP-712 簽名（AGENT_MANDATE_PLAN_2026-12 第 5.3 節）。
+// 代理政策（AgentPolicy）：文件格式、驗證與正規化、policyHash、EIP-712 簽名（規格 v3 §5.1）。
 // Gateway（驗證與保存）、代理服務（執行單次價格上限等）、主控台前端（組出與簽署）共用這一份規則；
 // 共用向量在 Backend/test/fixtures/agent-policy-vectors.json，前端以同一份向量驗證自己的實作。
 //

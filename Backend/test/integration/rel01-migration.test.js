@@ -1,4 +1,4 @@
-// REL-01：帶歷史資料與未完成義務的 v2 資料庫 → v3 遷移演練
+// 帶歷史資料與未完成義務的 v2 資料庫 → v3 遷移演練
 //
 // 驗證：
 //   - 既有 v2 資料庫（沒有 Prisma migration 歷史）依 runbook 步驟升級，不清庫、不遺失資料。
@@ -138,7 +138,7 @@ after(async () => {
   if (legacyDb) await dropDatabase(legacyDb.name);
 });
 
-test("REL-01 切換前的唯讀盤點：舊部署未了結的義務全部可見", async () => {
+test("切換前的唯讀盤點：舊部署未了結的義務全部可見", async () => {
   const report = JSON.parse(run(process.execPath, ["scripts/migrate-v3.js", "--report"]));
   assert.equal(report.schema, "v2");
   assert.equal(report.hasUnresolvedObligations, true);
@@ -157,7 +157,7 @@ test("REL-01 切換前的唯讀盤點：舊部署未了結的義務全部可見"
   await withDb(async (c) => assert.deepEqual(await fingerprint(c), before02));
 });
 
-test("REL-01 schema 升級：以既有資料庫為基準（不重建），資料完整保留", async () => {
+test("schema 升級：以既有資料庫為基準（不重建），資料完整保留", async () => {
   // 尚未升級時，--apply 拒絕執行
   assert.throws(() => run(process.execPath, ["scripts/migrate-v3.js", "--apply"]));
 
@@ -181,7 +181,7 @@ test("REL-01 schema 升級：以既有資料庫為基準（不重建），資料
   assert.match(run("npx", ["prisma", "migrate", "deploy"]), /No pending migrations/);
 });
 
-test("REL-01 資料遷移：標記舊憑證、補齊 ID、正規化簽名；可重複執行", async () => {
+test("資料遷移：標記舊憑證、補齊 ID、正規化簽名；可重複執行", async () => {
   const dry = JSON.parse(run(process.execPath, ["scripts/migrate-v3.js", "--apply", "--dry-run"]));
   assert.equal(dry.legacyTickets, 5);
   assert.equal(dry.legacyMarked, 5);
@@ -209,7 +209,7 @@ test("REL-01 資料遷移：標記舊憑證、補齊 ID、正規化簽名；可�
   assert.equal(report.unpostedSettlements[0].total, "1500000", "legacy obligations remain visible after migration");
 });
 
-test("REL-01 v3 在新部署上啟動：新帳本從 0 開始，舊資料不被處理也不被動用", async () => {
+test("v3 在新部署上啟動：新帳本從 0 開始，舊資料不被處理也不被動用", async () => {
   env = await setup({ database: legacyDb });
   const user = env.address("user");
   const provider = env.address("provider");

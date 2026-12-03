@@ -1,7 +1,7 @@
 // test/unit/provider-settle-script.test.js
-// scripts/provider-settle.js 的重試迴圈（審查 R-7）：每輪之間有間隔（5 秒起、加倍到 60 秒），
+// scripts/provider-settle.js 的重試迴圈：每輪之間有間隔（5 秒起、加倍到 60 秒），
 // 連續的 RPC 錯誤超過上限就以非零狀態結束，不在等待期間密集呼叫 RPC。
-// 第三輪審查 T-2：只有每張憑證都有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）才以 0 結束；被放棄的在途交易下一輪重新預檢。
+//：只有每張憑證都有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）才以 0 結束；被放棄的在途交易下一輪重新預檢。
 
 "use strict";
 
@@ -14,7 +14,7 @@ const { settleUntilDone, exitCodeOf } = require("../../scripts/provider-settle")
 const rpcDown = () => ({ items: [{ macaroonId: "0x01", action: "skip", reason: "rpc unavailable; retry later (connection reset)" }], txs: [], rejected: [], pending: null, posted: 0, applied: 0, rpcErrors: 1 });
 const inFlight = () => ({ items: [{ macaroonId: "0x01", action: "pending", reason: "transaction in flight" }], txs: [], rejected: [], pending: { hash: "0xaa", items: ["0x01"] }, posted: 0, applied: 0 });
 
-test("R-7：每輪之間有間隔，由 5 秒起加倍到 60 秒", async () => {
+test("每輪之間有間隔，由 5 秒起加倍到 60 秒", async () => {
   let clock = 0;
   const delays = [];
   const r = await settleUntilDone({
@@ -32,7 +32,7 @@ test("R-7：每輪之間有間隔，由 5 秒起加倍到 60 秒", async () => {
   assert.equal(r.reason, "timeout");
 });
 
-test("R-7：連續的 RPC 錯誤超過上限就停止並回報失敗；有進展時重新計數", async () => {
+test("連續的 RPC 錯誤超過上限就停止並回報失敗；有進展時重新計數", async () => {
   let clock = 0;
   let calls = 0;
   const sleep = async (ms) => {
@@ -59,7 +59,7 @@ test("R-7：連續的 RPC 錯誤超過上限就停止並回報失敗；有進展
   assert.equal(r2.reason, "rpc-errors");
 });
 
-// ── 第二輪審查 S-6、S-7 ─────────────────────────────────────
+// ── ─────────────────────────────────────
 
 const { ethers } = require("ethers");
 const { selfSettle, memoryPendingTx } = require("../../sdk/provider/settle");
@@ -81,7 +81,7 @@ function downWallet(chainId = 84532) {
 }
 const evidence = (chainId) => ({ version: "x402-evidence-v3", chainId, vault: VAULT, macaroonId: ethers.id("m"), authorization: { expiresAt: "1800000000" }, report: { actualAmount: "1" } });
 
-test("S-6：證據與設定的錯誤（鏈不符）立即以非零結束並顯示原始訊息，不當成 RPC 錯誤重試", async () => {
+test("證據與設定的錯誤（鏈不符）立即以非零結束並顯示原始訊息，不當成 RPC 錯誤重試", async () => {
   const wallet = downWallet(84532);
   const sleeps = [];
   const r = await settleUntilDone({
@@ -98,7 +98,7 @@ test("S-6：證據與設定的錯誤（鏈不符）立即以非零結束並顯�
   assert.match(r.error, /evidence is for chain 1, RPC is chain 84532/);
 });
 
-test("S-7：交易在途而 RPC 完全斷線時，selfSettle 回報這一輪的 RPC 錯誤次數，腳本在 --max-rpc-errors 輪內結束", async () => {
+test("交易在途而 RPC 完全斷線時，selfSettle 回報這一輪的 RPC 錯誤次數，腳本在 --max-rpc-errors 輪內結束", async () => {
   const wallet = downWallet(84532);
   // 上一次留下的在途交易
   const pendingTx = memoryPendingTx();
@@ -124,7 +124,7 @@ test("S-7：交易在途而 RPC 完全斷線時，selfSettle 回報這一輪的 
   assert.equal(r.ok, false);
 });
 
-// ── 第三輪審查 T-2 ─────────────────────────────────────────
+// ── ─────────────────────────────────────────
 
 const abandonedRound = () => ({
   items: [{ macaroonId: "0x01", action: "skip", reason: "in-flight transaction abandoned (rejected 5 times in a row by the node); will re-check next round", final: false }],
@@ -146,7 +146,7 @@ const settledRound = () => ({
   rpcErrors: 0,
 });
 
-test("T-2：在途交易被放棄後不結束：項目下一輪重新預檢，全部都有最終結果才以 0 結束", async () => {
+test("在途交易被放棄後不結束：項目下一輪重新預檢，全部都有最終結果才以 0 結束", async () => {
   let clock = 0;
   let calls = 0;
   const r = await settleUntilDone({
@@ -162,7 +162,7 @@ test("T-2：在途交易被放棄後不結束：項目下一輪重新預檢，�
   assert.equal(r.all.txs.length, 1);
 });
 
-test("T-2：等待超過上限仍有憑證沒有最終結果（被放棄、被取代、等待附署期限…）→ 非零結束（3）", async () => {
+test("等待超過上限仍有憑證沒有最終結果（被放棄、被取代、等待附署期限…）→ 非零結束（3）", async () => {
   let clock = 0;
   const rounds = [
     abandonedRound,
@@ -177,7 +177,7 @@ test("T-2：等待超過上限仍有憑證沒有最終結果（被放棄、被�
   assert.equal(exitCodeOf(r), 3);
 });
 
-test("T-2：結束狀態——全部最終 0；證據或其他錯誤 1；等待超過上限 3；連續 RPC 錯誤 4；--dry-run 0", () => {
+test("結束狀態——全部最終 0；證據或其他錯誤 1；等待超過上限 3；連續 RPC 錯誤 4；--dry-run 0", () => {
   const out = settledRound();
   assert.equal(exitCodeOf({ out, reason: "done" }), 0);
   assert.equal(exitCodeOf({ out: null, reason: "invalid-evidence" }), 1);

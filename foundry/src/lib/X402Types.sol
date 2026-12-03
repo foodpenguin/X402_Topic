@@ -52,7 +52,7 @@ library X402Types {
     /**
      * @dev 結算附署 — Gateway 附署金鑰對「此憑證的最終結算金額」簽名。
      *      階段一（expiresAt + SETTLEMENT_GRACE 之前）的鏈上結算必須附此簽名，
-     *      防止供應商以另一份較高金額的 UsageReport 搶先上鏈（規格 v3 §3、D14）。
+     *      防止供應商以另一份較高金額的 UsageReport 搶先上鏈（規格 v3 §3）。
      */
     struct SettlementAttestation {
         bytes32 macaroonId;
@@ -78,7 +78,7 @@ library X402Types {
     }
 
     /**
-     * @dev 支出委託 — 擁有者簽署，授權一把委派金鑰在上限內代簽 LockAuthorization（AGENT_MANDATE_PLAN §3）。
+     * @dev 支出委託 — 擁有者簽署，授權一把委派金鑰在上限內代簽 LockAuthorization（規格 v3 §5.1）。
      *      mandateHash 是完整的 EIP-712 digest（含 domain A），不同鏈或不同 Vault 不會撞名。
      *      型別字串與欄位順序一經定案不得修改；日後加欄位用新型別（例如 SpendingMandateV2）與新 mapping。
      * @param owner       擁有者（LockAuthorization.user 必須等於它）

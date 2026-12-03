@@ -1,5 +1,5 @@
 // test/unit/settlement-tx.test.js
-// Gateway 結算代送的在途紀錄：資料列的轉換與比較後寫入的條件（src/workers/settlementTx.js；第四輪審查 U-10）。
+// Gateway 結算代送的在途紀錄：資料列的轉換與比較後寫入的條件（src/workers/settlementTx.js）。
 // 純函式，不需要資料庫：這些規則原本只在整合測試中被執行到。
 
 "use strict";
@@ -59,14 +59,14 @@ const legacyObs = (rec, extra = {}) => ({
   ...extra,
 });
 
-test("V-4 舊資料列：由項目的結算期限算出 settleBy；期限過後、兩次都不在交易池時放棄（原本 settleBy 為 null，永遠不放棄）", async () => {
+test("舊資料列：由項目的結算期限算出 settleBy；期限過後、兩次都不在交易池時放棄（原本 settleBy 為 null，永遠不放棄）", async () => {
   const rec = { ...recordOf(await legacyRow(), { legacySettleBy: 1_999_999_000 }), absentSince: 1_000 };
   const out = txpool.step(rec, legacyObs(rec), { absentRecheckMs: 1 });
   assert.equal(out.action.type, "abandon", JSON.stringify(out.action));
   assert.match(out.action.reason, /deadline has passed/);
 });
 
-test("V-4 舊資料列：期限算不出來時視為從未被接受，連續被拒達上限、兩次都不在交易池時放棄", async () => {
+test("舊資料列：期限算不出來時視為從未被接受，連續被拒達上限、兩次都不在交易池時放棄", async () => {
   const rec = { ...recordOf(await legacyRow(), { legacySettleBy: null }), rejections: 5, absentSince: 1_000 };
   assert.equal(rec.settleBy, null);
   assert.equal(txpool.firstAcceptedAt(rec), null, "not treated as possibly accepted");
@@ -76,13 +76,13 @@ test("V-4 舊資料列：期限算不出來時視為從未被接受，連續被�
   assert.match(out.action.reason, /rejected 5 times/);
 });
 
-test("V-4 earliestDeadline：項目中最早的結算期限（秒）；沒有期限的項目略過，全部沒有時為 null", () => {
+test("earliestDeadline：項目中最早的結算期限（秒）；沒有期限的項目略過，全部沒有時為 null", () => {
   assert.equal(earliestDeadline([new Date(3_000_000), null, new Date(2_000_500)]), 2_000);
   assert.equal(earliestDeadline([null, undefined]), null);
   assert.equal(earliestDeadline([]), null);
 });
 
-test("後續第 1 項：被第四輪存回過的舊列（有 versions、沒有 settleBy）也當舊列處理：由項目補上期限，期限過後放棄（原本永遠不放棄）", async () => {
+test("被第四輪存回過的舊列（有 versions、沒有 settleBy）也當舊列處理：由項目補上期限，期限過後放棄（原本永遠不放棄）", async () => {
   const row = await legacyRow();
   // 第四輪的程式讀到舊列後存回：txState 有 versions 與「被接受」的紀錄（沒有 legacy 標記），沒有 settleBy
   const v1 = { ...recordOf(row, { legacySettleBy: 1 }).versions[0] };
@@ -97,7 +97,7 @@ test("後續第 1 項：被第四輪存回過的舊列（有 versions、沒有 s
   assert.match(out.action.reason, /deadline has passed/);
 });
 
-test("後續第 1 項：被第四輪存回過的舊列、期限算不出來時，所有「被接受」的紀錄都不採用（沒有 legacy 標記也一樣），連續被拒後放棄", async () => {
+test("被第四輪存回過的舊列、期限算不出來時，所有「被接受」的紀錄都不採用（沒有 legacy 標記也一樣），連續被拒後放棄", async () => {
   const row = await legacyRow();
   const v1 = { ...recordOf(row, { legacySettleBy: 1 }).versions[0] };
   v1.broadcasts = v1.broadcasts.map(({ legacy, ...b }) => b);
@@ -109,7 +109,7 @@ test("後續第 1 項：被第四輪存回過的舊列、期限算不出來時�
   assert.equal(out.action.type, "abandon", JSON.stringify(out.action));
 });
 
-test("後續第 1 項：新列（有 settleBy）不是舊列，recordOf 不改動它的廣播紀錄", async () => {
+test("新列（有 settleBy）不是舊列，recordOf 不改動它的廣播紀錄", async () => {
   const row = await legacyRow();
   const state = { ...txpool.newRecord({ nonce: 7, hash: row.txHash, raw: row.rawTx, fees: { type: 2, maxFeePerGas: G, maxPriorityFeePerGas: G / 10n }, signedAt: 1, settleBy: 2_000_000_000 }) };
   state.versions[0].broadcasts = [{ result: txpool.CLASS.ACCEPTED, count: 1, first: 5, last: 5, error: null }];
@@ -118,7 +118,7 @@ test("後續第 1 項：新列（有 settleBy）不是舊列，recordOf 不改�
   assert.equal(txpool.firstAcceptedAt(recordOf(fresh, { legacySettleBy: null })), 5);
 });
 
-test("審查後：期限補不上的舊列只處理一次；寫回後再讀取時，之後記錄的「被接受」照常採用（原本每次讀取都移除，永遠不加價也不放棄）", async () => {
+test("期限補不上的舊列只處理一次；寫回後再讀取時，之後記錄的「被接受」照常採用（原本每次讀取都移除，永遠不加價也不放棄）", async () => {
   const row = await legacyRow();
   const first = recordOf(row, { legacySettleBy: null });
   assert.equal(first.legacyChecked, true);
@@ -138,7 +138,7 @@ test("recordOf：有 txState 時照它組出（不看 txHash／replacements）",
   assert.equal(rec._rev, 3);
 });
 
-test("U-2：舊資料列在期限將至、兩次都不在交易池時也不放棄（可能仍在別的節點的交易池）", async () => {
+test("舊資料列在期限將至、兩次都不在交易池時也不放棄（可能仍在別的節點的交易池）", async () => {
   const rec = { ...recordOf(await legacyRow(), { legacySettleBy: 2_000_000_500 }), absentSince: 1_000 };
   const now = Date.parse("2026-10-01T01:00:00.000Z");
   const out = txpool.step(rec, { now, chainNow: 2_000_000_000, nonce: 7, receipt: null, receiptsKnown: true, broadcast: null, created: false, pool: { [rec.versions[0].hash]: false, [rec.versions[1].hash]: false } }, { absentRecheckMs: 1 });

@@ -1,5 +1,5 @@
 ﻿# ops/windows/agent-firewall.ps1
-# 可選的網路加強（預設不啟用；AGENT_APPROVAL_PLAN_2026-12 §6.1「對外連線控制」）。
+# 可選的網路加強（預設不啟用）。
 #
 # 代理服務會連到任何人註冊的供應商網址（Registry 不驗證 endpointUrl），又和 Gateway、資料庫在同一台主機。
 # 應用層的 SSRF 檢查（src/net/safeFetch.js）是主要防線；這個腳本再加一層：給 X402-Agent 一份獨立的 node.exe

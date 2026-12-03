@@ -1,5 +1,5 @@
 // test/unit/mandate-indexer-handlers.test.js
-// 支出委託的 Indexer 處理器（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.2 節）：
+// 支出委託的 Indexer 處理器：
 //   MandateRegistered（含登記交易 calldata 的簽名解碼）、MandateRevoked（含尚未登記就撤銷）、
 //   DelegatedSettlementApplied（鎖順序、max 語意、重組還原）、MandateChallengeSkipped（稽核紀錄）。
 // 單元測試：資料庫以記憶體替身代替（鎖順序與 undo 還原的真實行為見 test/integration/m01-mandate-indexer.test.js）。
@@ -295,7 +295,7 @@ test("MandateRevoked：只寫第一次撤銷；尚未登記就撤銷時建立「
   assert.equal(u.revokeTxHash, e.txHash);
 });
 
-test("DelegatedSettlementApplied：先鎖帳戶列、再鎖委託列（plan 5.2 第 3 點）；used = max(used, spentAfter)，不會變小", async () => {
+test("DelegatedSettlementApplied：先鎖帳戶列、再鎖委託列；used = max(used, spentAfter)，不會變小", async () => {
   stubTxFetch(async () => registerData());
   const tx = fakeTx();
   await handlers.apply(tx, ev("vault", "MandateRegistered", registeredArgs()));

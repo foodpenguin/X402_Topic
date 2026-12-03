@@ -8,10 +8,10 @@ const fs = require("fs");
 const path = require("path");
 const { ethers } = require("ethers");
 const generated = require("./abis.generated.json");
-// 支出委託的原因碼名稱（11～16）在 sdk/common/mandate.js 只定義一份，這裡併入同一張表（AGENT_MANDATE_PLAN 第 4.2 節）
+// 支出委託的原因碼名稱（11～16）在 sdk/common/mandate.js 只定義一份，這裡併入同一張表（規格 v3 §5.1）
 const { MANDATE_REASON_NAMES } = require("../../sdk/common/mandate");
 
-/** ABI 檔的版本：abis.generated.json 內容（LF 換行）的 keccak256。部署腳本寫入 manifest，啟動時核對（FIX_PLAN CP-8） */
+/** ABI 檔的版本：abis.generated.json 內容（LF 換行）的 keccak256。部署腳本寫入 manifest，啟動時核對 */
 const ABI_VERSION = ethers.keccak256(
   ethers.toUtf8Bytes(fs.readFileSync(path.join(__dirname, "abis.generated.json"), "utf8").replace(/\r\n/g, "\n"))
 );
@@ -37,7 +37,7 @@ const SETTLEMENT_REJECT_REASON = {
   ...MANDATE_REASON_NAMES,
 };
 
-// OpenZeppelin 基底合約的事件（治理可見性，TASK-SC-08）
+// OpenZeppelin 基底合約的事件（治理可見性）
 const OZ_GOVERNANCE_EVENTS = [
   "event Paused(address account)",
   "event Unpaused(address account)",
@@ -60,7 +60,7 @@ const ERC3009_ABI = [
   "function DOMAIN_SEPARATOR() view returns (bytes32)",
   "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
   "function balanceOf(address) view returns (uint256)",
-  // x402 `exact` facilitator（D23）：代送使用者簽名的轉帳。用 (v, r, s) 版本：Circle FiatToken v2 與本機 MockUSDC 都有
+  // x402 `exact` facilitator：代送使用者簽名的轉帳。用 (v, r, s) 版本：Circle FiatToken v2 與本機 MockUSDC 都有
   "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
   "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)",
   "event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)",

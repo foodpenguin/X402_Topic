@@ -1,5 +1,5 @@
 // test/integration/proc.js
-// 整合測試環境的子行程：啟動、上限、結束（第四輪審查 U-1；第五輪審查 V-2、V-3、V-8）。Linux、macOS 與 Windows 的行為相同：
+// 整合測試環境的子行程：啟動、上限、結束。Linux、macOS 與 Windows 的行為相同：
 //
 //   - 不經過 shell：直接執行可執行檔。Windows 上 npm 安裝的命令是 .cmd 包裝，改以 node 執行它所指向的 .js 進入點
 //    （參數經過 cmd.exe 時 > & | ^ 會被解讀，曾在 repo 內產生空檔）。
@@ -8,7 +8,7 @@
 //       正常結束、未捕捉的例外 → exit hook；SIGTERM／SIGINT／SIGHUP → 先執行登記的清理（onShutdown），再結束子行程；
 //       被強制結束（SIGKILL、Windows 的 TerminateProcess，任何 hook 都不會執行）→ anvil 由看守行程（anvil-watchdog.js）啟動，
 //       看守定期確認測試行程還在，不在就結束 anvil。
-//   - 只有登記的清理都執行完（每一項有上限）才結束行程；harness 不在清理之前呼叫 process.exit（V-8）。
+//   - 只有登記的清理都執行完（每一項有上限）才結束行程；harness 不在清理之前呼叫 process.exit。
 
 "use strict";
 
@@ -72,7 +72,7 @@ function stopProc(proc, signal = proc && proc.group ? "SIGTERM" : "SIGKILL") {
   });
 }
 
-// ── 結束時的清理（V-8）───────────────────────
+// ── 結束時的清理───────────────────────
 
 const shutdownHooks = [];
 let shuttingDown = null;
@@ -153,7 +153,7 @@ function prismaCommand(backendDir) {
 }
 
 /**
- * 執行外部命令，有上限（第五輪審查 V-3）。
+ * 執行外部命令，有上限。
  * @param {string} name                     步驟的名稱（記錄與錯誤訊息用）
  * @param {string|{file, prefix}} cmd       命令名稱（由 resolveCommand 解析）或已解析的命令
  * @param {string[]} args                   參數原樣傳給子行程（不經過 shell）

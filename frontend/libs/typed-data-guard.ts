@@ -4,7 +4,7 @@ import { appConfig, type PinnedDeployment } from '@/libs/config'
 import { FlowError } from '@/libs/onchain'
 
 /**
- * 簽名前的白名單檢查（AGENT_APPROVAL_PLAN_2026-12 第 2.3 節）：每一次 `signTypedData` 之前，先確認要簽的型別
+ * 簽名前的白名單檢查：每一次 `signTypedData` 之前，先確認要簽的型別
  * 在 agent-typed-data.ts 的白名單內、欄位定義與規格完全相同、domain 的鏈與合約符合預期。
  * 不通過就拋出 FlowError（說明依 agent-typed-data.ts 回傳的 code 對應到可翻譯的句子），不會呼叫錢包。
  *

@@ -1,4 +1,4 @@
-// 支出委託的 Gateway 面（AGENT_MANDATE_PLAN_2026-12 第 5 節；AC-2、AC-4、AC-5、AC-10、AC-14、AC-15 的 Gateway 項目）
+// 支出委託的 Gateway 面
 //
 // 真實的 anvil（Vault 含委託）＋ PostgreSQL ＋ Redis；Gateway 的程式、Indexer 與 gaslessRelayer 都沒有 mock：
 //   - 登記與撤銷經 POST /mandates/register、/mandates/revoke 受理，由 gaslessRelayer 送出交易，Indexer 依事件更新 SpendingMandate 鏡像；
@@ -274,13 +274,13 @@ test("政策：沒有政策拒絕簽發；上傳、讀回；版本規則；錯�
   reject(await env.api("GET", `/policies/${md.hash}?version=9`), 404, "not_found");
   reject(await env.api("GET", `/policies/0x${"cd".repeat(32)}`), 404, "not_found");
 
-  // 版本規則（AC-15）：必須是現行版本 + 1；跳號、重複、很大的版本都被拒，現行版本不變
+  // 版本規則：必須是現行版本 + 1；跳號、重複、很大的版本都被拒，現行版本不變
   for (const v of [1, 3, 99, Number.MAX_SAFE_INTEGER]) {
     r = await uploadPolicy(md, { version: v });
     reject(r, 409, "version_mismatch");
     assert.equal(r.body.expected, 2);
   }
-  // issuedAt 在未來（AC-10）
+  // issuedAt 在未來
   reject(await uploadPolicy(md, { version: 2, issuedAt: env.clock.nowSec() + 600 }), 400, "issued_in_future");
   // 別人簽的
   reject(await uploadPolicy(md, { version: 2, signer: ethers.Wallet.createRandom() }), 401, "bad_signature");
@@ -320,7 +320,7 @@ test("政策執行：允許清單外的供應商被拒；允許清單內成功�
   reject(r.res, 429, "policy_rate_limited");
   assert.equal(r.res.body.scope, "provider");
 
-  // 緊急停用（AC-5）：版本 + 1、允許清單清空 → 立即生效，不需要任何鏈上交易
+  // 緊急停用：版本 + 1、允許清單清空 → 立即生效，不需要任何鏈上交易
   assert.equal((await uploadPolicy(md, { version: 2, providers: [], extra: { maxIssuedPerHour: 50, maxIssuedPerProviderPerHour: 50 } })).status, 201);
   r = await issueDelegated(md, "provider", USDC(1));
   reject(r.res, 403, "provider_not_allowed");
@@ -329,7 +329,7 @@ test("政策執行：允許清單外的供應商被拒；允許清單內成功�
   assert.equal((await issueDelegated(md, "provider", USDC(1))).res.status, 200);
 });
 
-test("AC-4 額度：並行簽發不超過 totalCap（used + open + maxCap ≤ totalCap）；額度不足回 403 mandate_quota_exceeded；沒有死結", async () => {
+test("額度：並行簽發不超過 totalCap（used + open + maxCap ≤ totalCap）；額度不足回 403 mandate_quota_exceeded；沒有死結", async () => {
   const md = await registered({ maxPerLock: USDC(5), totalCap: USDC(20) });
   assert.equal((await uploadPolicy(md)).status, 201);
   // 8 個並行的簽發，每張上限 5：只有 4 張放得下
@@ -440,7 +440,7 @@ test("暫停：pausedReason 與 MANDATE_LEDGER_BEHIND hold 只停止委託簽發
   assert.equal((await issueDelegated(md, "provider", USDC(1))).res.status, 200);
 });
 
-test("AC-2 撤銷：撤銷上鏈後簽發立即被拒（簽發前讀鏈上 latest，鏡像還沒更新也一樣）；/x402/verify 回報 payer、signer 與撤銷", async () => {
+test("撤銷：撤銷上鏈後簽發立即被拒（簽發前讀鏈上 latest，鏡像還沒更新也一樣）；/x402/verify 回報 payer、signer 與撤銷", async () => {
   const md = await registered();
   assert.equal((await uploadPolicy(md)).status, 201);
   const cred = await issueDelegated(md, "provider", USDC(2));

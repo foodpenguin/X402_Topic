@@ -42,7 +42,7 @@ const ALL = {
   settlement: settlementPoster,
   expiry: expiryCron,
   reconciliation,
-  // 支出委託的已用額度對帳（AGENT_MANDATE_PLAN 第 5.1 節）：只讀鏈、只動委託列，可多行程並行
+  // 支出委託的已用額度對帳（規格 v3 §5.1）：只讀鏈、只動委託列，可多行程並行
   mandateReconciler,
   reclaim: reclaimCron,
   exitChallenger,
@@ -50,7 +50,7 @@ const ALL = {
   cctpWatcher,
   solverBot,
   cctpRelayer,
-  // Gasless 代送（規格 v3 §13）與 x402 exact 的代送（D23）；GASLESS_ENABLED、X402_EXACT_ENABLED 都沒開時不啟動
+  // Gasless 代送（規格 v3 §13）與 x402 exact 的代送；GASLESS_ENABLED、X402_EXACT_ENABLED 都沒開時不啟動
   gaslessRelayer,
 };
 const CROSSCHAIN_WORKERS = ["cctpWatcher", "solverBot", "cctpRelayer"];
@@ -77,7 +77,7 @@ async function start() {
   if (unknown.length > 0) throw new Error(`未知的 worker: ${unknown.join(", ")}`);
   const disabled = selected.filter((n) => CROSSCHAIN_WORKERS.includes(n) && !config.crosschain.enabled);
   if (disabled.length > 0) throw new Error(`跨鏈未啟用（CROSSCHAIN_MANIFEST），無法啟動: ${disabled.join(", ")}`);
-  // gaslessRelayer 也處理 exact 的代送與委託的登記／撤銷代送（AGENT_MANDATE_PLAN 第 5.5 節）：三者都沒開才拒絕啟動
+  // gaslessRelayer 也處理 exact 的代送與委託的登記／撤銷代送（規格 v3 §5.1）：三者都沒開才拒絕啟動
   if (selected.includes("gaslessRelayer") && !config.gasless.enabled && !config.x402.exact.enabled && !config.mandate.relay.enabled) {
     throw new Error("Gasless、exact 與委託代送都未啟用（GASLESS_ENABLED、X402_EXACT_ENABLED、MANDATE_RELAY_ENABLED），無法啟動 gaslessRelayer");
   }

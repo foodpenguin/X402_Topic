@@ -137,7 +137,7 @@ function procSpecs() {
           STORE_DIR: path.join(DIR, "provider-store"),
           E2EE_PRIVATE_KEY: e2ee.privateKey,
           RPC_BATCH_MAX_COUNT: "1", // 公開 RPC 節流時逐筆送出才能依 429 重試
-          // 另外接受 x402 標準的 exact（D23），facilitator 是本機 Gateway；只有 Backend/.env 開啟 X402_EXACT_ENABLED 時才提供，
+          // 另外接受 x402 標準的 exact（規格 v3 §18.2），facilitator 是本機 Gateway；只有 Backend/.env 開啟 X402_EXACT_ENABLED 時才提供，
           // 否則 Gateway 的 /x402 端點不存在，供應商只收 settle402-batch（代理服務 pay_x402 的 A3 測試用）
           ...(fileEnv.X402_EXACT_ENABLED === "true" ? { EXACT_FACILITATOR_URL: `${gatewayUrl}/x402` } : {}),
         },

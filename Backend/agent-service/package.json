@@ -1,7 +1,7 @@
 {
   "name": "settle402-agent-service",
   "version": "0.1.0",
-  "description": "Settle402 代管的代理服務：MCP（Streamable HTTP）加 OAuth 2.1，擁有者以 SIWE 登入主控台，逐張憑證以錢包簽名核准付款（規劃 AGENT_APPROVAL_PLAN_2026-12）",
+  "description": "Settle402 代管的代理服務：MCP（Streamable HTTP）加 OAuth 2.1，擁有者以 SIWE 登入主控台，逐張憑證以錢包簽名核准付款",
   "private": true,
   "license": "ISC",
   "main": "src/server.js",

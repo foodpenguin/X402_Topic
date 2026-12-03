@@ -35,7 +35,7 @@ const LIMITS = {
   gasless_submit: { maxRequests: 10, windowSeconds: 60 }, // 每次受理會讀數次鏈上狀態，成立後由 Gateway 付 gas
   zap_read: { maxRequests: 60, windowSeconds: 60 },
   zap_quote: { maxRequests: 30, windowSeconds: 60 }, // 每次報價是數個 eth_call
-  // 支出委託（AGENT_MANDATE_PLAN）：公開查詢給主控台與代理服務輪詢；登記、撤銷與政策上傳寫入資料庫，登記與撤銷成立後由 Gateway 付 gas（驗簽後另以擁有者限流）
+  // 支出委託（規格 v3 §5.1）：公開查詢給主控台與代理服務輪詢；登記、撤銷與政策上傳寫入資料庫，登記與撤銷成立後由 Gateway 付 gas（驗簽後另以擁有者限流）
   mandate_read: { maxRequests: 120, windowSeconds: 60 },
   mandate_write: { maxRequests: 10, windowSeconds: 60 },
   policy_write: { maxRequests: 20, windowSeconds: 60 },
@@ -61,7 +61,7 @@ async function checkLimit(routeId, key, factor = 1) {
 const IP_FACTOR = 5;
 
 /**
- * 簽名驗證之後，以已驗證的地址再限流一次（FIX_PLAN BP-5）。
+ * 簽名驗證之後，以已驗證的地址再限流一次。
  * 中介層的限流只看得到請求裡「宣稱」的地址（加上來源 IP 的總量上限）；這裡的鍵是簽名者本人，
  * 宣稱別人的地址或不帶地址都無法繞過。超過時拋出 RATE_LIMITED；Redis 不可用時拋出 REDIS_UNAVAILABLE（寫入端點不在沒有濫用防護下執行）。
  */

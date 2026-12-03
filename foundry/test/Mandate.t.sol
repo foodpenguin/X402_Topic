@@ -9,8 +9,8 @@ import {X402Types} from "../src/lib/X402Types.sol";
 
 /**
  * @title MandateTest
- * @dev 支出委託（AGENT_MANDATE_PLAN §4）的單元與 fuzz 測試：登記、撤銷、委派簽名結算（原因碼 11～16 與優先順序）、
- *      pause 行為、Exit 挑戰額度與釋放。驗收項目：AC-1、AC-2（鏈上部分）、AC-3；AC-6 的會話規則在鏈下。
+ * @dev 支出委託（規格 v3 §5.1）的單元與 fuzz 測試：登記、撤銷、委派簽名結算（原因碼 11～16 與優先順序）、
+ *      pause 行為、Exit 挑戰額度與釋放。會話規則在鏈下，不在這裡測。
  *      不變量測試在 MandateInvariant.t.sol。
  */
 contract MandateTest is MandateHelpers {
@@ -30,7 +30,7 @@ contract MandateTest is MandateHelpers {
     }
 
     // ═══════════════════════════════════════════
-    // 登記（§4.1）
+    // 登記
     // ═══════════════════════════════════════════
 
     function test_register_ok_emitsEvent_andPacksTwoSlots() public {
@@ -278,7 +278,7 @@ contract MandateTest is MandateHelpers {
     }
 
     // ═══════════════════════════════════════════
-    // pause（D16）
+    // pause
     // ═══════════════════════════════════════════
 
     function test_pause_blocksRegister_notRevokeNorSettle() public {
@@ -313,7 +313,7 @@ contract MandateTest is MandateHelpers {
     }
 
     // ═══════════════════════════════════════════
-    // 撤銷（§4.4）
+    // 撤銷
     // ═══════════════════════════════════════════
 
     function test_revoke_onlyOwner_unregisteredOk_firstWriteOnly() public {
@@ -370,7 +370,7 @@ contract MandateTest is MandateHelpers {
     }
 
     // ═══════════════════════════════════════════
-    // 結算（§4.2）
+    // 結算
     // ═══════════════════════════════════════════
 
     function test_settle_delegated_ok_eventsOrderedAndAccounting() public {
@@ -789,7 +789,7 @@ contract MandateTest is MandateHelpers {
     }
 
     // ═══════════════════════════════════════════
-    // Exit（§4.6、AC-3）
+    // Exit（規格 v3 §5.1）
     // ═══════════════════════════════════════════
 
     function _requestExit(uint256 amount) internal {
@@ -806,7 +806,7 @@ contract MandateTest is MandateHelpers {
         }
     }
 
-    /// 審計 20261203 第 3 項的修法：委派挑戰與本人簽的一樣保留全額，不受 totalCap 限制，不再略過
+    /// 委派挑戰與本人簽的一樣保留全額，不受 totalCap 限制，不再略過
     function test_exit_delegatedChallenges_reserveFullCap_noQuota() public {
         (, bytes32 h) = _registerDefault(20e6, 50e6);
         _requestExit(100e6);
@@ -958,7 +958,7 @@ contract MandateTest is MandateHelpers {
         assertFalse(vault.mandateReleasable(h, block.timestamp + 1 days), "exhausted alone never releases");
     }
 
-    /// 審計 20261203 第 2 項的修法：額度用完不再提早釋放（擁有者可以自己用完額度）
+    /// 額度用完不再提早釋放（擁有者可以自己用完額度）
     function test_exit_exhaustedAfterChallenge_holdsUntilDeadline() public {
         (, bytes32 h) = _registerDefault(40e6, 50e6);
         _requestExit(100e6);

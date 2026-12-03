@@ -1,5 +1,5 @@
 // src/payments/evidenceBundle.js
-// 證據包的 RFC 8785（JCS）序列化與雜湊（規格：Backend/docs/Protocol_Spec_v3.md §15「證據包」；規劃 §6.5、AC-8）。
+// 證據包的 RFC 8785（JCS）序列化與雜湊（規格：Backend/docs/Protocol_Spec_v3.md §15「證據包」）。
 //
 //   bundleHash = keccak256( UTF-8( JCS( 證據包 ) ) )
 //

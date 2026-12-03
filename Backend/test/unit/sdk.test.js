@@ -94,7 +94,7 @@ test("憑證驗證：與 Gateway 的實作對同一張憑證給出相同的結�
     [{ ...expect, minCap: 500001n }, payment],
     [{ ...expect, attestationSigners: [user.address] }, payment],
     [{ ...expect, chainId: 1 }, payment],
-    // accepted.amount 超過圈存上限（D23：accepted.amount 是選中的條件，例如單次價格，必須 ≤ maxCap）
+    // accepted.amount 超過圈存上限（accepted.amount 是選中的條件，例如單次價格，必須 ≤ maxCap）
     [expect, { ...payment, accepted: { ...payment.accepted, amount: "999999999" } }],
     [expect, { ...payment, accepted: { ...payment.accepted, scheme: "exact" } }],
     [expect, { ...payment, payload: { ...payment.payload, authorization: { ...payment.payload.authorization, maxCap: "999999" } } }],
@@ -737,7 +737,7 @@ test("供應商：鏈上已由別人結算的標為已結算；期限過後仍�
   }
 });
 
-test("V-9 供應商：自行結算的簽名或 store 寫入失敗（ioErrors）時告警並附原因；同一個行程 5 分鐘內最多告警一次", async () => {
+test("供應商：自行結算的簽名或 store 寫入失敗（ioErrors）時告警並附原因；同一個行程 5 分鐘內最多告警一次", async () => {
   const store = new FileStore(tmpStore());
   const clock = { t: NOW };
   let calls = 0;
@@ -825,7 +825,7 @@ test("FileStore：多個行程搶同一把鎖時不會出錯，也不會同時�
   assert.deepEqual([done, maxInside], [240, 1]);
 });
 
-// ── FIX_PLAN B-4、B-7、B-6／N-5 的回歸 ─────────────────────────────
+// ── 在途交易與鎖的回歸 ─────────────────────────────
 
 test("供應商：巡檢不重入——上一輪還在等收據時，新的一輪略過，同一批憑證只送一次", async () => {
   const store = new FileStore(tmpStore());
@@ -922,7 +922,7 @@ test("FileStore：持有者崩潰留下的過期鎖，多個等待者同時清�
   assert.equal(violations, 0, `${violations} of 300 trials had two holders inside at once`);
 });
 
-test("FileStore（後續第 8 項）：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）", async () => {
+test("FileStore：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）", async () => {
   const dir = tmpStore();
   const STALE = 40;
   const stores = Array.from({ length: 8 }, () => new FileStore(dir, { staleLockMs: STALE, lockTimeoutMs: 5000, logger: () => {} }));
@@ -955,7 +955,7 @@ test("FileStore（後續第 8 項）：清除者也崩潰、留下過期的破�
   assert.deepEqual(left, [], "no lock, breaker or moved file is left behind");
 });
 
-test("FileStore（後續第 8 項）：判定破鎖鎖過期之後、移除之前，另一個等待者剛好清除並重新建立了它：不會刪掉別人新的破鎖鎖", async () => {
+test("FileStore：判定破鎖鎖過期之後、移除之前，另一個等待者剛好清除並重新建立了它：不會刪掉別人新的破鎖鎖", async () => {
   const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
   const id = ethers.id("breaker-swap");
   const lock = store._file(id, ".lock");
@@ -993,7 +993,7 @@ test("FileStore（後續第 8 項）：判定破鎖鎖過期之後、移除之�
 //   moved：持有者釋放時，原處沒有檔案、搬走的那一份還在
 //   restored-before-scan：持有者讀原處時還被搬走，等它去找搬走的檔案時已經放回
 //   other-in-place：原處已是第三個等待者新建立的破鎖鎖；第三個等待者在放回之前釋放，放回因而成功
-test("FileStore（後續第 8 項壓力測試）：破鎖鎖被以過期的觀察搬走、放回之前持有者已釋放：不留下破鎖鎖或搬走的檔案", async () => {
+test("FileStore（壓力測試）：破鎖鎖被以過期的觀察搬走、放回之前持有者已釋放：不留下破鎖鎖或搬走的檔案", async () => {
   const leftovers = [];
   for (const timing of ["moved", "restored-before-scan", "other-in-place"]) {
     const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
@@ -1050,7 +1050,7 @@ test("FileStore（後續第 8 項壓力測試）：破鎖鎖被以過期的觀�
 
 // 同一個壓力測試中，修正上一項之後（以放大檔案操作延遲的重現程式）仍偶發的另一個時序：持有者釋放時讀到自己的破鎖鎖、刪除之前，它被以過期的觀察搬走，
 // 原處換成第三個等待者新建立的；舊程式直接刪除原處，刪掉的是第三個等待者活著的破鎖鎖（之後搬走的那一份又被放回）。
-test("FileStore（後續第 8 項壓力測試）：釋放時讀到自己的鎖、刪除之前被搬走並換成別人的：不刪除別人的鎖，自己被搬走的那一份不會被放回", async () => {
+test("FileStore（壓力測試）：釋放時讀到自己的鎖、刪除之前被搬走並換成別人的：不刪除別人的鎖，自己被搬走的那一份不會被放回", async () => {
   const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
   const breaker = `${store._file(ethers.id("release-toctou"), ".lock")}.break`;
   const movedByWaiter = `${breaker}.stale-0123456789ab`; // 以過期的觀察搬走它的等待者，核對內容後會放回
@@ -1077,7 +1077,7 @@ test("FileStore（後續第 8 項壓力測試）：釋放時讀到自己的鎖�
   assert.deepEqual(fs.readdirSync(store.dir).filter((n) => /\.stale-/.test(n)), []);
 });
 
-test("FileStore（後續第 8 項）：讀鎖檔時暫時遇到 EPERM（Windows 上檔案正被刪除）會重試，不當成「不是自己的鎖」", async () => {
+test("FileStore：讀鎖檔時暫時遇到 EPERM（Windows 上檔案正被刪除）會重試，不當成「不是自己的鎖」", async () => {
   const store = new FileStore(tmpStore(), { logger: () => {} });
   const file = path.join(store.dir, "probe.lock");
   fs.writeFileSync(file, "token-1");
@@ -1115,7 +1115,7 @@ test("FileStore：同一個基準版本的 put 只有一個成功（比較後寫
   assert.equal((await stores[0].get(id))._v, base._v + 50);
 });
 
-// 第五輪 V-0：上一個測試在 CI 偶發「兩個 put 都成功」。原因是心跳間隔至少 1 秒（max(1000, staleLockMs/3)），
+// 上一個測試在 CI 偶發「兩個 put 都成功」。原因是心跳間隔至少 1 秒（max(1000, staleLockMs/3)），
 // staleLockMs 小於 3 秒時，活著的持有者在臨界區內停留超過 staleLockMs（例如 CI 的 fsync 較慢）就被當成崩潰而被清除；
 // 被清除的持有者之後仍照常寫入。以下兩個測試分別固定重現這兩點。
 test("FileStore：活著的持有者在臨界區內停留超過 staleLockMs 時，鎖不會被判定過期；同一個基準版本只有一個 put 成功", async () => {

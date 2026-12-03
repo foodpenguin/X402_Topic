@@ -1,5 +1,5 @@
 // src/payments/agentFactory.js
-// 託管的 Agent 實例（規劃 §6.4）：每個請求一個，綁定到 (擁有者, 授權家族)。
+// 託管的 Agent 實例：每個請求一個，綁定到 (擁有者, 授權家族)。
 //
 //   new Agent({ payer: 擁有者, provider: 唯讀 RPC, fetch: Gateway 用（有快取）, providerFetch: safeFetch,
 //               store: 資料庫 store, clientId: familyId, policy: { exact: { enabled: false }, topUp: { mode: "none" } } })
@@ -7,7 +7,7 @@
 // 沒有 signer：任何需要擁有者簽名的路徑都會拋 signer_required。呼叫端另外每次都傳 allowNewSession: false。
 // 三條自動付款路徑（開新憑證、exact 自動簽、自動補充餘額）由 SDK 的既有設定關閉，不需要新增開關。
 //
-// 委託模式（規劃（二）§6.2、R4-M-3）：forContext 永遠不變（沒有 signer、沒有 delegate）。另設 forMandate，是唯一會解密委派金鑰的程式路徑，
+// 委託模式：forContext 永遠不變（沒有 signer、沒有 delegate）。另設 forMandate，是唯一會解密委派金鑰的程式路徑，
 // 而且要出示 mandates.evaluate 在全部檢查通過之後發出的資格憑據（eligibility.js）。它建出的 Agent 帶 delegate: { signer, mandateHash }、
 // 沒有付款人的 signer：只能開新會話時簽 LockAuthorization 與 SessionKey；payExact 與補充餘額仍拋 signer_required。
 //
@@ -83,7 +83,7 @@ function createAgentFactory({ config, payRepo, keyring, locks, gatewayFetch, pro
           callsPerSession: pc.callsPerSession,
           maxCapPerSession: pc.maxCapPerSession,
           minProviderStake: pc.minProviderStake,
-          ttlSeconds: 1200, // 憑證有效期（規劃 §3.4）；實際的 prepare 由主控台發起
+          ttlSeconds: 1200, // 憑證有效期；實際的 prepare 由主控台發起
           exact: { enabled: false, maxAmount: pc.maxExactAmount },
           topUp: { mode: "none" },
         },

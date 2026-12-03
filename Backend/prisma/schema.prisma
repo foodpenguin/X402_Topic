@@ -1,13 +1,13 @@
 // schema.prisma
 // X402 AI Cross-chain Micropayment System — 資料庫 Schema（協議 v3；規格見 docs/Protocol_Spec_v3.md）
 //
-// v3（D8）：PostgreSQL 是鏈下帳本的權威來源，Redis 只是可重建的投影。
+// v3：PostgreSQL 是鏈下帳本的權威來源，Redis 只是可重建的投影。
 //   - 資金異動一律以 LedgerEntry 的雙邊分錄記錄（opKey 冪等；重組以反向分錄撤銷），Account 是各桶餘額的彙總（§7）。
 //   - 鏈上事件經 Indexer 寫入（ProcessedEvent 冪等、IndexerState 分開記錄掃描進度與套用進度、死信不標示為同步完成）。
-//   - 逐筆結算（D13）：MacaroonTicket ↔ SettlementTx／SettlementTxItem；出金 Withdrawal；Exit、爭議、跨鏈、Gasless 代送各有鏡像表。
-//   - 風控與對帳：RelayBudget、ReconciliationHold、ReconciliationRun（FIX_PLAN 階段 2）。
+//   - 逐筆結算：MacaroonTicket ↔ SettlementTx／SettlementTxItem；出金 Withdrawal；Exit、爭議、跨鏈、Gasless 代送各有鏡像表。
+//   - 風控與對帳：RelayBudget、ReconciliationHold、ReconciliationRun。
 //
-// 保留的 v2 舊表與欄位（FIX_PLAN F5）：v3 程式不讀寫，保留是因為既有部署的歷史資料與遷移證據不得遺棄（AGENTS.md「遷移須保留…歷史證據」）。
+// 保留的 v2 舊表與欄位：v3 程式不讀寫，保留是因為既有部署的歷史資料與遷移證據不得遺棄。
 //   - SettlementBatch、IndexerCursor、SolverIntent：v2 的批次結算、掃描水位與舊跨鏈墊付紀錄；只由 scripts/migrate-v3.js 讀取以遷移。
 //   - TreasuryLedger、BalanceSnapshot：v2 的國庫明細與 Redis 對帳快照；v3 改以 LedgerEntry 與 ReconciliationRun 取代。
 //   - User.availableBalance、Provider.pendingBalance 等 v2 餘額欄位：見 migrations/0002_v3_ledger。
@@ -53,10 +53,10 @@ enum TxType {
   PROVIDER_WITHDRAW  // 供應商出金
   USER_WITHDRAW      // 使用者出金
   SETTLEMENT_POSTED  // 舊值（v2 的 Vault.postSettlementBatch 批次結算）；v3 不再寫入，結算見 SETTLEMENT_ITEM
-  GAS_DEDUCTED       // 舊值（v2 的 ERC-4337 Gas 代付扣款）；v3 不再寫入，Gas 代付停用（D10）
+  GAS_DEDUCTED       // 舊值（v2 的 ERC-4337 Gas 代付扣款）；v3 不再寫入，Gas 代付停用
   // EXTERNAL_PAYMENT 已移除 (F6/F7)：
   //   Vault 不作為 x402 exact 的付款方（exact 要求持幣 EOA 簽 EIP-3009）；舊實作亦有「扣款但從未轉出」的缺陷。
-  //   2026-11-19 起 Gateway 另提供 exact 的 facilitator（D23），款項從付款人錢包直接轉給收款方，不經過 Vault、不寫此表。
+  //   2026-11-19 起 Gateway 另提供 exact 的 facilitator，款項從付款人錢包直接轉給收款方，不經過 Vault、不寫此表。
   //   詳見設計文件 §10.4。
   EXIT               // v3: ExitManager 放款
   SETTLEMENT_ITEM    // v3: 逐筆結算上鏈
@@ -70,14 +70,14 @@ enum MacaroonStatus {
   DISPUTED    // 僅見於舊部署資料，爭議不是憑證狀態（v3 不再寫入；爭議見 Dispute 表）
   PREPARED    // v3: prepare 已配發 ID，尚未簽發（無資金效果）
   CANCELLED   // v3: PREPARED 逾時未簽發
-  VOID        // v3: 已鏈下結算但超過結算期限仍未上鏈，依 D22 反向沖銷
+  VOID        // v3: 已鏈下結算但超過結算期限仍未上鏈，反向沖銷
 }
 
 // 國庫收支類型
 enum TreasuryTxType {
   FEE_INCOME       // Solver 跨鏈手續費收入
   SETTLEMENT_FEE   // 舊值（v2 結算批次的平台手續費）；v3 不再寫入
-  GAS_REIMBURSE    // 舊值（v2 的 ERC-4337 Gas 代付收入，補償 Paymaster）；v3 不再寫入，Gas 代付停用（D10）
+  GAS_REIMBURSE    // 舊值（v2 的 ERC-4337 Gas 代付收入，補償 Paymaster）；v3 不再寫入，Gas 代付停用
   WITHDRAWAL       // 國庫提款
   SLASH_INCOME     // 供應商罰款收入
 }
@@ -90,7 +90,7 @@ enum DisputeStatus {
   RESOLVED          // 已解決（使用者勝訴）
   REJECTED          // 已駁回（供應商勝訴）
   AUTO_RESOLVED     // 供應商逾時未回應，自動判使用者勝訴
-  TIMED_OUT         // v3: 仲裁逾時，不退款、保證金退還（D1）
+  TIMED_OUT         // v3: 仲裁逾時，不退款、保證金退還
 }
 
 // 爭議原因
@@ -322,7 +322,7 @@ model MacaroonTicket {
   lastRejectReason     Int?                               // 最近一次鏈上／模擬拒絕原因碼（規格 v3 §5）
   conflict             Boolean  @default(false)           // 鏈上金額與鏈下回報不同（雙簽）
 
-  // ── 支出委託（AGENT_MANDATE_PLAN_2026-12 第 5.1 節）──
+  // ── 支出委託（規格 v3 §5.1）──
   // 委派金鑰簽的憑證：mandateHash 為登記的委託（小寫 bytes32），signerAddress 為還原出的委派金鑰（EIP-55）。
   // 擁有者本人簽的憑證兩欄皆為 NULL。mandateReleasedAt：回報 0、鏈上查無紀錄、已過 settleDeadline 時寫入，額度占用隨之釋放。
   mandateHash          String?  @db.VarChar(66)
@@ -591,7 +591,7 @@ model OutboxEvent {
   processedAt     DateTime? @db.Timestamptz(3)
   retryCount      Int      @default(0)
   error           String?
-  // v3: 多 worker 原子 claim 與租約（CR-WK-01）
+  // v3: 多 worker 原子 claim 與租約
   lockedBy        String?
   lockedUntil     DateTime? @db.Timestamptz(3)
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
@@ -626,7 +626,7 @@ model BalanceSnapshot {
 
 
 // ============================================================================
-// v3: PostgreSQL 權威帳本（D8，規格 v3 §7）
+// v3: PostgreSQL 權威帳本（規格 v3 §7）
 // ============================================================================
 
 /// 每個地址一個帳戶。所有資金判斷讀此表並以 SELECT ... FOR UPDATE 鎖定。
@@ -677,7 +677,7 @@ model LedgerEntry {
   @@index([opKey])
 }
 
-/// 供應商用量回報證據（TASK-BE-18）。每一份收到的有效簽名都保存，包含被拒絕的衝突回報。
+/// 供應商用量回報證據。每一份收到的有效簽名都保存，包含被拒絕的衝突回報。
 model UsageReportEvidence {
   id              String   @id @default(uuid()) @db.Uuid
   macaroonId      String
@@ -738,7 +738,7 @@ model SettlementTxItem {
   @@index([macaroonId])
 }
 
-/// 每一張出金 proof（TASK-BE-05）。nonce 於 PG 交易內配發並與扣款同時提交。
+/// 每一張出金 proof。nonce 於 PG 交易內配發並與扣款同時提交。
 model Withdrawal {
   id            String   @id @default(uuid()) @db.Uuid
   chainId       Int
@@ -762,7 +762,7 @@ model Withdrawal {
   @@index([account, createdAt])
 }
 
-/// 已處理的鏈上事件（TASK-IX-02）。與業務更新同一 PG 交易寫入；永久去重。
+/// 已處理的鏈上事件。與業務更新同一 PG 交易寫入；永久去重。
 model ProcessedEvent {
   id          BigInt   @id @default(autoincrement())
   chainId     Int
@@ -789,7 +789,7 @@ model ProcessedEvent {
   @@index([status])
 }
 
-/// 已掃描區塊的 hash（TASK-IX-03，重組偵測）
+/// 已掃描區塊的 hash（重組偵測）
 model IndexedBlock {
   chainId    Int
   number     BigInt
@@ -814,7 +814,7 @@ model IndexerState {
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 }
 
-/// 鏈上 Exit 的鏡像（TASK-IX-04／BE-11）
+/// 鏈上 Exit 的鏡像
 model ExitRequest {
   id            String   @id                        // "{chainId}:{exitId}"
   chainId       Int
@@ -836,7 +836,7 @@ model ExitRequest {
   @@index([status, claimableAt])
 }
 
-/// 治理與設定變更事件（TASK-SC-08：測試網無 timelock，特權操作必須可見）
+/// 治理與設定變更事件（測試網無 timelock，特權操作必須可見）
 model GovernanceEvent {
   id          BigInt   @id @default(autoincrement())
   chainId     Int
@@ -1024,7 +1024,7 @@ enum RelayStatus {
 /// 以（鏈、種類、帳戶、授權 nonce）唯一：同一份簽名重送只會有一列。
 model RelayRequest {
   id            String      @id @default(uuid()) @db.Uuid
-  kind          String                              // DEPOSIT｜BURN｜WITHDRAW｜EXACT（x402 exact，D23）｜MANDATE_REGISTER｜MANDATE_REVOKE（支出委託的登記與撤銷代送，migration 0012）
+  kind          String                              // DEPOSIT｜BURN｜WITHDRAW｜EXACT（x402 exact）｜MANDATE_REGISTER｜MANDATE_REVOKE（支出委託的登記與撤銷代送，migration 0012）
   chainId       Int                                 // 交易送出的鏈
   account       String      @db.VarChar(42)         // 付款人（EIP-3009 的 from）或出金帳戶
   beneficiary   String?     @db.VarChar(42)         // Vault 的入帳對象（DEPOSIT、BURN）；EXACT 為收款方 payTo
@@ -1052,7 +1052,7 @@ model RelayRequest {
   confirmedAt   DateTime?   @db.Timestamptz(3)
   budgetDay     DateTime?   @db.Date                // WITHDRAW：佔用的是哪一天的全體免費名額（RelayBudget）
   budgetRefunded Boolean    @default(false)         // 最後沒有上鏈時已退回名額（只退一次）
-  gasSpent      Boolean     @default(false)         // 有交易被打包（即使執行失敗）＝已付 gas：之後不退名額（審查 R-4）
+  gasSpent      Boolean     @default(false)         // 有交易被打包（即使執行失敗）＝已付 gas：之後不退名額
   txState       Json        @default("{}")          // 在途交易的紀錄（規格 v3 §17.1）；交易欄位清除時一併清空
   txRev         Int         @default(0)             // 比較後寫入的版本號（§17 規則 6）
   createdAt     DateTime    @default(now()) @db.Timestamptz(3)
@@ -1065,10 +1065,10 @@ model RelayRequest {
   @@index([txHash])
 }
 
-/// 免費代送的全體每日名額（FIX_PLAN B-9）：以 INSERT … ON CONFLICT DO UPDATE … WHERE used < 上限 原子遞增
+/// 免費代送的全體每日名額：以 INSERT … ON CONFLICT DO UPDATE … WHERE used < 上限 原子遞增
 model RelayBudget {
   chainId   Int
-  kind      String                                  // WITHDRAW｜EXACT（x402 exact 的每日筆數預算，D23）｜MANDATE_REGISTER｜MANDATE_REVOKE
+  kind      String                                  // WITHDRAW｜EXACT（x402 exact 的每日筆數預算）｜MANDATE_REGISTER｜MANDATE_REVOKE
   day       DateTime @db.Date                       // UTC 日期
   used      Int      @default(0)
   updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
@@ -1076,7 +1076,7 @@ model RelayBudget {
   @@id([chainId, kind, day])
 }
 
-/// 對帳發現的資金差異（FIX_PLAN BP-1）：未解除時，受影響帳戶（'*' 為全部）的簽發與出金回 RECONCILIATION_HOLD
+/// 對帳發現的資金差異：未解除時，受影響帳戶（'*' 為全部）的簽發與出金回 RECONCILIATION_HOLD
 /// 同一帳戶、同一種原因只有一筆未解除者（migration 0007 的部分唯一索引）
 model ReconciliationHold {
   id         String    @id @default(uuid()) @db.Uuid
@@ -1090,7 +1090,7 @@ model ReconciliationHold {
   @@index([chainId, account, clearedAt])
 }
 
-/// 最近一次對帳的結果（FIX_PLAN BP-2）：對帳在 worker 行程執行，API 從這裡讀
+/// 最近一次對帳的結果：對帳在 worker 行程執行，API 從這裡讀
 model ReconciliationRun {
   id        String   @id                            // "{chainId}:{vault 地址小寫}"
   chainId   Int
@@ -1098,8 +1098,8 @@ model ReconciliationRun {
   result    Json
 }
 
-// ── 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.3 節；migration 0012）──
-// 鏈上狀態以 Vault 為準（D8）：本表是 Indexer 的鏡像。金額欄位用 Decimal(30,0)：鏈上允許到 uint96（約 7.9e28），超出 BIGINT。
+// ── 支出委託與代理政策（規格 v3 §5.1；migration 0012）──
+// 鏈上狀態以 Vault 為準：本表是 Indexer 的鏡像。金額欄位用 Decimal(30,0)：鏈上允許到 uint96（約 7.9e28），超出 BIGINT。
 // 尚未登記就被撤銷的雜湊只有 mandateHash、ownerAddress、revokedAt（registered = false，其餘欄位 NULL）。
 model SpendingMandate {
   mandateHash       String    @id @db.VarChar(66)          // 完整 EIP-712 digest（小寫），鏈上的委託 id

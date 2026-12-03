@@ -94,7 +94,7 @@ test("E10 帶著未上鏈債務發起 Exit：已回報的立即上鏈；一次 E
   assert.equal(again.res.status, 200, j(again.res.body));
 });
 
-test("E10 pause 期間：入金與 Gateway 出金停止；結算與 Exit 仍可完成（D16）", async () => {
+test("E10 pause 期間：入金與 Gateway 出金停止；結算與 Exit 仍可完成（規格 v3 §3）", async () => {
   const other = env.address("other");
   const t = await env.issue("other", "provider", 1_000000n);
   await env.report("provider", t.res.body.macaroonId, t.res.body.macaroonIdHash, 1_000000n);
@@ -170,7 +170,7 @@ test("E10 鏡像落後時簽發的 600 筆圈存：分頁分批全部挑戰，�
   const mirror = await env.prisma.exitRequest.findFirst({ where: { account: user2 } });
   assert.equal(mirror.claimable, 0n);
   assert.equal(mirror.lastError, null);
-  // 鏡像記錄每筆被挑戰的上限（ExitChallengeRecorded；FIX_PLAN C-1／C-2）
+  // 鏡像記錄每筆被挑戰的上限（ExitChallengeRecorded）
   assert.equal(mirror.outstandingChallenged, BigInt(N) * cap);
   assert.equal(await env.read.exitManager.getOutstandingChallenged(onChainExit.exitId), BigInt(N) * cap);
   const r2 = await env.workers.exitChallenger.runOnce();
@@ -181,7 +181,7 @@ test("E10 鏡像落後時簽發的 600 筆圈存：分頁分批全部挑戰，�
   await assert.rejects(() => env.send(em.finalizeExit()));
   assert.equal(await env.chainBalance("user2"), 6_000000n, "funds stay in the Vault backing the challenged credentials");
 
-  // 過了這些圈存的結算期限：債務已消滅，挑戰可以釋放（C-2）。Gateway 也把過期的圈存放回可用餘額
+  // 過了這些圈存的結算期限：債務已消滅，挑戰可以釋放。Gateway 也把過期的圈存放回可用餘額
   await env.warp(3600);
   for (;;) {
     const ex = await env.workers.expiry.runOnce();

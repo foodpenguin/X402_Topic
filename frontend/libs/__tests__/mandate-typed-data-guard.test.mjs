@@ -10,7 +10,7 @@ import { guardTypedData } from '../typed-data-guard.ts'
 
 after(() => setCurrentLang('zh-TW'))
 
-// 支出委託的三種簽名型別通過簽名前的白名單，其餘一律拒絕（AGENT_MANDATE_PLAN_2026-12 第 3、5.3 節）。
+// 支出委託的三種簽名型別通過簽名前的白名單，其餘一律拒絕。
 const VAULT = '0x0f2529d8C26F59D300DC619d1EAe2306C55C68f5'
 const OTHER_VAULT = '0x36317f633D2c500c1cD0F2be7C3Cc3dD6c2916A3'
 const ROUTER = '0x1a906F440041be6FeD7e388470cBe1A279B7a5Df'

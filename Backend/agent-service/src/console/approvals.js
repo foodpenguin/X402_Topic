@@ -1,5 +1,5 @@
 // src/console/approvals.js
-// 主控台的待簽請求 API（規劃 §3.2、§3.3、§7）。全部是 Bearer 驗證（由 createConsoleRouter 的 requireSession 提供），
+// 主控台的待簽請求 API。全部是 Bearer 驗證（由 createConsoleRouter 的 requireSession 提供），
 // 擁有者必須相符：別人的請求一律回 404（不洩漏存在與否）。
 //
 //   GET  /console/approvals?scope=open|all           列出待簽請求

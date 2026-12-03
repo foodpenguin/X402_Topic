@@ -1,4 +1,4 @@
-// M03：Exit 的委託憑證挑戰（AGENT_MANDATE_PLAN_2026-12 第 4.6、5.6 節；AC-3）
+// M03：Exit 的委託憑證挑戰
 // 真實的 PostgreSQL 與 anvil（目前的 ExitManager）：
 //   - exitChallenger 對委託憑證的挑戰：與擁有者簽的憑證相同，每張保留全額 maxCap，沒有委託層級的額度上限
 //     （保留額加總可以超過 totalCap，全部挑戰、不延後）；

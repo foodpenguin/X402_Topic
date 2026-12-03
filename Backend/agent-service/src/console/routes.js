@@ -195,7 +195,7 @@ function createConsoleRouter({ config, siwe, oauth, limiters, payments, mandates
     router.use("/approvals", createApprovalsRouter({ service: payments, requireSession, limiter: limiters.approvals }));
     router.use("/credentials", createCredentialsRouter({ service: payments, requireSession, limiter: limiters.approvals }));
   }
-  // 支出委託：產生委派金鑰與簽名、列表、丟棄（契約 §1～§3）
+  // 支出委託：產生委派金鑰與簽名、列表、丟棄
   if (mandates) router.use("/mandates", createMandatesRouter({ mandates, requireSession, limiter: limiters.approvals }));
 
   // 請求本文的解析錯誤（express.json）：JSON 不合法 → 400、超過上限 → 413，不是 500，也不記成伺服器錯誤

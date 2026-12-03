@@ -1,6 +1,6 @@
 /**
  * 代理政策（AgentPolicy）：文件格式、驗證與正規化、policyHash、EIP-712 簽名
- * （AGENT_MANDATE_PLAN_2026-12 第 5.3 節；Backend/sdk/common/agentPolicy.js 的 TypeScript 移植）。
+ * （Backend/sdk/common/agentPolicy.js 的 TypeScript 移植）。
  * 純函式，不含 React 與網路請求。
  *
  * Gateway（驗證與保存）、代理服務（執行單次價格上限等）、主控台（組出與簽署）共用同一份規則；

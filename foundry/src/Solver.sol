@@ -32,7 +32,7 @@ import {CctpMessageV2} from "./lib/CctpMessageV2.sol";
  *   - 停用來源 domain（setSourceDomain 設為 0）會讓該鏈所有在途訊息的 settle revert，直到重新啟用。
  *     因為 destinationCaller 是本合約，這段期間沒有其他人能完成接收：未墊付的入金與 Solver 的報銷都會停住。
  *   - 調整費率會影響之後才執行的墊付與直接入帳（上限各 3%）；使用者沒有「最低實收」的保護。
- *   - UUPS 升級可以改寫任何規則。測試網的 owner 是單一 EOA、沒有 timelock（D17），屬已揭露的信任假設。
+ *   - UUPS 升級可以改寫任何規則。測試網的 owner 是單一 EOA、沒有 timelock，屬已揭露的信任假設。
  */
 contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -117,7 +117,7 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
         emit SolverAdded(solver);
     }
 
-    /// @dev 只停止新的墊付。已存入的流動性仍可提領，已墊付的項目照常報銷（CR-XC-01）。
+    /// @dev 只停止新的墊付。已存入的流動性仍可提領，已墊付的項目照常報銷。
     function removeSolver(address solver) external onlyOwner {
         if (!_solvers[solver].isAuthorized) revert Solver__NotAuthorized(solver);
         _solvers[solver].isAuthorized = false;

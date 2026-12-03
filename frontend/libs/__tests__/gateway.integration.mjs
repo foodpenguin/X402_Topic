@@ -1,5 +1,5 @@
 /**
- * 前端 API 層對**真實 Gateway**的整合檢查（TASK-FE-A1、A3～A7 的資料面）。
+ * 前端 API 層對**真實 Gateway**的整合檢查。
  *
  * 不是 `npm test` 的一部分（檔名不是 *.test.mjs）：需要先啟動本機完整環境。
  *   cd Backend && npm run test:env:up && node test/integration/dev-stack.js

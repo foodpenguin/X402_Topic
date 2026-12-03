@@ -1,6 +1,5 @@
 // schema.prisma
 // 代理服務（Backend/agent-service）的資料庫 Schema：身分層（擁有者、OAuth 客戶端、授權碼、權杖、SIWE nonce、主控台工作階段）。
-// 規劃：AGENT_APPROVAL_PLAN_2026-12.md 第 6.1、6.2 節。
 //
 // 重點：
 //   - 使用獨立的 database（與 Gateway 的 x402_* database 分開，各有自己的帳號），不與 Backend/prisma/schema.prisma 共用。
@@ -24,7 +23,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// 擁有者：以 SIWE 登入過的錢包地址（EOA，D12）
+// 擁有者：以 SIWE 登入過的錢包地址（EOA；不支援 ERC-1271）
 model Owner {
   address     String   @id // 小寫 0x...
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
@@ -185,14 +184,14 @@ model OwnerDataKey {
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
 }
 
-// 待簽請求：Claude 提出、擁有者在主控台簽名後才會付款（規劃 §3.1）。
+// 待簽請求：Claude 提出、擁有者在主控台簽名後才會付款。
 // 狀態：PENDING → DEVICE_LOCKED → PREPARED → CREDENTIAL_ISSUED → EXECUTING → DONE | FAILED | UNKNOWN，另有 EXPIRED、REJECTED。
 // version 是樂觀鎖：每次更新都以「讀到的 version」為條件並加一（compare-and-set），狀態轉移因此是原子的。
 model PendingRequest {
   id                  String    @id
   version             Int       @default(0)
   ownerAddress        String
-  familyId            String // OAuth 授權家族：已核准的憑證只限這個家族使用（決定 5、AC-2）
+  familyId            String // OAuth 授權家族：已核准的憑證只限這個家族使用
   clientId            String // OAuth 客戶端（顯示用）
   kind                String // settle402 | exact
   status              String
@@ -218,7 +217,7 @@ model PendingRequest {
   sessionKeyAddress   String? // 這個請求的新會話金鑰地址
   sessionKeyCipher    Bytes? // 會話金鑰的私鑰（加密）；交付後或請求結束就清掉
   exactJson           Json? // exact：付款條件與要簽的 typed data（不含秘密）
-  requestCipher       Bytes? // 請求原文（加密）；執行完成就清掉（規劃 §6.6）
+  requestCipher       Bytes? // 請求原文（加密）；執行完成就清掉
   resultCipher        Bytes? // 結果內容（加密）；到 resultExpiresAt 清掉
   resultMeta          Json? // 結果摘要（HTTP 狀態、交易雜湊…，不含內容）
   resultExpiresAt     DateTime? @db.Timestamptz(3)
@@ -334,7 +333,7 @@ model AllowlistEntry {
 }
 
 // ===========================================================================
-// 支出委託（migration 0005_mandates；AGENT_MANDATE_PLAN_2026-12 §6）
+// 支出委託（migration 0005_mandates）
 // ===========================================================================
 
 // 委派金鑰：每份委託一把，永不重用。私鑰以擁有者的資料金鑰信封加密（purpose "delegatekey"，AAD 綁定 mandateHash）。
@@ -360,7 +359,7 @@ model DelegateKey {
   @@index([status, registerBy])
 }
 
-// 每個 (擁有者, OAuth 客戶端) 是否可以自主付款（預設 false）。只有 autonomous 的客戶端能觸發委託付款；其他客戶端維持規劃（一）的每張確認。
+// 每個 (擁有者, OAuth 客戶端) 是否可以自主付款（預設 false）。只有 autonomous 的客戶端能觸發委託付款；其他客戶端維持每張憑證由擁有者簽名確認。
 // 撤銷客戶端時刪除。沒有外鍵（同付款層的其他資料表）。
 model OwnerClientMode {
   ownerAddress String

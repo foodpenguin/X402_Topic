@@ -1,5 +1,5 @@
 // sdk/common/mandate.js
-// 支出委託的結算原因碼與歸類（AGENT_MANDATE_PLAN_2026-12 第 4.2、5.6 節；協議規格 v3 §5）。
+// 支出委託的結算原因碼與歸類（；協議規格 v3 §5）。
 //
 // 委託憑證是由「已登記的委派金鑰」而不是 auth.user 簽名的 LockAuthorization。合約在 _trySettle 依固定順序比較委託與憑證，
 // 第一個不符的就是回傳的原因碼（11～16）。鏈下（Gateway 的 settlementPoster 預檢、供應商 SDK、Exit 挑戰者）要用同一個順序

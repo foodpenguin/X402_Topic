@@ -169,7 +169,7 @@ export const EXIT_MANAGER_ABI = [
     ],
   },
   { type: 'function', name: 'getChallengedTotal', stateMutability: 'view', inputs: [uint('exitId')], outputs: [{ type: 'uint256' }] },
-  // ── FIX_PLAN C-1／C-2：挑戰不再扣減 amount；領取 min(amount, 可用餘額 − 未釋放的挑戰上限) ──
+  // ── 挑戰不再扣減 amount；領取 min(amount, 可用餘額 − 未釋放的挑戰上限) ──
   {
     type: 'function',
     name: 'releaseChallenges',
@@ -194,7 +194,7 @@ export const EXIT_MANAGER_ABI = [
     outputs: [{ type: 'tuple', components: [uint('cap'), { name: 'settleDeadline', type: 'uint64' }] }],
   },
   { type: 'function', name: 'MAX_RELEASE_ITEMS', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
-  // ── FE-REQ-02：出示尚未結清的圈存授權，挑戰別人的 Exit（任何人可呼叫） ──
+  // ── 出示尚未結清的圈存授權，挑戰別人的 Exit（任何人可呼叫） ──
   {
     type: 'function',
     name: 'challenge',
@@ -369,7 +369,7 @@ export const DISPUTE_ABI = [
       },
     ],
   },
-  // ── FE-REQ-03：雙簽罰沒（規格 v3 §6.4、D14；任何人可呼叫） ──
+  // ── 雙簽罰沒（規格 v3 §6.4；任何人可呼叫） ──
   {
     type: 'function',
     name: 'slashEquivocation',

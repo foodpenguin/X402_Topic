@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 產生 evidence-page-v3.json：GET /provider/{address}/evidence 的一頁回應，內含以 anvil 公開測試金鑰簽出的真實簽名。
 // 前端的匯出測試（frontend/libs/__tests__/evidence-export.test.mjs）由這一頁組出 evidence-export-v1.json，
-// 後端的讀檔測試（test/unit/evidence-file.test.js）再讀那個檔案：兩邊用同一份檔案，格式就不會各說各話（FIX_PLAN FP-1）。
+// 後端的讀檔測試（test/unit/evidence-file.test.js）再讀那個檔案：兩邊用同一份檔案，格式就不會各說各話。
 //
 // 用法：node test/fixtures/gen-evidence-fixtures.js（輸出是固定的；金鑰沒有任何價值）
 "use strict";

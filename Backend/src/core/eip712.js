@@ -87,7 +87,7 @@ const WITHDRAW_REQUEST_TYPES = {
   ],
 };
 
-// 支出委託（規格 v3 §5；AGENT_MANDATE_PLAN_2026-12 §3）：domain A，欄位順序與 X402Types.sol 相同
+// 支出委託（規格 v3 §5）：domain A，欄位順序與 X402Types.sol 相同
 const { SPENDING_MANDATE_TYPES, DELEGATE_ACCEPTANCE_TYPES, REVOKE_MANDATE_TYPES } = sdkTypes;
 
 // 取回證據用；macaroonId 為 UUID 字串，或 "*" 表示該帳戶的全部證據
@@ -109,7 +109,7 @@ function isBytes32(v) {
   return typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v);
 }
 
-// ── 簽名正規化（TASK-BE-06）──────────────────
+// ── 簽名正規化──────────────────
 /**
  * 把任何合法的 ECDSA 簽名轉成鏈上可驗證的標準形式：65 bytes、low-s、v ∈ {27, 28}。
  * 接受 64-byte EIP-2098 形式（展開）；拒絕其他長度、high-s、無法解析者。

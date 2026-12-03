@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 支出委託卡片的 React 接線（AGENT_MANDATE_PLAN_2026-12 第 7 節）。流程本身在 libs/mandate-flow.ts（不含 React），
+ * 支出委託卡片的 React 接線。流程本身在 libs/mandate-flow.ts（不含 React），
  * 這裡做四件事：
  *   - 載入並合併資料：代理服務的 `GET /console/mandates`（有委派金鑰與今日次數）與 Gateway 的 `GET /v1/mandates?owner=`（額度、撤銷、政策），
  *     加上每份委託的現行政策（讀回後以 policyHash 核對）；每個資料來源各有自己的載入中、空、失敗狀態；

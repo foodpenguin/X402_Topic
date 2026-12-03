@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/rebuild-redis.js
-// 由 PostgreSQL 重建 Redis 餘額投影（D8：Redis 是可重建的投影）
+// 由 PostgreSQL 重建 Redis 餘額投影（Redis 是可重建的投影）
 //
 // 用途：Redis 資料遺失、換機、或懷疑投影不一致時。
 //   node scripts/rebuild-redis.js            重建（先清除本部署命名空間下的帳戶快照，再由 PG 寫回）

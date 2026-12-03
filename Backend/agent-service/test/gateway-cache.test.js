@@ -1,5 +1,5 @@
 // test/gateway-cache.test.js
-// 代理服務對 Gateway 的讀取（規劃 §5）：快取（以完整網址為鍵，含擁有者位址）、single-flight、不快取錯誤與寫入、
+// 代理服務對 Gateway 的讀取：快取（以完整網址為鍵，含擁有者位址）、single-flight、不快取錯誤與寫入、
 // 並行數上限；以及「憑證是否已被取消」的專用讀取。
 
 "use strict";

@@ -11,7 +11,7 @@
 #                 新資料庫、恢復停用的排程並重新 soak.js start；切換後失敗：用 -Rollback
 #   -Rollback   （系統管理員）停止 X402-* 服務、還原遷移前的 Backend/.env、恢復舊的登入排程、用 soak.js start 回到原本的方式
 #
-# 依 TODO REL-01：先停止所有寫入者再取快照；資料整份搬移（含未完成的交易、爭議、Exit），不清庫、不重記入金。
+# 先停止所有寫入者再取快照；資料整份搬移（含未完成的交易、爭議、Exit），不清庫、不重記入金。
 param([switch]$DryRun, [switch]$Rollback)
 
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -287,7 +287,7 @@ try {
     Move-Item $pids $state.pidsArchive; Save-State $state
   }
 
-  Write-Step '4. 由 PG 重建 Redis 投影並核對（D8）'
+  Write-Step '4. 由 PG 重建 Redis 投影並核對'
   Push-Location $BackendDir
   try {
     Invoke-Native { & $NodeExe scripts\rebuild-redis.js } 'rebuild-redis' | Out-Host

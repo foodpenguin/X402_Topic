@@ -1,7 +1,7 @@
 // src/siwe/service.js
 // 主控台的 SIWE 登入：發 nonce、驗證簽名過的 EIP-4361 訊息、發主控台的 Bearer 工作階段權杖。
 //
-// 只支援 EOA（D12）：以 ethers.verifyMessage 回復簽名者並比對訊息裡的位址，不做 ERC-1271。
+// 只支援 EOA：以 ethers.verifyMessage 回復簽名者並比對訊息裡的位址，不做 ERC-1271。
 // 驗證順序：解析 → 欄位（domain、uri、chainId、版本、時間）→ 簽名 → 原子地消耗 nonce → 發權杖。
 // nonce 放在簽名之後才消耗：亂送的簽名燒不掉別人的 nonce；同一份簽名並行送兩次，只有一次搶得到 nonce。
 

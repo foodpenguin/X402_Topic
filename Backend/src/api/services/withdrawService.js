@@ -1,12 +1,12 @@
 // src/api/services/withdrawService.js
-// 出金 proof 簽發（規格 v3 §4、§7；TASK-BE-05／BE-13）
+// 出金 proof 簽發（規格 v3 §4、§7）
 //
 // 流程（全部在單一 PG 交易內，提交成功才回傳 proof）：
 //   驗證 WithdrawRequest 簽名（一次性：digest 唯一）→ 鎖定帳戶列 → 檢查可動用額與帳戶狀態 →
 //   配發 nonce → 簽 WithdrawProof → 寫入 Withdrawal 與帳本分錄（AVAILABLE → WITHDRAW_PENDING）。
 //
 // 帳本先扣款再交出 proof：proof 逾期未用時，由 reclaimCron 在**鏈上確認 nonce 未使用**後才回收。
-// 鏈上狀態未知（RPC 錯誤）時一律停止，不簽、不回收（CR-WD-01）。
+// 鏈上狀態未知（RPC 錯誤）時一律停止，不簽、不回收。
 
 "use strict";
 
@@ -71,8 +71,8 @@ async function requestWithdraw({ role, account, amount, timestamp, signature, re
   if (!Number.isInteger(ts) || Math.abs(nowSec - ts) > config.auth.signatureWindowSeconds) {
     throw new ApiError("INVALID_SIGNATURE", "Request timestamp is outside the accepted window");
   }
-  // 代送時這份簽名就是帳戶在鏈上的同意：Vault 拒絕晚於區塊時間 RELAY_CONSENT_MAX_SKEW 以上的時間戳（FIX_PLAN C-7）。
-  // 區塊時間可能落後伺服器時鐘，再留安全邊際；否則 proof 簽出後代送必定 revert（審查 R-5）
+  // 代送時這份簽名就是帳戶在鏈上的同意：Vault 拒絕晚於區塊時間 RELAY_CONSENT_MAX_SKEW 以上的時間戳。
+  // 區塊時間可能落後伺服器時鐘，再留安全邊際；否則 proof 簽出後代送必定 revert
   const maxFuture = config.gasless.relayConsentMaxSkewSeconds - config.gasless.relayConsentSafetySeconds;
   if (relay && ts > nowSec + maxFuture) {
     throw new ApiError("AUTHORIZATION_WINDOW", `Request timestamp is too far in the future to be relayed: at most ${maxFuture}s ahead of server time`, {

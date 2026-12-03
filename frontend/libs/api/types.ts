@@ -1,6 +1,6 @@
 /**
- * Gateway v3 讀取 API 回應型別（TASK-FE-A3）。
- * 權威來源：Backend/docs/API_v3_Frontend_Contract.md。
+ * Gateway v3 讀取 API 回應型別。
+ * 權威來源：Backend/docs/Gateway_interface.yaml。
  *
  * 慣例：
  * - `UsdcAmount`：USDC 最小單位（6 位小數）的十進位「字串」。計算只能用 BigInt，禁止 Number()/parseFloat。
@@ -63,12 +63,12 @@ export interface Meta {
     /** sourceChainIds：有跨鏈 Zap 的來源鏈；舊版 Gateway 沒有時為 null */
     zap: { destination: boolean; source: boolean; sourceChainIds: number[] | null } | null
   }
-  /** 已揭露的治理假設（D17）：測試網沒有 timelock */
+  /** 已揭露的治理假設：測試網沒有 timelock */
   timelock: boolean | null
   indexer: MetaIndexer
   serverTime: UnixSeconds | null
   /**
-   * 瀏覽器取得這份 meta 的時間（毫秒，請求送出與收到回應的中點）；與 serverTime 一起校正本機時鐘（F-3）。
+   * 瀏覽器取得這份 meta 的時間（毫秒，請求送出與收到回應的中點）；與 serverTime 一起校正本機時鐘。
    * 由 fetchMeta 填入；直接以 parseMeta 解析時為 null。
    */
   fetchedAtMs: number | null

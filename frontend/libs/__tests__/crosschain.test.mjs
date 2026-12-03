@@ -320,7 +320,7 @@ test('crossChainConfigProblems：Gateway 回報的位址必須與前端固定的
   assert.deepEqual(sourceCircleProblems({ ...source(), chainId: 31339, domain: 3, usdc: TOKEN, tokenMessenger: TOKEN }), [])
 })
 
-// ── Gateway 停機時自行入帳（FIX_PLAN FP-3、N-8）──────────────────────────────
+// ── Gateway 停機時自行入帳──────────────────────────────
 
 const PINNED = parseDeploymentPin(
   JSON.stringify({
@@ -355,7 +355,7 @@ test('手動輸入的來源鏈交易雜湊：0x ＋ 64 個十六進位字元', (
   assert.equal(parseTxHashInput(''), null)
 })
 
-test('自行入帳的交易雜湊：手動輸入優先（格式錯誤即報錯）；Gateway 拿不到入金紀錄時用 sessionStorage 保存的（N-8）', () => {
+test('自行入帳的交易雜湊：手動輸入優先（格式錯誤即報錯）；Gateway 拿不到入金紀錄時用 sessionStorage 保存的', () => {
   const other = '0x' + 'cd'.repeat(32)
   assert.deepEqual(selfSettleTxHash({ manual: '0x123', deposit: TX, flow: null, session: null }), { ok: false, error: '交易雜湊必須是 0x 開頭的 64 個十六進位字元' })
   assert.deepEqual(selfSettleTxHash({ manual: other, deposit: TX, flow: null, session: TX }), { ok: true, txHash: other, origin: 'manual' })

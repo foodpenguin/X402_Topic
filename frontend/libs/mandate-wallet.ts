@@ -2,11 +2,11 @@ import { t } from '@/libs/i18n'
 import { signingBlockMessage, type SigningBlockReason, type SigningGateInput } from '@/libs/agent-approval-wallet'
 
 /**
- * 支出委託與政策的簽名條件（AGENT_MANDATE_PLAN_2026-12 第 7 節第 1 點）。純函式，可直接以 node 測試。
+ * 支出委託與政策的簽名條件。純函式，可直接以 node 測試。
  *
  * 只有外部錢包可以簽委託與政策：Email 錢包（Privy 內嵌）的簽名畫面由本網站的程式控制，
- * 被入侵的主控台可以讓使用者不經確認就簽下委託，所以這兩種簽名在主控台就拒絕（這只對誠實的主控台有效，規劃第 2 節第 3 點）。
- * 其餘條件同待簽付款（沒有釘選部署、環境未就緒、唯讀檢視、沒有連線、合約錢包 D12），
+ * 被入侵的主控台可以讓使用者不經確認就簽下委託，所以這兩種簽名在主控台就拒絕（這只對誠實的主控台有效）。
+ * 其餘條件同待簽付款（沒有釘選部署、環境未就緒、唯讀檢視、沒有連線、合約錢包），
  * 但連錯鏈不擋：送出時才請錢包切到部署鏈，並在那條鏈上確認是 EOA 之後才簽名（useWalletSession）。
  */
 export type MandateBlockReason = SigningBlockReason | 'embedded_wallet'

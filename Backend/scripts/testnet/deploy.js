@@ -4,7 +4,7 @@
 // **會送出鏈上交易**。只允許 chainId 84532；輸出會濾掉私鑰與 RPC 網址。
 //
 //   node scripts/testnet/deploy.js            已有 manifest 時拒絕重複部署
-//   node scripts/testnet/deploy.js --force    重新部署（之後必須換新的資料庫，見 Runbook §3）。
+//   node scripts/testnet/deploy.js --force    重新部署（之後必須換新的資料庫）。
 //                                             舊部署的 manifest（核心、跨鏈、周邊合約）會先搬到 deployments/archive/ 留存
 //
 // 參數（可用環境變數覆寫）：MIN_STAKE 預設 10 USDC、EVIDENCE_PERIOD 預設 1 天（合約下限）、

@@ -1,7 +1,7 @@
 // src/db/pool.js
 // Prisma Client 的建立：每條連線一開始就把 session 時區設成 UTC。
 //
-// 這裡是 Backend/src/core/db.js 的 pgAdapterConfig 的獨立實作（代理服務不能引用 Backend/src，AGENT_APPROVAL_PLAN §6.1）。
+// 這裡是 Backend/src/core/db.js 的 pgAdapterConfig 的獨立實作（代理服務不能引用 Backend/src）。
 // 原因與作法與原版相同：
 //   - @prisma/adapter-pg 在 timestamptz 與 JS Date 之間轉換時不帶時區：寫入時送出不帶時區的 UTC 字串，讀取時也把
 //     伺服器回傳的時間當成 UTC 解讀，而伺服器是依 session 時區解讀與輸出的。session 不是 UTC 時，經 Prisma 寫入的時刻

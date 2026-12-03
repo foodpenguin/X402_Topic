@@ -1,5 +1,5 @@
 // src/oauth/redirect.js
-// DCR 的 redirect_uri 白名單（規劃 §6.2）：
+// DCR 的 redirect_uri 白名單：
 //   - claude.ai、Claude Desktop、mobile 一律是 https://claude.ai/api/mcp/auth_callback（完全相符）；
 //   - Claude Code 用 loopback：http://localhost:<任意埠>/... 或 http://127.0.0.1:<任意埠>/...（RFC 8252 §7.3）。
 // 其他一律拒絕（包含 https 的任意網址、自訂 scheme、[::1]、帶帳號密碼或 fragment 的網址）。

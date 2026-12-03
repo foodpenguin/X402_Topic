@@ -7,7 +7,6 @@ import {Vault} from "../src/Vault.sol";
 import {Registry} from "../src/Registry.sol";
 import {Dispute} from "../src/Dispute.sol";
 import {IDispute} from "../src/interface/IDispute.sol";
-import {PaymentGateway} from "../src/PaymentGateway.sol";
 import {ExitManager} from "../src/ExitManager.sol";
 import {IExitManager} from "../src/interface/IExitManager.sol";
 import {X402Types} from "../src/lib/X402Types.sol";
@@ -23,17 +22,15 @@ import {MockUSDC} from "./helpers/MockUSDC.sol";
  *
  * ⚠️ 覆蓋範圍即防護範圍：任何會變動 Vault 餘額的合約都必須納入本 handler。
  *    涵蓋：入金、逐筆結算（含無效項目）、出金、國庫提款、Exit、爭議開啟與各種結案、
- *    質押補償與罰沒、Gas 代付（凍結模組，於本測試另行授權以維持 F7 覆蓋）。
+ *    質押補償與罰沒、扣款轉國庫（Vault 凍結入口 debitUserToTreasury，於本測試把角色授予 handler 以維持覆蓋）。
  */
 contract VaultHandler is Test {
     Vault public vault;
     Registry public registry;
     Dispute public dispute;
-    PaymentGateway public paymentGateway;
     ExitManager public exitManager;
     MockUSDC public usdc;
     address public owner;
-    address public paymaster;
     uint256 public gatewayPk;
 
     address[] public users;
@@ -55,21 +52,17 @@ contract VaultHandler is Test {
         Vault vault_,
         Registry registry_,
         Dispute dispute_,
-        PaymentGateway paymentGateway_,
         ExitManager exitManager_,
         MockUSDC usdc_,
         address owner_,
-        address paymaster_,
         uint256 gatewayPk_
     ) {
         vault = vault_;
         registry = registry_;
         dispute = dispute_;
-        paymentGateway = paymentGateway_;
         exitManager = exitManager_;
         usdc = usdc_;
         owner = owner_;
-        paymaster = paymaster_;
         gatewayPk = gatewayPk_;
 
         for (uint256 i; i < 3; ++i) {
@@ -203,14 +196,13 @@ contract VaultHandler is Test {
         vault.withdrawTreasury(amount, owner);
     }
 
-    /// @dev F7 覆蓋：Gas 代付路徑（凍結模組；使用者餘額 → 國庫）
-    function deductGas(uint256 actorSeed, uint256 amount) external {
+    /// @dev 覆蓋 Vault 凍結入口 debitUserToTreasury（使用者餘額 → 國庫）；handler 自己持有角色
+    function debitToTreasury(uint256 actorSeed, uint256 amount) external {
         address user = users[actorSeed % users.length];
         uint256 available = vault.getAvailableBalance(user);
         if (available == 0) return;
         amount = bound(amount, 1, available);
-        vm.prank(paymaster);
-        paymentGateway.deductGasFromBalance(user, amount);
+        vault.debitUserToTreasury(user, amount);
     }
 
     function requestExit(uint256 actorSeed, uint256 amount) external {
@@ -348,12 +340,11 @@ contract VaultInvariantTest is TestSetup {
 
     function setUp() public override {
         super.setUp();
-        // 凍結模組在正式部署不授權；此處授權只為了讓 Gas 代付路徑維持在不變式覆蓋內
-        _wireFrozenModules();
-
-        handler = new VaultHandler(
-            vault, registry, dispute, paymentGateway, exitManager, usdc, owner, paymaster, gatewayPk
-        );
+        handler = new VaultHandler(vault, registry, dispute, exitManager, usdc, owner, gatewayPk);
+        // 凍結入口在正式部署不授權；此處把角色授予 handler，只為了讓 debitUserToTreasury 維持在不變式覆蓋內
+        bytes32 role = vault.ROLE_PAYMENT_GATEWAY();
+        vm.prank(owner);
+        vault.setAuthorizedContract(role, address(handler));
         targetContract(address(handler));
     }
 

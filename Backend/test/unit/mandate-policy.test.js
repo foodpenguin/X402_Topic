@@ -1,5 +1,5 @@
 // test/unit/mandate-policy.test.js
-// 代理政策的上傳與簽發時的執行（AGENT_MANDATE_PLAN 第 5.3 節；AC-5、AC-10、AC-15）。
+// 代理政策的上傳與簽發時的執行。
 // 資料庫以記憶體內的替身代替（交易語意：單執行緒、鎖住委託列的 SELECT … FOR UPDATE 只記錄）；真實 PostgreSQL 的並行與唯一索引由
 // test/integration/mandate-gateway.test.js 驗證。
 
@@ -110,7 +110,7 @@ test("第一份政策（version 1）：保存正規化的文件與簽名；回�
   assert.equal(state.audits[0].action, "AGENT_POLICY_UPLOADED");
 });
 
-test("版本必須等於現行版本加 1：跳號、重複、倒退都回 version_mismatch 並帶 expected（AC-15）", async () => {
+test("版本必須等於現行版本加 1：跳號、重複、倒退都回 version_mismatch 並帶 expected", async () => {
   await upload(doc({ version: 1 }));
   for (const [v, expected] of [[1, 2], [3, 2], [99, 2]]) {
     const e = await reject(upload(doc({ version: v })));
@@ -126,7 +126,7 @@ test("版本必須等於現行版本加 1：跳號、重複、倒退都回 versi
   assert.equal((await reject(upload(doc({ version: 2 })))).meta.expected, 1);
 });
 
-test("很大的 version 不能卡住之後的政策（AC-10）：超出安全整數被拒，安全整數內的大值是 version_mismatch，現行版本不變", async () => {
+test("很大的 version 不能卡住之後的政策：超出安全整數被拒，安全整數內的大值是 version_mismatch，現行版本不變", async () => {
   await upload(doc({ version: 1 }));
   const huge = await reject(policyService.upload({ policy: { ...doc({ version: 2 }), version: 1e30 }, signature: "0x", requestId: "t" }));
   assert.equal(huge.key, "INVALID_POLICY");
@@ -137,7 +137,7 @@ test("很大的 version 不能卡住之後的政策（AC-10）：超出安全整
   await upload(doc({ version: 2, allowedProviders: [] })); // 之後仍能以現行版本 + 1 緊急停用
 });
 
-test("issuedAt 超過伺服器時間 + 300 秒被拒（AC-10）；邊界內可以；issuedAt 不參與排序", async () => {
+test("issuedAt 超過伺服器時間 + 300 秒被拒；邊界內可以；issuedAt 不參與排序", async () => {
   const now = clock.nowSec();
   const e = await reject(upload(doc({ issuedAt: now + 301 })));
   assert.equal(e.key, "ISSUED_IN_FUTURE");
@@ -231,7 +231,7 @@ function enforceTx(counts) {
   return { ...fakeTx, $queryRawUnsafe: async () => [{ total: counts.total, provider: counts.provider }] };
 }
 
-test("執行：沒有政策拒絕（policy_missing）；供應商不在允許清單拒絕；空清單 = 全部不允許（緊急停用，AC-5）", async () => {
+test("執行：沒有政策拒絕（policy_missing）；供應商不在允許清單拒絕；空清單 = 全部不允許（緊急停用）", async () => {
   const run = (provider, counts = { total: 0, provider: 0 }) => policyService.enforceAtIssuance(enforceTx(counts), { mandateHash: HASH, provider });
   assert.equal((await reject(run(PROVIDER_A))).key, "POLICY_MISSING");
   await upload(doc({ version: 1, allowedProviders: [PROVIDER_A] }));

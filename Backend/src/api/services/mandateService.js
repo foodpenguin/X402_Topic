@@ -1,11 +1,11 @@
 // src/api/services/mandateService.js
-// 支出委託（AGENT_MANDATE_PLAN_2026-12）：公開查詢，以及登記與撤銷的代送受理。
+// 支出委託（規格 v3 §5.1）：公開查詢，以及登記與撤銷的代送受理。
 //
-// 鏈上狀態以 Vault 為準（D8）；SpendingMandate 是 Indexer 的鏡像（MandateRegistered、MandateRevoked、DelegatedSettlementApplied）。
+// 鏈上狀態以 Vault 為準；SpendingMandate 是 Indexer 的鏡像（MandateRegistered、MandateRevoked、DelegatedSettlementApplied）。
 // 本模組不寫鏡像：登記與撤銷的效果只來自鏈上事件。這裡只是替擁有者把「擁有者簽名（登記時另有委派金鑰簽名）的內容」送上鏈：
 //   POST /mandates/register  受理 Vault.registerMandate；POST /mandates/revoke  受理 Vault.revokeMandateFor。
-// 代送者只付 gas，沒有任何 Vault 角色（D10），也不能更改簽名涵蓋的欄位；手續費為 0，所以以每日全體預算、每個帳戶的排隊上限與驗簽後限流限制濫用（比照 D23 exact）。
-// Gateway 停機時，擁有者仍可自己送 revokeMandate／revokeMandateFor（AGENT_MANDATE_PLAN 第 7.5 節）；代送不是撤銷的前提。
+// 代送者只付 gas，沒有任何 Vault 角色，也不能更改簽名涵蓋的欄位；手續費為 0，所以以每日全體預算、每個帳戶的排隊上限與驗簽後限流限制濫用（比照 x402 exact）。
+// Gateway 停機時，擁有者仍可自己送 revokeMandate／revokeMandateFor（規格 v3 §5.1）；代送不是撤銷的前提。
 
 "use strict";
 
@@ -32,7 +32,7 @@ const _unix = (v) => (v === null || v === undefined ? null : Number(v));
 const _str = (v) => (v === null || v === undefined ? null : quota.toBig(v).toString());
 const utcDay = (d) => d.toISOString().slice(0, 10);
 
-// ── 查詢（公開；D18）────────────────────────
+// ── 查詢（公開）────────────────────────
 
 /** MandateView（見 docs/Gateway_interface.yaml）：row = SpendingMandate、q = { open, openZeroReport }、policy = 現行政策列 */
 function view(row, q, policy) {
@@ -258,7 +258,7 @@ async function register({ mandate, ownerSignature, delegateSignature, requestId 
  * POST /mandates/revoke：擁有者對 RevokeMandate 的簽名；已登記或尚未登記的委託都可以撤銷（鏈上 revokedAt 與是否登記無關）。
  *   400 invalid_mandate、400 bad_signature、429 relay_limit_reached、503 chain_unavailable。
  * 鏈上已撤銷時回傳 { relayId: null, status: "CONFIRMED", alreadyRevoked: true }（合約的撤銷也是冪等的，只寫第一次）。
- * 撤銷不受 pause 影響（D16）；撤銷要「可靠」不依賴 Gateway：擁有者也能自己送，或用 scripts/revoke-mandate.js 交給任何人代送。
+ * 撤銷不受 pause 影響；撤銷要「可靠」不依賴 Gateway：擁有者也能自己送，或用 scripts/revoke-mandate.js 交給任何人代送。
  */
 async function revoke({ mandate, ownerSignature, requestId }) {
   _enabled();

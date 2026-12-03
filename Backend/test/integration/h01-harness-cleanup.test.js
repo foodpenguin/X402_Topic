@@ -1,4 +1,4 @@
-// H01：整合測試環境本身的回歸測試（第四輪審查 U-1；第五輪審查 V-2、V-3）。Linux 與 Windows 都要通過（CI 兩種都跑）。
+// H01：整合測試環境本身的回歸測試。Linux 與 Windows 都要通過（CI 兩種都跑）。
 //
 // 測試檔卡住或失敗時：
 //   - 建立環境失敗：幾秒內以原本的錯誤結束，不等到檔案逾時，也不留下 anvil（舊程式：開著的伺服器讓行程結束不了，等到逾時並留下 anvil）
@@ -6,7 +6,7 @@
 //     （舊程式：留下 anvil；Windows 上沒有看守，強制結束的情境原本被略過）
 //   - 外部命令有上限，逾時的錯誤說明是哪一步；逾時時結束整個行程樹（Windows 上原本只結束 cmd.exe，execFileSync 不會返回）
 //   - 參數原樣傳給子行程、不經過 shell（Windows 上原本經過 cmd.exe，> 被當成重新導向，在 repo 內產生空檔 Backend/{}）
-//   - 建立環境途中結束（Ctrl-C）：已建立的資料庫被刪除（審查第五輪後的第 10 項；以觸發檔代替訊號，Windows 也能執行）
+//   - 建立環境途中結束（Ctrl-C）：已建立的資料庫被刪除（以觸發檔代替訊號，Windows 也能執行）
 // 測試對象在 test/integration/fixtures/（不符合 test:int 的檔名樣式，不會被單獨執行）。
 
 "use strict";
@@ -139,7 +139,7 @@ test("H01 參數含 > & | ^ \" 時原樣傳給子行程（不經過 shell），�
   assert.deepEqual(listing(path.join(__dirname, "..", "..")), before, "no file was created in Backend/");
 });
 
-test("H01（後續第 10 項）：建立環境途中結束（與收到 Ctrl-C 相同的路徑）：已建立的資料庫被刪除、anvil 結束", { timeout: 300_000 }, async () => {
+test("H01：建立環境途中結束（與收到 Ctrl-C 相同的路徑）：已建立的資料庫被刪除、anvil 結束", { timeout: 300_000 }, async () => {
   const databases = () => harness.withAdmin(async (c) => (await c.query("SELECT datname FROM pg_database WHERE datname LIKE 'x402_it\\_%' AND datname NOT LIKE 'x402_it_tpl_%'")).rows.map((r) => r.datname));
   const before = new Set(await databases());
   // 資料庫建立之後、環境還沒建立完成時結束
@@ -152,7 +152,7 @@ test("H01（後續第 10 項）：建立環境途中結束（與收到 Ctrl-C �
   await assertAllStopped(anvilPorts(r.out));
 });
 
-test("H01（審查後）：建立資料庫的那一步還在進行時就結束：清理先等這一步完成、再刪除資料庫，不留下資料庫（防護；這個觸發點在舊程式上碰不到資料庫已建立、清理已跑完的時間窗）", { timeout: 300_000 }, async () => {
+test("H01：建立資料庫的那一步還在進行時就結束：清理先等這一步完成、再刪除資料庫，不留下資料庫（防護；這個觸發點在舊程式上碰不到資料庫已建立、清理已跑完的時間窗）", { timeout: 300_000 }, async () => {
   const databases = () => harness.withAdmin(async (c) => (await c.query("SELECT datname FROM pg_database WHERE datname LIKE 'x402_it\\_%' AND datname NOT LIKE 'x402_it_tpl_%'")).rows.map((r) => r.datname));
   const before = new Set(await databases());
   const r = await run([path.join(FIXTURES, "harness-shutdown-during-setup.js")], { timeoutMs: 240_000, env: { HARNESS_SHUTDOWN_DURING_STEP: "create test database" } });

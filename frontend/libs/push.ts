@@ -1,7 +1,7 @@
 /**
  * Web Push（PWA）的瀏覽器端：支援判斷、註冊 service worker、訂閱與取消訂閱、目前狀態。
  *
- * 流程（規劃 AGENT_APPROVAL_PLAN_2026-12.md §6.7）：
+ * 流程：
  *   擁有者把主控台加到主畫面 → 在介面上按「開啟通知」→ subscribePush() →
  *   瀏覽器向推播服務訂閱（用代理服務的 VAPID 公鑰）→ 訂閱內容送到代理服務（Bearer 驗證）。
  *   之後代理服務有新的待簽請求時送出「空 body」的推播，public/sw.js 顯示固定文字，點擊後前往 /approvals。

@@ -1,5 +1,5 @@
 // test/unit/agent-policy.test.js
-// 代理政策（sdk/common/agentPolicy.js；AGENT_MANDATE_PLAN_2026-12 第 5.3 節）：
+// 代理政策（sdk/common/agentPolicy.js）：
 // 驗證與正規化、policyHash（RFC 8785）、AgentPolicy 的 EIP-712 digest 與簽名、版本與 issuedAt 規則。
 // 共用向量在 test/fixtures/agent-policy-vectors.json（由 gen-agent-policy-vectors.js 產生）；前端以同一份檔案驗證自己的實作。
 // 單元測試：不需要資料庫、Redis 或鏈。

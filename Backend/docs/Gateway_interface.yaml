@@ -14,16 +14,15 @@ info:
     供應商以鏈上質押註冊（Registry），以 EIP-712 簽名回報用量。
 
     **資料來源**：鏈下帳本以 PostgreSQL 為權威；餘額讀取端點可能來自 Redis 投影（延遲在一秒量級）；
-    鏈上資產與已確認的合約狀態以鏈上為準。讀取端點皆為公開（D18）：內容是鏈上可得或可由鏈上推導的資料。
+    鏈上資產與已確認的合約狀態以鏈上為準。讀取端點皆為公開：內容是鏈上可得或可由鏈上推導的資料。
     結算證據（含簽名）需以 `AuthQuery` 簽名證明是當事人才可取得。
 
     **金額**：一律為 USDC 最小單位（6 位小數）的十進位**字串**。`null` 代表未知（例如 RPC 不可用），不是 0。
 
-    **x402**（D23）：採用 x402 v2 的傳輸格式與 facilitator 介面（`/x402/supported`、`/x402/verify`、`/x402/settle`），
+    **x402**：採用 x402 v2 的傳輸格式與 facilitator 介面（`/x402/supported`、`/x402/verify`、`/x402/settle`），
     依 `paymentRequirements.scheme` 分流：
     - `settle402-batch`（本專案的 scheme；舊名 `batch-settlement` 在過渡期仍接受）：Vault 帳戶加鏈下圈存。
-      `/x402/settle` 不廣播交易，而是由 Gateway 圈存並附署；價值在之後的逐筆結算上鏈時移轉。scheme 規格見
-      `docs/x402_scheme_settle402_batch.md`。
+      `/x402/settle` 不廣播交易，而是由 Gateway 圈存並附署；價值在之後的逐筆結算上鏈時移轉。scheme 規格見規格 §18.1。
     - `exact`（x402 標準，EIP-3009；`X402_EXACT_ENABLED=true` 時才提供）：Gateway 的代送者送出付款人簽名的
       `USDC.transferWithAuthorization` 並付 gas，款項直接轉給 `payTo`，不經過 Vault。只支援 `assetTransferMethod = eip3009`。
 
@@ -34,17 +33,17 @@ info:
     也不能更改簽名涵蓋的條件；這些端點不改帳本。出金的代送由 withdraw 端點的 `relay: true` 要求（免費，有每日次數上限）。
     **原子化 Zap**（`/zap/*`，規格 §14）：唯讀的設定與報價；Zap 交易由使用者自己送出。
 
-    **支出委託與代理政策**（`/mandates*`、`/policies*`；AGENT_MANDATE_PLAN_2026-12）：擁有者簽一份委託（`SpendingMandate`），
+    **支出委託與代理政策**（`/mandates*`、`/policies*`；規格 v3 §5.1）：擁有者簽一份委託（`SpendingMandate`），
     授權一把「委派金鑰」在額度內代簽 `LockAuthorization`（`user` 仍是擁有者）；Vault 在鏈上強制單張上限、總額、期限與撤銷。
-    Gateway 另外強制擁有者簽名的政策（供應商允許清單、每小時簽發張數）。`GET /mandates*`、`GET /policies/*` 公開（D18）。
+    Gateway 另外強制擁有者簽名的政策（供應商允許清單、每小時簽發張數）。`GET /mandates*`、`GET /policies/*` 公開。
     登記與撤銷由擁有者簽名後交給代送者送上鏈（`POST /mandates/register`、`POST /mandates/revoke`；代送者沒有 Vault 角色、只付 gas、手續費 0）；
     進度用 `GET /gasless/requests/{relayId}` 查（`relayId` 就是該資源的 `id`；`kind` 為 `MANDATE_REGISTER`／`MANDATE_REVOKE`）。
     委託相關的錯誤回應除數字 `code` 外另帶 `error`（小寫蛇形原因，例如 `mandate_revoked`），客戶端以 `error` 判斷。
 
-    **已停用**（本階段不提供，D10）：經 `PaymentGateway` 合約（`ROLE_PAYMENT_GATEWAY`）的 Gas 代付、v2 的 `/settlement/batches`、
+    **已停用**（本階段不提供）：以 Vault 的 `ROLE_PAYMENT_GATEWAY` 扣款的 Gas 代付、v2 的 `/settlement/batches`、
     `/internal/webhook/*`、`/admin/solvers*`、經 Gateway 代理的爭議寫入端點（爭議直接在鏈上操作）。
 
-    **信任假設（測試網）**：合約 owner 為單一 EOA、沒有 timelock（D17），可即時升級與變更設定；
+    **信任假設（測試網）**：合約 owner 為單一 EOA、沒有 timelock，可即時升級與變更設定；
     `/meta.governance.timelock = false`。Gateway 失聯時：供應商以保存的證據自行送鏈（`scripts/provider-settle.js`），
     使用者與供應商以 ExitManager 取回資金。
 servers:
@@ -129,7 +128,7 @@ paths:
         **委託簽發**：簽名者不是 `lockAuthorization.user`、而是登記給 `user` 的委派金鑰時（`SpendingMandate.delegateAddress` = 簽名者，已登記，owner = user），
         依序檢查（失敗時回應帶 `error`）：
         1. 開 PG 交易之前，以 **latest** 區塊（`CHAIN_STATUS_READ_TIMEOUT_MS`）讀鏈上撤銷狀態：讀取失敗 → 503 `mandate_status_unavailable`；已撤銷 → 409 `mandate_revoked`。
-           這是只會拒絕的讀取，屬於 D20（Indexer 使用 safe）之外的例外；同一份簽名的重送（已是 LOCKED）不重新檢查。
+           這是只會拒絕的讀取，屬於「Indexer 使用 safe 區塊」之外的例外；同一份簽名的重送（已是 LOCKED）不重新檢查。
         2. 既有檢查（帳戶可操作、無進行中的 Exit、供應商曝險、餘額）；委託列的 `pausedReason` 不為空，或有未解除的 `MANDATE_LEDGER_BEHIND` 對帳 hold → 409 `mandate_paused`。
         3. 鎖順序：憑證列 → 帳戶列 → `SpendingMandate` 列（FOR UPDATE）→ 供應商 advisory lock。
         4. 時間與上限：現在早於 `validAfter` → 409 `mandate_not_yet_valid`；委託已到期、`expiresAt` 不在 `(validAfter, 委託 expiresAt + MAX_MACAROON_TTL]`、
@@ -168,7 +167,7 @@ paths:
       summary: 供應商回報實際用量
       description: |
         `0 ≤ actualAmount ≤ maxCap`。接受後立即鏈下結算；`actualAmount > 0` 時回傳結算附署並排入代送，
-        `0` 時全額釋放、不上鏈（D15）。回應的 `evidence` 是完整證據包，**供應商應保存**以便 Gateway 失聯時自行送鏈。
+        `0` 時全額釋放、不上鏈。回應的 `evidence` 是完整證據包，**供應商應保存**以便 Gateway 失聯時自行送鏈。
         一張憑證只接受一個金額：相同金額重送為冪等；不同金額回 40907，兩份簽名都會被保存。
       requestBody:
         required: true
@@ -541,7 +540,7 @@ paths:
                       macaroonId: { type: string }
                       maxDisputableAmount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: "與 Dispute.openDispute 的上限相同：鏈上結算額 − 已因雙簽補償的金額（Dispute.getCompensated）；可能為 0" }
                       windowEndsAt: { type: integer }
-                      bondForFullAmount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: "以 maxDisputableAmount 爭議時的保證金：max(0.1 USDC, maxDisputableAmount / 10)（D2）" }
+                      bondForFullAmount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: "以 maxDisputableAmount 爭議時的保證金：max(0.1 USDC, maxDisputableAmount / 10)" }
         "404": { description: 憑證不存在 }
 
   /settlement/txs:
@@ -1064,7 +1063,7 @@ paths:
   /policies/{mandateHash}:
     get:
       tags: [mandate]
-      summary: 現行（或指定版本的）政策（公開；D18）
+      summary: 現行（或指定版本的）政策（公開）
       description: |
         回傳正規化的政策文件、擁有者的簽名與可直接驗簽的 typed data。主控台上傳後以它讀回確認生效的 `policyHash`；
         代理服務從這裡讀同一份政策（單次價格上限、exact 主機、每日次數、門檻條件由代理服務執行），不自己保存另一份。
@@ -1444,13 +1443,13 @@ components:
           properties:
             maxMacaroonTtl: { type: integer, description: Vault.MAX_MACAROON_TTL }
             reportGrace: { type: integer, description: 用量回報的寬限秒數（REPORT_GRACE_SECONDS，Gateway 設定） }
-            settlementGrace: { type: integer, description: Vault.SETTLEMENT_GRACE（D4） }
+            settlementGrace: { type: integer, description: Vault.SETTLEMENT_GRACE }
             selfSettleWindow: { type: integer, description: Vault.SELF_SETTLE_WINDOW }
-            disputeWindow: { type: integer, description: Dispute.getDisputeWindow()（D3） }
+            disputeWindow: { type: integer, description: Dispute.getDisputeWindow() }
             challengePeriod: { type: integer, description: ExitManager.getChallengePeriod() }
             settlementIntervalSec: { type: integer, description: 每小時結算的間隔（SETTLEMENT_INTERVAL_MS ÷ 1000，Gateway 設定） }
             settlementFeeBps: { type: integer, nullable: true, description: Vault 的結算手續費（bps）；讀不到時為 null }
-            providerExposureMultiplier: { type: integer, description: 供應商曝險上限的倍數（PROVIDER_EXPOSURE_MULTIPLIER，Gateway 風控，D6） }
+            providerExposureMultiplier: { type: integer, description: 供應商曝險上限的倍數（PROVIDER_EXPOSURE_MULTIPLIER，Gateway 風控） }
             minWithdrawAmount: { $ref: "#/components/schemas/Amount" }
         signers:
           type: object

@@ -143,7 +143,7 @@ export default function EvidenceExportView() {
           onChainStatus: onChainStatusParam(filter),
           sleep,
           now: Date.now,
-          // 簽名的年齡以簽名內的 timestamp 對校正後的伺服器時間計算（N-9）
+          // 簽名的年齡以簽名內的 timestamp 對校正後的伺服器時間計算
           serverNowSec: () => signatureTimestamp(meta, Date.now()),
           onProgress: (p) => {
             const count = t("已取得 {0}{1} 筆", p.fetched, p.totalItems !== null ? ` / ${p.totalItems}` : '')

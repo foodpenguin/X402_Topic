@@ -3,7 +3,7 @@
  * 風格參考 CodeMyUI「8-Bit Social Icons and Buttons」，圖形由程式依地址產生，不使用外部圖檔。
  */
 
-// 前景／底色成對，皆取自焙火色票（STYLE_DESIGN §5）
+// 前景／底色成對，皆取自焙火色票
 const PALETTE: [string, string][] = [
   ['#FA8112', '#FDEBD3'], // 烘焙橘
   ['#4E220F', '#F5E7C6'], // 深烘焙棕

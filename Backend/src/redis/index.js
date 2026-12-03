@@ -1,6 +1,6 @@
 // src/redis/index.js
 // Redis 模組（v3）— 只保存可由 PostgreSQL 重建的資料：帳戶餘額投影與限流計數。
-// 任何資金判斷都不得讀取 Redis（D8）。
+// 任何資金判斷都不得讀取 Redis。
 
 "use strict";
 

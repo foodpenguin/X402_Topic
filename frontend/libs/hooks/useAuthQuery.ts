@@ -20,7 +20,7 @@ export function useAuthQuery(env: EnvironmentState) {
     async (scopeId: string): Promise<AuthHeaders> => {
       if (env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊，無法簽名。"))
       const session = await getSession(env.meta.chainId)
-      // 以 /meta 的 serverTime 校正本機時鐘（F-3）：電腦時間偏差超過 300 秒時仍在 Gateway 的時間窗內
+      // 以 /meta 的 serverTime 校正本機時鐘：電腦時間偏差超過 300 秒時仍在 Gateway 的時間窗內
       const timestamp = signatureTimestamp(env.meta, Date.now())
       const typed = authQueryTypedData({
         chainId: env.meta.chainId,

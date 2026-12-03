@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 目前使用的錢包（TASK-FE-A2）。
+ * 目前使用的錢包。
  *
  * 「登入」在本系統只代表「取得一個可簽名的錢包地址」。Gateway 沒有 session，
  * 不信任也不讀取 Privy token；Privy 的登入狀態絕不可被當成後端認證。
@@ -335,7 +335,7 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
     }
   }, [logout])
 
-  // ── EOA 檢查（D12）─────────────────────────────────────────────────────
+  // ── EOA 檢查─────────────────────────────────────────────────────
   // 嵌入式錢包必為 EOA，不需查。外部錢包只在正確的鏈上查 eth_getCode（合約錢包的程式碼是逐鏈部署的）。
   const kindQuery = useQuery({
     queryKey: queryKeys.walletKind(chainId ?? 0, address ?? ''),
@@ -346,7 +346,7 @@ export function usePrivyActiveWalletState(): ActiveWalletState {
       return classifyAccountCode(code)
     },
     enabled: status === 'connected' && isCorrectChain && !isEmbedded,
-    // 查不到時帳戶型別是 unknown，簽名會被擋（FP-10）；暫時性的 RPC 錯誤多試兩次
+    // 查不到時帳戶型別是 unknown，簽名會被擋；暫時性的 RPC 錯誤多試兩次
     retry: 2,
     staleTime: Infinity,
     refetchOnWindowFocus: false,

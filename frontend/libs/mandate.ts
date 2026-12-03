@@ -1,5 +1,5 @@
 /**
- * 支出委託（Spending Mandate）的簽名型別與雜湊（AGENT_MANDATE_PLAN_2026-12 第 3 節）。純函式，不含 React 與網路請求。
+ * 支出委託（Spending Mandate）的簽名型別與雜湊。純函式，不含 React 與網路請求。
  *
  * 型別與欄位順序必須與下列各處完全一致，任一處改動都要同步並重跑跨語言向量：
  *   foundry/src/lib/X402Types.sol、Backend/src/core/eip712.js、Backend/sdk/common/types.js
@@ -324,7 +324,7 @@ export async function verifyPreparedMandate(args: {
 
 // ── 表單 ────────────────────────────────────────────────────────────────────
 
-/** 預設值：保守（總額小、期限短），見規劃第 10 節第 1 點 */
+/** 預設值：保守（總額小、期限短） */
 export const MANDATE_DEFAULTS = Object.freeze({ totalCapUsdc: '5', maxPerLockUsdc: '1', validDays: 7, registerByHours: 1 })
 
 export interface MandateFormInput {
@@ -375,7 +375,7 @@ export function mandateFormProblemMessage(problem: MandateFormProblem): string {
   }
 }
 
-/** 低於這個 ETH 餘額（wei）就警示：撤銷、Exit 與爭議都是擁有者自己送的交易（規劃第 7 節第 2 點）。0.0005 ETH */
+/** 低於這個 ETH 餘額（wei）就警示：撤銷、Exit 與爭議都是擁有者自己送的交易。0.0005 ETH */
 export const LOW_ETH_WEI = BigInt(500_000_000_000_000)
 
 export function isLowEth(balanceWei: bigint | null | undefined): boolean {

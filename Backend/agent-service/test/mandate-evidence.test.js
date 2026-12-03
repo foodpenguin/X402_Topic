@@ -1,5 +1,5 @@
 // test/mandate-evidence.test.js
-// 證據包 v2（委託模式；Protocol_Spec_v3 §15.2、AC-9）：
+// 證據包 v2（委託模式；Protocol_Spec_v3 §15.2）：
 //   - 共用向量 test/fixtures/agent-evidence-v2-vectors.json（前端 libs/agent-evidence-hash.ts 比對同一份）：canonical、雜湊、簽名者
 //   - GET /console/credentials/:id/evidence 對委派簽名的憑證輸出 v2（mandate 取自 Gateway），擁有者本人簽的憑證維持 v1
 

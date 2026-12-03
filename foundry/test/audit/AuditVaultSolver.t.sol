@@ -13,10 +13,10 @@ import {X402Types} from "../../src/lib/X402Types.sol";
 
 /**
  * @title AuditVaultSolverTest
- * @dev 對 AI 稽核報告（20261203-110609）中 Vault／ExitManager／Solver／Router／Registry 相關發現的查證。
+ * @dev Vault、ExitManager、Solver、Router、Registry 行為的查證。
  *
- * 每個測試的名稱以報告編號開頭。測試通過代表「行為如描述般存在」，不代表它是漏洞；
- * 是否構成漏洞、需要誰的金鑰或串謀，寫在各測試上方的註解（與最終報告）。
+ * 每個測試的名稱以本檔內的序號開頭（與各測試註解的編號一致）。測試通過代表「行為如描述般存在」，不代表它是漏洞；
+ * 是否構成漏洞、需要誰的金鑰或串謀，寫在各測試上方的註解。
  * 本檔只讀取 src，不修改任何合約。
  */
 contract AuditVaultSolverTest is RouterFixture {
@@ -80,7 +80,7 @@ contract AuditVaultSolverTest is RouterFixture {
     }
 
     // ─────────────────────────────────────────────
-    // #8 Exit 永不過期、challenge 在 claimableAt 關閉
+    // F8 Exit 永不過期、challenge 在 claimableAt 關閉
     // ─────────────────────────────────────────────
 
     /// @dev 誠實流程：Exit 之前簽發的憑證，結算期限必然早於 claimableAt，供應商可在領取前結算，
@@ -110,7 +110,7 @@ contract AuditVaultSolverTest is RouterFixture {
         assertEq(vault.getUserBalance(user1), 0);
     }
 
-    /// @dev 報告的情境：claimableAt 之後 challenge 關閉，使用者用「Exit 期間才出現」的新圈存取走餘額。
+    /// @dev 情境：claimableAt 之後 challenge 關閉，使用者用「Exit 期間才出現」的新圈存取走餘額。
     ///      成立的前提是 Gateway 在 Exit 進行中仍附署新圈存：鏈下 assertNoActiveExit（EXIT_IN_PROGRESS）
     ///      在 ExitRequest 為 ACTIVE 的整段期間（含 claimableAt 之後）都會拒絕簽發。
     ///      下面用「附署者金鑰直接簽出新圈存」模擬 Gateway 失守／串謀；沒有附署金鑰的使用者做不到。
@@ -151,10 +151,10 @@ contract AuditVaultSolverTest is RouterFixture {
     }
 
     // ─────────────────────────────────────────────
-    // #9 / #16 / #20 暫停中的 Vault 仍可 depositFor
+    // F9 / F16 / F20 暫停中的 Vault 仍可 depositFor
     // ─────────────────────────────────────────────
 
-    /// @dev #9：DepositRouter 經 Vault.depositFor 入帳；暫停時仍成功。規格 v3 §3、§13.6 明文如此（刻意）。
+    /// @dev F9：DepositRouter 經 Vault.depositFor 入帳；暫停時仍成功。規格 v3 §3、§13.6 明文如此（刻意）。
     ///      資金沒有被鎖死：Exit 不受 pause 影響，窗口後可全額取回。
     function test_9_depositRouterIntoPausedVault_isDesign_exitRecovers() public {
         vm.prank(owner);
@@ -189,7 +189,7 @@ contract AuditVaultSolverTest is RouterFixture {
         assertEq(usdc.balanceOf(user1), walletBefore - RELAY_FEE, "user lost only the signed relay fee");
     }
 
-    /// @dev #16：Solver 在暫停的 Vault 上墊付與直接入帳都成功（同樣是 depositFor）；規格 §13.6 列為「不受影響」。
+    /// @dev F16：Solver 在暫停的 Vault 上墊付與直接入帳都成功（同樣是 depositFor）；規格 §13.6 列為「不受影響」。
     function test_16_solverIntoPausedVault_isDesign() public {
         _fundSolver(solver1, 1_000e6);
         vm.prank(owner);
@@ -216,7 +216,7 @@ contract AuditVaultSolverTest is RouterFixture {
         assertEq(usdc.balanceOf(user1) - walletBefore, bal);
     }
 
-    /// @dev #20：depositFor 刻意不受 pause 影響（Vault 註解、規格 §3）。報告建議加 whenNotPaused 會讓
+    /// @dev F20：depositFor 刻意不受 pause 影響（Vault 註解、規格 §3）。若加上 whenNotPaused 會讓
     ///      「爭議結案的質押補償」在暫停期間 revert：Registry.compensate → Vault.depositFor。
     ///      任意人入金只是用自己的 USDC 加給別人的餘額，沒有任何人的資金減少。
     function test_20_depositForWhilePaused_registryCompensationDependsOnIt() public {
@@ -244,7 +244,7 @@ contract AuditVaultSolverTest is RouterFixture {
     }
 
     // ─────────────────────────────────────────────
-    // #17 Solver 在證明已出時墊付，取走價差與未用的 maxFee
+    // F17 Solver 在證明已出時墊付，取走價差與未用的 maxFee
     // ─────────────────────────────────────────────
 
     /// @dev 標準轉帳（feeExecuted = 0）：Solver 在證明已存在時於同一區塊墊付並 settle，
@@ -285,7 +285,7 @@ contract AuditVaultSolverTest is RouterFixture {
     // ─────────────────────────────────────────────
 
     /// @dev destinationCaller 為零：任何人可直接對 Circle 的 MessageTransmitter 完成接收，USDC 進 Solver 但沒有入帳。
-    ///      規格 §12.8 / FIX_PLAN CP-7 已揭露（owner 以 sweepUnaccounted 處理）。
+    ///      規格 §12.8 / 已揭露（owner 以 sweepUnaccounted 處理）。
     ///      若合約在 _validateBurn 強制 destinationCaller == this，則「settle 先到」這個今天可正常入帳的情況會變成 revert，
     ///      而直接接收的風險不變，所以那樣修沒有好處。
     function test_lead_destinationCallerZero_externalReceiveStrandsUsdc_ownerSweeps() public {
@@ -338,7 +338,7 @@ contract AuditVaultSolverTest is RouterFixture {
     }
 
     // ─────────────────────────────────────────────
-    // #18 每日出金上限的固定窗口
+    // F18 每日出金上限的固定窗口
     // ─────────────────────────────────────────────
 
     /// @dev 固定窗口：窗口自第一筆出金起算，到期瞬間歸零。同一帳戶可在窗口邊界前後各領滿一次上限，
@@ -371,7 +371,7 @@ contract AuditVaultSolverTest is RouterFixture {
     }
 
     // ─────────────────────────────────────────────
-    // #21 / #22 直接出金不消耗 WithdrawRequest 的同意
+    // F21 / F22 直接出金不消耗 WithdrawRequest 的同意
     // ─────────────────────────────────────────────
 
     struct Replay {
@@ -440,13 +440,13 @@ contract AuditVaultSolverTest is RouterFixture {
         return _attackerPk;
     }
 
-    /// @dev #22：使用者端。需要：出金簽署金鑰 + 帳戶先前的 WithdrawRequest 簽名（只存在於 Gateway）+ 視窗內（2 小時）。
+    /// @dev F22：使用者端。需要：出金簽署金鑰 + 帳戶先前的 WithdrawRequest 簽名（只存在於 Gateway）+ 視窗內（2 小時）。
     ///      效果僅是把同額 USDC 再推到帳戶自己的錢包，不是竊取。
     function test_22_userDirectWithdraw_requestConsentStillReplayable() public {
         _replayScenario(user1, user1Pk, false);
     }
 
-    /// @dev #21：供應商端，同上。
+    /// @dev F21：供應商端，同上。
     function test_21_providerDirectWithdraw_requestConsentStillReplayable() public {
         _replayScenario(provider1, provider1Pk, true);
     }

@@ -4,7 +4,7 @@ import { browserStorage, type StorageLike } from '@/libs/browser-storage'
 import { isIos, isStandalone, type PushEnv } from '@/libs/push'
 
 /**
- * 待簽付款（AGENT_APPROVAL_PLAN_2026-12 第 2.2、2.3、3、7 節）的代理服務 API：型別、解析、客戶端、錯誤說明、
+ * 待簽付款的代理服務 API：型別、解析、客戶端、錯誤說明、
  * 裝置識別與「核准後自動登出 Privy」的偏好。純函式與一個很薄的 fetch 客戶端，不含 React，可直接以 node 測試。
  *
  * 對應的伺服器端是 Backend/agent-service/src/console/approvals.js（只讀，不改）。這個檔案不處理任何私鑰，也不簽任何東西；
@@ -763,7 +763,7 @@ export function resetMemoryDeviceIdForTests(): void {
 // ── 偏好：核准後自動登出 Privy ──────────────────────────────────────────────
 
 /**
- * 沒有存過偏好時的預設值（規劃第 10 節：登出會清掉 Privy 的 15 分鐘免再驗證狀態）。
+ * 沒有存過偏好時的預設值（登出會清掉 Privy 的 15 分鐘免再驗證狀態）。
  * - 手機上從主畫面開啟的 App（standalone，且是 iOS 或主要指標為觸控）：預設**關閉**。要防的是同一個瀏覽器裡
  *   能操作畫面的自動化程式（例如電腦上的瀏覽器代理），手機的主畫面 App 裡沒有這類程式；而每次核准後都登出，
  *   下一筆就要重新收 Email 驗證碼登入（2026-12-03 手機實測：體驗太差）。

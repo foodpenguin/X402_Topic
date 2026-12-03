@@ -7,7 +7,7 @@ import { t, lazy } from '@/libs/i18n'
  * Vault 的 USDC、ExitManager／Registry／DepositRouter 指向的 Vault、Registry 的質押代幣與爭議合約。
  * 已知鏈另以 Circle 公布的 USDC 位址核對。這擋得住「Gateway 回報的位址彼此兜不起來」，
  * 但擋不住整組位址都被換成另一套一致的假合約；沒有釘選時，Vault 位址本身仍信任 Gateway（畫面已揭露），
- * DepositRouter 只以它自己回報的 vault()／usdc() 核對，任何合約都能偽造（F-2），所以有釘選時 Router 也必須等於釘選值。
+ * DepositRouter 只以它自己回報的 vault()／usdc() 核對，任何合約都能偽造，所以有釘選時 Router 也必須等於釘選值。
  */
 import {
   createPublicClient,

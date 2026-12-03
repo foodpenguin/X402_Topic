@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * Zap 報價的本地核對（規格 v3 §14；FIX_PLAN F-1、N-6、N-7）。純函式，可直接以 node 測試。
+ * Zap 報價的本地核對（規格 v3 §14；）。純函式，可直接以 node 測試。
  *
  * Gateway 的報價（Backend/src/zap/service.js）固定只回一筆 swap，每個欄位都能以等式核對。合約
  * （RouterBase._swapAll）會擋下部分成交、路徑頭尾不符與 msg.value 不符，但擋不住 minUsdcOut 過低與路徑中段：

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// 由 foundry 編譯產物產生後端使用的 ABI（TASK-IX-01／TASK-TST-03）
+// 由 foundry 編譯產物產生後端使用的 ABI
 //
-// 後端不再手寫事件 ABI：手寫版本曾因 `indexed` 標記與合約不一致而讓事件被靜默略過（CR-IDX-01）。
+// 後端不再手寫事件 ABI：手寫版本曾因 `indexed` 標記與合約不一致而讓事件被靜默略過。
 //
 // 用法：
 //   node scripts/gen-abis.js           由 ../foundry/out 重新產生 src/chain/abis.generated.json

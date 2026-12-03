@@ -1,6 +1,6 @@
 // src/payments/inputs.js
 // 工具輸入的檢查與外部內容的處理。檢查不通過一律是 BAD_INPUT；通過的值已正規化（checksum 位址、大寫 method）。
-// （改寫自 Backend/examples/agent-mcp/inputs.js：代理服務不能引用 examples，所以獨立一份。）
+// （代理服務不能引用 examples 或 src，所以這份檢查獨立存在於此。）
 
 "use strict";
 

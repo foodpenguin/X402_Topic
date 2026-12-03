@@ -1,4 +1,4 @@
-// E14：交易的重送、加價與放棄——以 anvil 的真實交易池驗證（第三輪審查 T-1～T-6、T-9；第四輪審查 U-2、U-3、U-5；第五輪審查 V-4～V-7；規格 v3 §17）
+// E14：交易的重送、加價與放棄——以 anvil 的真實交易池驗證
 //
 // anvil 關閉自動出塊（evm_setAutomine false），由測試決定何時出塊；交易池的行為（替換、移出、拒絕）都是 anvil 的真實行為：
 //   - anvil_setNextBlockBaseFeePerGas：base fee 上漲，maxFee 不足的交易在出塊時被移出交易池，重送得到 "max fee per gas less than block base fee"
@@ -186,7 +186,7 @@ test("A SDK：base fee 上漲、在途的版本被移出交易池 → 加價 →
   await assertCreditedOnce(ts);
 });
 
-test("B SDK（T-1）：替換被 anvil 以 replacement transaction underpriced 拒絕後，下一次加價以簽過的最高版本為基準，新版本進入交易池並上鏈", async () => {
+test("B SDK：替換被 anvil 以 replacement transaction underpriced 拒絕後，下一次加價以簽過的最高版本為基準，新版本進入交易池並上鏈", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -215,7 +215,7 @@ test("B SDK（T-1）：替換被 anvil 以 replacement transaction underpriced �
     await s.run(ev);
     const rec = await s.record();
     vs = versionsOf(rec);
-    assert.equal(vs.length, 3, `a new version above the highest signed one (T-1): ${j(vs.map((v) => v.hash))}`);
+    assert.equal(vs.length, 3, `a new version above the highest signed one: ${j(vs.map((v) => v.hash))}`);
     assert.ok(tx(vs[2].raw).maxFeePerGas >= (tx(vs[1].raw).maxFeePerGas * 12n) / 10n);
     assert.ok(await inPool(vs[2].hash), "the new version replaced the other transaction in the pool");
     assert.equal(await inPool(xHash), false);
@@ -233,7 +233,7 @@ test("B SDK（T-1）：替換被 anvil 以 replacement transaction underpriced �
   await assertCreditedOnce(ts);
 });
 
-test("B2 SDK（T-3）：重送得到 reth 的 transaction underpriced（低於節點最低價格，不是替換價格不足）→ 不等計時立即加價", async () => {
+test("B2 SDK：重送得到 reth 的 transaction underpriced（低於節點最低價格，不是替換價格不足）→ 不等計時立即加價", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -326,7 +326,7 @@ test("D SDK：nonce 被同一把金鑰的另一筆交易用掉 → 寬限期後�
   await assertCreditedOnce(ts);
 });
 
-test("D2 SDK：自己的版本已上鏈，但節點的收據落後（nonce 已用、收據暫時查不到）→ 寬限期內不判定被取代，之後以收據結案", async () => {
+test("SDK：自己的版本已上鏈，但節點的收據落後（nonce 已用、收據暫時查不到）→ 寬限期內不判定被取代，之後以收據結案", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -354,7 +354,7 @@ test("D2 SDK：自己的版本已上鏈，但節點的收據落後（nonce 已�
   await assertCreditedOnce(ts);
 });
 
-test("E SDK（U-2）：曾被接受的版本被移出交易池後，節點一直明確拒絕、兩次相隔的檢查都不在交易池 → 期限之前不放棄（可能仍在別的節點的交易池）；原因排除後照常上鏈", async () => {
+test("E SDK：曾被接受的版本被移出交易池後，節點一直明確拒絕、兩次相隔的檢查都不在交易池 → 期限之前不放棄（可能仍在別的節點的交易池）；原因排除後照常上鏈", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -431,7 +431,7 @@ test("E SDK：節點從一開始就一直明確拒絕（從未被接受）、兩
   await assertCreditedOnce(ts);
 });
 
-test("E2 SDK（T-4）：一直被明確拒絕、但版本仍在交易池（例如負載平衡後面的另一個節點拒絕）→ 不放棄、不另送一批；之後照常上鏈", async () => {
+test("E2 SDK：一直被明確拒絕、但版本仍在交易池（例如負載平衡後面的另一個節點拒絕）→ 不放棄、不另送一批；之後照常上鏈", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -461,7 +461,7 @@ test("E2 SDK（T-4）：一直被明確拒絕、但版本仍在交易池（例�
   await assertCreditedOnce(ts);
 });
 
-test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ 告警並寫明原因、繼續重試、不計入放棄、不加價（U-5）；補足後以第一版的手續費上鏈", async () => {
+test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ 告警並寫明原因、繼續重試、不計入放棄、不加價；補足後以第一版的手續費上鏈", async () => {
   const s = sdkRunner("provider2");
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -496,7 +496,7 @@ test("E3 SDK：付 gas 的帳戶沒有 ETH（anvil：Insufficient funds）→ �
   await assertCreditedOnce(ts);
 });
 
-test("F SDK（T-9）：兩個行程共用同一個 store、同時判定要加價 → 只有一方建立新版本（比較後寫入），另一方重新讀取後不再建立；只有一筆上鏈", async () => {
+test("F SDK：兩個行程共用同一個 store、同時判定要加價 → 只有一方建立新版本（比較後寫入），另一方重新讀取後不再建立；只有一筆上鏈", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -523,7 +523,7 @@ test("F SDK（T-9）：兩個行程共用同一個 store、同時判定要加價
   await assertCreditedOnce(ts);
 });
 
-test("T-6 SDK：替換交易被拒之後，下一個版本要等滿加價間隔（從最後一個版本的建立時間起算），即使行情又變了", async () => {
+test("SDK：替換交易被拒之後，下一個版本要等滿加價間隔（從最後一個版本的建立時間起算），即使行情又變了", async () => {
   const s = sdkRunner();
   const ts = await tickets(1);
   const ev = ts.map((t) => t.evidence);
@@ -627,7 +627,7 @@ test("A Gateway：base fee 上漲、在途的版本被移出交易池 → 加價
   await assertPosted(ts);
 });
 
-test("B Gateway（T-1）：替換被 anvil 以 replacement transaction underpriced 拒絕後，下一次加價以簽過的最高版本為基準，新版本進入交易池並上鏈", async () => {
+test("B Gateway：替換被 anvil 以 replacement transaction underpriced 拒絕後，下一次加價以簽過的最高版本為基準，新版本進入交易池並上鏈", async () => {
   const ts = await tickets(1);
   await withGateway({ feeBumpAfterMs: 1_000 }, async () => {
     await automine(false);
@@ -649,7 +649,7 @@ test("B Gateway（T-1）：替換被 anvil 以 replacement transaction underpric
       await sleep(1_100);
       await gw();
       vs = await gwVersions(stx.id);
-      assert.equal(vs.length, 3, `a new version above the highest signed one (T-1): ${j(vs.map((v) => v.hash))}`);
+      assert.equal(vs.length, 3, `a new version above the highest signed one: ${j(vs.map((v) => v.hash))}`);
       assert.ok(tx(vs[2].raw).maxFeePerGas >= (tx(vs[1].raw).maxFeePerGas * 12n) / 10n);
       assert.ok(await inPool(vs[2].hash));
       assert.equal(await inPool(xHash), false);
@@ -669,7 +669,7 @@ test("B Gateway（T-1）：替換被 anvil 以 replacement transaction underpric
   await assertPosted(ts);
 });
 
-test("B2 Gateway（T-3）：重送得到 reth 的 transaction underpriced（低於節點最低價格）→ 不等計時立即加價", async () => {
+test("B2 Gateway：重送得到 reth 的 transaction underpriced（低於節點最低價格）→ 不等計時立即加價", async () => {
   const ts = await tickets(1);
   const below = nodeErrors.find("reth", "below-minimum", /^transaction underpriced$/);
   await withGateway({}, async () => {
@@ -741,7 +741,7 @@ test("D Gateway：nonce 被同一把金鑰的另一筆交易用掉 → 寬限期
       await gw();
       const dropped = await stxOf(stx.id);
       assert.equal(dropped.status, "DROPPED", j(dropped));
-      assert.equal((await latestStx()).id, stx.id, "V-6: no new batch in the run that judged the transaction replaced");
+      assert.equal((await latestStx()).id, stx.id, "no new batch in the run that judged the transaction replaced");
       await gw();
       const next = await latestStx();
       assert.notEqual(next.id, stx.id, "the requeued item goes out in a new transaction in the next run");
@@ -756,7 +756,7 @@ test("D Gateway：nonce 被同一把金鑰的另一筆交易用掉 → 寬限期
   await assertPosted(ts);
 });
 
-test("D2 Gateway：自己的版本已上鏈，但節點的收據落後 → 寬限期內不判為 DROPPED，之後以收據結案（MINED），項目不重新排入", async () => {
+test("Gateway：自己的版本已上鏈，但節點的收據落後 → 寬限期內不判為 DROPPED，之後以收據結案（MINED），項目不重新排入", async () => {
   const ts = await tickets(1);
   let lagging = false;
   await withGateway({}, async () => {
@@ -784,7 +784,7 @@ test("D2 Gateway：自己的版本已上鏈，但節點的收據落後 → 寬�
   await assertPosted(ts);
 });
 
-test("E Gateway（U-2）：曾被接受的版本被移出交易池後一直被明確拒絕、兩次相隔的檢查都不在交易池 → 期限之前不放棄（SENDING）、不另送一批；原因排除後照常上鏈", async () => {
+test("E Gateway：曾被接受的版本被移出交易池後一直被明確拒絕、兩次相隔的檢查都不在交易池 → 期限之前不放棄（SENDING）、不另送一批；原因排除後照常上鏈", async () => {
   const ts = await tickets(1);
   await withGateway({}, async () => {
     await automine(false);
@@ -818,7 +818,7 @@ test("E Gateway（U-2）：曾被接受的版本被移出交易池後一直被�
   await assertPosted(ts);
 });
 
-test("E Gateway（V-6）：節點從一開始就一直明確拒絕（從未被接受）、兩次相隔的檢查都不在交易池 → 放棄（DROPPED，註明原因）；放棄的那一輪不送新批次，下一輪以同一個 nonce 上鏈", async () => {
+test("E Gateway：節點從一開始就一直明確拒絕（從未被接受）、兩次相隔的檢查都不在交易池 → 放棄（DROPPED，註明原因）；放棄的那一輪不送新批次，下一輪以同一個 nonce 上鏈", async () => {
   const ts = await tickets(1);
   const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
   await withGateway({}, async () => {
@@ -839,7 +839,7 @@ test("E Gateway（V-6）：節點從一開始就一直明確拒絕（從未被�
       // 每一次被拒都以節點的原始訊息記錄在版本上（紀錄保留在結案的資料列）
       const vs = await gwVersions(stx.id);
       assert.ok((vs[0].broadcasts || []).some((b) => b.result === "rejected" && /exceeds block gas limit/.test(b.error)), j(vs[0]));
-      assert.equal((await latestStx()).id, stx.id, "V-6: the run that abandoned the in-flight transaction sends no new batch");
+      assert.equal((await latestStx()).id, stx.id, "the run that abandoned the in-flight transaction sends no new batch");
       await gw();
       const next = await latestStx();
       assert.notEqual(next.id, stx.id);
@@ -854,7 +854,7 @@ test("E Gateway（V-6）：節點從一開始就一直明確拒絕（從未被�
   await assertPosted(ts);
 });
 
-test("U-3 Gateway：批次在送出後的等待中被放棄（一直被明確拒絕）→ 這次執行不再以同樣的項目建立新的交易；下一次執行重新預檢後上鏈", async () => {
+test("Gateway：批次在送出後的等待中被放棄（一直被明確拒絕）→ 這次執行不再以同樣的項目建立新的交易；下一次執行重新預檢後上鏈", async () => {
   const ts = await tickets(1);
   const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
   const s = env.config.settlement;
@@ -882,7 +882,7 @@ test("U-3 Gateway：批次在送出後的等待中被放棄（一直被明確拒
   await assertPosted(ts);
 });
 
-test("E2 Gateway（T-4）：一直被明確拒絕、但版本仍在交易池 → 不放棄；之後照常上鏈", async () => {
+test("E2 Gateway：一直被明確拒絕、但版本仍在交易池 → 不放棄；之後照常上鏈", async () => {
   const ts = await tickets(1);
   const reject = nodeErrors.find("reth", "rejected", /exceeds the configured cap/);
   await withGateway({}, async () => {
@@ -909,7 +909,7 @@ test("E2 Gateway（T-4）：一直被明確拒絕、但版本仍在交易池 →
   await assertPosted(ts);
 });
 
-test("F Gateway（T-9）：兩個 worker 拿著同一份舊的資料列同時判定要加價 → 只有一方建立新版本；只有一筆上鏈", async () => {
+test("F Gateway：兩個 worker 拿著同一份舊的資料列同時判定要加價 → 只有一方建立新版本；只有一筆上鏈", async () => {
   const ts = await tickets(1);
   await withGateway({ feeBumpAfterMs: 1_000 }, async () => {
     await automine(false);
@@ -943,7 +943,7 @@ function calldataFloorGas(dataHex) {
   return 21000 + 10 * zero + 40 * (bytes.length - zero);
 }
 
-test("V-4 Gateway：第三輪之前的 SENDING 列（沒有 txState、沒有 settleBy）、節點一直拒絕重送 → 由項目的結算期限算出期限，期限過後放棄；下一輪送出新的批次", async () => {
+test("Gateway：第三輪之前的 SENDING 列（沒有 txState、沒有 settleBy）、節點一直拒絕重送 → 由項目的結算期限算出期限，期限過後放棄；下一輪送出新的批次", async () => {
   const [a] = await tickets(1);
   const reject = nodeErrors.find("reth", "rejected", /^exceeds block gas limit$/);
   let b;
@@ -990,7 +990,7 @@ test("V-4 Gateway：第三輪之前的 SENDING 列（沒有 txState、沒有 set
   assert.equal(await env.read.vault.isSettled(a.macaroonIdHash), false, "the abandoned legacy transaction was never mined");
 });
 
-test("V-5 Gateway：同一把金鑰、同一個 nonce 的交易佔住交易池（節點回了落後的 pending nonce）→ 每一版都得到替換交易出價過低 → 仍依計時加價，取代它並上鏈；每筆只入帳一次", async () => {
+test("Gateway：同一把金鑰、同一個 nonce 的交易佔住交易池（節點回了落後的 pending nonce）→ 每一版都得到替換交易出價過低 → 仍依計時加價，取代它並上鏈；每筆只入帳一次", async () => {
   const ts = await tickets(1);
   await withGateway({ feeBumpAfterMs: 1_000 }, async () => {
     await automine(false);
@@ -1033,11 +1033,11 @@ test("V-5 Gateway：同一把金鑰、同一個 nonce 的交易佔住交易池�
   await assertPosted(ts);
 });
 
-test("V-7 Gateway：預檢通過、上鏈後執行失敗的批次 → 這一輪只送一次（其餘迭代排除）；連續兩輪都失敗時下一輪對半切分", async () => {
+test("Gateway：預檢通過、上鏈後執行失敗的批次 → 這一輪只送一次（其餘迭代排除）；連續兩輪都失敗時下一輪對半切分", async () => {
   const ts = await tickets(2);
   const s = env.config.settlement;
   const savedMax = s.maxBatchesPerRun;
-  // 單獨送出仍失敗時預設暫停 2 小時（後續第 4 項）；這個情境要在同一個測試內看到恢復，暫停設為 0
+  // 單獨送出仍失敗時預設暫停 2 小時；這個情境要在同一個測試內看到恢復，暫停設為 0
   await withGateway({ revertHoldMs: 0 }, async () => {
     s.maxBatchesPerRun = 4;
     // gas 估計不足：gasLimit 只比 calldata 下限多一點，足以進入區塊，但執行時 out of gas（status 0）
@@ -1067,7 +1067,7 @@ test("V-7 Gateway：預檢通過、上鏈後執行失敗的批次 → 這一輪�
   await assertPosted(ts);
 });
 
-test("後續第 5 項 Gateway：一輪中有一批上鏈後執行失敗，這一輪不再送其他批次（原本每一批都送、都失敗、都付 gas）", async () => {
+test("Gateway：一輪中有一批上鏈後執行失敗，這一輪不再送其他批次（原本每一批都送、都失敗、都付 gas）", async () => {
   const ts = await tickets(3);
   await withGateway({ batchSize: 1, maxBatchesPerRun: 4 }, async () => {
     // gas 估計不足：每一批都會在執行時 out of gas（status 0）
@@ -1087,7 +1087,7 @@ test("後續第 5 項 Gateway：一輪中有一批上鏈後執行失敗，這一
   await assertPosted(ts);
 });
 
-test("後續第 7 項 Gateway：一輪開始時判定上一輪的交易被取代，只有那一批的項目這一輪不送；其他項目照常送出（原本整輪都不送）", async () => {
+test("Gateway：一輪開始時判定上一輪的交易被取代，只有那一批的項目這一輪不送；其他項目照常送出（原本整輪都不送）", async () => {
   const [a] = await tickets(1);
   await withGateway({}, async () => {
     await automine(false);
@@ -1121,7 +1121,7 @@ test("後續第 7 項 Gateway：一輪開始時判定上一輪的交易被取代
   await assertPosted([a]);
 });
 
-test("T-6 Gateway：替換交易被拒之後，下一個版本要等滿 feeBumpAfterMs（從最後一個版本的建立時間起算），即使行情又變了", async () => {
+test("Gateway：替換交易被拒之後，下一個版本要等滿 feeBumpAfterMs（從最後一個版本的建立時間起算），即使行情又變了", async () => {
   const ts = await tickets(1);
   await withGateway({ feeBumpAfterMs: 2_000 }, async () => {
     await automine(false);
@@ -1159,12 +1159,12 @@ test("T-6 Gateway：替換交易被拒之後，下一個版本要等滿 feeBumpA
   await assertPosted(ts);
 });
 
-// ── G：Gasless 代送出金，proof 已回收時的結案分支（T-5）──────────
+// ── G：Gasless 代送出金，proof 已回收時的結案分支──────────
 
 const withdraw = (name, role, amount, extra = {}) => env.requestWithdraw(name, role, amount, undefined, extra);
 const todayBudget = () => env.xc.relayWithdrawBudgetUsed();
 
-test("G 代送出金的交易上鏈但執行失敗；proof 到期回收時節點的收據落後 → 寬限期內不判定被取代，之後查到收據：EXPIRED、記為已付 gas、不退免費名額（T-5）", async () => {
+test("G 代送出金的交易上鏈但執行失敗；proof 到期回收時節點的收據落後 → 寬限期內不判定被取代，之後查到收據：EXPIRED、記為已付 gas、不退免費名額", async () => {
   const relay = env.xc.workers.gasless;
   const savedGrace = env.config.gasless.replacedGraceMs;
   env.config.gasless.replacedGraceMs = 1_000;
@@ -1176,7 +1176,7 @@ test("G 代送出金的交易上鏈但執行失敗；proof 到期回收時節點
   const used = await todayBudget();
   assert.ok(used >= 1);
 
-  // 代送的交易上鏈並 revert（Vault 暫停；gas 估算照常回傳，見 x03 R-4），廣播的回應遺失：請求停在 SENT
+  // 代送的交易上鏈並 revert（Vault 暫停；gas 估算照常回傳，見 x03-gasless.test.js 的出金交易上鏈但執行失敗案例），廣播的回應遺失：請求停在 SENT
   const vaultAddr = env.manifest.contracts.vault.toLowerCase();
   const estimate = { method: "eth_estimateGas", match: (p) => String(p[0]?.to || "").toLowerCase() === vaultAddr, mode: "result", result: "0x7a120" };
   const lost = { method: "eth_sendRawTransaction", mode: "forward-then-drop", times: 1 };

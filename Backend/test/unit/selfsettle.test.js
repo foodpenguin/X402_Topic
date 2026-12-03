@@ -1,14 +1,14 @@
 // test/unit/selfsettle.test.js
 // 供應商自行結算（sdk/provider/settle.js）與證據檔（sdk/provider/evidence.js）。單元測試：鏈以替身代替。
 //
-//   - FIX_PLAN B-1：單筆交易超過 gas 上限時切成多批、每批不超過上限、期限早的先送、全部送完
-//   - FIX_PLAN B-4：先保存原始交易再廣播；等待逾時保留在途紀錄；之後以同一個 nonce 提高手續費，任何一版上鏈即結案
-//   - FIX_PLAN FP-1：前端整批匯出的檔案可直接交給自行結算（與 frontend/libs/__tests__/evidence-export.test.mjs 共用 fixture）
+//   - 單筆交易超過 gas 上限時切成多批、每批不超過上限、期限早的先送、全部送完
+//   - 先保存原始交易再廣播；等待逾時保留在途紀錄；之後以同一個 nonce 提高手續費，任何一版上鏈即結案
+//   - 前端整批匯出的檔案可直接交給自行結算（與 frontend/libs/__tests__/evidence-export.test.mjs 共用 fixture）
 //
 // 在途交易的重送、加價、放棄與「被取代」的規則（規格 v3 §17）由 test/unit/txpool.test.js 逐條以表格驗證，
 // 並在 test/integration/e14-txpool-real-node.test.js 以 anvil 的真實交易池驗證。這裡只驗證 selfSettle 與這些規則的銜接。
-// 第三輪審查刪除了與真實節點不符的替身測試（把被拒的版本標記排除、改送較低的版本；餘額不足計入放棄；不檢查交易池就放棄），
-// 清單見 TODO.md §16.5。替身節點的錯誤訊息取自 test/fixtures/node-errors.js 中有出處的字串。
+// 這裡刪除了與真實節點不符的替身測試（把被拒的版本標記排除、改送較低的版本；餘額不足計入放棄；不檢查交易池就放棄），
+// 替身節點的錯誤訊息取自 test/fixtures/node-errors.js 中有出處的字串。
 
 "use strict";
 
@@ -274,7 +274,7 @@ test("自行結算：等待逾時保留在途紀錄、不送下一批；之後�
   assert.equal(saved.versions.length, 1, "the raw transaction was saved before broadcasting");
   assert.equal(saved.versions[0].hash, chain.broadcasts[0].hash);
 
-  // 第二次（還沒到提高手續費的時間）：只查收據並重送同一筆（R-1），不重簽，也不送新的批次
+  // 第二次（還沒到提高手續費的時間）：只查收據並重送同一筆，不重簽，也不送新的批次
   const r2 = await selfSettle({ wallet: chain.wallet, evidences: evs, pendingTx, nowMs, sleep, limits });
   assert.ok(r2.pending);
   const hashes = () => [...new Set(chain.broadcasts.map((b) => b.hash))];
@@ -325,7 +325,7 @@ test("自行結算：已結算與逾期的項目不送，原因可供 store 標�
   assert.equal(chain.broadcasts.length, 1);
 });
 
-// ── 審查後修正 R-1、R-3、R-10 ──────────────────────────────
+// ── 重送、接近上限與切批 ──────────────────────────────
 
 function testClock() {
   let clock = 1_000_000;
@@ -340,7 +340,7 @@ function testClock() {
   };
 }
 
-test("R-1：第一次廣播失敗（請求沒送達節點）時保留簽好的交易，之後重送同一筆並結案，不另簽新交易", async () => {
+test("第一次廣播失敗（請求沒送達節點）時保留簽好的交易，之後重送同一筆並結案，不另簽新交易", async () => {
   const chain = fakeChain({ strict: true });
   const evs = await evidences(3, chain.now);
   const pendingTx = memoryPendingTx();
@@ -360,7 +360,7 @@ test("R-1：第一次廣播失敗（請求沒送達節點）時保留簽好的�
   assert.equal(await pendingTx.load(), null);
 });
 
-test("R-1：手續費已到上限、交易被移出交易池：每一輪重送最後被節點接受的版本，重新進入交易池後結案", async () => {
+test("手續費已到上限、交易被移出交易池：每一輪重送最後被節點接受的版本，重新進入交易池後結案", async () => {
   const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
   const evs = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -387,7 +387,7 @@ test("R-1：手續費已到上限、交易被移出交易池：每一輪重送�
   assert.equal(await pendingTx.load(), null);
 });
 
-test("R-3：接近上限時，新版本的 maxFee 或 tip 不到前一版 +10% 就不建立（節點會拒絕），發出警示並重送前一版", async () => {
+test("接近上限時，新版本的 maxFee 或 tip 不到前一版 +10% 就不建立（節點會拒絕），發出警示並重送前一版", async () => {
   const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
   const evs = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -407,7 +407,7 @@ test("R-3：接近上限時，新版本的 maxFee 或 tip 不到前一版 +10% �
   assert.equal(chain.broadcasts[chain.broadcasts.length - 1].hash, rec.versions[1].hash, "the round rebroadcast the last accepted version");
 });
 
-test("R-10：依位元組上限切批時每筆只編碼一次（累加長度），結果與整批編碼的長度相同", async () => {
+test("依位元組上限切批時每筆只編碼一次（累加長度），結果與整批編碼的長度相同", async () => {
   let encodedItems = 0;
   class CountingInterface extends ethers.Interface {
     encodeFunctionData(fragment, values) {
@@ -427,9 +427,9 @@ test("R-10：依位元組上限切批時每筆只編碼一次（累加長度）�
   assert.ok(encodedItems <= 5 * n, `encoded ${encodedItems} items for ${n} credentials`);
 });
 
-// ── 第二輪審查 S-1、S-4（第三輪審查依規格 v3 §17 改寫）────────────
+// ──────────────
 
-test("S-1：連線錯誤（沒有得到節點的判斷）不會觸發放棄", async () => {
+test("連線錯誤（沒有得到節點的判斷）不會觸發放棄", async () => {
   const chain = fakeChain({ strict: true });
   const evs = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -446,7 +446,7 @@ test("S-1：連線錯誤（沒有得到節點的判斷）不會觸發放棄", as
   assert.ok(!alerts.some((a) => a.type === "inflight_abandoned"), JSON.stringify(alerts));
 });
 
-test("S-1（依 §17 規則 4 改寫）：被明確拒絕、批次中最早的結算期限已在安全邊際內，而且兩次相隔的檢查都不在交易池時才放棄；項目重新預檢", async () => {
+test("依規格 v3 §17 規則 4：被明確拒絕、批次中最早的結算期限已在安全邊際內，而且兩次相隔的檢查都不在交易池時才放棄；項目重新預檢", async () => {
   const chain = fakeChain({ strict: true });
   // 結算期限只剩 7140 − 4000 = 3140 秒，安全邊際設為 3600 秒
   const evs = await evidences(2, chain.now, [4000, 4000]);
@@ -464,7 +464,7 @@ test("S-1（依 §17 規則 4 改寫）：被明確拒絕、批次中最早的�
   assert.ok(r.items.every((i) => /abandoned/.test(i.reason || "") && i.final === false), JSON.stringify(r.items));
 });
 
-test("S-1（依 §17 規則 4 改寫）：期限已近但版本仍在交易池時不放棄", async () => {
+test("依規格 v3 §17 規則 4：期限已近但版本仍在交易池時不放棄", async () => {
   const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
   const evs = await evidences(2, chain.now, [4000, 4000]);
   const pendingTx = memoryPendingTx();
@@ -481,7 +481,7 @@ test("S-1（依 §17 規則 4 改寫）：期限已近但版本仍在交易池�
   assert.ok(await pendingTx.load(), "still in flight");
 });
 
-test("S-1（依 §17 規則 4 改寫）：同一輪的批次被放棄後，後面的批次這一輪不再送，留到下一輪重新預檢", async () => {
+test("依規格 v3 §17 規則 4：同一輪的批次被放棄後，後面的批次這一輪不再送，留到下一輪重新預檢", async () => {
   const chain = fakeChain({ strict: true, maxItems: 2 });
   const evs = await evidences(6, chain.now, [4000, 4000, 4000, 4000, 4000, 4000]); // 三批，期限都在安全邊際內
   const pendingTx = memoryPendingTx();
@@ -495,7 +495,7 @@ test("S-1（依 §17 規則 4 改寫）：同一輪的批次被放棄後，後�
   assert.ok(r.items.every((i) => i.final === false));
 });
 
-test("S-4（依 §17 規則 2 改寫）：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；下一輪仍重送手續費最高的 v2", async () => {
+test("依規格 v3 §17 規則 2：池中已有 v2、v2 的重送暫時失敗時不退回去送 v1；下一輪仍重送手續費最高的 v2", async () => {
   const chain = fakeChain({ strict: true, mine: false, minFee: 10n ** 18n });
   const evs = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -527,9 +527,9 @@ test("S-4（依 §17 規則 2 改寫）：池中已有 v2、v2 的重送暫時�
   assert.ok(chain.broadcasts.slice(before2).every((b) => b.hash === v2.hash));
 });
 
-// ── 證據檔（FP-1）──────────────────────────────────────────
+// ── 證據檔──────────────────────────────────────────
 
-test("U-7：pendingTx store 寫入失敗（EIO）時不拋錯：在途交易留在 store，這次呼叫回報 pending 與 ioErrors，下一次呼叫接續並結案", async () => {
+test("pendingTx store 寫入失敗（EIO）時不拋錯：在途交易留在 store，這次呼叫回報 pending 與 ioErrors，下一次呼叫接續並結案", async () => {
   const chain = fakeChain({ mine: false, minFee: 10n ** 30n }); // 留在交易池，直到 mineAll()
   const evs = await evidences(2, chain.now);
   const inner = memoryPendingTx();
@@ -559,7 +559,7 @@ test("U-7：pendingTx store 寫入失敗（EIO）時不拋錯：在途交易留�
   assert.equal(await inner.load(), null);
 });
 
-/** 第三輪審查之前的 SDK 保存的在途紀錄：沒有 settleBy、版本以 status／sentAt 記錄（從未上鏈） */
+/** 舊版 SDK 保存的在途紀錄：沒有 settleBy、版本以 status／sentAt 記錄（從未上鏈） */
 async function legacyInflight(evidence) {
   const data = IFACE.encodeFunctionData("postSettlement", [[toSettlementItem(evidence)]]);
   const raw = await gas.signTransaction({ to: VAULT, data, nonce: 0, gasLimit: 300000n, chainId: CHAIN_ID, type: 2, maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 100_000_000n });
@@ -577,7 +577,7 @@ async function legacyInflight(evidence) {
   };
 }
 
-test("V-4：舊格式的在途紀錄（沒有 settleBy）由證據算出期限；節點一直拒絕重送、期限已過、兩次都不在交易池時放棄，下一次呼叫送出新的批次", async () => {
+test("舊格式的在途紀錄（沒有 settleBy）由證據算出期限；節點一直拒絕重送、期限已過、兩次都不在交易池時放棄，下一次呼叫送出新的批次", async () => {
   const chain = fakeChain();
   const [expired, fresh] = await evidences(2, chain.now, [8000, 0]); // 第一張的結算期限已過
   const pendingTx = memoryPendingTx();
@@ -601,7 +601,7 @@ test("V-4：舊格式的在途紀錄（沒有 settleBy）由證據算出期限�
   assert.equal(old.final, true);
 });
 
-test("V-4：舊格式的在途紀錄、證據中沒有它的憑證（期限算不出來）：視為從未被接受並告警，連續被拒達上限後放棄", async () => {
+test("舊格式的在途紀錄、證據中沒有它的憑證（期限算不出來）：視為從未被接受並告警，連續被拒達上限後放棄", async () => {
   const chain = fakeChain();
   const [other, fresh] = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -617,7 +617,7 @@ test("V-4：舊格式的在途紀錄、證據中沒有它的憑證（期限算�
   assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /rejected \d+ times/.test(a.reason)), JSON.stringify(out.alerts));
 });
 
-// ── 審查第五輪後的第 2、9 項：沒有結算期限的舊格式在途紀錄 ──
+// ── 沒有結算期限的舊格式在途紀錄 ──
 
 /** 被第四輪的 SDK 存回過的舊紀錄：versions 已是新格式，但「被接受」的廣播紀錄沒有 legacy 標記，也沒有 settleBy */
 async function savedByRound4(evidence, items) {
@@ -626,7 +626,7 @@ async function savedByRound4(evidence, items) {
   return { ...rec, items: items || rec.items, versions: [{ ...v, signedAt: 1, broadcasts: [{ result: "accepted", count: 1, first: 1, last: 1, error: null }] }] };
 }
 
-test("後續第 2 項：被第四輪存回過、沒有 legacy 標記的舊紀錄，期限算不出來時也視為從未被接受，連續被拒後放棄（原本永遠不放棄）", async () => {
+test("被第四輪存回過、沒有 legacy 標記的舊紀錄，期限算不出來時也視為從未被接受，連續被拒後放棄（原本永遠不放棄）", async () => {
   const chain = fakeChain();
   const [other, fresh] = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -641,7 +641,7 @@ test("後續第 2 項：被第四輪存回過、沒有 legacy 標記的舊紀錄
   assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /rejected \d+ times/.test(a.reason)), JSON.stringify(out.alerts));
 });
 
-test("後續第 9 項：舊紀錄中最早到期的憑證不在這次的證據裡時，由 expiresAtOf 補上，期限以它為準（原本只用找得到的、算得偏晚）", async () => {
+test("舊紀錄中最早到期的憑證不在這次的證據裡時，由 expiresAtOf 補上，期限以它為準（原本只用找得到的、算得偏晚）", async () => {
   const chain = fakeChain();
   const [expired, fresh] = await evidences(2, chain.now, [8000, 0]); // expired 的結算期限已過，fresh 的還很遠
   const pendingTx = memoryPendingTx();
@@ -658,7 +658,7 @@ test("後續第 9 項：舊紀錄中最早到期的憑證不在這次的證據�
   assert.ok(out.alerts.some((a) => a.type === "inflight_abandoned" && /deadline has passed/.test(a.reason)), JSON.stringify(out.alerts));
 });
 
-test("後續第 9 項：舊紀錄中有憑證的到期時間查不到時，不用找得到的那些算期限（可能偏晚），改為視為從未被接受並告警", async () => {
+test("舊紀錄中有憑證的到期時間查不到時，不用找得到的那些算期限（可能偏晚），改為視為從未被接受並告警", async () => {
   const chain = fakeChain();
   const [a, fresh] = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();
@@ -674,7 +674,7 @@ test("後續第 9 項：舊紀錄中有憑證的到期時間查不到時，不�
   assert.equal(await pendingTx.load(), null, "treated as never accepted: abandoned after repeated rejections");
 });
 
-test("後續第 2 項：寫入衝突後重新讀到的舊紀錄同樣補期限或視為從未被接受（原本重新讀取時又回到沒有期限、被接受的狀態）", async () => {
+test("寫入衝突後重新讀到的舊紀錄同樣補期限或視為從未被接受（原本重新讀取時又回到沒有期限、被接受的狀態）", async () => {
   const chain = fakeChain();
   const [other, fresh] = await evidences(2, chain.now);
   const inner = memoryPendingTx();
@@ -701,7 +701,7 @@ test("後續第 2 項：寫入衝突後重新讀到的舊紀錄同樣補期限�
   assert.equal(await inner.load(), null, `abandoned after the reload: ${JSON.stringify(out.pending)}`);
 });
 
-test("審查後：期限補不上的舊紀錄只處理一次；之後被節點接受的紀錄在下一次呼叫仍保留（原本每次讀取都移除）", async () => {
+test("期限補不上的舊紀錄只處理一次；之後被節點接受的紀錄在下一次呼叫仍保留（原本每次讀取都移除）", async () => {
   const chain = fakeChain({ mine: false, minFee: 10n ** 30n }) // 留在交易池、不上鏈;
   const [other, fresh] = await evidences(2, chain.now);
   const pendingTx = memoryPendingTx();

@@ -1,5 +1,5 @@
 // test/pay-keepalive.test.js
-// paid_call 在同一個 POST 內等待擁有者簽名時的回應串流（規劃 §3.2 第 1 步、§10 實測：Cloudflare 125 秒沒有任何輸出就 524）。
+// paid_call 在同一個 POST 內等待擁有者簽名時的回應串流。
 //
 // 研究結論（MCP SDK 1.32.2，無狀態 Streamable HTTP）：
 //   1. POST 的回應是 SSE 串流，標頭在請求一進來就送出（Response 先交給 hono 的 node adapter，工具之後才執行）。

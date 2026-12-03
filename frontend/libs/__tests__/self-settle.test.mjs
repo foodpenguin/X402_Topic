@@ -120,7 +120,7 @@ test('期限與階段：已結算、用量 0、沒有回報、讀不到鏈上狀
   assert.equal(state({ hasAttestation: true }, true), 'settled')
   assert.equal(state({ amount: BigInt(0) }, false), 'zero')
   assert.equal(state({ item: null, amount: null }, false), 'no-report')
-  // 讀不到不等於未結算（AGENTS：未知不可當成確定的結果）
+  // 讀不到不等於未結算（未知不可當成確定的結果）
   assert.equal(state({ hasAttestation: true }, null), 'unknown')
   assert.equal(state({ hasAttestation: true }, false, null), 'unknown')
   for (const s of ['settled', 'zero', 'no-report', 'unknown', 'invalid', 'waiting', 'deadline-passed']) assert.equal(isReady(s), false)

@@ -4,7 +4,7 @@
 // 約定（資金決策的 fail-closed 原則）：
 //   讀取函式在 RPC 錯誤、逾時、合約不存在時一律回傳 **null（未知）**，絕不回傳 false／0 之類
 //   看起來像「確定答案」的值。呼叫端遇到 null 必須停止資金動作，而不是當成「未使用／無餘額」。
-//   （CR-WD-01：舊版 isNonceUsed 在錯誤時回傳 false，導致已出金的款項被回收再入帳。）
+//   （舊版 isNonceUsed 在錯誤時回傳 false，導致已出金的款項被回收再入帳。）
 
 "use strict";
 
@@ -13,7 +13,7 @@ const { config } = require("../core/config");
 const { shortMessage } = require("../../sdk/common/redact");
 const abis = require("./abis");
 
-// 兩種 provider，用途刻意分開（2026-11-18 的設計，見 TODO §19.6）：
+// 兩種 provider，用途刻意分開（2026-11-18 的設計）：
 //
 //   getProvider()      單一 JsonRpcProvider，固定在主要端點（RPC_URL）。
 //                      送交易與一切資金判斷都用它：txpool 的規則（nonce、收據、交易池、加價）
@@ -222,7 +222,7 @@ function getSettlementFeeBps(opts) {
 }
 
 /**
- * 取得依 finality 設定的「可套用」區塊（D20）。
+ * 取得依 finality 設定的「可套用」區塊。
  * safe／finalized 由 RPC 的區塊標籤提供；RPC 不支援時**拋錯**，不降級為 latest。
  * latest 只在明確設定 INDEXER_FINALITY=latest 時使用。
  * @returns {Promise<{head:number, final:number}>}
@@ -235,7 +235,7 @@ async function getFinalityBlocks(provider = getProvider()) {
   const tag = config.indexer.finality;
   if (tag === "latest") return { head, final: head };
   const block = await provider.getBlock(tag);
-  if (!block) throw new Error(`RPC 不支援 "${tag}" 區塊標籤；不會自動降級為 latest（D20）`);
+  if (!block) throw new Error(`RPC 不支援 "${tag}" 區塊標籤；不會自動降級為 latest`);
   return { head, final: block.number };
 }
 
@@ -255,7 +255,7 @@ async function getFinalityHeader() {
 }
 
 /**
- * 啟動時核對部署（TASK-OPS-02）：RPC chainId、USDC decimals、合約間的參照、簽署者與協議常數。
+ * 啟動時核對部署：RPC chainId、USDC decimals、合約間的參照、簽署者與協議常數。
  * 任何不一致即拋錯，服務不啟動 —— 避免對錯誤的鏈或舊部署簽發憑證。
  * @param {{attestationSigner?:string|null, withdrawSigner?:string|null}} [signers]
  */
@@ -315,7 +315,7 @@ async function verifyDeployment(signers = {}) {
   }
   if (!eq(roleDispute, c.dispute)) problems.push(`ROLE_DISPUTE 持有者 (${roleDispute}) 不是設定的 Dispute 合約`);
   if (!eq(roleExit, c.exitManager)) problems.push(`ROLE_EXIT 持有者 (${roleExit}) 不是設定的 ExitManager 合約`);
-  // D10／D11：這兩個角色不得被授權。跨鏈入金（規格 §12）不使用 ROLE_CROSS_CHAIN，入帳只經 Vault.depositFor
+  // 這兩個角色不得被授權。跨鏈入金（規格 §12）不使用 ROLE_CROSS_CHAIN，入帳只經 Vault.depositFor
   if (rolePg !== ethers.ZeroAddress) problems.push(`ROLE_PAYMENT_GATEWAY 已被授予 ${rolePg}（本階段應停用 Gas 代付）`);
   if (roleXc !== ethers.ZeroAddress) problems.push(`ROLE_CROSS_CHAIN 已被授予 ${roleXc}（此角色可直接改動 Vault 餘額；跨鏈入金不需要它，必須維持未授予）`);
 
@@ -326,7 +326,7 @@ async function verifyDeployment(signers = {}) {
     problems.push(`本服務的出金簽署金鑰 ${signers.withdrawSigner} 不是 Vault 的 withdrawSigner`);
   }
 
-  // 後端的 ABI 必須是部署時的版本：否則新事件會被當成無法解碼而進死信、新函式呼叫失敗（FIX_PLAN CP-8）
+  // 後端的 ABI 必須是部署時的版本：否則新事件會被當成無法解碼而進死信、新函式呼叫失敗
   if (config.chain.abiVersion && config.chain.abiVersion !== abis.ABI_VERSION) {
     problems.push(
       `部署 manifest 的 abiVersion (${config.chain.abiVersion}) 與本服務的 ABI (${abis.ABI_VERSION}) 不同：合約與後端不是同一版，請重新部署或更新後端`

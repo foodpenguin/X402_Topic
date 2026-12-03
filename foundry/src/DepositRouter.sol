@@ -15,7 +15,7 @@ import {IVault} from "./interface/IVault.sol";
  *                             手續費從入金額扣給代送者，其餘存入受益人的 Vault 餘額。
  *   zapAndDeposit             Zap 入金。把 ETH 或其他代幣經 Uniswap v3 換成 USDC 後存入 Vault，一筆交易完成。
  *
- * 本合約對 Vault 沒有任何角色，入帳只經無須許可的 Vault.depositFor：Vault 仍然只持有 USDC（D9），
+ * 本合約對 Vault 沒有任何角色，入帳只經無須許可的 Vault.depositFor：Vault 仍然只持有 USDC，
  * Gateway 帳本仍只由 Vault 的 Deposit 事件入帳。共同的安全性質見 RouterBase。
  */
 contract DepositRouter is RouterBase {

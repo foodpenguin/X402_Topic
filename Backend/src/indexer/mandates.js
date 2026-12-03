@@ -1,5 +1,5 @@
 // src/indexer/mandates.js
-// 支出委託鏡像的共用輔助（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.6 節）
+// 支出委託鏡像的共用輔助（規格 v3 §5.1）
 //
 //   - getMandateRow：讀 SpendingMandate 鏡像並轉成純物件（金額為 BigInt）。簽發端自己計算額度（used + open），這裡只負責讀。
 //   - decodeRegisterCalldata：從登記交易的 calldata 解出 ownerSig、delegateSig（事件裡沒有簽名）。
@@ -154,7 +154,7 @@ async function readClassificationState(vault, { signerAddress, mandateHash }) {
 }
 
 /**
- * 委託憑證的模擬被拒時歸類原因（plan 5.6）：讀鏈上委託狀態，用共用的 classifyDelegated（與合約同一個順序）。
+ * 委託憑證的模擬被拒時歸類原因：讀鏈上委託狀態，用共用的 classifyDelegated（與合約同一個順序）。
  * @param {object} vault
  * @param {object} ticket 需要 mandateHash、signerAddress
  * @param {{auth: object}} item toSettlementItem 的結果（auth：user、maxCap、expiresAt）

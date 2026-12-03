@@ -1,10 +1,10 @@
 import { lazy, t } from '@/libs/i18n'
 /**
- * 前端環境設定（TASK-FE-A1）。
+ * 前端環境設定。
  *
  * - 只讀取公開環境變數（NEXT_PUBLIC_*）；這些值會被打包進瀏覽器程式，不可放任何秘密。
  *   Privy App ID 屬於公開識別碼，不是金鑰；Privy App Secret 絕不可出現在前端。
- * - 合約地址可由部署者在建置時以 NEXT_PUBLIC_DEPLOYMENT 釘選（FIX_PLAN FP-2、F-2、N-11）。
+ * - 合約地址可由部署者在建置時以 NEXT_PUBLIC_DEPLOYMENT 釘選。
  *   有釘選時，`GET /meta` 回報的地址必須與釘選值完全一致，否則停止所有寫入操作；Gateway 停機時，
  *   Exit、續送已保存的出金憑證與爭議的鏈上操作改用釘選位址與公開 RPC。
  *   沒有釘選時，合約地址信任 `GET /meta`（畫面會揭露這個前提，見 libs/environment.ts）。
@@ -12,7 +12,7 @@ import { lazy, t } from '@/libs/i18n'
  */
 
 export const DEFAULT_API_BASE_URL = 'http://localhost:3001/v1'
-/** D7：當前測試網為 Base Sepolia。本機驗收用 anvil 時以 NEXT_PUBLIC_CHAIN_ID=31337 覆寫。 */
+/** 當前測試網為 Base Sepolia。本機驗收用 anvil 時以 NEXT_PUBLIC_CHAIN_ID=31337 覆寫。 */
 export const DEFAULT_CHAIN_ID = 84532
 
 export type ConfigIssueLevel = 'error' | 'warning'

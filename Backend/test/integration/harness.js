@@ -68,7 +68,7 @@ async function waitFor(fn, { timeoutMs = 20000, intervalMs = 100, what = "condit
   throw new Error(`timeout waiting for ${what}${lastErr ? `: ${lastErr.message}` : ""}`);
 }
 
-// ── 子行程與每一步的上限（第四輪審查 U-1；第五輪審查 V-2、V-3、V-8）──────
+// ── 子行程與每一步的上限──────
 // 子行程的啟動、上限與結束見 ./proc.js（跨平台；不經過 shell；逾時結束整個行程樹；結束前執行登記的清理）。
 
 const proc = require("./proc");
@@ -119,7 +119,7 @@ function closeServer(server) {
 
 /**
  * 建立環境失敗時，依相反順序收掉已經啟動的資源（每一項最多等 5 秒）再拋出原本的錯誤。
- * 否則開著的伺服器與連線讓測試行程結束不了：檔案失敗後還要等到測試執行器的逾時（第四輪審查 U-1）。
+ * 否則開著的伺服器與連線讓測試行程結束不了：檔案失敗後還要等到測試執行器的逾時。
  */
 async function undoAll(undo) {
   for (const f of undo.splice(0).reverse()) { // 取出後清空：建立途中的訊號清理與失敗時的清理不會各做一次
@@ -177,7 +177,7 @@ async function startAnvil(chainId = 31337, extraArgs = []) {
 /**
  * forge script 一律加 --slow：每一筆交易上鏈後才送下一筆。沒有 --slow 時 forge 同時送出同一個帳戶的多筆交易，
  * 到達 anvil 的順序不定；anvil 1.7.1 在這種情況下偶爾把已補齊 nonce 的交易永遠留在 queued，forge 就一直等收據
- *（第四輪審查 U-1 的根因；測試網的部署腳本本來就加了 --slow）。
+ *。
  */
 async function deployContracts(rpcUrl, { challengePeriod, feeBps, evidencePeriod } = {}) {
   const w = (i) => new ethers.Wallet(KEYS[i]).address;
@@ -380,7 +380,7 @@ async function createDatabaseFromSql(files) {
 /** 刪除本次測試建立的資料庫（只會刪除 x402_it_ 開頭、由本 harness 建立者） */
 // ── 備份與還原（E7）──────────────────────────
 // 預設以 docker exec 在測試容器內執行 pg_dump／pg_restore；設定 TEST_PG_BIN（PostgreSQL 的 bin 目錄）時改用本機的工具
-//（例如 Windows 的 CI 沒有 Linux 容器，使用執行環境內建的 PostgreSQL；第五輪審查 V-1）。
+//（例如 Windows 的 CI 沒有 Linux 容器，使用執行環境內建的 PostgreSQL）。
 const PG_CONTAINER = process.env.TEST_PG_CONTAINER || "x402-mvp-test-postgres-1";
 
 /** @returns {Promise<{file: string, native: boolean}>} 備份檔（容器內或本機的暫存檔） */
@@ -429,7 +429,7 @@ async function dropDatabase(name) {
 async function setup(opts = {}) {
   const undo = [];
   // 建立環境途中收到 SIGINT／SIGTERM（例如 dev-stack 還在部署時按 Ctrl-C）：依相反順序收掉已建立的資源（資料庫、anvil…）。
-  // 呼叫端自己的清理要等 setup 完成才登記，這段時間沒有任何清理（審查第五輪後的第 10 項）。
+  // 呼叫端自己的清理要等 setup 完成才登記，這段時間沒有任何清理。
   // 先等進行中的那一步結束（最多 10 秒）：例如 CREATE DATABASE 已送出、還沒回來時，等它完成並登記刪除，再一起收掉
   const unhook = onShutdown(async () => {
     await Promise.race([inFlightStep.catch(() => {}), sleepUnref(10_000)]);
@@ -638,7 +638,7 @@ function helpers(env) {
 
     /**
      * 模擬重組：回到快照，新分支再長過原本的高度（真實的鏈在重組後繼續長高）。
-     * 只回到較短的高度時，RPC 對已索引的高度回傳 null；Indexer 把它當成「不知道」而等待，不會撤銷（FIX_PLAN B-3）。
+     * 只回到較短的高度時，RPC 對已索引的高度回傳 null；Indexer 把它當成「不知道」而等待，不會撤銷。
      */
     async reorg(snapshot) {
       const tip = await provider.getBlockNumber();

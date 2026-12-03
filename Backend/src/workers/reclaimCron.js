@@ -1,5 +1,5 @@
 // src/workers/reclaimCron.js
-// 回收逾期未使用的出金 proof（TASK-BE-05；CR-WD-01）
+// 回收逾期未使用的出金 proof
 //
 // 一張 proof 的款項只在下列條件**全部確定**時才退回可用餘額：
 //   1. finality 區塊的時間已超過 proof 的 deadline（之後不可能再有期限內的出金被納入）；
@@ -57,7 +57,7 @@ async function runOnce() {
   // deadline + 緩衝 < finality 區塊時間
   const cutoff = new Date((fin.timestamp - config.withdraw.reclaimMarginSeconds) * 1000);
 
-  // 依 (deadline, id) 的游標往後掃（FIX_PLAN B-5）：已在鏈上使用、等 Indexer 銷帳的 proof 只被略過，
+  // 依 (deadline, id) 的游標往後掃：已在鏈上使用、等 Indexer 銷帳的 proof 只被略過，
   // 不會永遠佔住每一輪的前 200 筆，讓後面逾期的 proof 無法回收
   const base = { status: "PENDING", chainId: config.chain.chainId, deadline: { lt: cutoff } };
   const until = Date.now() + TIME_BUDGET_MS;

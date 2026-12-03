@@ -2,7 +2,7 @@
 import { t, tn } from '@/libs/i18n'
 
 /**
- * OAuth 同意頁（規劃 6.2）：代理服務的 `/oauth/authorize` 會把 Claude 的授權請求轉址到這裡（`?request=<id>`）。
+ * OAuth 同意頁：代理服務的 `/oauth/authorize` 會把 Claude 的授權請求轉址到這裡（`?request=<id>`）。
  * 擁有者先以 SIWE 登入代理服務，看過請求內容後同意或拒絕；代理服務回傳 redirect_url，瀏覽器才前往。
  *
  * 安全重點：客戶端名稱不可信，可信的只有 redirect 主機；只有 claude.ai 或 loopback 才會前往

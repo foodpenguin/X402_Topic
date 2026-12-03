@@ -1,7 +1,7 @@
 'use client'
 import { t } from '@/libs/i18n'
 
-/** 推播通知（規劃 6.7）：在這個裝置開啟或關閉「有新的待簽付款」通知（空內容，點開前往待簽付款頁）。 */
+/** 推播通知：在這個裝置開啟或關閉「有新的待簽付款」通知（空內容，點開前往待簽付款頁）。 */
 import { Bell, BellOff } from 'lucide-react'
 import Notice from '@/js/components/status/Notice'
 import { StatusBadge } from '@/js/components/ui/primitives'

@@ -925,10 +925,10 @@ async function s6b(ctx, note) {
   const waitingAfter = await fe.api.get(waitingId, fe.deviceId);
   assert.ok(["REJECTED", "EXPIRED", "FAILED"].includes(waitingAfter.status), `等待中的請求應被取消，實際 ${waitingAfter.status}`);
   assert.equal((await fe.api.list("open")).length, 0);
-  // 撤銷不會動 Gateway 的圈存：憑證仍鎖定到期限（最壞損失 = 圈存上限，規劃 §2.2），供應商仍可回報
+  // 撤銷不會動 Gateway 的圈存：憑證仍鎖定到期限（最壞損失 = 圈存上限），供應商仍可回報
   const ticketAfter = await env.ticket(liveUuid);
   assert.equal(ticketAfter.status, "LOCKED");
-  note(`撤銷後：${sessionsAfter.length} 張憑證全部 deactivated；新憑證 reason=${liveAfter.deactivatedReason}、會話金鑰已銷毀；等待簽名的請求 → ${waitingAfter.status}（${waitingAfter.failure && waitingAfter.failure.code}）；主控台 open 請求 0 筆；Gateway ticket 仍 ${ticketAfter.status}（圈存 ${ticketAfter.maxCapAmount} 鎖到期限，與規劃 §2.2 的最壞損失一致）`);
+  note(`撤銷後：${sessionsAfter.length} 張憑證全部 deactivated；新憑證 reason=${liveAfter.deactivatedReason}、會話金鑰已銷毀；等待簽名的請求 → ${waitingAfter.status}（${waitingAfter.failure && waitingAfter.failure.code}）；主控台 open 請求 0 筆；Gateway ticket 仍 ${ticketAfter.status}（圈存 ${ticketAfter.maxCapAmount} 鎖到期限，與最壞損失 = 圈存上限一致）`);
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────────

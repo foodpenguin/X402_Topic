@@ -1,5 +1,5 @@
 // test/e2e-mandate.test.js
-// 「支出委託與自主付款」的真實端對端驗收（AGENT_MANDATE_PLAN_2026-12 §5～§7、§9）。
+// 「支出委託與自主付款」的真實端對端驗收。
 //
 // 預設跳過（npm test 保持快速、離線）。要執行：
 //   cd Backend/agent-service && MANDATE_E2E=1 node --test --test-concurrency=1 test/e2e-mandate.test.js
@@ -14,9 +14,9 @@
 //   - MCP client（Streamable HTTP＋Bearer）扮演 Claude；擁有者的錢包是 anvil 公開的測試金鑰（外部錢包的角色）
 // 例外（只有兩處，且都不是被驗證的付款邏輯）：
 //   - providerFetch 用同一個 createSafeFetch，只傳它既有的 testOnlyAllow／allowedPorts 讓連線可以到 loopback（同 test/e2e/local-e2e.mjs）；
-//   - AC-16 的「exact 付款」用 pay-helpers 的最小 402 伺服器當 payExact 的目標（只用來證明它在簽名之前就拋 signer_required）。
+//   - 「exact 付款」用 pay-helpers 的最小 402 伺服器當 payExact 的目標（只用來證明它在簽名之前就拋 signer_required）。
 //
-// 步驟編號對應派工單的 1～12。與派工單順序不同的一點：6 的「驅動 Gateway 結算」（6b）放在 10（緊急停用）之後。
+// 步驟 1～12 依序編號。與編號順序不同的一點：6 的「驅動 Gateway 結算」（6b）放在 10（緊急停用）之後。
 // 原因：供應商 close 之後那張會話在供應商端就結束了，若先結算再做 10，緊急停用就是對一張已結束的會話測試，
 // 只驗證到政策檢查、沒有驗證到「進行中的會話被擋下」。
 //
@@ -259,7 +259,7 @@ function suite() {
       S.p1 = await startProvider(env, { role: "provider", delegatedSigners: true });
       S.p2 = await startProvider(env, { role: "provider2", delegatedSigners: false });
       S.exact = await startExactServer({ payTo: S.p1.address });
-      onCleanup("AC-16 的 exact 伺服器", () => S.exact.close());
+      onCleanup("的 exact 伺服器", () => S.exact.close());
       await env.registerProvider("provider", USDC(100), S.p1.url);
       await env.registerProvider("provider2", USDC(100), S.p2.url);
       await env.sync();
@@ -624,9 +624,9 @@ function suite() {
       assert.equal(x.status, 404);
     });
 
-    // ── 步驟 12（先做，需要 ACTIVE 且資格全過的委託）：AC-16 ────────────────
+    // ── 步驟 12（先做，需要 ACTIVE 且資格全過的委託）：委託模式不持有付款人簽名者 ────────────────
 
-    test("步驟 12（AC-16）：委託模式的 Agent 仍沒有付款人的 signer；payExact 與補充餘額（Gasless、Zap）都拋 signer_required；forMandate 沒有資格憑據就不解密", async () => {
+    test("步驟 12：委託模式的 Agent 仍沒有付款人的 signer；payExact 與補充餘額（Gasless、Zap）都拋 signer_required；forMandate 沒有資格憑據就不解密", async () => {
       const f = S.svc.payments.agentFactory;
       const ctx = { ownerAddress: S.owner.address, familyId: S.session1.familyId, clientId: S.A.clientId };
       // 一般路徑：沒有 signer、沒有 delegate
@@ -775,7 +775,7 @@ function suite() {
       assert.equal(done.kind, "MANDATE_REVOKE");
       assert.ok((await env.read.vault.getMandateRevokedAt(S.mandateHash)) > 0n, "鏈上已撤銷");
 
-      // Gateway 簽發前讀鏈上 latest：Indexer 還沒追上也立即拒絕（AC-2），即使攻擊者持有委派金鑰
+      // Gateway 簽發前讀鏈上 latest：Indexer 還沒追上也立即拒絕，即使攻擊者持有委派金鑰
       const attack = await issueWithDelegate(S.delegateKey, S.p1.address, 100_000n);
       assert.equal(attack.status, 409, j(attack.body));
       assert.equal(attack.body.error, "mandate_revoked");

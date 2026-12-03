@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 卡片內的數值與狀態小字（TASK-FE-A4、A6、A7）。
+ * 卡片內的數值與狀態小字。
  * 沿用既有卡片的 className；這裡只決定「數字的位置要顯示什麼」。
  */
 import { TextButton } from '@/js/components/status/Notice'

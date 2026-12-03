@@ -11,7 +11,7 @@
 
 const { ethers } = require("ethers");
 
-// x402 scheme 名稱（D23）：2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名綁定撞名而改名。
+// x402 scheme 名稱：2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名綁定撞名而改名。
 // 舊名在過渡期仍接受讀取；新產生的一律用新名。名稱不在任何簽名內。
 const SCHEME = "settle402-batch";
 const LEGACY_SCHEMES = Object.freeze(["batch-settlement"]);
@@ -93,7 +93,7 @@ const RECEIPT_TYPES = {
   ],
 };
 
-// ── 支出委託（Spending Mandate；AGENT_MANDATE_PLAN_2026-12 第 3 節）──
+// ── 支出委託（Spending Mandate；規格 v3 §5.1）──
 // 擁有者簽一份委託，授權一把「委派金鑰」在額度內代為簽發 LockAuthorization。三個型別都用 domain A（同 LockAuthorization），
 // 欄位順序必須與 foundry/src/lib/X402Types.sol 完全一致；型別字串一經定案不再修改（新欄位用新的型別名稱）。
 // mandateHash 是完整的 EIP-712 digest（含 domain），也就是鏈上的委託編號。

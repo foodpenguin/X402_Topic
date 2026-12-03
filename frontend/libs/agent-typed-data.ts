@@ -1,5 +1,5 @@
 /**
- * 代理付款核准要簽的 EIP-712 型別資料（AGENT_APPROVAL_PLAN_2026-12 第 2.3、3.2、3.3、7 節）。
+ * 代理付款核准要簽的 EIP-712 型別資料。
  * 純函式，不含 React 與網路請求，可直接以 node 測試。
  *
  * 主控台以「建置時釘選的部署位址」（NEXT_PUBLIC_DEPLOYMENT：chainId、Vault）自己重建要簽的內容，
@@ -166,7 +166,7 @@ export function sessionKeyTypedData(args: { chainId: number; vault: string; maca
 
 /**
  * x402 `exact`：USDC 的 EIP-3009 TransferWithAuthorization（domain 是 USDC 自己的）。
- * 款項直接從付款人錢包轉給收款方，不經過 Vault，也沒有 Exit 與爭議保障（D23）。
+ * 款項直接從付款人錢包轉給收款方，不經過 Vault，也沒有 Exit 與爭議保障。
  * usdcDomain 應先以鏈上的 DOMAIN_SEPARATOR 核對（protocol.ts 的 usdcDomainMatches）。
  */
 export function transferWithAuthorizationTypedData(args: {
@@ -343,7 +343,7 @@ export function checkSessionKeyGrant(
   return { ok: true }
 }
 
-// ── 簽名型別白名單（規劃第 2.3 節）──────────────────────────────────────────
+// ── 簽名型別白名單──────────────────────────────────────────
 
 /**
  * 主控台允許請求錢包簽名的 EIP-712 型別，每個型別對應固定的欄位定義。不在表內的（例如 Permit）一律拒絕。
@@ -364,7 +364,7 @@ export const ALLOWED_TYPED_DATA = {
   AuthQuery: { fields: AUTH_QUERY_TYPES.AuthQuery, domain: 'x402' },
   WithdrawRequest: { fields: WITHDRAW_REQUEST_TYPES.WithdrawRequest, domain: 'x402' },
   ReceiveWithAuthorization: { fields: RECEIVE_WITH_AUTHORIZATION_TYPES.ReceiveWithAuthorization, domain: 'usdc' },
-  // 支出委託（AGENT_MANDATE_PLAN_2026-12 第 3、5.3 節）：只在擁有者的外部錢包簽，內容一律由主控台自己組出，不採用代理服務提供的 typed data
+  // 支出委託：只在擁有者的外部錢包簽，內容一律由主控台自己組出，不採用代理服務提供的 typed data
   //   SpendingMandate、RevokeMandate  domain A（X402）；RevokeMandate 的 types 另含巢狀的 SpendingMandate（欄位必須與規格相同）
   //   AgentPolicy                     domain「Settle402 Agent」（綁定部署鏈與 Vault）
   // DelegateAcceptance 是委派金鑰簽的，主控台不簽它，所以不在白名單內。

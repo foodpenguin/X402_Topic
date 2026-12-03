@@ -41,7 +41,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     error Registry__InvalidBps();                // bps > 10000
     error Registry__HasActiveDisputes(uint256 count);
     error Registry__DisputeWindowOpen(uint256 unlockAt);
-    /// @dev 還有延後中的雙簽質押補償：先由任何人呼叫 Dispute.claimEquivocationCompensation（審計 20261203 第 1 項）
+    /// @dev 還有延後中的雙簽質押補償：先由任何人呼叫 Dispute.claimEquivocationCompensation
     error Registry__PendingCompensation(uint256 count);
     error Registry__NotConfigured();             // vault 或 dispute 尚未設定
 
@@ -122,7 +122,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     }
 
     /// @notice 供應商更新服務資訊
-    /// @dev 冷卻期內或質押低於最低額時不得設為 active（CR-REG-03）
+    /// @dev 冷卻期內或質押低於最低額時不得設為 active
     function updateProvider(
         string calldata endpointUrl,
         bool isActive,
@@ -167,7 +167,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     }
 
     /// @notice 完成解質押，取回剩餘質押
-    /// @dev 三個條件（F3、CR-REG-02）：
+    /// @dev 三個條件：
     ///      1. 冷卻期滿
     ///      2. 沒有進行中爭議
     ///      3. 最後一筆鏈上結算的爭議窗口已過 —— 否則供應商可在使用者能提出爭議之前取走質押

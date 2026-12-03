@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 產生 agent-evidence-v2-vectors.json：委託模式的證據包 v2（Protocol_Spec_v3 §15.2；規劃 AGENT_MANDATE_PLAN_2026-12 §5.4、R4-M-4、AC-9）
+// 產生 agent-evidence-v2-vectors.json：委託模式的證據包 v2（Protocol_Spec_v3 §15.2）
 // 的 RFC 8785（JCS）序列化與雜湊的固定向量。給前端的 frontend/libs/agent-evidence-hash.ts 驗證自己的實作：
 //
 //   bundleHash = keccak256( UTF-8( JCS( 證據包 v2 ) ) )

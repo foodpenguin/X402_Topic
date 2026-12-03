@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 產生 agent-evidence-vectors.json：代管代理服務的證據包（Protocol_Spec_v3 §15「證據包」；規劃 AGENT_APPROVAL_PLAN_2026-12 §6.5、AC-8）
+// 產生 agent-evidence-vectors.json：代管代理服務的證據包（Protocol_Spec_v3 §15「證據包」）
 // 的 RFC 8785（JCS）序列化與雜湊的固定向量。
 //
 //   bundleHash = keccak256( UTF-8( JCS( 證據包 ) ) )

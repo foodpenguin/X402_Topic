@@ -117,7 +117,7 @@ test('classifyAccountCode：EOA、EIP-7702 委派、合約錢包、無法判讀'
   assert.equal(classifyAccountCode('nonsense'), 'unknown')
 })
 
-test('confirmEoa：簽名前在目標鏈上確認；合約錢包與無法判讀（unknown）都不放行（FP-10）', async () => {
+test('confirmEoa：簽名前在目標鏈上確認；合約錢包與無法判讀（unknown）都不放行', async () => {
   const requests = []
   const rpc = (code) => async (args) => {
     requests.push(args)

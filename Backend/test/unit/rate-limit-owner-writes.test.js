@@ -1,6 +1,6 @@
 // test/unit/rate-limit-owner-writes.test.js
 // 出金（POST /user|provider/:address/withdraw）與 Gasless 受理（POST /gasless/deposit、/gasless/burn）的限流：
-// 驗簽之前只以來源 IP 為鍵（延續 G1 對 /auth/macaroon 的修法；TODO §23.1）。
+// 驗簽之前只以來源 IP 為鍵（延續 /auth/macaroon 的做法）。
 //
 // 修正前：中介層以路徑上的 :address（出金）或 body.from（Gasless）這個「宣稱」、尚未驗簽的地址為鍵，
 // 任何人都能用擁有者的地址把他的桶打滿（出金每分鐘 5 次、Gasless 每分鐘 10 次），讓擁有者本人（不同 IP）被 429。

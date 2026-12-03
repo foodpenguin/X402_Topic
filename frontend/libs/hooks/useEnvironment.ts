@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * `GET /meta` 與環境狀態（TASK-FE-A1、A7）。
+ * `GET /meta` 與環境狀態。
  * 預期鏈來自 NEXT_PUBLIC_CHAIN_ID，實際鏈與合約地址來自 Gateway；兩者一致才進入 ready。
  */
 import { useMemo } from 'react'

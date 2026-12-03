@@ -1,5 +1,5 @@
 // test/unit/mandate-loopback.test.js
-// AGENT_LOOPBACK_IP_FACTOR（AGENT_MANDATE_PLAN 第 10 節第 6 點）：只有「本機直接呼叫」（loopback 且沒有 proxy 標頭）的 IP 桶乘上倍數；
+// AGENT_LOOPBACK_IP_FACTOR：只有「本機直接呼叫」（loopback 且沒有 proxy 標頭）的 IP 桶乘上倍數；
 // 其餘來源（含經 Tunnel 轉進來而 req.ip 變成 127.0.0.1 的外部請求）完全不變，所以不給任何外部來源特權。
 
 "use strict";

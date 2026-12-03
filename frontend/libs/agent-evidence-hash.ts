@@ -1,6 +1,5 @@
 /**
- * 代理證據包的 RFC 8785（JCS）序列化與雜湊（Backend/docs/Protocol_Spec_v3.md §15「證據包」；
- * AGENT_APPROVAL_PLAN_2026-12 第 6.5 節、AC-8）。純函式，不含 React 與網路請求。
+ * 代理證據包的 RFC 8785（JCS）序列化與雜湊（Backend/docs/Protocol_Spec_v3.md §15「證據包」）。純函式，不含 React 與網路請求。
  *
  *   bundleHash = keccak256( UTF-8( JCS( 證據包 ) ) )
  *

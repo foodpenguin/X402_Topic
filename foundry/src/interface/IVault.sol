@@ -28,7 +28,7 @@ interface IVault {
         uint256 nonce;
     }
 
-    /// @dev 鏈上逐筆結算紀錄（D13）。postedAt != 0 代表已結算。
+    /// @dev 鏈上逐筆結算紀錄。postedAt != 0 代表已結算。
     struct SettlementRecord {
         address user;
         uint96 amount;
@@ -36,7 +36,7 @@ interface IVault {
         uint64 postedAt;
     }
 
-    /// @dev 已登記的支出委託（AGENT_MANDATE_PLAN §4.1）。打包為 2 個 slot：
+    /// @dev 已登記的支出委託（規格 v3 §5.1）。打包為 2 個 slot：
     ///      slot 0 = owner + validAfter；slot 1 = expiresAt + maxPerLock + totalCap。
     ///      delegate 不存（結算與挑戰都由 delegateMandate[簽名者] 找到 mandateHash）；registerBy 與 salt 只參與雜湊與事件。
     ///      欄位順序一經定案不得更動；新欄位用新型別與新 mapping。
@@ -238,7 +238,7 @@ interface IVault {
         returns (uint8 reason, bytes32 mandateHash, bool exhausted, bool revokedBeyondBound);
     /// @notice Exit 釋放用：這份委託下、結算期限為 settleDeadline 的挑戰是否已確定無法結算
     /// @dev 條件：委託已撤銷而且 settleDeadline > revokedAt + MAX_MACAROON_TTL + REVOKE_GRACE + SETTLEMENT_GRACE + SELF_SETTLE_WINDOW。
-    ///      不含「額度用完」（擁有者可自行用完額度，審計 20261203 第 2 項）。前提：挑戰時已通過 delegatedChallengeView 的 reason 16 檢查。
+    ///      不含「額度用完」（擁有者可自行用完額度）。前提：挑戰時已通過 delegatedChallengeView 的 reason 16 檢查。
     function mandateReleasable(bytes32 mandateHash, uint256 settleDeadline) external view returns (bool);
 
     function REVOKE_GRACE() external view returns (uint256);

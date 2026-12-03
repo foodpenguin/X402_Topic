@@ -9,7 +9,7 @@ import {ExitManager} from "../src/ExitManager.sol";
 import {X402Types} from "../src/lib/X402Types.sol";
 
 /**
- * @dev 支出委託不變量的 handler（AGENT_MANDATE_PLAN §4.7）：對一份委託隨機發動
+ * @dev 支出委託不變量的 handler（規格 v3 §5.1）：對一份委託隨機發動
  *      委派簽名結算（含各種失敗）、擁有者簽名結算、出金與補款、撤銷、時間推進、Exit 挑戰／結算／釋放。
  *      自己是 TestSetup，建構時佈署整套合約。每次動作都核對「這次結算前後的 mandateSpent」與事件。
  */
@@ -216,11 +216,11 @@ contract MandateHandler is MandateHelpers {
 
 /**
  * @title MandateInvariantTest
- * @dev 支出委託的鏈上不變量（AC-1、AC-3）：
+ * @dev 支出委託的鏈上不變量：
  *   M1 mandateSpent ≤ totalCap（任何 calldata、任何時間順序都不超過）
  *   M2 mandateSpent == 所有成功的委派結算毛額總和；失敗與擁有者簽的結算不動它
  *   M3 DelegatedSettlementApplied.spentAfter 嚴格遞增且等於寫入後的 mandateSpent（handler 逐筆核對，違反計入 violations）
- *   M4 Exit：整體保留額等於仍有效的委派挑戰 cap 之和；仍有效的挑戰保留全額 maxCap（不少保留，審計 20261203 第 3 項）；
+ *   M4 Exit：整體保留額等於仍有效的委派挑戰 cap 之和；仍有效的挑戰保留全額 maxCap（不少保留）；
  *      已釋放的挑戰必定已結算、已過結算期限、或委託已撤銷且超出撤銷界線（額度用完不釋放，第 2 項）
  *   M5 償付：Vault 持有的 USDC == Σ 帳戶餘額 + 國庫 + 保證金
  */
