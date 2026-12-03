@@ -1,5 +1,5 @@
 // src/workers/settlementTx.js
-// SettlementTx 資料列與共用的在途紀錄（規格 v3 §17.1）之間的轉換，以及結算代送比較後寫入的條件與內容（第四輪審查 U-10）。
+// SettlementTx 資料列與共用的在途紀錄（規格 v3 §17.1）之間的轉換，以及結算代送比較後寫入的條件與內容。
 // 純函式：不讀寫資料庫、不呼叫 RPC、不讀時鐘。src/workers/settlementPoster.js 以它們組出 Prisma 的 where／data；
 // 單元測試（test/unit/settlement-tx.test.js）直接驗證，不需要資料庫。
 
@@ -15,8 +15,8 @@ const stateObject = (stx) => (stx.txState && typeof stx.txState === "object" && 
 
 /**
  * 需要由項目補上結算期限的列：txState 沒有 settleBy。新列建立時一定帶 settleBy（sendBatch），所以只會是舊列：
- * 第三輪審查之前寫入、還沒有 txState 的，或被第四輪的程式存回過、有 versions 但沒有 settleBy 的。
- * 只看有沒有 versions 會漏掉後者，它們永遠不會被放棄，Gateway 在它結案前不送新批次（審查第五輪後的第 1 項）。
+ * 較早版本寫入、還沒有 txState 的，或被中間版本的程式存回過、有 versions 但沒有 settleBy 的。
+ * 只看有沒有 versions 會漏掉後者，它們永遠不會被放棄，Gateway 在它結案前不送新批次。
  */
 function isLegacy(stx) {
   const st = stateObject(stx);
@@ -25,11 +25,11 @@ function isLegacy(stx) {
 
 /**
  * 資料列 → 在途紀錄。_rev 是比較後寫入用的 txRev。
- * 第三輪審查之前寫入的列沒有 txState：由 txHash／rawTx（第一版）與 replacements（重簽的版本）組出，
+ * 較早版本寫入的列沒有 txState：由 txHash／rawTx（第一版）與 replacements（重簽的版本）組出，
  * 舊版本上的 status 標記（underpriced）不再使用（規則 2）。這些列沒有逐次的廣播結果，也沒有 settleBy：
  *   - legacySettleBy（項目中最早的結算期限，由呼叫端從 ticket 的 settleDeadline 算出）可知時，第一版視為「可能已被接受」
- *    （見 legacyBroadcasts）：期限之前不放棄（第四輪審查 U-2），期限過後依規則放棄；
- *   - 算不出來（null）時視為從未被接受，讓「連續被拒 N 次」的規則可以生效（第五輪審查 V-4：否則永遠不放棄，
+ *    （見 legacyBroadcasts）：期限之前不放棄，期限過後依規則放棄；
+ *   - 算不出來（null）時視為從未被接受，讓「連續被拒 N 次」的規則可以生效（否則永遠不放棄，
  *     這筆在途期間 Gateway 不送新批次，所有供應商的結算都停住）。呼叫端另外發出告警。
  * 第一次保存後 txState 帶有 versions、settleBy（補不上時為 null）與 legacyChecked，之後不再需要 legacySettleBy。
  */
@@ -50,8 +50,8 @@ function recordOf(stx, { legacySettleBy = null } = {}) {
       ...replacements.map((r) => versionFromRaw(r.rawTx, Date.parse(r.signedAt) || created)),
     ];
   } else if (legacy) {
-    // 被第四輪存回過的舊列：versions 已在，期限沒有。補得上就用；補不上時與上面相同，視為從未被接受
-    //（第四輪寫入的「被接受」紀錄可能沒有 legacy 標記，所以移除所有被接受的紀錄，而不是只移除有標記的）
+    // 被中間版本存回過的舊列：versions 已在，期限沒有。補得上就用；補不上時與上面相同，視為從未被接受
+    //（中間版本寫入的「被接受」紀錄可能沒有 legacy 標記，所以移除所有被接受的紀錄，而不是只移除有標記的）
     settleBy = legacySettleBy;
     if (settleBy == null) versions = versions.map((v) => ({ ...v, broadcasts: (v.broadcasts || []).filter((b) => !txpool.ACCEPTED_LIKE.has(b.result)) }));
   }

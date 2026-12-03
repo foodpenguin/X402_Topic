@@ -14,7 +14,7 @@ import { t, tn } from '@/libs/i18n'
  *   本機沒有紀錄時（換了瀏覽器或裝置），自動顯示入金紀錄中最新一筆 24 小時內、尚未完成的入金；Gateway 上有進行中的
  *   免 gas 代送時切到免 gas 並接續，避免使用者看不到進度而再簽一次（libs/resume.ts；2026-12-02 真人測試 2.5）。
  * - Gateway 沒有代送入帳交易時，使用者可取得 Circle 的證明後自行送出（selfSettle）。
- *   Gateway 停機時也可以（FIX_PLAN FP-3、N-8）：入金紀錄拿不到就用本機（localStorage）保存的雜湊，或手動輸入來源鏈的雜湊；
+ *   Gateway 停機時也可以：入金紀錄拿不到就用本機（localStorage）保存的雜湊，或手動輸入來源鏈的雜湊；
  *   跨鏈設定（Solver、來源 domain、Circle 證明服務）改用建置時釘選的值。Circle 的服務無法從瀏覽器存取時，
  *   畫面另列指令列的做法。
  * - 有釘選部署位址時，Gateway 回報的 Solver 與來源鏈設定必須與釘選值一致，否則停用入金。
@@ -22,7 +22,7 @@ import { t, tn } from '@/libs/i18n'
  *   所選的來源鏈決定錢包切換的鏈、approve／燒毀的合約與 USDC、報價與登記帶的 sourceChainId、免 gas 與 Zap 用的那一筆設定。
  *   每條來源鏈各自核對（Gateway 回報的狀態、Circle 位址、釘選值），不符的只停用那一條；釘選中沒有的來源鏈不提供。
  *   換來源鏈時清掉與鏈有關的輸入（免 gas 與 Zap 表單以來源鏈為 key 重新掛載）；已送出的交易依它自己的來源鏈追蹤。
- * - 送出任何交易前，在要簽名的那條鏈上確認錢包是 EOA（D12、FP-10）。
+ * - 送出任何交易前，在要簽名的那條鏈上確認錢包是 EOA。
  *
  * 付款方式有三種，都是同一筆 CCTP 入金，共用下面的進度、入金紀錄與自行入帳的退路：
  *   錢包燒毀   使用者送出 depositForBurnWithHook，自付來源鏈的 gas（本檔）
@@ -270,7 +270,7 @@ export default function CrossChainDeposit() {
   const wallet = useActiveWallet()
   const queryClient = useQueryClient()
   const scope = envResult.environment.status === 'ready' ? envResult.environment.scope : null
-  // 進行中的入金以「部署」為範圍保存；Gateway 停機但有釘選時仍讀得到（N-8）
+  // 進行中的入金以「部署」為範圍保存；Gateway 停機但有釘選時仍讀得到
   const chainScope = chainDeployment(envResult.environment)?.scope ?? null
   // Gateway 停機或與釘選的部署不符：只能走自行入帳
   const gatewayUnusable = chainDeployment(envResult.environment)?.offline ?? false
@@ -425,7 +425,7 @@ export default function CrossChainDeposit() {
       // 錢包實際所在的鏈必須是來源鏈；否則不送任何交易
       const walletChainId = await publicClient.getChainId()
       if (walletChainId !== source.chainId) throw new Error(text.stepSwitching(chainDisplayName(source.chainId)))
-      // 合約錢包的程式碼逐鏈部署：在來源鏈上確認是 EOA 才送交易（FP-10）
+      // 合約錢包的程式碼逐鏈部署：在來源鏈上確認是 EOA 才送交易
       if (!wallet.isEmbedded) await confirmEoa((args) => provider.request(args), account)
 
       setFlow({ step: 'checking' })
@@ -591,7 +591,7 @@ export default function CrossChainDeposit() {
   })
   useEffect(() => setSelfSettle({ state: 'idle' }), [trackedId])
 
-  // 要自行入帳的來源鏈交易：手動輸入 → Gateway 的入金紀錄 → 本頁剛送出的 → 本機（localStorage）保存的（N-8）
+  // 要自行入帳的來源鏈交易：手動輸入 → Gateway 的入金紀錄 → 本頁剛送出的 → 本機（localStorage）保存的
   const [manualTxHash, setManualTxHash] = useState('')
   const txChoice = selfSettleTxHash({
     manual: manualTxHash,
@@ -665,7 +665,7 @@ export default function CrossChainDeposit() {
       if ((await publicClient.getChainId()) !== settleSource.destinationChainId) {
         throw new Error(text.stepSwitching(chainDisplayName(settleSource.destinationChainId)))
       }
-      // 簽名前在目標鏈確認是 EOA（FP-10）
+      // 簽名前在目標鏈確認是 EOA
       if (!wallet.isEmbedded) await confirmEoa((args) => provider.request(args), address)
       const walletClient = createWalletClient({ account: address as `0x${string}`, chain: settleChain, transport })
       const hash = await walletClient.writeContract({

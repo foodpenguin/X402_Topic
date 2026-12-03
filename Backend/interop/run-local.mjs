@@ -1,5 +1,5 @@
 // Backend/interop/run-local.mjs
-// 與官方 x402 SDK 的互通驗證（D23；TODO §21 X4-06）：本機 anvil ＋ PostgreSQL ＋ Redis ＋ 本專案的 Gateway（沒有 mock）。
+// 與官方 x402 SDK 的互通驗證：本機 anvil ＋ PostgreSQL ＋ Redis ＋ 本專案的 Gateway（沒有 mock）。
 //
 //   I1  官方 @x402/fetch 客戶端 → 本專案的供應商（examples/provider-server，exact 的 facilitator 是本專案 Gateway）
 //   I2  本專案的代理（sdk/agent 的 payExact） → 官方 @x402/express 服務（facilitator 是本專案 Gateway 的 /v1/x402）

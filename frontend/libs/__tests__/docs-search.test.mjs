@@ -7,7 +7,7 @@ const entries = [
   { href: '/docs/whitepaper#exit', page: '協議說明', section: 'Exit', text: 'Exit 讓使用者與供應商不經 Gateway 簽名就能取回資金：發起時申報金額，等待挑戰期後自行領取。', order: 2005 },
   { href: '/docs/whitepaper#dispute', page: '協議說明', section: '爭議', text: '只能對鏈上已存在的逐筆結算開爭議，時限為上鏈後 72 小時。保證金為 0.1 USDC 與爭議金額 10% 之中較大者。', order: 2004 },
   { href: '/docs/api#errors', page: 'API 參考', section: '錯誤碼', text: 'EXCEEDS_ONCHAIN_BALANCE 表示金額超過鏈上已結算的餘額。', order: 3003 },
-  { href: '/docs/privacy#why', page: '隱私說明', section: '為什麼不加認證', text: '讀取端點維持公開是設計決定（D18）。', order: 5006 },
+  { href: '/docs/privacy#why', page: '隱私說明', section: '為什麼不加認證', text: '讀取端點維持公開是設計決定。', order: 5006 },
 ]
 
 test('查詢以空白分詞、不分大小寫；空白查詢沒有結果', () => {

@@ -5,8 +5,8 @@ import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/Doc
 import SettlementTimeline from '@/js/components/docs/SettlementTimeline'
 
 /**
- * 協議說明。依據：Backend/docs/Protocol_Spec_v3.md（§1～§17）、Provider_Guide_v3.md、AGENTS.md（D1～D22）、
- * Backend/examples/agent-mcp/README.md（AI 代理一節）。
+ * 協議說明。依據：Backend/docs/Protocol_Spec_v3.md（§1～§18）、Backend/README.md、
+ * Backend/agent-service/README.md 與 Backend/sdk/agent（AI 代理一節）。
  * 規則有變更時以 Protocol_Spec_v3.md 為準並同步本頁。
  */
 export default function WhitepaperPage() {
@@ -116,18 +116,20 @@ export default function WhitepaperPage() {
         </DocSection>
 
         <DocSection id="agent" title={t("AI 代理")}>
-          <p>{t("協議不區分人與代理：代理就是一個一般帳戶（EOA），在 Vault 有自己的餘額，自己簽圈存授權與每次呼叫的 Voucher。協議也沒有「擁有者與代理」的鏈上關係；代理最多能花掉的，是它在 Vault 的餘額加上預算政策允許的自動補充。")}</p>
+          <p>{t("協議不區分人與代理：付款的帳戶都是一般帳戶（EOA），餘額放在 Vault。代理有兩種做法，差別在誰持有私鑰、誰簽付款授權。")}</p>
           <DocTable
-            head={[t("參考實作"), t("給誰用"), t("做什麼")]}
+            head={[t("做法"), t("給誰用"), t("付款怎麼授權")]}
             rows={[
-              [t("無頭代理 SDK"), t("自己寫程式的代理"), t("從鏈上找供應商、詢價、圈存、呼叫、核對供應商簽的票根；餘額不足時依政策補充")],
-              [t("MCP server"), t("Claude、opencode 這類 LLM 代理"), t("把上面的功能包成 8 個工具；預算上限由程式強制，LLM 不能放寬；沒有出金、轉帳或匯出金鑰的工具")],
-              [t("「代理錢包」頁"), t("代理的擁有者"), t("登記代理地址（只存在這個瀏覽器）、查看每個代理的餘額與活動、用自己的錢包替代理入金、產生預算政策檔")],
+              [t("無頭代理 SDK（Backend/sdk/agent）"), t("自己寫程式的代理"), t("代理持有自己的私鑰，自己簽圈存授權與每次呼叫的 Voucher；從鏈上找供應商、詢價、圈存、呼叫、核對供應商簽的票根，餘額不足時依預算政策補充")],
+              [t("Claude 代理（Backend/agent-service）"), t("Claude（claude.ai、Claude Desktop、Claude Code）"), t("營運方代管的 MCP server，服務不持有你的私鑰：Claude 提出付款請求，你在主控台用錢包簽名核准；也可以設定支出委託，讓它在額度內自行付款")],
             ]}
           />
-          <p>{t("代理的私鑰只在代理執行的那台機器上，不經過網站或 Gateway。鏈上結算不核對 Voucher，供應商最多可以回報到每張憑證的圈存上限，所以 MCP server 的每日上限限制的是「當天開出的所有憑證的圈存總額」，而不是已付金額；既有憑證被供應商拒絕、需要換新時也計入。")}</p>
-          <p>{t("要停用代理：停掉它的程序。要收回資金：在代理的機器上用命令列申請出金（款項只會付到代理自己的地址），再轉回擁有者。網站無法替你強制預算上限，也無法撤銷代理。")}</p>
-          <p className="text-sm text-text-muted">{t("MCP server 與代理錢包頁已在本機以真實的 Gateway、合約與示範供應商測試；尚未在測試網使用，替代理入金的網頁流程也還沒以真實錢包實測。")}</p>
+          <p>
+            <span className="font-medium text-ink">{t("Claude 代理：")}</span>{t("在主控台的「Claude 代理」頁以錢包登入，把連接器網址加到 Claude，並在授權頁同意連線。Claude 呼叫付費服務時，請求會出現在「待簽付款」頁，顯示供應商、價格與圈存上限；你簽名後才付款。預設的憑證只用一次，圈存上限等於單次價格。常用的收款對象可以加進白名單，核准時就不用再勾選確認。")}</p>
+          <p>
+            <span className="font-medium text-ink">{t("自主付款：")}</span>{t("想讓 Claude 不用逐筆簽名，可以用外部錢包（Email 登入的錢包不行）簽一份支出委託，由合約強制單張上限、總額與期限，再簽一份政策限定可付的供應商與單價，並把某個連線設為自主。服務會另外持有一把只能開新憑證的委派金鑰；不符合條件時退回逐筆簽名，exact 付款永遠要逐筆簽名。")}</p>
+          <p>{t("要停用：在「Claude 代理」頁關閉連線的自主付款、撤銷連線，或撤銷委託。撤銷委託發生在鏈上，撤銷前已簽發而仍在期限內的憑證之後仍會結算。服務停機時，可以用自己的錢包撤銷，或匯出簽好的撤銷交給任何人送出。")}</p>
+          <p className="text-sm text-text-muted">{t("委派金鑰加密存放在營運方的資料庫，主機被入侵時可能被取走，最壞損失是委託的總額。無頭代理的預算上限是程式的設定，不是鏈上限制。鏈上結算不核對 Voucher，供應商最多可以回報到每張憑證的圈存上限，所以實際上限是圈存上限與委託額度，而不是已付金額。以上以後端與合約的自動測試驗證；以真實的 Claude 與錢包走完整流程前，請先在測試網以小額確認。")}</p>
         </DocSection>
 
         <DocSection id="provider" title={t("供應商整合")}>
@@ -139,7 +141,7 @@ export default function WhitepaperPage() {
             <li>{tn("Gateway 不可用時，以保存的證據自行結算：在本網站的「結算證據」頁讀入證據檔，或使用 {0}。到期後 2 小時內需要結算附署，之後的 2 小時不需要；再晚就不能結算。", <Code>Backend/scripts/provider-settle.js</Code>)}</li>
           </ol>
           <p>
-            {t("Gateway 對每個供應商設有曝險上限（尚未上鏈的應收不超過質押的倍數），這是風控而非鏈上保證。 期限內始終無法上鏈的款項由供應商承擔（D22）。")}</p>
+            {t("Gateway 對每個供應商設有曝險上限（尚未上鏈的應收不超過質押的倍數），這是風控而非鏈上保證。 期限內始終無法上鏈的款項由供應商承擔。")}</p>
         </DocSection>
 
         <DocSection id="trust" title={t("信任假設")}>

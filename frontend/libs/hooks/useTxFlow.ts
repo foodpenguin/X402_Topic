@@ -2,12 +2,12 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 多步驟資金操作的共用流程（版面圖鑑 P09 步驟精靈）。
+ * 多步驟資金操作的共用流程（步驟精靈）。
  *
  * - 每一步明確標示「等待中／進行中／完成／失敗／略過」，前一步完成不代表後一步完成：
- *   「錢包已簽名」「交易已確認」「Gateway 帳本已同步」是三件不同的事（AGENTS.md 前端規則）。
+ *   「錢包已簽名」「交易已確認」「Gateway 帳本已同步」是三件不同的事（前端必須分開呈現）。
  * - 同一時間只執行一個流程；重複按下不會送出第二次。
- * - 錢包操作前確認：已連線、不是唯讀檢視、本階段只支援 EOA（D12）、錢包在正確的鏈上（必要時請錢包切換）。
+ * - 錢包操作前確認：已連線、不是唯讀檢視、本階段只支援 EOA、錢包在正確的鏈上（必要時請錢包切換）。
  */
 import { useCallback, useRef, useState } from 'react'
 import { createPublicClient, createWalletClient, custom, type Chain, type PublicClient, type WalletClient } from 'viem'
@@ -120,7 +120,7 @@ export interface WalletSession {
 
 /**
  * 取得可送交易的錢包。呼叫時才請錢包切換網路（使用者按下按鈕之後），不在載入頁面時打擾。
- * 切到目標鏈之後、任何簽名之前，在那條鏈上確認錢包是 EOA（D12、FP-10）：頁面上的 accountKind
+ * 切到目標鏈之後、任何簽名之前，在那條鏈上確認錢包是 EOA：頁面上的 accountKind
  * 只在錢包已在預期鏈上時才查，切鏈前是 unknown；這裡不採信 unknown，查不到也不放行。
  */
 export function useWalletSession() {
@@ -129,7 +129,7 @@ export function useWalletSession() {
     async (chainId: number): Promise<WalletSession> => {
       if (wallet.status !== 'connected' || !wallet.address) throw new FlowError(t("請先連接錢包。"))
       if (wallet.accountKind === 'contract') {
-        throw new FlowError(t("此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名（D12）。"))
+        throw new FlowError(t("此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名。"))
       }
       const chain = getKnownChain(chainId)
       if (!chain) throw new FlowError(t("前端沒有 {0} 的鏈設定，無法送出交易。", chainDisplayName(chainId)))

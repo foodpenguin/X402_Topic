@@ -3,7 +3,7 @@ import { t } from '@/libs/i18n'
 
 /**
  * 頁面上方的帳戶列：顯示正在檢視哪個地址（錢包或唯讀），並可切換為唯讀檢視其他地址。
- * 唯讀檢視只讀取公開資料（D18），不提供任何需要簽名的操作。
+ * 唯讀檢視只讀取公開資料，不提供任何需要簽名的操作。
  */
 import { useState, type FormEvent } from 'react'
 import { Eye, Search, X } from 'lucide-react'

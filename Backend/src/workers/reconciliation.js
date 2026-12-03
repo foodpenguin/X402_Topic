@@ -1,12 +1,12 @@
 // src/workers/reconciliation.js
-// 三方對帳：鏈上 ↔ PostgreSQL 帳本 ↔ Redis 投影（D8；TASK-BE-12）
+// 三方對帳：鏈上 ↔ PostgreSQL 帳本 ↔ Redis 投影
 //
 // 對帳式（規格 v3 §7）：Indexer 已掃描到區塊 B 時，
 //   Vault.getUserBalance(addr, B) = AVAILABLE + LOCKED + SPENT_UNPOSTED + WITHDRAW_PENDING
 // 鏈下操作（圈存、回報、到期、出金簽發、回收）只在桶之間搬移，不改變右式；只有鏈上事件會改變它。
 // 因此以同一個 PG 快照讀取 scannedBlock 與帳戶列，再查詢鏈上在該區塊的餘額，即可逐帳戶比對。
 //
-// 快照必須恰好對應 scannedBlock（FIX_PLAN B-8）：Indexer 逐事件提交、整輪結束才推進 scannedBlock，
+// 快照必須恰好對應 scannedBlock：Indexer 逐事件提交、整輪結束才推進 scannedBlock，
 // 一輪的中途帳本已含 scannedBlock 之後的事件。所以在同一個 REPEATABLE READ 快照裡同時讀 scannedBlock（S）
 // 與已套用事件的最高區塊（M）：M > S 代表 Indexer 正在一輪的中途，這一輪不比對鏈上餘額（不會誤報）。
 // （不用 advisory lock：Indexer 經連線池執行，每個事件各自一筆交易，session 鎖可能取得與釋放在不同的連線上。）
@@ -14,7 +14,7 @@
 // 處理方式：
 //   - Redis 與 PG 不一致 → 以 PG 重寫 Redis（Redis 是投影，可安全覆寫）。
 //   - 鏈上與 PG 不一致 → 不自動調整帳本（金額差異必須由人查明來源），但「帳本高於鏈上」的帳戶寫入
-//     ReconciliationHold，在解除前停止該帳戶的簽發與出金（FIX_PLAN BP-1）；之後一次比對一致即解除。
+//     ReconciliationHold，在解除前停止該帳戶的簽發與出金；之後一次比對一致即解除。
 //     「帳本低於鏈上」只告警（風險在使用者自己）。無法讀取鏈上餘額時以帳戶 '*' 暫停全部（決策 D-h）。
 //   - 有死信的帳戶另外標示為缺口（差異是預期的），不計入不一致，也不改變它的暫停狀態。
 //   - 每一輪的結果寫入 ReconciliationRun，/admin/metrics 由此讀取（BP-2）。

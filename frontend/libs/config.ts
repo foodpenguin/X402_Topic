@@ -1,10 +1,10 @@
 import { lazy, t } from '@/libs/i18n'
 /**
- * 前端環境設定（TASK-FE-A1）。
+ * 前端環境設定。
  *
  * - 只讀取公開環境變數（NEXT_PUBLIC_*）；這些值會被打包進瀏覽器程式，不可放任何秘密。
  *   Privy App ID 屬於公開識別碼，不是金鑰；Privy App Secret 絕不可出現在前端。
- * - 合約地址可由部署者在建置時以 NEXT_PUBLIC_DEPLOYMENT 釘選（FIX_PLAN FP-2、F-2、N-11）。
+ * - 合約地址可由部署者在建置時以 NEXT_PUBLIC_DEPLOYMENT 釘選。
  *   有釘選時，`GET /meta` 回報的地址必須與釘選值完全一致，否則停止所有寫入操作；Gateway 停機時，
  *   Exit、續送已保存的出金憑證與爭議的鏈上操作改用釘選位址與公開 RPC。
  *   沒有釘選時，合約地址信任 `GET /meta`（畫面會揭露這個前提，見 libs/environment.ts）。
@@ -12,7 +12,7 @@ import { lazy, t } from '@/libs/i18n'
  */
 
 export const DEFAULT_API_BASE_URL = 'http://localhost:3001/v1'
-/** D7：當前測試網為 Base Sepolia。本機驗收用 anvil 時以 NEXT_PUBLIC_CHAIN_ID=31337 覆寫。 */
+/** 當前測試網為 Base Sepolia。本機驗收用 anvil 時以 NEXT_PUBLIC_CHAIN_ID=31337 覆寫。 */
 export const DEFAULT_CHAIN_ID = 84532
 
 export type ConfigIssueLevel = 'error' | 'warning'
@@ -30,6 +30,8 @@ export interface RawEnv {
   privyAppId?: string | undefined
   /** NEXT_PUBLIC_DEPLOYMENT（JSON） */
   deployment?: string | undefined
+  /** NEXT_PUBLIC_AGENT_SERVICE_URL：代管的代理服務（Backend/agent-service）的 origin */
+  agentServiceUrl?: string | undefined
 }
 
 /** 一條跨鏈入金來源鏈的釘選值；值取自 foundry/deployments/{來源鏈}.source-router.json 與 {chainId}.crosschain.json。 */
@@ -93,6 +95,8 @@ export interface AppConfig {
   privyAppId: string | null
   /** 建置時釘選的部署位址；未設定為 null（合約地址信任 `GET /meta`） */
   deployment: PinnedDeployment | null
+  /** 代管的代理服務的 origin（不含結尾斜線）；未設定或無效為 null，代理頁面顯示「未啟用」 */
+  agentServiceUrl: string | null
   issues: ConfigIssue[]
 }
 
@@ -278,6 +282,34 @@ export function parseDeploymentPin(
   }
 }
 
+/**
+ * 解析 NEXT_PUBLIC_AGENT_SERVICE_URL（代理服務的 origin，例如 https://agent.example.com）。
+ * 未設定回傳 null 且沒有 issue（功能未啟用不是錯誤）；格式不合時回傳 null 與一則警告，不阻擋其他功能。
+ * 只接受 https；http 只限 localhost／127.0.0.1（本機開發）。不可帶帳號密碼、查詢字串或錨點；結尾的斜線會去掉。
+ * 路徑只允許空或 "/"：端點（/console/*、/mcp）都在 origin 之下，帶路徑代表設定寫錯。
+ */
+export function parseAgentServiceUrl(text: string | undefined): { url: string | null; issues: ConfigIssue[] } {
+  const raw = clean(text)
+  if (raw === '') return { url: null, issues: [] }
+  const key = 'NEXT_PUBLIC_AGENT_SERVICE_URL'
+  const bad = (message: string) => ({ url: null, issues: [{ level: 'warning' as const, key, message: `${key} ${message}` }] })
+  let parsed: URL | null = null
+  try {
+    parsed = new URL(raw)
+  } catch {
+    parsed = null
+  }
+  if (!parsed) return bad(t("不是合法的網址，代理服務未啟用。"))
+  const local = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'
+  if (!(parsed.protocol === 'https:' || (local && parsed.protocol === 'http:'))) {
+    return bad(t("必須是 https 網址（只有 localhost 可以用 http），代理服務未啟用。"))
+  }
+  if (parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '' || (parsed.pathname !== '/' && parsed.pathname !== '')) {
+    return bad(t("只能是 origin（例如 https://agent.example.com），不可含帳號密碼、路徑、查詢字串或錨點；代理服務未啟用。"))
+  }
+  return { url: parsed.origin, issues: [] }
+}
+
 export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }): AppConfig {
   const issues: ConfigIssue[] = []
 
@@ -369,6 +401,10 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
   const pin = parseDeploymentPin(raw.deployment, expectedChainId)
   issues.push(...pin.issues)
 
+  // ── 代理服務 ─────────────────────────────────────────────────────────────
+  const agentService = parseAgentServiceUrl(raw.agentServiceUrl)
+  issues.push(...agentService.issues)
+
   return {
     apiBaseUrl,
     apiBaseUrlIsDefault,
@@ -376,6 +412,7 @@ export function parseAppConfig(raw: RawEnv, options: { isProduction: boolean }):
     expectedChainIdIsDefault,
     privyAppId,
     deployment: pin.deployment,
+    agentServiceUrl: agentService.url,
     issues,
   }
 }
@@ -396,6 +433,7 @@ export const appConfig: AppConfig = lazy(() =>
       chainId: process.env.NEXT_PUBLIC_CHAIN_ID,
       privyAppId: process.env.NEXT_PUBLIC_PRIVY_APP_ID,
       deployment: process.env.NEXT_PUBLIC_DEPLOYMENT,
+      agentServiceUrl: process.env.NEXT_PUBLIC_AGENT_SERVICE_URL,
     },
     { isProduction: process.env.NODE_ENV === 'production' }
   )

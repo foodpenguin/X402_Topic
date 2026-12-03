@@ -1,5 +1,5 @@
 // src/x402/exact.js
-// x402 標準 `exact` scheme 的 facilitator（D23；對照 coinbase/x402 specs/schemes/exact/scheme_exact_evm.md，
+// x402 標準 `exact` scheme 的 facilitator（對照 coinbase/x402 specs/schemes/exact/scheme_exact_evm.md，
 // assetTransferMethod = eip3009，2026-11-19 查閱）。
 //
 // 流程：資源伺服器把客戶端的 PaymentPayload 與自己的 PaymentRequirements 交給 /x402/verify、/x402/settle。
@@ -10,14 +10,14 @@
 //
 // 安全性：
 //   - 款項由 USDC 合約依付款人的簽名直接轉給 `to`（= payTo）。代送者不能改金額或收款方，也沒有任何 Vault 角色
-//     （不使用 PaymentGateway，ROLE_PAYMENT_GATEWAY 仍不授予；D10）。
+//     （ROLE_PAYMENT_GATEWAY 仍不授予）。
 //   - 一份授權只換一次交付（x402 的語意）：同一份授權在鏈上只能使用一次（EIP-3009 nonce），本服務也只讓
 //     「建立那一列」的那次 settle 回報結果（唯一鍵 (chainId, kind, account, authNonce)）；之後以同一份授權
 //     呼叫 settle 一律回 duplicate_settlement，verify 也回 authorization_used。並行送出同一份授權的多個請求，
 //     最多只有一個能拿到 success。結算逾時（settlement_pending／settlement_queued）時客戶端拿不到內容，
 //     要取得內容必須簽一份新的授權（與官方 x402 相同；交易稍後確認時這筆款項已付出，這是 authorization flow 的取捨）。
 //   - Gateway 不收手續費，所以以單筆金額上下限、付款人與 IP 的限流、每日筆數預算與 gas 價格上限限制濫用。
-//   - 只支援 EOA 簽名（D12）；只收部署鏈的 USDC（D9）。
+//   - 只支援 EOA 簽名；只收部署鏈的 USDC。
 //   - 鏈上讀取失敗一律回「無法驗證」，不當成通過（fail-closed）。
 //
 // 帳本原則不變：exact 的款項不經過 Vault，本模組不寫 Account／LedgerOp。

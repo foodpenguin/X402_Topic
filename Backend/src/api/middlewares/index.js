@@ -18,6 +18,20 @@ const { redactUrls } = require("../../../sdk/common/redact");
 const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
 const ALLOWED_HEADERS = "Content-Type, X-Request-Id, X-Auth-Account, X-Auth-Timestamp, X-Auth-Signature";
 
+/**
+ * 這個請求是不是「本機行程直接呼叫」（代理服務從同一台主機的 loopback 呼叫 Gateway）：
+ * 來源 IP 是 loopback，而且沒有任何 proxy 轉送標頭（X-Forwarded-For、Forwarded、CF-Connecting-IP）。
+ * 經 Cloudflare Tunnel 或其他反向代理轉進來的外部請求，即使 TRUST_PROXY 沒設定而讓 req.ip 變成 127.0.0.1，也一定帶這些標頭，所以不算；
+ * 外部請求自己加標頭只會讓自己不被算作本機，不會取得特權。這個判斷只用在 AGENT_LOOPBACK_IP_FACTOR（見 config.agent）。
+ */
+function isLocalDirect(req) {
+  const ip = req.ip || "";
+  const loopback = ip === "::1" || ip === "127.0.0.1" || /^::ffff:127\.\d+\.\d+\.\d+$/i.test(ip) || /^127\.\d+\.\d+\.\d+$/.test(ip);
+  if (!loopback) return false;
+  const header = (name) => (typeof req.get === "function" ? req.get(name) : undefined);
+  return !header("X-Forwarded-For") && !header("Forwarded") && !header("CF-Connecting-IP");
+}
+
 /** 為每個請求附上追蹤 ID */
 function requestId(req, res, next) {
   const given = req.get("X-Request-Id");
@@ -74,10 +88,18 @@ function errorHandler(err, req, res, _next) {
  * 速率限制（Redis 固定窗口）
  *
  * 鍵：有合法地址時同時以地址與來源 IP（較高的總量上限）限流；否則只用來源 IP。
- * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束。
- * 需要簽名的寫入端點在驗簽之後另以已驗證的地址限流一次（redis.rateLimiter.assertVerified；BP-5）。
+ * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束；
+ * 反過來，任何人只要知道某個地址，就能用那個地址把它的桶打滿，讓本人被擋。所以「擁有者自己要用的寫入端點」
+ * 不應以宣稱的地址為鍵：改用 { keyExtractor: () => null, ipFactor }，驗簽前只以來源 IP 限流，
+ * 驗簽之後在服務層改以簽名者本人限流（redis.rateLimiter.assertVerified；BP-5），例如 /auth/macaroon。
+ * 選項：
+ *   keyExtractor  取得限流用的地址；回傳 null 表示不看地址、只用來源 IP。
+ *   ipFactor      只用來源 IP 時，該 IP 桶的上限倍數（預設 1；地址桶已不存在時，用它維持單一 IP 的總量上限）。
+ * 本機直接呼叫（isLocalDirect：loopback 且沒有 proxy 標頭，即同一台主機上的代理服務）的 IP 桶再乘上 AGENT_LOOPBACK_IP_FACTOR（預設 1，即關閉；見 config.agent）：
+ * 所有租戶的代理服務請求都落在同一個 ip:127.0.0.1 桶。其餘來源不變，所以不給任何外部來源特權（與「無須許可」不衝突）；
+ * 真正限制濫用的是驗簽後以簽名者（每份委託一把委派金鑰）為鍵的桶與 Gateway 政策的每小時簽發張數，不是 IP 桶。
  * IP 取自 req.ip —— 只有設定 TRUST_PROXY 時才會採信 X-Forwarded-For。
- * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 503，避免在沒有濫用防護下簽發。
+ * Redis 不可用時：讀取端點放行（Redis 不是任何資金判斷的依據）；寫入端點回 REDIS_UNAVAILABLE（HTTP 500），避免在沒有濫用防護下簽發。
  */
 function rateLimit(routeId, options = {}) {
   return async (req, res, next) => {
@@ -88,12 +110,13 @@ function rateLimit(routeId, options = {}) {
           ? options.keyExtractor(req)
           : req.params?.address || req.body?.userAddress || req.body?.lockAuthorization?.user || null;
       const ipKey = `ip:${req.ip || "unknown"}`;
+      const local = isLocalDirect(req) ? config.agent.loopbackIpFactor : 1;
       if (addr && ethers.isAddress(addr)) {
         // 請求中的地址未經簽名驗證，換一個地址就換一個桶：同時套用來源 IP 的總量上限
-        const ip = await redis.rateLimiter.checkLimit(routeId, ipKey, redis.rateLimiter.IP_FACTOR);
+        const ip = await redis.rateLimiter.checkLimit(routeId, ipKey, redis.rateLimiter.IP_FACTOR * local);
         result = ip.allowed ? await redis.rateLimiter.checkLimit(routeId, addr) : ip;
       } else {
-        result = await redis.rateLimiter.checkLimit(routeId, ipKey);
+        result = await redis.rateLimiter.checkLimit(routeId, ipKey, (options.ipFactor || 1) * local);
       }
     } catch (e) {
       console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: redactUrls(e.message) }));
@@ -172,6 +195,7 @@ function asyncRoute(fn) {
 }
 
 module.exports = {
+  isLocalDirect,
   requestId,
   cors,
   errorHandler,

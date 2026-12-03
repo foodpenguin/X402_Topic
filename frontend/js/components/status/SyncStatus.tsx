@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 資料同步狀態（TASK-FE-A7）。資料來自 `GET /meta` 的 indexer 欄位。
+ * 資料同步狀態。資料來自 `GET /meta` 的 indexer 欄位。
  *
  * 顯示的進度各有不同來源，不可混為一談：
  *   safe 區塊      鏈上已達 safe finality 的高度（RPC 不可用時未知）
@@ -10,7 +10,7 @@ import { t } from '@/libs/i18n'
  *   Indexer 回報時間  Gateway 端產生這份同步狀態的時間
  *   畫面取得時間  瀏覽器最近一次成功取得 meta 的時間
  * 只有 Gateway 回報 synced 才顯示「已同步」；其餘狀態都會提示數值可能過期或不完整。
- * 資料來源旁另揭露：合約位址是否已在建置時釘選，以及 Gateway 回報的治理是否有 timelock（`meta.timelock`，D17）。
+ * 資料來源旁另揭露：合約位址是否已在建置時釘選，以及 Gateway 回報的治理是否有 timelock（`meta.timelock`）。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { envText, syncText } from '@/lang/app'

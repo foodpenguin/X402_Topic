@@ -43,11 +43,6 @@ function getSource(chainId) {
   return config.crosschain.sources.find((s) => s.chainId === id) || null;
 }
 
-/** 依 domain 取來源鏈設定 */
-function sourceByDomain(domain) {
-  return config.crosschain.sources.find((s) => s.domain === Number(domain)) || null;
-}
-
 /** chainId 省略時用第一條來源鏈（只有一條時的預設；舊呼叫端的相容） */
 function _src(chainId) {
   if (chainId === undefined || chainId === null) return config.crosschain.sources[0] || null;
@@ -423,7 +418,6 @@ module.exports = {
   reset,
   sources,
   getSource,
-  sourceByDomain,
   ensureSource,
   sourceState,
   verifySourceChain,

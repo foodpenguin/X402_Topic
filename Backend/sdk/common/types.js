@@ -11,7 +11,7 @@
 
 const { ethers } = require("ethers");
 
-// x402 scheme 名稱（D23）：2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名綁定撞名而改名。
+// x402 scheme 名稱：2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名綁定撞名而改名。
 // 舊名在過渡期仍接受讀取；新產生的一律用新名。名稱不在任何簽名內。
 const SCHEME = "settle402-batch";
 const LEGACY_SCHEMES = Object.freeze(["batch-settlement"]);
@@ -93,6 +93,160 @@ const RECEIPT_TYPES = {
   ],
 };
 
+// ── 支出委託（Spending Mandate；規格 v3 §5.1）──
+// 擁有者簽一份委託，授權一把「委派金鑰」在額度內代為簽發 LockAuthorization。三個型別都用 domain A（同 LockAuthorization），
+// 欄位順序必須與 foundry/src/lib/X402Types.sol 完全一致；型別字串一經定案不再修改（新欄位用新的型別名稱）。
+// mandateHash 是完整的 EIP-712 digest（含 domain），也就是鏈上的委託編號。
+
+const SPENDING_MANDATE_FIELDS = [
+  { name: "owner", type: "address" },
+  { name: "delegate", type: "address" },
+  { name: "maxPerLock", type: "uint256" },
+  { name: "totalCap", type: "uint256" },
+  { name: "validAfter", type: "uint64" },
+  { name: "expiresAt", type: "uint64" },
+  { name: "registerBy", type: "uint64" },
+  { name: "salt", type: "bytes32" },
+];
+
+// 擁有者簽
+const SPENDING_MANDATE_TYPES = { SpendingMandate: SPENDING_MANDATE_FIELDS };
+
+// 委派金鑰簽：proof of possession，證明登記的委派地址確實由持有金鑰者同意
+const DELEGATE_ACCEPTANCE_TYPES = { DelegateAcceptance: [{ name: "mandateHash", type: "bytes32" }] };
+
+// 擁有者簽：巢狀結構，錢包會顯示委託內容。ethers 與錢包需要把被引用的 struct 一併列在 types 內
+const REVOKE_MANDATE_TYPES = {
+  RevokeMandate: [{ name: "mandate", type: "SpendingMandate" }],
+  SpendingMandate: SPENDING_MANDATE_FIELDS,
+};
+
+// 合約常數的鏡像（foundry Vault：登記時要求）
+const MAX_MANDATE_DURATION = 30 * 24 * 3600; // 委託最長期間（秒）
+const UINT96_MAX = (1n << 96n) - 1n;
+const UINT64_MAX = (1n << 64n) - 1n;
+
+/** 欄位正規化：位址轉 EIP-55、數字轉 BigInt、salt 轉小寫；不檢查範圍（見 validateMandateFields） */
+function normalizeMandate(m) {
+  if (!isBytes32(m.salt)) throw new Error("salt must be bytes32 hex");
+  return {
+    owner: ethers.getAddress(m.owner),
+    delegate: ethers.getAddress(m.delegate),
+    maxPerLock: BigInt(m.maxPerLock),
+    totalCap: BigInt(m.totalCap),
+    validAfter: BigInt(m.validAfter),
+    expiresAt: BigInt(m.expiresAt),
+    registerBy: BigInt(m.registerBy),
+    salt: m.salt.toLowerCase(),
+  };
+}
+
+/** 給錢包的訊息（數字一律十進位字串，避免 JSON 傳遞時失去精度） */
+function _mandateMessage(m) {
+  const n = normalizeMandate(m);
+  return {
+    owner: n.owner,
+    delegate: n.delegate,
+    maxPerLock: n.maxPerLock.toString(),
+    totalCap: n.totalCap.toString(),
+    validAfter: n.validAfter.toString(),
+    expiresAt: n.expiresAt.toString(),
+    registerBy: n.registerBy.toString(),
+    salt: n.salt,
+  };
+}
+
+/** 委託編號 = SpendingMandate 的完整 EIP-712 digest（含 domain）。domain 參數是 domain(chainId, vault) 的回傳值 */
+function mandateHash(domain, mandate) {
+  return ethers.TypedDataEncoder.hash(domain, SPENDING_MANDATE_TYPES, normalizeMandate(mandate));
+}
+
+/** 委派金鑰簽的 DelegateAcceptance 的 digest */
+function delegateAcceptanceDigest(domain, hash) {
+  if (!isBytes32(hash)) throw new Error("mandateHash must be bytes32 hex");
+  return ethers.TypedDataEncoder.hash(domain, DELEGATE_ACCEPTANCE_TYPES, { mandateHash: hash.toLowerCase() });
+}
+
+/** 擁有者簽的 RevokeMandate 的 digest */
+function revokeMandateDigest(domain, mandate) {
+  return ethers.TypedDataEncoder.hash(domain, REVOKE_MANDATE_TYPES, { mandate: normalizeMandate(mandate) });
+}
+
+/** 給錢包簽的完整 typed data（owner 簽 SpendingMandate） */
+function buildSpendingMandateTypedData(domain, mandate) {
+  return { domain, types: SPENDING_MANDATE_TYPES, primaryType: "SpendingMandate", message: _mandateMessage(mandate) };
+}
+
+/** 給委派金鑰簽的 typed data（DelegateAcceptance） */
+function buildDelegateAcceptanceTypedData(domain, hash) {
+  if (!isBytes32(hash)) throw new Error("mandateHash must be bytes32 hex");
+  return { domain, types: DELEGATE_ACCEPTANCE_TYPES, primaryType: "DelegateAcceptance", message: { mandateHash: hash.toLowerCase() } };
+}
+
+/** 給擁有者簽的 typed data（RevokeMandate，巢狀） */
+function buildRevokeMandateTypedData(domain, mandate) {
+  return { domain, types: REVOKE_MANDATE_TYPES, primaryType: "RevokeMandate", message: { mandate: _mandateMessage(mandate) } };
+}
+
+/** 非負整數（number 必須是安全整數；字串必須是不含前導 0 的十進位）；否則回傳 null */
+function _nonNegBigInt(v) {
+  if (typeof v === "bigint") return v >= 0n ? v : null;
+  if (typeof v === "number") return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
+  if (typeof v === "string") return /^(0|[1-9][0-9]*)$/.test(v) ? BigInt(v) : null;
+  return null;
+}
+
+/**
+ * 登記時的「欄位」規則（與鏈上 registerMandate 第 4 步相同，不含任何與現在時間有關的檢查；時間見 checkMandateTime）：
+ * owner、delegate 非 0 且不同；maxPerLock、totalCap 非 0、不超過 uint96 最大值、maxPerLock ≤ totalCap；validAfter < expiresAt。
+ * @returns {{ok: true, mandate: object} | {ok: false, code: string, message: string}} 第一個不符的規則（依鏈上檢查順序）
+ */
+function validateMandateFields(m) {
+  const bad = (code, message) => ({ ok: false, code, message });
+  if (!m || typeof m !== "object") return bad("malformed", "mandate must be an object");
+  // 數字欄位先嚴格解析：BigInt() 會接受負數、十六進位與前後空白，不能直接用
+  const nums = {};
+  for (const k of ["maxPerLock", "totalCap", "validAfter", "expiresAt", "registerBy"]) {
+    nums[k] = _nonNegBigInt(m[k]);
+    if (nums[k] === null) return bad("malformed", `${k} must be a non-negative integer`);
+  }
+  for (const k of ["validAfter", "expiresAt", "registerBy"]) {
+    if (nums[k] > UINT64_MAX) return bad("malformed", `${k} exceeds uint64`);
+  }
+  let n;
+  try {
+    n = normalizeMandate({ ...m, ...nums });
+  } catch (e) {
+    return bad("malformed", e.shortMessage || e.message);
+  }
+  if (n.owner === ethers.ZeroAddress) return bad("owner_zero", "owner must not be the zero address");
+  if (n.delegate === ethers.ZeroAddress) return bad("delegate_zero", "delegate must not be the zero address");
+  if (n.delegate === n.owner) return bad("delegate_is_owner", "delegate must differ from owner");
+  if (n.maxPerLock === 0n) return bad("max_per_lock_zero", "maxPerLock must be non-zero");
+  if (n.totalCap === 0n) return bad("total_cap_zero", "totalCap must be non-zero");
+  if (n.maxPerLock > UINT96_MAX) return bad("max_per_lock_too_large", "maxPerLock exceeds uint96");
+  if (n.totalCap > UINT96_MAX) return bad("total_cap_too_large", "totalCap exceeds uint96");
+  if (n.maxPerLock > n.totalCap) return bad("max_per_lock_above_total_cap", "maxPerLock must not exceed totalCap");
+  if (n.validAfter >= n.expiresAt) return bad("valid_window_empty", "validAfter must be earlier than expiresAt");
+  return { ok: true, mandate: n };
+}
+
+/**
+ * 登記時與「現在」有關的規則（與鏈上 registerMandate 第 5 步相同）：
+ * now ≤ registerBy；now < expiresAt；expiresAt ≤ now + MAX_MANDATE_DURATION（30 天）。validAfter 不限制過去。
+ * @param {object} m 委託（欄位已通過 validateMandateFields）
+ * @param {number|bigint} nowSec 以秒為單位的現在時間（鏈上為 block.timestamp）
+ * @returns {{ok: true} | {ok: false, code: string, message: string}}
+ */
+function checkMandateTime(m, nowSec) {
+  const bad = (code, message) => ({ ok: false, code, message });
+  const now = BigInt(nowSec);
+  if (now > BigInt(m.registerBy)) return bad("register_by_passed", "registerBy has passed");
+  if (now >= BigInt(m.expiresAt)) return bad("expired", "mandate has already expired");
+  if (BigInt(m.expiresAt) > now + BigInt(MAX_MANDATE_DURATION)) return bad("duration_too_long", "expiresAt is more than 30 days away");
+  return { ok: true };
+}
+
 // PostgreSQL UUID ↔ bytes32 = keccak256(utf8(uuid 小寫字串))
 function macaroonIdToBytes32(uuid) {
   return ethers.keccak256(ethers.toUtf8Bytes(String(uuid).toLowerCase()));
@@ -157,6 +311,20 @@ module.exports = {
   SESSION_KEY_TYPES,
   VOUCHER_TYPES,
   RECEIPT_TYPES,
+  SPENDING_MANDATE_TYPES,
+  DELEGATE_ACCEPTANCE_TYPES,
+  REVOKE_MANDATE_TYPES,
+  MAX_MANDATE_DURATION,
+  UINT96_MAX,
+  normalizeMandate,
+  mandateHash,
+  delegateAcceptanceDigest,
+  revokeMandateDigest,
+  buildSpendingMandateTypedData,
+  buildDelegateAcceptanceTypedData,
+  buildRevokeMandateTypedData,
+  validateMandateFields,
+  checkMandateTime,
   macaroonIdToBytes32,
   isBytes32,
   normalizeSignature,

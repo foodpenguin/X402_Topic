@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
-/** 文件概覽。依據：AGENTS.md、Protocol_Spec_v3.md、Provider_Guide_v3.md。 */
+/** 文件概覽。依據：Backend/docs/Protocol_Spec_v3.md、Backend/README.md。 */
 const GUIDES = lazy(() => ([
   { href: '/docs/about', title: t("關於本計畫"), body: t("計畫完整名稱、研究目標、系統組成，以及計畫書預期與實測的對照。") },
   { href: '/docs/whitepaper', title: t("協議說明"), body: t("角色、時間線、簽名、帳本、爭議、Exit 與跨鏈入金的規則。") },

@@ -1,4 +1,4 @@
-// 結算證據整批匯出（FIX_PLAN FP-1、N-10、F-7、F-4、N-9）。
+// 結算證據整批匯出。
 //
 // 跨層 fixture：Backend/test/fixtures/evidence-page-v3.json 是 Gateway 的一頁真實回應（含真實簽名，
 // 由 Backend/test/fixtures/gen-evidence-fixtures.js 產生）。這裡以前端的純函式組出匯出檔，與
@@ -137,7 +137,7 @@ test('跨層 fixture：由 Gateway 的真實一頁組出 settle402-evidence-expo
   }
 })
 
-test('篩選「等待上鏈」同時要求 QUEUED 與 SENDING（F-7）', () => {
+test('篩選「等待上鏈」同時要求 QUEUED 與 SENDING', () => {
   assert.equal(onChainStatusParam('PENDING'), 'QUEUED,SENDING')
   assert.equal(onChainStatusParam('NONE'), 'NONE')
   assert.equal(onChainStatusParam('ALL'), undefined)
@@ -171,7 +171,7 @@ test('fetchProviderEvidence：游標模式送 cursor（空字串＝從頭）與 
   await assert.rejects(fetchProviderEvidence(PROVIDER, { cursor: 'bad cursor&x' }, auth, options), /游標/)
 })
 
-test('第 3 頁回 429、匯出途中新增一張：依 Retry-After 等待後重試同一頁，最後筆數正確且 complete（F-4）', async () => {
+test('第 3 頁回 429、匯出途中新增一張：依 Retry-After 等待後重試同一頁，最後筆數正確且 complete', async () => {
   const clock = fakeClock()
   const rows = Array.from({ length: 10 }, (_, i) => row(i))
   const sleeps = []
@@ -219,7 +219,7 @@ test('節流：任何 60 秒內最多 50 個請求', async () => {
   }
 })
 
-test('簽名時間窗 300 秒：簽名滿 4 分鐘才重簽，每個請求使用的簽名都未過期（N-9）', async () => {
+test('簽名時間窗 300 秒：簽名滿 4 分鐘才重簽，每個請求使用的簽名都未過期', async () => {
   const clock = fakeClock()
   const rows = Array.from({ length: 12 }, (_, i) => row(i))
   // 每頁回應要 70 秒（慢速網路）
@@ -325,7 +325,7 @@ test('匯出檔：不完整時檔名加上 -partial', () => {
   assert.equal(file.complete, false)
 })
 
-test('簽名的年齡從簽名內的 timestamp 對校正後的伺服器時間起算：錢包確認花了 3 分鐘，送出時仍在 300 秒窗口內（N-9）', async () => {
+test('簽名的年齡從簽名內的 timestamp 對校正後的伺服器時間起算：錢包確認花了 3 分鐘，送出時仍在 300 秒窗口內', async () => {
   const clock = fakeClock()
   // 伺服器時鐘比本機慢 600 秒；簽名內的 timestamp 依伺服器時間產生（signatureTimestamp）
   const serverNowSec = () => Math.floor(clock.now() / 1000) - 600

@@ -5,7 +5,7 @@
  * 這張 proof 在期限內仍可由帳戶自行送出（逾期後 Gateway 會在鏈上確認未使用才回收）。
  * 這裡只是本機瀏覽器的便利紀錄（localStorage），不是權威資料：清除後仍可在期限後由 Gateway 回收。
  *
- * 鍵含鏈、Vault、帳戶、身分（user／provider）與 withdrawalId，同一帳戶可以同時保存多張（F-6）：
+ * 鍵含鏈、Vault、帳戶、身分（user／provider）與 withdrawalId，同一帳戶可以同時保存多張：
  * 先以使用者身分取得 proof 沒送出、再以供應商身分申請時，第一張不會被覆蓋。
  * 舊版的鍵（只含鏈、Vault、帳戶）仍會讀出，送出或清除時一併移除。
  */

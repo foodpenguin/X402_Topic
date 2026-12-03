@@ -1,5 +1,5 @@
 /**
- * 把 React Query 的查詢狀態收斂成畫面使用的五種狀態（TASK-FE-A4～A7）。純函式，可直接以 node 測試。
+ * 把 React Query 的查詢狀態收斂成畫面使用的五種狀態。純函式，可直接以 node 測試。
  *
  *   idle     尚未具備查詢條件（未登入、環境未就緒），沒有送出請求
  *   loading  第一次載入中，沒有任何可顯示的資料
@@ -62,7 +62,7 @@ export function toDataView<T>(snapshot: QuerySnapshot<T>): DataView<T> {
   return { state: 'loading', rateLimited: isRateLimited(reason) ? toApiError(reason) : null }
 }
 
-// ── 供應商頁的選取（FP-7）──────────────────────────────────────────────────
+// ── 供應商頁的選取──────────────────────────────────────────────────
 
 const PROVIDER_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 

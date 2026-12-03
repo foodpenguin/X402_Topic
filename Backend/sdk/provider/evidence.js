@@ -1,5 +1,5 @@
 // sdk/provider/evidence.js
-// 讀取供應商保存的結算證據檔（FIX_PLAN FP-1）。腳本 scripts/provider-settle.js 與自己的程式都用這裡，
+// 讀取供應商保存的結算證據檔。腳本 scripts/provider-settle.js 與自己的程式都用這裡，
 // 格式只在一個地方解析：前端整批匯出的檔案、Gateway 回應、單張下載與單一證據包都能直接交給自行結算。
 //
 // 接受的形狀：

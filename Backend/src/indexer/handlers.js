@@ -1,5 +1,5 @@
 // src/indexer/handlers.js
-// 鏈上事件 → PostgreSQL（規格 v3 §7、§10；TASK-IX-01～IX-04）
+// 鏈上事件 → PostgreSQL（規格 v3 §7、§10）
 //
 // 原則：
 //   - 資金效果只來自 Vault 事件。Registry／Dispute／ExitManager／Solver 事件只更新鏡像資料，不動帳本
@@ -19,6 +19,8 @@ const { config } = require("../core/config");
 const { audit, serializeBigInt } = require("../core/db");
 const ledger = require("../core/ledger");
 const abis = require("../chain/abis");
+const chain = require("../chain");
+const mandates = require("./mandates");
 
 class PermanentEventError extends Error {
   constructor(message) {
@@ -131,6 +133,8 @@ function contractNameOf(address) {
 function enc(v) {
   if (typeof v === "bigint") return { $b: v.toString() };
   if (v instanceof Date) return { $d: v.toISOString() };
+  // Prisma.Decimal（例如 SpendingMandate.used）：以十進位字串保存，還原時 Prisma 接受字串
+  if (v && typeof v === "object" && v.constructor?.name === "Decimal" && typeof v.toFixed === "function") return v.toFixed();
   return v;
 }
 function dec(v) {
@@ -277,16 +281,41 @@ async function governance(c) {
     logIndex: c.ev.logIndex,
     blockNumber: BigInt(c.ev.blockNumber),
   });
-  // 測試網沒有 timelock（D17）：特權操作必須立即可見
+  // 測試網沒有 timelock：特權操作必須立即可見
   c.alert("governance_event", { contract: c.ev.contract, args: c.ev.args });
 }
 
 // ── Vault ───────────────────────────────────
 
+/**
+ * 登記交易的兩份簽名（證據包 v2 需要；事件裡沒有簽名）。
+ *   - 抓不到交易（RPC 錯誤、節點落後回 null）：拋一般錯誤，由 Indexer 重試；不把「暫時讀不到」當成「沒有簽名」。
+ *   - 交易不是直接呼叫 Vault.registerMandate（經由其他合約、multicall 或代送合約）：兩份簽名存 NULL 並記警告，不讓事件失敗。
+ */
+async function registerSignatures(c, a, hash) {
+  const provider = chain.getProvider();
+  if (!provider) throw new Error("RPC is not configured; cannot read the registration transaction");
+  const tx = await provider.getTransaction(c.ev.txHash);
+  if (!tx) throw new Error(`registration transaction ${c.ev.txHash} is not available from the node yet`);
+  const sigs = mandates.decodeRegisterCalldata(tx, { vault: config.chain.contracts.vault, chainId: c.ev.chainId, hash });
+  if (sigs) return sigs;
+  console.error(
+    JSON.stringify({
+      level: "warn",
+      type: "mandate_signatures_unavailable",
+      mandateHash: hash,
+      txHash: c.ev.txHash,
+      to: tx.to,
+      hint: "the registration was not a direct Vault.registerMandate call; the signatures are stored as NULL",
+    })
+  );
+  return { ownerSignature: null, delegateSignature: null };
+}
+
 const vault = {
   async Deposit(c, a) {
     if (ethers.getAddress(a.token) !== ethers.getAddress(config.chain.contracts.usdc)) {
-      throw new PermanentEventError(`Deposit of unsupported token ${a.token}`); // D9：只支援 USDC
+      throw new PermanentEventError(`Deposit of unsupported token ${a.token}`); // 只支援 USDC
     }
     const amount = BigInt(a.amount);
     const user = ethers.getAddress(a.user);
@@ -417,6 +446,71 @@ const vault = {
     await c.patch("macaroonTicket", { macaroonId: t.macaroonId }, { lastRejectReason: Number(a.reason) });
   },
 
+  // ── 支出委託（規格 v3 §5.1）──
+  // 委託列只由這三個事件維護；DelegatedSettlementApplied 是「已用額度」的唯一來源，SettlementItemApplied 不碰 used。
+
+  async MandateRegistered(c, a) {
+    const hash = a.mandateHash.toLowerCase();
+    const sigs = await registerSignatures(c, a, hash);
+    const data = {
+      chainId: c.ev.chainId,
+      ownerAddress: ethers.getAddress(a.owner),
+      delegateAddress: ethers.getAddress(a.delegate),
+      maxPerLock: a.maxPerLock, // Decimal(30,0)：以十進位字串寫入（uint96 超出 BIGINT）
+      totalCap: a.totalCap,
+      validAfter: BigInt(a.validAfter),
+      expiresAt: BigInt(a.expiresAt),
+      registerBy: BigInt(a.registerBy),
+      salt: a.salt.toLowerCase(),
+      ownerSignature: sigs.ownerSignature,
+      delegateSignature: sigs.delegateSignature,
+      registered: true,
+      registerTxHash: c.ev.txHash,
+      registerBlock: BigInt(c.ev.blockNumber),
+    };
+    const existing = await c.tx.spendingMandate.findUnique({ where: { mandateHash: hash } });
+    try {
+      if (!existing) await c.create("spendingMandate", { mandateHash: hash, ...data }, "mandateHash");
+      else if (existing.registered) throw new PermanentEventError(`mandate ${hash} is already mirrored as registered`); // 合約每份委託只發一次
+      else await c.patch("spendingMandate", { mandateHash: hash }, data); // 理論上不會出現（已撤銷的委託不能登記）；重組後的順序差異時才會
+    } catch (e) {
+      // delegateAddress 唯一：合約保證一把金鑰只登記一次，鏡像卻衝突代表鏡像與鏈不一致，不重試
+      if (e.code === "P2002") throw new PermanentEventError(`delegate ${a.delegate} is already mirrored for another mandate`);
+      throw e;
+    }
+  },
+
+  // 只寫第一次撤銷（合約的 revokedAt 也只寫第一次）。尚未登記就被撤銷的雜湊建立「未登記」列，讓 GET /mandates 能列出
+  async MandateRevoked(c, a) {
+    const hash = a.mandateHash.toLowerCase();
+    const owner = ethers.getAddress(a.owner);
+    const row = await c.tx.spendingMandate.findUnique({ where: { mandateHash: hash } });
+    const revoke = { revokedAt: BigInt(a.revokedAt), revokeTxHash: c.ev.txHash, revokeBlock: BigInt(c.ev.blockNumber) };
+    if (!row) {
+      await c.create("spendingMandate", { mandateHash: hash, chainId: c.ev.chainId, ownerAddress: owner, registered: false, ...revoke }, "mandateHash");
+    } else if (row.revokedAt === null) {
+      await c.patch("spendingMandate", { mandateHash: hash }, revoke);
+    }
+    // 其餘：鏡像已有撤銷時間（合約只會發出第一次）。保留較早者，不覆寫
+  },
+
+  // 鎖順序（規格 v3 §5.1）：帳戶列 → 委託列。簽發端是 憑證列 → 帳戶列 → 委託列 → advisory lock，所以不會形成環。
+  // 已用額度 used = max(used, spentAfter)：spentAfter 是鏈上單調值，重送與重放不會讓它變小；
+  // 沒有對應憑證的結算（SettlementItemApplied 的 chainOnly 分支）也一併計入。
+  async DelegatedSettlementApplied(c, a) {
+    const hash = a.mandateHash.toLowerCase();
+    const owner = ethers.getAddress(a.owner);
+    await ledger.lockAccount(c.tx, owner);
+    const rows = await c.tx.$queryRawUnsafe(
+      `SELECT "ownerAddress", "used"::text AS "used" FROM "SpendingMandate" WHERE "mandateHash" = $1 FOR UPDATE`,
+      hash
+    );
+    if (rows.length === 0) throw new PermanentEventError(`mandate ${hash} is not mirrored (its MandateRegistered event is missing)`);
+    if (rows[0].ownerAddress !== owner) throw new PermanentEventError(`mandate ${hash} owner differs from the settlement owner ${owner}`);
+    const spentAfter = BigInt(a.spentAfter);
+    if (spentAfter > BigInt(rows[0].used)) await c.patch("spendingMandate", { mandateHash: hash }, { used: spentAfter.toString() });
+  },
+
   UserWithdrawn: (c, a) => withdrawn(c, ethers.getAddress(a.user), a, "USER_WITHDRAW"),
   ProviderWithdrawn: (c, a) => withdrawn(c, ethers.getAddress(a.provider), a, "PROVIDER_WITHDRAW"),
 
@@ -426,7 +520,7 @@ const vault = {
     // Exit 繞過 Gateway：直接自可用餘額扣除；不足時保留為負值並由 guards 停止該帳戶
     await c.ledger("exit", [{ address: account, bucket: B.AVAILABLE, delta: -amount }]);
     await recordTx(c, "EXIT", { account, gross: amount });
-    // 放款超過帳本的可用餘額：當下就告警（規格 §7；FIX_PLAN BP-4），不等 10 分鐘一次的對帳
+    // 放款超過帳本的可用餘額：當下就告警（規格 §7），不等 10 分鐘一次的對帳
     const acct = await c.tx.account.findUnique({ where: { address: account }, select: { available: true } });
     if (acct && acct.available < 0n) c.alert("exit_payout_exceeds_ledger", { account, amount, available: acct.available });
   },
@@ -491,7 +585,7 @@ const vault = {
     );
   },
 
-  // 凍結模組（D10／D11）本階段不授予角色，正常不會出現；出現即代表治理啟用了它們 —— 仍依鏈上事實入帳並告警
+  // 凍結模組本階段不授予角色，正常不會出現；出現即代表治理啟用了它們 —— 仍依鏈上事實入帳並告警
   async BalanceAdjusted(c, a) {
     const amount = BigInt(a.amount);
     const user = ethers.getAddress(a.user);
@@ -675,8 +769,8 @@ const dispute = {
     if (BigInt(a.unpaid) > 0n) c.alert("dispute_refund_unpaid", { disputeId: a.disputeId, unpaid: a.unpaid });
   },
 
-  // 合約接受任何簽名者的兩份回報（未註冊者只記錄較低金額、不罰沒；FIX_PLAN CP-5），所以事件的 provider 是「簽名者」，
-  // 不一定是這張憑證的供應商。只有簽名者正是憑證的供應商時才標記衝突；否則任何人都能以自己的金鑰把誠實供應商的憑證標成雙簽（審查 R-2）
+  // 合約接受任何簽名者的兩份回報（未註冊者只記錄較低金額、不罰沒），所以事件的 provider 是「簽名者」，
+  // 不一定是這張憑證的供應商。只有簽名者正是憑證的供應商時才標記衝突；否則任何人都能以自己的金鑰把誠實供應商的憑證標成雙簽
   async EquivocationSlashed(c, a) {
     const hash = a.macaroonId.toLowerCase();
     const signerAddr = ethers.getAddress(a.provider);
@@ -693,7 +787,7 @@ const dispute = {
     });
   },
 
-  // 雙簽補償（FIX_PLAN C-3／C-4）：款項經 Vault.executeDisputeRefund（DisputeRefundExecuted，refId 為 macaroonId）
+  // 雙簽補償：款項經 Vault.executeDisputeRefund（DisputeRefundExecuted，refId 為 macaroonId）
   // 與 Registry.compensate（ProviderCompensated）記帳；這裡只留稽核紀錄
   async EquivocationCompensated(c, a) {
     await c.audit("EQUIVOCATION_COMPENSATED", {
@@ -702,6 +796,13 @@ const dispute = {
       user: a.user,
       amount: a.amount,
     });
+  },
+
+  // 雙簽補償的質押部分延後：條件成立後要有人呼叫 claimEquivocationCompensation，
+  // 在那之前供應商不能解除質押。只留稽核紀錄並發警示，不動帳本
+  async StakeCompensationDeferred(c, a) {
+    await c.audit("STAKE_COMPENSATION_DEFERRED", { macaroonId: a.macaroonId.toLowerCase(), provider: a.provider });
+    c.alert("stake_compensation_deferred", { macaroonId: a.macaroonId, provider: a.provider });
   },
 
   EvidencePeriodUpdated: governance,
@@ -725,7 +826,7 @@ const exitManager = {
       status: "ACTIVE",
     });
   },
-  // 挑戰不再直接扣減 claimable（FIX_PLAN C-1／C-2）：每筆被挑戰的圈存以 ExitChallengeRecorded 記錄上限，
+  // 挑戰不再直接扣減 claimable：每筆被挑戰的圈存以 ExitChallengeRecorded 記錄上限，
   // 結算或過期後以 ChallengeReleased 釋放。remainingClaimable = amount − 仍有效的挑戰（下限 0），僅供顯示。
   // 同一筆 challenge 交易先發出各筆 ExitChallengeRecorded，最後才是 ExitChallenged。
   async ExitChallenged(c, a) {
@@ -757,7 +858,34 @@ const exitManager = {
     await c.patch("exitRequest", { id: exitId(c, a) }, { status: "CANCELLED" });
   },
   ChallengePeriodUpdated: governance,
+
+  // 委派挑戰被略過（規格 v3 §5.1）：合約不 revert、不保留，只發這個事件；被略過的憑證確定結算不了。
+  // 記進稽核紀錄讓供應商與營運看得到。以 c.create 寫入：重組時一併刪除。
+  // why：1 撤銷超出界線、3 額度用完；2（額度上限）已停用，合約不再發出，保留對照以讀舊事件
+  async MandateChallengeSkipped(c, a) {
+    const why = Number(a.why);
+    await c.create("auditLog", {
+      action: "MANDATE_CHALLENGE_SKIPPED",
+      actorRole: "system",
+      targetId: a.macaroonId.toLowerCase(),
+      targetType: "MacaroonTicket",
+      details: {
+        account: ethers.getAddress(a.account),
+        exitId: a.exitId,
+        mandateHash: a.mandateHash.toLowerCase(),
+        why,
+        reason: MANDATE_SKIP_REASON[why] || "UNKNOWN",
+        txHash: c.ev.txHash,
+        logIndex: c.ev.logIndex,
+        blockNumber: c.ev.blockNumber,
+      },
+    });
+    c.alert("mandate_challenge_skipped", { account: a.account, exitId: a.exitId, macaroonId: a.macaroonId, mandateHash: a.mandateHash, reason: MANDATE_SKIP_REASON[why] || "UNKNOWN" });
+  },
 };
+
+// ExitManager.MandateChallengeSkipped.why
+const MANDATE_SKIP_REASON = { 1: "REVOKED_BEYOND_BOUND", 2: "QUOTA_EXCEEDED", 3: "EXHAUSTED" };
 
 // ── Solver（鏡像；入帳由 Vault 的 Deposit／TreasuryDeposited 記帳）──
 

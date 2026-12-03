@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 回應內容的執行期檢查（TASK-FE-A3「非預期回應」）。
+ * 回應內容的執行期檢查。
  *
  * TypeScript 型別無法保證後端實際回傳的內容。這裡把關鍵欄位驗過一次，
  * 不符契約就拋 `invalid_response`，讓畫面顯示錯誤，而不是把 undefined 或浮點數當成金額顯示。

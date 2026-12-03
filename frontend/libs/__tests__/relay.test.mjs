@@ -1,4 +1,4 @@
-// 代送請求的共用輪詢（F-9）與代送確認後的收據等待（F-5）。
+// 代送請求的共用輪詢與代送確認後的收據等待。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseRelayRequest } from '../api/funds.ts'
@@ -138,7 +138,7 @@ test('watchRelayFinality：沒有被重組就直接 finalized；重組後授權�
   assert.deepEqual(timeout, { kind: 'timeout' })
 })
 
-test('waitForRelayedReceipt：替身 RPC 前兩次查不到收據，第三次取得（F-5）', async () => {
+test('waitForRelayedReceipt：替身 RPC 前兩次查不到收據，第三次取得', async () => {
   let calls = 0
   const sleeps = []
   const reader = {

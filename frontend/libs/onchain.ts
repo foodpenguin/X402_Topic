@@ -7,7 +7,7 @@ import { t, lazy } from '@/libs/i18n'
  * Vault 的 USDC、ExitManager／Registry／DepositRouter 指向的 Vault、Registry 的質押代幣與爭議合約。
  * 已知鏈另以 Circle 公布的 USDC 位址核對。這擋得住「Gateway 回報的位址彼此兜不起來」，
  * 但擋不住整組位址都被換成另一套一致的假合約；沒有釘選時，Vault 位址本身仍信任 Gateway（畫面已揭露），
- * DepositRouter 只以它自己回報的 vault()／usdc() 核對，任何合約都能偽造（F-2），所以有釘選時 Router 也必須等於釘選值。
+ * DepositRouter 只以它自己回報的 vault()／usdc() 核對，任何合約都能偽造，所以有釘選時 Router 也必須等於釘選值。
  */
 import {
   createPublicClient,
@@ -168,6 +168,7 @@ const REVERT_MESSAGES: Record<string, string> = lazy(() => ({
   Registry__CooldownNotFinished: t("冷卻期尚未結束"),
   Registry__HasActiveDisputes: t("仍有進行中的爭議"),
   Registry__DisputeWindowOpen: t("最後一筆結算的爭議窗口尚未結束"),
+  Registry__PendingCompensation: t("還有尚未領取的雙簽補償，領取後才能取回質押"),
   Registry__InvalidPubKeyLength: t("公鑰長度必須是 32 bytes"),
   Dispute__NotSettled: t("這張憑證尚未在鏈上結算"),
   Dispute__NotSettlementUser: t("只有付款的使用者可以開啟爭議"),

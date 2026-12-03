@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // test/testnet/t07-x402-interop.js
-// 與外部 x402 的互通驗收（TODO §21 X4-08；D23）：Base Sepolia，真實的 Circle USDC（FiatToken v2.2）。
+// 與外部 x402 的互通驗收（規格 v3 §18）：Base Sepolia，真實的 Circle USDC（FiatToken v2.2）。
 // Backend/interop/run-local.mjs 在本機 anvil＋MockUSDC 驗過的三個情境，這裡在測試網重跑，另加一個指向官方 facilitator 的情境：
 //
 //   I1  官方 @x402/fetch 客戶端 → 本專案的供應商（examples/provider-server）；exact 的 facilitator 是本專案 Gateway

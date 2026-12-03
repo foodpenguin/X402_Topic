@@ -1,4 +1,4 @@
-// X06：x402 標準 exact scheme 的 facilitator（D23）
+// X06：x402 標準 exact scheme 的 facilitator（規格 v3 §18.2）
 //
 // 真實的 anvil ＋ PostgreSQL ＋ Redis；USDC 是含 EIP-3009 的測試代幣（語意依 Circle FiatToken v2）。Gateway 的程式沒有 mock。
 // 交易由 gaslessRelayer 送出（測試以 runOnce 手動推進）。

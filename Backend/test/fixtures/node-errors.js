@@ -1,5 +1,5 @@
 // test/fixtures/node-errors.js
-// 送出交易（eth_sendRawTransaction）時，節點回傳的錯誤訊息與 JSON-RPC 錯誤碼（第三輪審查 T-3；規格 v3 §17.3）。
+// 送出交易（eth_sendRawTransaction）時，節點回傳的錯誤訊息與 JSON-RPC 錯誤碼。
 //
 // 每一筆都有出處，沒有自行編寫的字串：
 //   - 原始碼：固定版本的檔案與行號。格式字串（%v、{x}）照抄原始碼，數字是填入的示例值。

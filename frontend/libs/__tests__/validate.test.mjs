@@ -12,7 +12,7 @@ import {
 const ADDR = '0x1234567890abcdef1234567890abcdef12345678'
 const VAULT = '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd'
 
-// 以下樣本取自 Backend/docs/API_v3_Frontend_Contract.md
+// 以下樣本取自 Backend/docs/Gateway_interface.yaml
 const metaBody = () => ({
   protocolVersion: 'v3',
   chainId: 31337,

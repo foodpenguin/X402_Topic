@@ -47,8 +47,78 @@ contract X402TypesVectorTest is Test {
     bytes32 constant EXPECTED_VAULT_DOMAIN_SEPARATOR = 0x9671abeb2869f4decc6267392ab06bf88fcf7649d49e1d07b34476442e791a55;
     bytes32 constant EXPECTED_WITHDRAW_PROOF_DIGEST = 0xbf3898ec156de6d4b41293024610a1dc8c98df755f721ae6325a583a16b9ae07;
 
+    // ── 支出委託（規格 v3 §5.1）：domain A、VAULT = 0xA1、chainId = 11155111 ──
+    // 委託：owner = 0xB2、delegate = 0xE5、maxPerLock = 5_000_000、totalCap = 50_000_000、validAfter = 1_700_000_000、
+    //       expiresAt = 1_700_604_800、registerBy = 1_700_003_600、salt = keccak256("mandate-salt-1")
+    // 期望值由 ethers 的 TypedDataEncoder 獨立算出（Backend/test/unit/eip712-vector.test.js 使用同一組）
+    bytes32 constant EXPECTED_SPENDING_MANDATE_TYPEHASH =
+        0x362a81a0b23bf7a099f90239e842f4fe128ba2805542a0b991498281e75d7568;
+    bytes32 constant EXPECTED_DELEGATE_ACCEPTANCE_TYPEHASH =
+        0x0663b7318269845251195340536fe670f72bc0b1b2dc83aafe34b1c58f9b3833;
+    bytes32 constant EXPECTED_REVOKE_MANDATE_TYPEHASH =
+        0xff984f64aa1d6fab8d95390fc7336582d2c62af1b42d2836e312ca11038bbb29;
+    bytes32 constant EXPECTED_MANDATE_SALT = 0xa9ba83fb7517071d908adf06eb8e8ed5db108a0978fd582b71b7cb30bbc64053;
+    bytes32 constant EXPECTED_MANDATE_HASH = 0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1;
+    bytes32 constant EXPECTED_DELEGATE_ACCEPTANCE_DIGEST =
+        0x8bcbdda98dd5e2fb88b0509dfdb8d4ee86c9e7f9a27d7cf984097c59d5ec51b5;
+    bytes32 constant EXPECTED_REVOKE_MANDATE_DIGEST =
+        0x782d89b0f83e69f4ac99d60ed982eb108725b76a00067554c75760133bf1d930;
+
     function setUp() public {
         vm.chainId(CHAIN_ID);
+    }
+
+    function _vectorMandate() internal pure returns (X402Types.SpendingMandate memory) {
+        return X402Types.SpendingMandate({
+            owner: USER,
+            delegate: address(uint160(0xE5)),
+            maxPerLock: 5_000_000,
+            totalCap: 50_000_000,
+            validAfter: 1_700_000_000,
+            expiresAt: 1_700_604_800,
+            registerBy: 1_700_003_600,
+            salt: keccak256("mandate-salt-1")
+        });
+    }
+
+    function test_vector_mandate_typeHashes() public pure {
+        assertEq(
+            X402Types.SPENDING_MANDATE_TYPEHASH,
+            keccak256(
+                "SpendingMandate(address owner,address delegate,uint256 maxPerLock,uint256 totalCap,uint64 validAfter,uint64 expiresAt,uint64 registerBy,bytes32 salt)"
+            )
+        );
+        assertEq(X402Types.DELEGATE_ACCEPTANCE_TYPEHASH, keccak256("DelegateAcceptance(bytes32 mandateHash)"));
+        assertEq(
+            X402Types.REVOKE_MANDATE_TYPEHASH,
+            keccak256(
+                "RevokeMandate(SpendingMandate mandate)SpendingMandate(address owner,address delegate,uint256 maxPerLock,uint256 totalCap,uint64 validAfter,uint64 expiresAt,uint64 registerBy,bytes32 salt)"
+            )
+        );
+        assertEq(X402Types.SPENDING_MANDATE_TYPEHASH, EXPECTED_SPENDING_MANDATE_TYPEHASH);
+        assertEq(X402Types.DELEGATE_ACCEPTANCE_TYPEHASH, EXPECTED_DELEGATE_ACCEPTANCE_TYPEHASH);
+        assertEq(X402Types.REVOKE_MANDATE_TYPEHASH, EXPECTED_REVOKE_MANDATE_TYPEHASH);
+    }
+
+    function test_vector_mandate_digests() public view {
+        assertEq(keccak256("mandate-salt-1"), EXPECTED_MANDATE_SALT);
+        bytes32 mandateHash = this.mandateDigestExternal(_vectorMandate(), VAULT);
+        assertEq(mandateHash, EXPECTED_MANDATE_HASH);
+        assertEq(X402Types.delegateAcceptanceDigest(mandateHash, VAULT), EXPECTED_DELEGATE_ACCEPTANCE_DIGEST);
+        assertEq(this.revokeMandateDigestExternal(_vectorMandate(), VAULT), EXPECTED_REVOKE_MANDATE_DIGEST);
+    }
+
+    /// @dev 印出實際值，供與 JS 端交叉核對
+    function test_vector_mandate_print() public {
+        emit log_named_bytes32("SPENDING_MANDATE_TYPEHASH", X402Types.SPENDING_MANDATE_TYPEHASH);
+        emit log_named_bytes32("DELEGATE_ACCEPTANCE_TYPEHASH", X402Types.DELEGATE_ACCEPTANCE_TYPEHASH);
+        emit log_named_bytes32("REVOKE_MANDATE_TYPEHASH", X402Types.REVOKE_MANDATE_TYPEHASH);
+        emit log_named_bytes32("mandateHash", this.mandateDigestExternal(_vectorMandate(), VAULT));
+        emit log_named_bytes32(
+            "delegateAcceptanceDigest",
+            X402Types.delegateAcceptanceDigest(this.mandateDigestExternal(_vectorMandate(), VAULT), VAULT)
+        );
+        emit log_named_bytes32("revokeMandateDigest", this.revokeMandateDigestExternal(_vectorMandate(), VAULT));
     }
 
     function test_vector_macaroonId() public pure {
@@ -172,6 +242,18 @@ contract X402TypesVectorTest is Test {
         returns (bytes32)
     {
         return X402Types.lockAuthorizationDigest(a, vault);
+    }
+
+    function mandateDigestExternal(X402Types.SpendingMandate calldata m, address vault) external view returns (bytes32) {
+        return X402Types.mandateDigest(m, vault);
+    }
+
+    function revokeMandateDigestExternal(X402Types.SpendingMandate calldata m, address vault)
+        external
+        view
+        returns (bytes32)
+    {
+        return X402Types.revokeMandateDigest(m, vault);
     }
 
     function reportDigestExternal(X402Types.UsageReport calldata r, address vault) external view returns (bytes32) {

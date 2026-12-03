@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 代送請求的階段與說明（FE-REQ-06；規格 v3 §13.4）。純函式，可直接以 node 測試。
+ * 代送請求的階段與說明（規格 v3 §13.4）。純函式，可直接以 node 測試。
  *
  * Gateway 的 status 只描述代送交易本身：QUEUED → SENT → CONFIRMED（1 個確認；finalized 為 true 才是已達 finality）；
  * FAILED、EXPIRED、CANCELLED 都表示授權沒有被使用、資金沒有變動。CONFIRMED 也不代表帳本已更新：

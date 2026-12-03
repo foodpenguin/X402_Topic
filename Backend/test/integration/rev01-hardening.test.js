@@ -1,4 +1,4 @@
-// 獨立審查發現的回歸測試（後端／API 面）
+// 加固項目的回歸測試（後端／API 面）
 //   - 任何人提交的鏈上內容（無效 UTF-8、NUL 字元）不得使 Indexer 停住
 //   - Indexer 停滯時停止簽發與出金
 //   - 限流不能以更換（未經驗證的）地址繞過
@@ -91,7 +91,10 @@ test("Indexer 停滯或最近一輪失敗：簽發與出金停止；恢復後照
 
 test("限流：更換未經驗證的地址不能繞過（同一來源 IP 有總量上限）", async () => {
   const saved = env.config.server.rateLimitMultiplier;
+  const savedLoopback = env.config.agent.loopbackIpFactor;
   env.config.server.rateLimitMultiplier = 1;
+  // 測試從 loopback 呼叫：AGENT_LOOPBACK_IP_FACTOR（本機代理服務的 IP 桶倍數，預設 1；環境若有開啟）要先關掉，才量得到一般來源的 IP 上限
+  env.config.agent.loopbackIpFactor = 1;
   await env.redis.getClient().flushdb();
   try {
     const { LIMITS, IP_FACTOR } = env.redis.rateLimiter;
@@ -124,6 +127,7 @@ test("限流：更換未經驗證的地址不能繞過（同一來源 IP 有總�
     assert.ok(Number(r.headers.get("retry-after")) > 0);
   } finally {
     env.config.server.rateLimitMultiplier = saved;
+    env.config.agent.loopbackIpFactor = savedLoopback;
     await env.redis.getClient().flushdb();
   }
 });
@@ -233,7 +237,7 @@ test("啟動核對：錯鏈、錯誤的簽署金鑰或被授權的凍結模組�
     env.config.chain.contracts.dispute = savedVault;
   }
 
-  // 治理把凍結的 Gas 代付角色授予某個地址：Gateway 拒絕啟動（D10）
+  // 治理把凍結的 Gas 代付角色授予某個地址：Gateway 拒絕啟動（規格 v3 §1）
   const vault = env.contracts(env.wallets.owner).vault;
   const role = await env.read.vault.ROLE_PAYMENT_GATEWAY();
   await env.send(vault.setAuthorizedContract(role, env.address("other")));

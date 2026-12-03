@@ -1,8 +1,8 @@
 // src/indexer/index.js
-// Indexer 進程（規格 v3 §10；TASK-IX-01～IX-05）
+// Indexer 進程（規格 v3 §10）
 //
 // 每輪：
-//   1. 取得 head 與 finality 區塊（預設 safe；RPC 不支援時記錄錯誤並停在原地，不降級為 latest，D20）。
+//   1. 取得 head 與 finality 區塊（預設 safe；RPC 不支援時記錄錯誤並停在原地，不降級為 latest）。
 //   2. 重組偵測：比對已保存的區塊 hash；不符時回溯到共同祖先，撤銷其後已套用的事件。
 //   3. 取回 (scannedBlock, final] 的 log，逐筆在 PG 交易內套用（事件紀錄與業務效果同交易）。
 //   4. 無法處理的事件：永久性錯誤立即記為死信；暫時性錯誤重試，超過次數後記為死信。
@@ -40,7 +40,7 @@ async function ensureState(prisma) {
   const id = stateId();
   let state = await prisma.indexerState.findUnique({ where: { id } });
   if (state) return state;
-  // 起點必須明確：部署 manifest 的 deployBlock 或 INDEXER_START_BLOCK。不會自動從最新區塊開始（TASK-IX-05）。
+  // 起點必須明確：部署 manifest 的 deployBlock 或 INDEXER_START_BLOCK。不會自動從最新區塊開始。
   const start = config.indexer.startBlock ?? config.chain.deployBlock;
   if (start === null || start === undefined) throw new Error("Indexer 起始區塊未設定");
   state = await prisma.indexerState.create({
@@ -81,7 +81,7 @@ async function processLog(prisma, rawLog, header) {
   const markDead = async (error) => {
     // 無法解碼的事件不知道涉及誰："*" 使所有帳戶的資金操作停止（guards.assertAccountOperable）。
     // 不只 Vault：ExitManager、Registry、Dispute 的事件雖然不改變帳本，Gateway 卻依它們的鏡像判斷能否簽發
-    // （例如 ExitRequested 解碼失敗時，Gateway 看不到這筆 Exit 而繼續簽發；FIX_PLAN BP-8）。
+    // （例如 ExitRequested 解碼失敗時，Gateway 看不到這筆 Exit 而繼續簽發）。
     // 可解碼的事件以其中出現的地址為受影響帳戶（例如 Exit 的鏡像缺漏時，該帳戶不得繼續簽發）。
     // Solver 合約例外：它的事件只是跨鏈流程的鏡像，入帳與否完全由 Vault 的事件決定；
     // 而且事件中的受益人由送出交易的人任意指定，不能讓它成為阻擋他人資金操作的手段。
@@ -164,7 +164,7 @@ async function handleReorg(prisma, provider) {
   const chainId = config.chain.chainId;
   const last = await prisma.indexedBlock.findFirst({ where: { chainId }, orderBy: { number: "desc" } });
   if (!last) return null;
-  // RPC 回傳 null（節點落後、負載平衡到另一個節點）是「不知道」，不是雜湊不符：這一輪不撤銷任何事件，下一輪再試（FIX_PLAN B-3）
+  // RPC 回傳 null（節點落後、負載平衡到另一個節點）是「不知道」，不是雜湊不符：這一輪不撤銷任何事件，下一輪再試
   const tip = await provider.getBlock(Number(last.number));
   if (!tip) throw new Error(`rpc: block ${last.number} unavailable (the node returned null); not treating it as a reorg`);
   if (tip.hash === last.hash) return null;

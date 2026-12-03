@@ -1,5 +1,5 @@
 // src/core/ledger.js
-// PostgreSQL 權威帳本（D8，規格 v3 §7）
+// PostgreSQL 權威帳本（規格 v3 §7）
 //
 // 規則：
 //   1. 每個資金效果是一筆 LedgerOp（唯一 opKey）加上若干 LedgerEntry。

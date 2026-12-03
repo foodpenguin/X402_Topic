@@ -188,7 +188,7 @@ test('任意小數位的數量輸入：不經過浮點數', () => {
   assert.equal(parseDecimalInput('7', 0), BigInt(7))
 })
 
-test('Exit 進度只用這次 Exit 自己的發起與可領取時間：挑戰期在途中被調整，進度不變（F-8）', () => {
+test('Exit 進度只用這次 Exit 自己的發起與可領取時間：挑戰期在途中被調整，進度不變', () => {
   // 發起於 1000、可領取於 1000 + 46800；之後 owner 把挑戰期改短，getExitWindow() 變成 10000，但這次 Exit 不受影響
   const requestedAt = 1000
   const claimableAt = 1000 + 46800
@@ -199,7 +199,7 @@ test('Exit 進度只用這次 Exit 自己的發起與可領取時間：挑戰期
   assert.equal(exitProgress(500, 500, 500), 100)
 })
 
-test('簽名時間戳以 /meta 的 serverTime 校正：本機時鐘快 600 秒時仍落在 Gateway 的 300 秒窗口內（F-3）', async () => {
+test('簽名時間戳以 /meta 的 serverTime 校正：本機時鐘快 600 秒時仍落在 Gateway 的 300 秒窗口內', async () => {
   const skewSec = 600
   const serverNow = () => Math.floor(Date.now() / 1000) - skewSec
   const fetchImpl = async () =>
@@ -241,7 +241,7 @@ test('前端手寫的 ABI（函式、事件、自訂錯誤）與後端由合約�
       assert.equal(sig(entry), sig(match), `${contract}.${entry.name}`)
     }
   }
-  // Exit 新版（C-1／C-2）的函式與事件都在
+  // Exit 新版的函式與事件都在
   for (const name of ['releaseChallenges', 'finalizeExitWithRelease', 'getOutstandingChallenged', 'getChallengedIds', 'getChallengeInfo', 'MAX_RELEASE_ITEMS', 'ExitChallengeRecorded', 'ChallengeReleased']) {
     assert.ok(EXIT_MANAGER_ABI.some((f) => f.name === name), name)
   }
@@ -249,15 +249,15 @@ test('前端手寫的 ABI（函式、事件、自訂錯誤）與後端由合約�
   for (const error of CONTRACT_ERRORS) assert.ok(errors.has(`${error.name}(${error.inputs.map(type).join(',')})`), error.name)
 })
 
-test('Exit 領取計畫（C-1／C-2）：挑戰不扣申報額；已結算或過期的挑戰釋放後才領取', async () => {
+test('Exit 領取計畫：挑戰不扣申報額；已結算或過期的挑戰釋放後才領取', async () => {
   const { exitClaimPlan, isChallengeReleasable } = await import('../protocol.ts')
   const id = (n) => '0x' + String(n).padStart(64, '0')
   const usdc = (n) => BigInt(n) * BigInt(1_000_000)
-  // C-1：餘額 100、requestExit(50)、挑戰 30（仍可能結算）→ 實付 50（舊版只付 20）
+  // 餘額 100、requestExit(50)、挑戰 30（仍可能結算）→ 實付 50（舊版只付 20）
   const c1 = exitClaimPlan({ amount: usdc(50), available: usdc(100), outstanding: usdc(30), items: [{ macaroonId: id(1), cap: usdc(30), settleDeadline: 2000, settled: false }], chainNowSec: 1000, maxItems: 500 })
   assert.equal(c1.payout, usdc(50))
   assert.deepEqual(c1.chunks, [])
-  // C-2：requestExit(100)、挑戰 30、領取前結算 30（餘額剩 70）→ 釋放後實付 70（舊版只付 40）
+  // requestExit(100)、挑戰 30、領取前結算 30（餘額剩 70）→ 釋放後實付 70（舊版只付 40）
   const c2 = exitClaimPlan({ amount: usdc(100), available: usdc(70), outstanding: usdc(30), items: [{ macaroonId: id(1), cap: usdc(30), settleDeadline: 2000, settled: true }], chainNowSec: 1000, maxItems: 500 })
   assert.equal(c2.payout, usdc(70))
   assert.deepEqual(c2.chunks, [[id(1)]])

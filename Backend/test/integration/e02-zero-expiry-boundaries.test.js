@@ -130,7 +130,7 @@ test("E2 回報期限邊界：E+寬限內接受，之後拒絕並保存證據；
   assert.equal(forged.body.code, 40014);
 });
 
-test("E2 已回報但在結算期限前始終無法上鏈：期限後依 D22 沖銷一次，使用者取回、供應商承擔", async () => {
+test("E2 已回報但在結算期限前始終無法上鏈：期限後依規格 v3 §7 的 void 沖銷一次，使用者取回、供應商承擔", async () => {
   // 先把前面測試留下的待上鏈項目送完，讓本測試只剩一筆未上鏈
   await env.workers.settlement.runOnce();
   await env.sync();

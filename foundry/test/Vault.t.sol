@@ -45,7 +45,7 @@ contract VaultTest is TestSetup {
         assertEq(usdc.balanceOf(address(vault)), 5e6);
     }
 
-    /// @dev D9／CR-VLT-01：Vault 只有 USDC 入金入口，其他代幣沒有任何換取 USDC 帳面餘額的路徑
+    /// @dev Vault 只有 USDC 入金入口，其他代幣沒有任何換取 USDC 帳面餘額的路徑
     function test_D9_onlyUsdc_otherTokenCannotCredit() public {
         _deposit(user1, 1000e6);
         MockUSDC other = new MockUSDC();
@@ -207,7 +207,7 @@ contract VaultTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 90e6);
     }
 
-    /// @dev C-7：未來時間戳的同意會讓有效期從未來才起算，只容許 RELAY_CONSENT_MAX_SKEW 的時鐘誤差
+    /// @dev 未來時間戳的同意會讓有效期從未來才起算，只容許 RELAY_CONSENT_MAX_SKEW 的時鐘誤差
     function test_C7_withdrawFor_revert_consentFromFuture() public {
         _deposit(user1, 100e6);
         uint256 deadline = block.timestamp + 1 hours;
@@ -229,7 +229,7 @@ contract VaultTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 90e6);
     }
 
-    /// @dev C-7：同一份同意只能用於一次出金，即使搭配另一張有效的 proof（不同 nonce）
+    /// @dev 同一份同意只能用於一次出金，即使搭配另一張有效的 proof（不同 nonce）
     function test_C7_withdrawFor_revert_consentReused() public {
         _deposit(user1, 100e6);
         _deposit(provider1, 100e6);
@@ -300,7 +300,7 @@ contract VaultTest is TestSetup {
         vm.prank(user1);
         vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
         vault.userWithdraw(10e6, deadline, 1, sig);
-        // 新的同意（每份同意只能用一次，C-7）配上同一張 proof 仍被 nonce 擋下
+        // 新的同意（每份同意只能用一次）配上同一張 proof 仍被 nonce 擋下
         vm.warp(block.timestamp + 1);
         vm.prank(relayer);
         vm.expectRevert(abi.encodeWithSelector(Vault.Vault__NonceAlreadyUsed.selector, user1, 1));
@@ -425,7 +425,7 @@ contract VaultTest is TestSetup {
 
     // ── 凍結模組與角色 ──────────────────────────
 
-    /// @dev D10／D11／CR-PGW-01：預設佈線下沒有任何地址持有凍結模組角色
+    /// @dev 預設佈線下沒有任何地址持有凍結模組角色
     function test_frozenRoles_notGrantedByDefault() public view {
         assertEq(vault.getAuthorizedContract(vault.ROLE_PAYMENT_GATEWAY()), address(0));
         assertEq(vault.getAuthorizedContract(vault.ROLE_CROSS_CHAIN()), address(0));
@@ -433,16 +433,64 @@ contract VaultTest is TestSetup {
         assertEq(vault.getAuthorizedContract(vault.ROLE_EXIT()), address(exitManager));
     }
 
-    function test_CR_PGW_01_paymasterCannotDebitWhenRoleNotGranted() public {
+    /// @dev 角色未授予時，任何帳戶（含曾被當作代付者的 debiter）都不能扣款轉國庫
+    function test_CR_PGW_01_debitUserToTreasury_revertsWhenRoleNotGranted() public {
         _deposit(user1, 100e6);
-        vm.prank(owner);
-        paymentGateway.setPaymaster(paymaster);
 
         bytes32 role = vault.ROLE_PAYMENT_GATEWAY();
-        vm.prank(paymaster);
-        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, address(paymentGateway), role));
-        paymentGateway.deductGasFromBalance(user1, 100e6);
+        vm.prank(debiter);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, debiter, role));
+        vault.debitUserToTreasury(user1, 100e6);
         assertEq(vault.getUserBalance(user1), 100e6);
+    }
+
+    /// @dev 使用者本人也不能呼叫（只有持有角色的地址可以）
+    function test_debitUserToTreasury_revert_userCaller() public {
+        _deposit(user1, 100e6);
+        _grantDebitRole();
+
+        bytes32 role = vault.ROLE_PAYMENT_GATEWAY();
+        vm.prank(user1);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__Unauthorized.selector, user1, role));
+        vault.debitUserToTreasury(user1, 10e6);
+    }
+
+    /// @dev 扣款必有去向（轉入國庫），且不破壞償付不變式
+    function test_debitUserToTreasury_movesToTreasury_preservesSolvency() public {
+        _deposit(user1, 1000e6);
+        _grantDebitRole();
+        uint256 treasuryBefore = vault.getTreasuryBalance();
+
+        vm.prank(debiter);
+        vault.debitUserToTreasury(user1, 5e6);
+
+        assertEq(vault.getUserBalance(user1), 995e6);
+        assertEq(vault.getTreasuryBalance(), treasuryBefore + 5e6);
+        uint256 tracked = vault.getUserBalance(user1) + vault.getTreasuryBalance() + vault.getTotalBondHeld();
+        assertEq(usdc.balanceOf(address(vault)), tracked, "solvency violated after debit");
+    }
+
+    function test_debitUserToTreasury_revert_zeroAmount() public {
+        _grantDebitRole();
+        vm.prank(debiter);
+        vm.expectRevert(Vault.Vault__ZeroAmount.selector);
+        vault.debitUserToTreasury(user1, 0);
+    }
+
+    function test_debitUserToTreasury_revert_zeroAddress() public {
+        _grantDebitRole();
+        vm.prank(debiter);
+        vm.expectRevert(Vault.Vault__ZeroAddress.selector);
+        vault.debitUserToTreasury(address(0), 1e6);
+    }
+
+    function test_debitUserToTreasury_revert_insufficientBalance() public {
+        _deposit(user1, 1e6);
+        _grantDebitRole();
+
+        vm.prank(debiter);
+        vm.expectRevert(abi.encodeWithSelector(Vault.Vault__InsufficientBalance.selector, 1e6, 5e6));
+        vault.debitUserToTreasury(user1, 5e6);
     }
 
     function test_creditUser_revert_unauthorized() public {
@@ -474,7 +522,7 @@ contract VaultTest is TestSetup {
         vault.executeExit(user1, 10e6);
     }
 
-    /// @dev F16：v2 的角色制批次扣款入口已不存在
+    /// @dev v2 的角色制批次扣款入口已不存在
     function test_F16_legacyRoleSettlementRemoved() public {
         address[] memory a = new address[](1);
         uint256[] memory u = new uint256[](1);
@@ -511,7 +559,7 @@ contract VaultTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 101e6);
     }
 
-    // ── 附署者集合（F13／F17）───────────────────
+    // ── 附署者集合───────────────────
 
     function test_attestationSigner_rotationKeepsOldValid() public {
         (address newSigner,) = makeAddrAndKey("newAttester");

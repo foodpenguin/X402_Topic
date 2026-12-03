@@ -1,7 +1,7 @@
 import { t, lazy } from '@/libs/i18n'
 /**
- * 既有介面串接（TASK-FE-A1～A7）使用的文案。
- * 標籤調整的理由見 docs/INTEGRATION_PLAN.md §1.2～§1.4：原標籤對應的資料在協議中不存在。
+ * 既有介面串接使用的文案。
+ * 標籤調整的理由：原標籤對應的資料在協議中不存在。
  */
 
 export const walletText = lazy(() => ({

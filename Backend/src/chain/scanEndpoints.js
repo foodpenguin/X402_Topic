@@ -1,5 +1,5 @@
 // src/chain/scanEndpoints.js
-// 區塊掃描的端點選擇（2026-11-19，取代 ethers.FallbackProvider；見 TODO §21 X4-02）
+// 區塊掃描的端點選擇（2026-11-19，取代 ethers.FallbackProvider）
 //
 // 為什麼不用 FallbackProvider：它是「每個請求」各自挑節點。主要端點卡住超過 stallTimeout 時，
 // 同一輪掃描的 getLogs 可能由落後的備援節點回答；落後節點對它還沒有的區塊回傳空陣列（不是錯誤），

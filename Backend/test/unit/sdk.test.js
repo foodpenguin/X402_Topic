@@ -94,7 +94,7 @@ test("憑證驗證：與 Gateway 的實作對同一張憑證給出相同的結�
     [{ ...expect, minCap: 500001n }, payment],
     [{ ...expect, attestationSigners: [user.address] }, payment],
     [{ ...expect, chainId: 1 }, payment],
-    // accepted.amount 超過圈存上限（D23：accepted.amount 是選中的條件，例如單次價格，必須 ≤ maxCap）
+    // accepted.amount 超過圈存上限（accepted.amount 是選中的條件，例如單次價格，必須 ≤ maxCap）
     [expect, { ...payment, accepted: { ...payment.accepted, amount: "999999999" } }],
     [expect, { ...payment, accepted: { ...payment.accepted, scheme: "exact" } }],
     [expect, { ...payment, payload: { ...payment.payload, authorization: { ...payment.payload.authorization, maxCap: "999999" } } }],
@@ -136,7 +136,11 @@ test("會話協議：授權、Voucher 與票根的正常流程", async () => {
   const key = ethers.Wallet.createRandom();
   const grant = await session.signSessionKey(user, ctx, { macaroonId: MID, sessionKey: key.address, expiresAt: NOW + 600 });
   const g = session.verifySessionKey(ctx, grant, { payer: user.address, macaroonId: MID, now: NOW });
-  assert.deepEqual(g, { ok: true, sessionKey: key.address, expiresAt: NOW + 600 });
+  assert.deepEqual(g, { ok: true, sessionKey: key.address, expiresAt: NOW + 600, signer: user.address }); // signer：授權的簽名者（支出委託後與 payer 分開）
+  // expect.signer 優先於 expect.payer；兩者都沒有時拒絕，不放行
+  assert.equal(session.verifySessionKey(ctx, grant, { signer: user.address, macaroonId: MID, now: NOW }).ok, true);
+  assert.equal(session.verifySessionKey(ctx, grant, { signer: key.address, payer: user.address, macaroonId: MID, now: NOW }).reason, "session_not_signed_by_payer");
+  assert.equal(session.verifySessionKey(ctx, grant, { macaroonId: MID, now: NOW }).reason, "signer_required");
 
   const body = Buffer.from(JSON.stringify({ prompt: "a" }));
   const rh = session.requestHash("post", "/v1/images/generate?x=1", body);
@@ -290,9 +294,9 @@ async function startProvider(store, opts = {}, handler) {
 }
 
 /** 用戶端：一張憑證、一把會話金鑰，依序送出帶 Voucher 的請求 */
-async function client(macaroonSeed) {
+async function client(macaroonSeed, authOverrides = {}) {
   const id = ethers.id(macaroonSeed);
-  const payment = await makePayload({ macaroonId: id });
+  const payment = await makePayload({ macaroonId: id, ...authOverrides });
   const key = ethers.Wallet.createRandom();
   const grant = await session.signSessionKey(user, ctx, { macaroonId: id, sessionKey: key.address, expiresAt: NOW + 600 });
   let seq = 0n;
@@ -331,6 +335,109 @@ test("供應商：沒有持久的 store 就不啟動（記憶體 store 必須明
   assert.throws(() => createProvider(base), /durable session store is required/);
   assert.ok(createProvider({ ...base, allowMemoryStore: true }));
   assert.ok(createProvider({ ...base, store: new MemoryStore() }));
+});
+
+test("憑證驗證：maxTtlSeconds 離線拒絕期限過長的憑證（ttl_too_long），含時鐘誤差；省略時不檢查", async () => {
+  const base = { provider: provider.address, chainId: CHAIN_ID, vault: VAULT, asset: USDC, now: NOW };
+  const at = async (ttl) => makePayload({ expiresAt: String(NOW + ttl) });
+  const lim = { ...base, maxTtlSeconds: credential.MAX_MACAROON_TTL };
+  assert.equal(credential.MAX_MACAROON_TTL, 3600);
+  assert.equal(credential.verifyPaymentPayload(await at(3600), lim).ok, true, "exactly MAX_MACAROON_TTL");
+  // 容許 300 秒的時鐘誤差（供應商的時鐘比 Gateway 慢時，剛簽發的憑證仍通過）
+  assert.equal(credential.verifyPaymentPayload(await at(3600 + 300), lim).ok, true, "within the clock skew");
+  const over = credential.verifyPaymentPayload(await at(3600 + 301), lim);
+  assert.deepEqual([over.ok, over.reason], [false, "ttl_too_long"]);
+  assert.equal(credential.verifyPaymentPayload(await at(3600 + 301), { ...lim, clockSkewSeconds: 400 }).ok, true, "skew is configurable");
+  assert.equal(credential.verifyPaymentPayload(await at(3600 + 100), { ...lim, clockSkewSeconds: 0 }).reason, "ttl_too_long");
+  const days = credential.verifyPaymentPayload(await at(30 * 86400), lim);
+  assert.equal(days.reason, "ttl_too_long");
+  // 已過期仍先回報 expired；沒有設定 maxTtlSeconds（或為 null）時不檢查期限上限
+  assert.equal(credential.verifyPaymentPayload(await at(-1), lim).reason, "expired");
+  assert.equal(credential.verifyPaymentPayload(await at(30 * 86400), base).ok, true);
+  assert.equal(credential.verifyPaymentPayload(await at(30 * 86400), { ...base, maxTtlSeconds: null }).ok, true);
+});
+
+test("供應商：預設拒絕期限超過 MAX_MACAROON_TTL 的憑證（ttl_too_long）；maxCredentialTtlSeconds: null 可關閉", async () => {
+  const strict = await startProvider(new MemoryStore());
+  const off = await startProvider(new MemoryStore(), { maxCredentialTtlSeconds: null });
+  try {
+    const long = await client("ttl-long", { expiresAt: String(NOW + 3600 + 301) });
+    const r = await long.call(strict.url);
+    assert.deepEqual([r.status, r.error], [402, "ttl_too_long"]);
+    const ok = await client("ttl-ok", { expiresAt: String(NOW + 3600) });
+    assert.equal((await ok.call(strict.url)).status, 200);
+    const longOff = await client("ttl-long-off", { expiresAt: String(NOW + 3600 + 301) });
+    assert.equal((await longOff.call(off.url)).status, 200);
+  } finally {
+    await strict.close();
+    await off.close();
+  }
+});
+
+test("credential.checkExit：只有 ExitManager.getExit 的狀態為 ACTIVE 才拒絕（其他狀態與讀鏈失敗的處理）", async () => {
+  const EM = ethers.getAddress("0x" + "0".repeat(38) + "e5");
+  const iface = new ethers.Interface(credential.EXIT_MANAGER_ABI);
+  const seen = [];
+  const rpcFor = (status) => ({
+    // ethers.Contract 透過 provider.call 讀鏈：回傳 ABI 編碼的 ExitRequest
+    call: async (tx) => {
+      seen.push([tx.to, tx.data]);
+      return iface.encodeFunctionResult("getExit", [[7n, 1000000n, 1000000n, 1n, 2n, status]]);
+    },
+    resolveName: async (n) => n,
+    getNetwork: async () => ({ chainId: BigInt(CHAIN_ID), name: "test" }),
+  });
+  // 這裡不透過 ethers.Provider 的完整行為；用 Contract 的 runner 介面（call）即可
+  const check = (status) => credential.checkExit(rpcFor(status), EM, user.address);
+  for (const [status, name] of [[0, "NONE"], [2, "FINALIZED"], [3, "CANCELLED"]]) {
+    assert.deepEqual(await check(status), { ok: true }, name);
+  }
+  assert.deepEqual(await check(1), { ok: false, reason: "payer_exit_active" });
+  assert.equal(seen[0][0], EM);
+  assert.equal(seen[0][1], iface.encodeFunctionData("getExit", [user.address]), "reads getExit(payer)");
+  await assert.rejects(credential.checkExit({ call: async () => { throw new Error("rpc down"); }, resolveName: async (n) => n }, EM, user.address), /rpc down/);
+});
+
+test("供應商：設定 exitManager 時，付款帳戶有進行中的 Exit 就拒絕（payer_exit_active）；沒設定就不讀鏈；讀不到鏈回 503", async () => {
+  const EM = ethers.getAddress("0x" + "0".repeat(38) + "e5");
+  const calls = [];
+  let mode = "none"; // none | active | down
+  const checkExit = async (rpc, em, account) => {
+    calls.push([em, account]);
+    if (mode === "down") throw new Error("rpc down");
+    return mode === "active" ? { ok: false, reason: "payer_exit_active" } : { ok: true };
+  };
+  const withEm = await startProvider(new MemoryStore(), { exitManager: EM, checkExit });
+  const without = await startProvider(new MemoryStore(), { checkExit });
+  try {
+    // 沒有 exitManager：不讀鏈（opt-in），即使替身會回 active
+    mode = "active";
+    assert.equal((await (await client("exit-optout")).call(without.url)).status, 200);
+    assert.equal(calls.length, 0);
+
+    // 有 Exit 進行中：拒絕，且檢查的是 auth.user（payer）
+    const a = await client("exit-active");
+    const ra = await a.call(withEm.url);
+    assert.deepEqual([ra.status, ra.error], [402, "payer_exit_active"]);
+    assert.deepEqual(calls, [[EM, user.address]]);
+
+    // 沒有 Exit：通過；已有的會話之後不再重讀（只在憑證首次出現時檢查）
+    mode = "none";
+    const b = await client("exit-none");
+    assert.equal((await b.call(withEm.url)).status, 200);
+    mode = "active";
+    assert.equal((await b.call(withEm.url)).status, 200, "an existing session is not re-checked");
+    assert.equal(calls.length, 2);
+
+    // 讀鏈失敗：不接單
+    mode = "down";
+    const c = await client("exit-down");
+    const rc = await c.call(withEm.url);
+    assert.deepEqual([rc.status, rc.error], [503, "chain_unavailable"]);
+  } finally {
+    await withEm.close();
+    await without.close();
+  }
 });
 
 test("供應商：兩個行程共用同一個 store 時，同一張憑證只會有一份已簽的用量回報", async () => {
@@ -630,7 +737,7 @@ test("供應商：鏈上已由別人結算的標為已結算；期限過後仍�
   }
 });
 
-test("V-9 供應商：自行結算的簽名或 store 寫入失敗（ioErrors）時告警並附原因；同一個行程 5 分鐘內最多告警一次", async () => {
+test("供應商：自行結算的簽名或 store 寫入失敗（ioErrors）時告警並附原因；同一個行程 5 分鐘內最多告警一次", async () => {
   const store = new FileStore(tmpStore());
   const clock = { t: NOW };
   let calls = 0;
@@ -718,7 +825,7 @@ test("FileStore：多個行程搶同一把鎖時不會出錯，也不會同時�
   assert.deepEqual([done, maxInside], [240, 1]);
 });
 
-// ── FIX_PLAN B-4、B-7、B-6／N-5 的回歸 ─────────────────────────────
+// ── 在途交易與鎖的回歸 ─────────────────────────────
 
 test("供應商：巡檢不重入——上一輪還在等收據時，新的一輪略過，同一批憑證只送一次", async () => {
   const store = new FileStore(tmpStore());
@@ -815,7 +922,7 @@ test("FileStore：持有者崩潰留下的過期鎖，多個等待者同時清�
   assert.equal(violations, 0, `${violations} of 300 trials had two holders inside at once`);
 });
 
-test("FileStore（後續第 8 項）：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）", async () => {
+test("FileStore：清除者也崩潰、留下過期的破鎖鎖時，多個等待者同時處理仍只有一個進入臨界區，不留下任何鎖檔（300 次）", async () => {
   const dir = tmpStore();
   const STALE = 40;
   const stores = Array.from({ length: 8 }, () => new FileStore(dir, { staleLockMs: STALE, lockTimeoutMs: 5000, logger: () => {} }));
@@ -848,7 +955,7 @@ test("FileStore（後續第 8 項）：清除者也崩潰、留下過期的破�
   assert.deepEqual(left, [], "no lock, breaker or moved file is left behind");
 });
 
-test("FileStore（後續第 8 項）：判定破鎖鎖過期之後、移除之前，另一個等待者剛好清除並重新建立了它：不會刪掉別人新的破鎖鎖", async () => {
+test("FileStore：判定破鎖鎖過期之後、移除之前，另一個等待者剛好清除並重新建立了它：不會刪掉別人新的破鎖鎖", async () => {
   const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
   const id = ethers.id("breaker-swap");
   const lock = store._file(id, ".lock");
@@ -886,7 +993,7 @@ test("FileStore（後續第 8 項）：判定破鎖鎖過期之後、移除之�
 //   moved：持有者釋放時，原處沒有檔案、搬走的那一份還在
 //   restored-before-scan：持有者讀原處時還被搬走，等它去找搬走的檔案時已經放回
 //   other-in-place：原處已是第三個等待者新建立的破鎖鎖；第三個等待者在放回之前釋放，放回因而成功
-test("FileStore（後續第 8 項壓力測試）：破鎖鎖被以過期的觀察搬走、放回之前持有者已釋放：不留下破鎖鎖或搬走的檔案", async () => {
+test("FileStore（壓力測試）：破鎖鎖被以過期的觀察搬走、放回之前持有者已釋放：不留下破鎖鎖或搬走的檔案", async () => {
   const leftovers = [];
   for (const timing of ["moved", "restored-before-scan", "other-in-place"]) {
     const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
@@ -943,7 +1050,7 @@ test("FileStore（後續第 8 項壓力測試）：破鎖鎖被以過期的觀�
 
 // 同一個壓力測試中，修正上一項之後（以放大檔案操作延遲的重現程式）仍偶發的另一個時序：持有者釋放時讀到自己的破鎖鎖、刪除之前，它被以過期的觀察搬走，
 // 原處換成第三個等待者新建立的；舊程式直接刪除原處，刪掉的是第三個等待者活著的破鎖鎖（之後搬走的那一份又被放回）。
-test("FileStore（後續第 8 項壓力測試）：釋放時讀到自己的鎖、刪除之前被搬走並換成別人的：不刪除別人的鎖，自己被搬走的那一份不會被放回", async () => {
+test("FileStore（壓力測試）：釋放時讀到自己的鎖、刪除之前被搬走並換成別人的：不刪除別人的鎖，自己被搬走的那一份不會被放回", async () => {
   const store = new FileStore(tmpStore(), { staleLockMs: 40, lockTimeoutMs: 5000, logger: () => {} });
   const breaker = `${store._file(ethers.id("release-toctou"), ".lock")}.break`;
   const movedByWaiter = `${breaker}.stale-0123456789ab`; // 以過期的觀察搬走它的等待者，核對內容後會放回
@@ -970,7 +1077,7 @@ test("FileStore（後續第 8 項壓力測試）：釋放時讀到自己的鎖�
   assert.deepEqual(fs.readdirSync(store.dir).filter((n) => /\.stale-/.test(n)), []);
 });
 
-test("FileStore（後續第 8 項）：讀鎖檔時暫時遇到 EPERM（Windows 上檔案正被刪除）會重試，不當成「不是自己的鎖」", async () => {
+test("FileStore：讀鎖檔時暫時遇到 EPERM（Windows 上檔案正被刪除）會重試，不當成「不是自己的鎖」", async () => {
   const store = new FileStore(tmpStore(), { logger: () => {} });
   const file = path.join(store.dir, "probe.lock");
   fs.writeFileSync(file, "token-1");
@@ -1008,7 +1115,7 @@ test("FileStore：同一個基準版本的 put 只有一個成功（比較後寫
   assert.equal((await stores[0].get(id))._v, base._v + 50);
 });
 
-// 第五輪 V-0：上一個測試在 CI 偶發「兩個 put 都成功」。原因是心跳間隔至少 1 秒（max(1000, staleLockMs/3)），
+// 上一個測試在 CI 偶發「兩個 put 都成功」。原因是心跳間隔至少 1 秒（max(1000, staleLockMs/3)），
 // staleLockMs 小於 3 秒時，活著的持有者在臨界區內停留超過 staleLockMs（例如 CI 的 fsync 較慢）就被當成崩潰而被清除；
 // 被清除的持有者之後仍照常寫入。以下兩個測試分別固定重現這兩點。
 test("FileStore：活著的持有者在臨界區內停留超過 staleLockMs 時，鎖不會被判定過期；同一個基準版本只有一個 put 成功", async () => {

@@ -1,5 +1,5 @@
 // src/workers/settlementPoster.js
-// 結算代送（規格 v3 §9；D19；TASK-BE-08／BE-09／BE-17）
+// 結算代送（規格 v3 §9）
 //
 // 把已鏈下結算（SETTLED、onChainStatus = QUEUED）的憑證以 Vault.postSettlement 送上鏈。
 // 送出者金鑰沒有任何鏈上特權：合約逐筆驗證使用者簽名、圈存附署、供應商簽名與結算附署。
@@ -18,14 +18,14 @@
 //   - 項目是否入帳只由鏈上事件（Indexer）決定；本 worker 不寫帳本。
 //   - 重新排入的項目即使先前其實已上鏈也安全：合約以 macaroonId 去重（ALREADY_SETTLED）。
 //   - 在途交易的重送、加價、放棄與「被取代」的判定只依共用的規則（規格 v3 §17；sdk/common/txpool.js 的狀態機，
-//     由 sdk/common/txrunner.js 執行），與供應商 SDK、Gasless 代送相同（第三輪審查 T-1～T-10）：
+//     由 sdk/common/txrunner.js 執行），與供應商 SDK、Gasless 代送相同：
 //       每一輪重送手續費最高的版本；有版本被接受過（或出現低於最低價格）才加價，以簽過的最高版本為基準；
 //       nonce 被用掉而沒有收據時，寬限期後再查一次收據才判為 DROPPED；
 //       放棄（DROPPED、註明原因）只在 nonce 未用、兩次相隔的檢查所有版本都不在交易池，而且從未被接受時拒絕次數或期限已近、
-//       曾被接受時期限已過（第四輪審查 U-2）。被放棄的那一輪不再送新的批次（U-3）。
+//       曾被接受時期限已過。被放棄的那一輪不再送新的批次。
 //   - 在途紀錄（txState）以 txRev 比較後寫入；另一個 worker 已更新時重新讀取、重新判定，新版本保存失敗就不廣播。
 //
-// 每次觸發處理多個有界批次直到沒有積壓或達到上限（D19）；Exit 進行中帳戶的項目優先。
+// 每次觸發處理多個有界批次直到沒有積壓或達到上限；Exit 進行中帳戶的項目優先。
 
 "use strict";
 
@@ -39,7 +39,12 @@ const chain = require("../chain");
 const abis = require("../chain/abis");
 const { makeLoop, withSender, log } = require("./loop");
 
-const R = { ALREADY_SETTLED: 1, DEADLINE_PASSED: 8, INVALID_SETTLEMENT_ATTESTATION: 9, INSUFFICIENT_BALANCE: 10 };
+// 11～16 是委派金鑰簽的憑證（支出委託）的原因碼：11、12、14、15、16 永久，13 暫時（sdk/common/mandate.js）
+const mandate = require("../../sdk/common/mandate");
+const mandates = require("../indexer/mandates");
+const R = { ALREADY_SETTLED: 1, DEADLINE_PASSED: 8, INVALID_SETTLEMENT_ATTESTATION: 9, INSUFFICIENT_BALANCE: 10, ...mandate.MANDATE_REASONS };
+/** 永久的委託原因：重送也不會成功，排除出批次、不重試，由 expiryCron 到期時反向沖銷 */
+const PERMANENT_MANDATE_REASONS = [11, 12, 14, 15, 16];
 
 // 交易的重送、加價、放棄與「被取代」的判定：與供應商 SDK、Gasless 代送共用（規格 v3 §17）
 const txpool = require("../../sdk/common/txpool");
@@ -50,7 +55,7 @@ const clock = require("../core/clock");
 
 const conflictError = () => Object.assign(new Error("settlement tx was updated by another worker"), { code: "STORE_CONFLICT" });
 
-/** 送出後等待收據時，每一輪之間的間隔（Base 約 2 秒一個區塊；第四輪審查 U-9） */
+/** 送出後等待收據時，每一輪之間的間隔（Base 約 2 秒一個區塊） */
 const POLL_MS = 1_000;
 
 /** 共用規則的參數（§17.5） */
@@ -146,7 +151,7 @@ function parseReceipt(receipt) {
  * @returns {Promise<'mined'|'dropped'|'pending'|'gone'>}  gone：已由另一個 worker 結案
  */
 /**
- * 第三輪審查之前寫入的列沒有 settleBy：由所含項目的 ticket 的 settleDeadline 取最早的（第五輪審查 V-4）。
+ * 較早版本寫入的列沒有 settleBy：由所含項目的 ticket 的 settleDeadline 取最早的。
  * 算不出來時回傳 null（recordOf 視為從未被接受）並告警。
  */
 async function legacySettleByOf(prisma, stx) {
@@ -174,7 +179,7 @@ async function reconcileTx(prisma, stx) {
     return "pending";
   }
   for (const a of r.alerts) log("alert", "settlement", ALERT_TEXT[a.type] || a.type, { ...a, from: stx.fromAddress, settlementTxId: stx.id });
-  // 簽名或寫回 SettlementTx 失敗：txrunner 不拋出，交易留在途；告警（alerts 依類別節流；第五輪審查 V-9）
+  // 簽名或寫回 SettlementTx 失敗：txrunner 不拋出，交易留在途；告警（alerts 依類別節流）
   if (r.ioErrors > 0) log("alert", "settlement", "could not sign or save the in-flight tx; keeping it in flight", { txHash: stx.txHash, reason: r.reason, error: r.ioError, ioErrors: r.ioErrors });
   if (r.outcome === "mined") return finishMined(prisma, stx, r);
   if (r.outcome === "replaced") return finishDropped(prisma, stx, r.record, "nonce consumed by another transaction", "tx dropped (nonce consumed elsewhere); items requeued");
@@ -189,7 +194,7 @@ async function reconcileTx(prisma, stx) {
 
 /**
  * 依收據結案：交易標為 MINED；未入帳的項目放回佇列（是否入帳由 Indexer 依事件決定）。
- * @returns {Promise<"mined"|"reverted">} reverted：上鏈但整筆執行失敗（第五輪審查 V-7：呼叫端這一輪不再送這些項目）
+ * @returns {Promise<"mined"|"reverted">} reverted：上鏈但整筆執行失敗（呼叫端這一輪不再送這些項目）
  */
 async function finishMined(prisma, stx, r) {
   const { receipt, hash } = r;
@@ -205,6 +210,14 @@ async function finishMined(prisma, stx, r) {
       if (applied.has(t.macaroonIdHash)) continue; // 已入帳：等 Indexer 依事件標為 POSTED
       const reason = rejected.get(t.macaroonIdHash) ?? null;
       if (reason === R.ALREADY_SETTLED) continue; // 他人已代送：同樣等 Indexer
+      // 委託憑證被合約以永久原因拒絕：之後的選批會排除它（selectCandidates），這裡是唯一一次告警
+      if (t.mandateHash && mandate.isPermanentMandateReason(reason)) {
+        log("alert", "settlement", "delegated settlement rejected on-chain for a permanent mandate reason; it will not be retried", {
+          macaroonId: t.macaroonId,
+          mandateHash: t.mandateHash,
+          reason: abis.SETTLEMENT_REJECT_REASON[reason],
+        });
+      }
       // 未入帳（整筆 revert 或逐筆被拒）：回到佇列，下一輪重新檢查
       await tx.macaroonTicket.updateMany({
         where: { macaroonId: t.macaroonId, onChainStatus: "SENDING" },
@@ -266,7 +279,7 @@ async function reconcileOutstanding(prisma) {
 
 const itemsOf = async (prisma, settlementTxId) => (await prisma.settlementTxItem.findMany({ where: { settlementTxId }, select: { macaroonId: true } })).map((i) => i.macaroonId);
 
-// ── 上鏈後執行失敗的批次（第五輪審查 V-7；規則見 ./revertTracker）────────
+// ── 上鏈後執行失敗的批次（規則見 ./revertTracker）────────
 // 預檢逐筆模擬通過，整批上鏈卻執行失敗（例如 gas 估計不足）。狀態只存在這個行程（重啟後重新累計）。
 const reverts = new RevertTracker({ windowMs: () => config.settlement.revertWindowMs, holdMs: () => config.settlement.revertHoldMs });
 
@@ -322,6 +335,8 @@ async function selectCandidates(prisma, { limit, exclude, urgentOnly, only = nul
      FROM "MacaroonTicket" t
      WHERE t."status" = 'SETTLED' AND t."onChainStatus" = 'QUEUED' AND t."chainId" = $1
        AND COALESCE(t."actualAmount", 0) > 0
+       -- COALESCE：lastRejectReason 為 NULL 時 NULL = ANY(...) 是 NULL，NOT NULL 仍是 NULL，整列會被誤排除
+       AND NOT (t."mandateHash" IS NOT NULL AND COALESCE(t."lastRejectReason", 0) = ANY($6::int[]))
        AND NOT (t."macaroonId" = ANY($2::text[]))
        AND ($3::boolean = false OR EXISTS (
              SELECT 1 FROM "ExitRequest" e
@@ -333,7 +348,8 @@ async function selectCandidates(prisma, { limit, exclude, urgentOnly, only = nul
     exclude,
     urgentOnly,
     limit,
-    only
+    only,
+    PERMANENT_MANDATE_REASONS
   );
 }
 
@@ -352,10 +368,26 @@ async function precheck(prisma, tickets, vault, nowSec) {
     else if (nowSec > Math.floor(t.settleDeadline.getTime() / 1000)) reason = R.DEADLINE_PASSED;
     else {
       try {
-        const [applied] = await vault.postSettlement.staticCall([toItem(t)]);
+        const item = toItem(t);
+        const [applied] = await vault.postSettlement.staticCall([item]);
         if (applied !== 1n) {
-          const avail = await chain.getVaultBalance(t.userAddress);
-          reason = avail !== null && BigInt(avail) < t.actualAmount ? R.INSUFFICIENT_BALANCE : 0; // 0 = 模擬被拒、原因未能判定
+          // 委託憑證：先以鏈上委託狀態歸類（與合約相同的順序）。歸類不出（委託這一層沒有問題、或鏈上讀不到）才走下面的一般判斷
+          let classified = 0;
+          if (t.mandateHash) classified = (await mandates.classifyRejection(vault, t, item, t.actualAmount, nowSec)) || 0;
+          if (classified !== 0) reason = classified;
+          else {
+            const avail = await chain.getVaultBalance(t.userAddress);
+            reason = avail !== null && BigInt(avail) < t.actualAmount ? R.INSUFFICIENT_BALANCE : 0; // 0 = 模擬被拒、原因未能判定
+          }
+          // 競態：staticCall 只回傳筆數。上面 getSettlement 之後、模擬之前若有人代送了這張憑證，模擬的拒絕其實是 ALREADY_SETTLED，
+          // 而它的結算已拉高委託的 spent，歸類會誤寫成永久的 15（之後被排除出批次，也不挑戰）。歸類「之後」再讀一次：
+          // 已結算是單向的，此時仍未結算代表歸類讀到的狀態不含這張憑證。讀不到就不寫任何原因，留待下一輪
+          const again = await chain.getSettlement(t.macaroonIdHash);
+          if (again === null) {
+            skipped.push({ t, reason: "CHAIN_UNKNOWN" });
+            continue;
+          }
+          if (again.settled) reason = R.ALREADY_SETTLED;
         }
       } catch (e) {
         skipped.push({ t, reason: "CHAIN_UNKNOWN", error: e.shortMessage || e.message });
@@ -370,9 +402,13 @@ async function precheck(prisma, tickets, vault, nowSec) {
           where: { macaroonId: t.macaroonId, onChainStatus: "QUEUED" },
           data: { lastRejectReason: reason },
         });
-        log(reason === R.INSUFFICIENT_BALANCE ? "info" : "alert", "settlement", "item would be rejected; held back", {
+        // 暫時的原因（餘額不足、13 尚未生效）每輪重試到 settleDeadline，info 等級；其餘告警。
+        // 永久的委託原因寫入 lastRejectReason 後就被排除出批次，所以同一張憑證只會在這裡告警一次
+        const transient = reason === R.INSUFFICIENT_BALANCE || reason === R.MANDATE_NOT_YET_VALID;
+        log(transient ? "info" : "alert", "settlement", "item would be rejected; held back", {
           macaroonId: t.macaroonId,
           reason: abis.SETTLEMENT_REJECT_REASON[reason] || "UNKNOWN",
+          ...(t.mandateHash ? { mandateHash: t.mandateHash, permanent: mandate.isPermanentMandateReason(reason) } : {}),
         });
       }
     }
@@ -496,7 +532,7 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
     log("info", "settlement", "previous tx still in flight; not sending new batches", { inFlight: out.inFlight });
     return out;
   }
-  // 因節點連續明確拒絕而放棄：原因可能是系統性的（送出者或節點），這一輪不再送任何批次，下一輪重新預檢（V-6）
+  // 因節點連續明確拒絕而放棄：原因可能是系統性的（送出者或節點），這一輪不再送任何批次，下一輪重新預檢
   if (prev.rejected > 0) {
     out.dropped = prev.dropped.length;
     log("info", "settlement", "an in-flight tx was abandoned after repeated node rejections; not sending new batches until the next run", { dropped: prev.dropped.length });
@@ -506,8 +542,8 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
   const now = clock.nowMs();
   reverts.prune(now);
   const exclude = reverts.held(now); // 單獨送出仍失敗、暫停中的憑證
-  // 上一輪留下的交易在這一輪被判為被取代或放棄：這些項目這一輪不送、下一輪重新預檢（第五輪審查 V-6；否則會立刻以同樣的原因重組）。
-  // 其他項目照常送出：期限近的項目不必因此多等一輪（審查第五輪後的第 7 項）
+  // 上一輪留下的交易在這一輪被判為被取代或放棄：這些項目這一輪不送、下一輪重新預檢（否則會立刻以同樣的原因重組）。
+  // 其他項目照常送出：期限近的項目不必因此多等一輪
   if (prev.dropped.length) {
     out.dropped = prev.dropped.length;
     for (const ids of prev.dropped) exclude.push(...ids);
@@ -532,14 +568,14 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
       return "stop"; // 結果未判明前不送下一批
     }
     if (r.outcome === "reverted") {
-      // 上鏈但執行失敗：這一輪不再送任何批次（審查第五輪後的第 5 項：原因可能是系統性的，例如 gas 估計不足，
+      // 上鏈但執行失敗：這一輪不再送任何批次（原因可能是系統性的，例如 gas 估計不足，
       // 繼續送只會讓每一批都失敗、都付 gas）；這些項目之後依 revertTracker 的規則分開處理
       exclude.push(...r.items);
       out.reverted = (out.reverted || 0) + r.items.length;
       log("alert", "settlement", "settlement batch reverted on-chain; no more batches this run", { txHash: r.txHash, items: r.items.length, count: reverts.get(r.items[0])?.count || 1 });
       return "stop";
     }
-    // 被取代、放棄（DROPPED）或已由另一個 worker 結案：這一輪不再送（第四輪審查 U-3：否則同一批會在一輪內重建多次）
+    // 被取代、放棄（DROPPED）或已由另一個 worker 結案：這一輪不再送（否則同一批會在一輪內重建多次）
     if (r.outcome !== "mined") return "stop";
     return "continue";
   };
@@ -550,7 +586,7 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
     if (h === "empty") break;
     stopped = h === "stop";
   }
-  // 可疑的憑證：一批一批以一半的大小送出，任何一批失敗就停（審查第五輪後的第 3、4 項）
+  // 可疑的憑證：一批一批以一半的大小送出，任何一批失敗就停
   let left = suspects;
   for (let i = 0; i < config.settlement.maxBatchesPerRun && !stopped && left.length; i++) {
     const batch = left.slice(0, reverts.nextSize(left));
@@ -571,4 +607,4 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
 
 const loop = makeLoop("settlement", () => config.settlement.intervalMs, () => runOnce());
 
-module.exports = { ...loop, runOnce, reconcileOutstanding, reconcileTx, sweepStuck, toItem };
+module.exports = { ...loop, runOnce, reconcileOutstanding, reconcileTx, sweepStuck, toItem, precheck, selectCandidates, PERMANENT_MANDATE_REASONS };

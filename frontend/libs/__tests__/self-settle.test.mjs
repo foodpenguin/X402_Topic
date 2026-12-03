@@ -120,7 +120,7 @@ test('期限與階段：已結算、用量 0、沒有回報、讀不到鏈上狀
   assert.equal(state({ hasAttestation: true }, true), 'settled')
   assert.equal(state({ amount: BigInt(0) }, false), 'zero')
   assert.equal(state({ item: null, amount: null }, false), 'no-report')
-  // 讀不到不等於未結算（AGENTS：未知不可當成確定的結果）
+  // 讀不到不等於未結算（未知不可當成確定的結果）
   assert.equal(state({ hasAttestation: true }, null), 'unknown')
   assert.equal(state({ hasAttestation: true }, false, null), 'unknown')
   for (const s of ['settled', 'zero', 'no-report', 'unknown', 'invalid', 'waiting', 'deadline-passed']) assert.equal(isReady(s), false)
@@ -165,7 +165,7 @@ test('ABI：postSettlement 與事件的欄位順序和合約產生的 ABI 相同
 test('拒絕原因：代碼與 Vault.sol 的 R_* 常數相同，每個都有專屬說明', () => {
   const source = readFileSync(path.join(repo, 'foundry/src/Vault.sol'), 'utf8')
   const codes = [...source.matchAll(/uint8 internal constant R_\w+ = (\d+);/g)].map((m) => Number(m[1]))
-  assert.deepEqual(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
   const texts = codes.map(rejectReasonText)
   assert.equal(new Set(texts).size, codes.length)
   assert.match(rejectReasonText(99), /99/)

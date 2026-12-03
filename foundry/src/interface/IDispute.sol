@@ -8,12 +8,12 @@ import {X402Types} from "../lib/X402Types.sol";
  * @dev 支付爭議介面（規格 v3 §6，見 Backend/docs/Protocol_Spec_v3.md）
  *
  * 核心規則：
- *   - 只能對 Vault 中存在的逐筆結算紀錄開爭議（F20）；求償上限是實付額。
- *   - 窗口：結算上鏈後 72 小時（D3）。
- *   - 開啟時從使用者保留保證金 max(0.1 USDC, 10%)（D2），並對供應商保留爭議金額。
- *   - 每筆爭議必定可結案：供應商未回應 → autoResolve；仲裁者缺席 → resolveByTimeout（D1、D5）。
- *   - 退款先由供應商 Vault 餘額支付，不足由質押補足，仍不足記為 unpaid，不 revert（F18）。
- *   - 供應商對同一憑證簽兩份不同金額可被舉證罰沒（D14）。
+ *   - 只能對 Vault 中存在的逐筆結算紀錄開爭議；求償上限是實付額。
+ *   - 窗口：結算上鏈後 72 小時。
+ *   - 開啟時從使用者保留保證金 max(0.1 USDC, 10%)，並對供應商保留爭議金額。
+ *   - 每筆爭議必定可結案：供應商未回應 → autoResolve；仲裁者缺席 → resolveByTimeout。
+ *   - 退款先由供應商 Vault 餘額支付，不足由質押補足，仍不足記為 unpaid，不 revert。
+ *   - 供應商對同一憑證簽兩份不同金額可被舉證罰沒。
  */
 interface IDispute {
     // ==========================================
@@ -27,7 +27,7 @@ interface IDispute {
         RESOLVED,          // 仲裁者裁決退款（全額／部分／含罰沒）
         REJECTED,          // 仲裁者駁回（不退款，保證金歸供應商）
         AUTO_RESOLVED,     // 供應商逾時未回應，全額退款
-        TIMED_OUT          // 仲裁逾時，不退款、保證金退還（D1）
+        TIMED_OUT          // 仲裁逾時，不退款、保證金退還
     }
 
     // 純支付定位下，協議看不到資料流量，僅保留可用簽名回執客觀裁決的理由。
@@ -80,8 +80,11 @@ interface IDispute {
         address indexed reporter
     );
 
-    /// @notice 雙簽補償已付給使用者（slashEquivocation 時順便付，或之後以 claimEquivocationCompensation 領取）
+    /// @notice 雙簽補償已付給使用者（slashEquivocation 時順便付、該憑證的爭議結案時一併付，或之後以 claimEquivocationCompensation 領取）
     event EquivocationCompensated(bytes32 indexed macaroonId, address indexed provider, address indexed user, uint256 amount);
+    /// @notice 雙簽補償的質押部分延後（供應商有進行中的爭議，或最後一筆結算的爭議窗口未過）。
+    ///         條件成立後任何人可呼叫 claimEquivocationCompensation；在那之前供應商不能解除質押
+    event StakeCompensationDeferred(bytes32 indexed macaroonId, address indexed provider);
 
     event EvidencePeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
 
@@ -156,6 +159,9 @@ interface IDispute {
     function getDispute(bytes32 disputeId) external view returns (DisputeInfo memory);
     function getMacaroonDispute(bytes32 macaroonId) external view returns (bool hasDispute, bytes32 disputeId);
     function getProviderActiveDisputeCount(address provider) external view returns (uint256);
+    /// @notice 質押補償延後中的筆數；不為 0 時 Registry.completeUnstake 會 revert
+    function getDeferredStakeCompensationCount(address provider) external view returns (uint256);
+    function isStakeCompensationDeferred(bytes32 macaroonId) external view returns (bool);
     function getEvidencePeriod() external view returns (uint256);
     function getDisputeWindow() external pure returns (uint256);
     function getArbitrationPeriod() external pure returns (uint256);

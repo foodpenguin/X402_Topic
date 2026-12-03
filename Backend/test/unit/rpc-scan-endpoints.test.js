@@ -1,5 +1,5 @@
 // test/unit/rpc-scan-endpoints.test.js
-// 區塊掃描的端點選擇（2026-11-19，TODO §21 X4-02）。
+// 區塊掃描的端點選擇（2026-11-19）。
 //
 // 修正前，Indexer 與 cctpWatcher 用 ethers.FallbackProvider 掃描：每個請求各自挑節點，主要端點卡住時
 // getLogs 可能由落後的備援節點回答，而落後節點對它還沒有的區塊回傳空陣列（不是錯誤），事件就漏了。

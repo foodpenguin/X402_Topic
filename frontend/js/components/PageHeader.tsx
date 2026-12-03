@@ -9,7 +9,7 @@ type PageHeaderProps = {
   description?: string
   /** 標題右側的操作（按鈕、狀態） */
   actions?: ReactNode
-  /** 標題旁的說明圖示連到的文件段落（FE-UX-01），例如 /docs/whitepaper#exit */
+  /** 標題旁的說明圖示連到的文件段落，例如 /docs/whitepaper#exit */
   help?: string
 }
 

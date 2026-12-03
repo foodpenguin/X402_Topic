@@ -1,7 +1,7 @@
 import { t } from '@/libs/i18n'
 /**
- * 本階段使用的 Gateway 讀取端點（TASK-FE-A3）。皆為公開 GET，不帶認證。
- * 路徑與欄位以 Backend/docs/API_v3_Frontend_Contract.md 為準。
+ * 本階段使用的 Gateway 讀取端點。皆為公開 GET，不帶認證。
+ * 路徑與欄位以 Backend/docs/Gateway_interface.yaml 為準。
  */
 import { apiGet, type ApiGetOptions } from './client'
 import { ApiError } from './errors'
@@ -29,7 +29,7 @@ function requireAddress(address: string): string {
 }
 
 /**
- * 同時記下取得的時間（請求送出與收到回應的中點），讓簽名時間戳能以 serverTime 校正本機時鐘偏差（F-3）。
+ * 同時記下取得的時間（請求送出與收到回應的中點），讓簽名時間戳能以 serverTime 校正本機時鐘偏差。
  */
 export async function fetchMeta(options: FetchOptions = {}): Promise<Meta> {
   const sentAt = Date.now()

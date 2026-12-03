@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * Gateway 讀取 API 的 HTTP client（TASK-FE-A3）。
+ * Gateway 讀取 API 的 HTTP client。
  *
  * - 以 GET 為主。POST 用於跨鏈入金登記、出金申請與 Gasless 送件；簽名一律由使用者的錢包產生，
  *   這一層只負責傳送，不持有任何金鑰。

@@ -142,7 +142,7 @@ test("E4 交易被同 nonce 的其他交易替換：寬限期後再查一次收�
     const first = await env.workers.settlement.runOnce();
     assert.equal(first.inFlight, 1, "not judged dropped on the first observation");
     assert.equal((await env.prisma.settlementTx.findUnique({ where: { id: stx1.id } })).status, "SENDING");
-    // 寬限期後的一輪再查一次收據仍沒有：DROPPED，項目重新排入；這一輪不送新批次（第五輪審查 V-6），下一輪送出
+    // 寬限期後的一輪再查一次收據仍沒有：DROPPED，項目重新排入；這一輪不送新批次，下一輪送出
     run2 = await env.workers.settlement.runOnce();
     assert.equal(run2.sent, 0, "no new batch in the run that judged the transaction replaced");
     assert.equal(run2.dropped, 1);
@@ -189,7 +189,7 @@ test("E4 判定交易結果時 RPC 不可用：不改變任何狀態", async () 
   await env.assertReconciled(assert);
 });
 
-test("R-6 判定結果時第一次查不到收據（節點延遲）、nonce 已被用掉：判為 DROPPED 之前再查一次收據，以 MINED 結案、不重新排入", async () => {
+test("判定結果時第一次查不到收據（節點延遲）、nonce 已被用掉：判為 DROPPED 之前再查一次收據，以 MINED 結案、不重新排入", async () => {
   const a = await settledTicket(300000n);
   const userBefore = await env.chainBalance("user");
   const countBefore = await env.prisma.settlementTx.count();

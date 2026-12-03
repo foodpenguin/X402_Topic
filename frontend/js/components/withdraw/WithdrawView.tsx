@@ -11,10 +11,10 @@ import { t, tc, tn, lazy } from '@/libs/i18n'
  *
  * 使用者與供應商在 Vault 中是同一個餘額（§7）；身分只決定呼叫哪個函式與紀錄類型。
  * Gateway 不可用時無法取得新的 proof，請改用「鏈上退出」（Exit）；本機已保存、尚未送出的 proof 仍可直接送出
- * （有釘選部署位址時，Gateway 停機也可以，合約位址改用釘選值；FIX_PLAN FP-2）。
+ * （有釘選部署位址時，Gateway 停機也可以，合約位址改用釘選值；）。
  *
- * 未送出的 proof 依身分與 withdrawalId 分開保存，可同時有多張（F-6）。代送回報 CONFIRMED 後以公開 RPC 取收據，
- * 節點還沒看到時顯示「已確認，等待節點同步」而不是失敗（F-5）；代送逾時先在鏈上查 isNonceUsed 才提供自行送出。
+ * 未送出的 proof 依身分與 withdrawalId 分開保存，可同時有多張。代送回報 CONFIRMED 後以公開 RPC 取收據，
+ * 節點還沒看到時顯示「已確認，等待節點同步」而不是失敗；代送逾時先在鏈上查 isNonceUsed 才提供自行送出。
  */
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -45,6 +45,7 @@ import { clearPendingProof, readPendingProofs, writePendingProof } from '@/libs/
 import { signatureTimestamp, withdrawRequestTypedData } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 import { pollRelay, sameAddress, waitForRelayedReceipt } from '@/libs/relay'
+import { guardTypedData } from '@/libs/typed-data-guard'
 
 type Address = `0x${string}`
 type Delivery = 'self' | 'relay'
@@ -161,7 +162,7 @@ export default function WithdrawView() {
 
   const balance = useUserBalance(c.scope, c.address)
   const data = balance.view.state === 'ready' ? balance.view.data : null
-  // Gateway 簽出憑證前另以鏈上可動用額檢查（FE-FIX-06）：這裡先讀同一個數字，送出前就知道上限
+  // Gateway 簽出憑證前另以鏈上可動用額檢查：這裡先讀同一個數字，送出前就知道上限
   const vaultAddress = (c.deployment?.contracts.vault ?? null) as Address | null
   const onChain = useChainRead<bigint>(
     c.chainScope && c.address && vaultAddress && c.deployment ? queryKeys.chainAccount(c.chainScope, c.address, 'vault-available') : null,
@@ -234,12 +235,14 @@ export default function WithdrawView() {
       const paused = await session.publicClient.readContract({ address: meta.deployment.contracts.vault as Address, abi: VAULT_ABI, functionName: 'isPaused' })
       if (paused) throw new FlowError(t("Vault 目前暫停出入金，出金暫時無法進行。逐筆結算與 Exit 不受影響，可改用鏈上退出。"))
 
-      // 以 /meta 的 serverTime 校正本機時鐘（F-3）
+      // 以 /meta 的 serverTime 校正本機時鐘
       const timestamp = signatureTimestamp(meta, Date.now())
       const signature = await ctx.step('sign', () =>
         session.walletClient.signTypedData({
           account: session.account,
-          ...withdrawRequestTypedData({ chainId: meta.chainId, vault: meta.deployment.contracts.vault, account: session.account, amount, timestamp }),
+          ...guardTypedData(
+            withdrawRequestTypedData({ chainId: meta.chainId, vault: meta.deployment.contracts.vault, account: session.account, amount, timestamp })
+          ),
         })
       )
       const proof = await ctx.step('proof', async () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/check-openapi.js
-// 比對 Express 路由與 docs/Gateway_interface.yaml 的路徑與方法（TASK-TST-03）。
+// 比對 Express 路由與 docs/Gateway_interface.yaml 的路徑與方法。
 // 先以 yaml 套件解析整份文件：語法錯誤（例如 flow mapping 內未加引號的 {address}）直接失敗，
 // 不讓逐行比對放過不合法的 YAML。
 // 只比對「有哪些端點」；欄位層級的一致性由整合測試、test/unit/openapi-meta.test.js 與前端的回應驗證器負責。

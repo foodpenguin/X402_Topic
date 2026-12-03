@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 需要帳戶的頁面（使用者／Provider dashboard）在卡片上方顯示的錢包狀態提示（TASK-FE-A2、A4、A6）。
+ * 需要帳戶的頁面（使用者／Provider dashboard）在卡片上方顯示的錢包狀態提示。
  * 已連線且一切正常時不顯示任何內容。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'

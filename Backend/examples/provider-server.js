@@ -17,7 +17,7 @@
 //   AUTO_SETTLE    預設開啟：Gateway 在結算寬限期內沒有把結算送上鏈時，在自行結算時段內自己送（需要付 gas）。設為 0 關閉
 //   SETTLE_KEY     自行結算時付 gas 的金鑰；省略時用 PROVIDER_KEY（該帳戶要有少量原生代幣）
 //   E2EE_PRIVATE_KEY  X25519 私鑰（32 bytes hex）；對應的公鑰須登記在鏈上的 Registry
-//   EXACT_FACILITATOR_URL  設定時另外接受 x402 標準的 exact scheme（D23），驗證與結算交給這個 facilitator，
+//   EXACT_FACILITATOR_URL  設定時另外接受 x402 標準的 exact scheme，驗證與結算交給這個 facilitator，
 //                  例如本專案 Gateway 的 http://localhost:3001/v1/x402（需 X402_EXACT_ENABLED=true），或其他 x402 facilitator。
 //                  exact 的款項直接轉到供應商地址，不經過 Vault（沒有 Exit 與爭議保障）
 //
@@ -66,7 +66,7 @@ function createApp(o) {
       model: "demo-svg-1",
       prompt,
       image: renderImage(prompt, size),
-      // exact（D23）：每次呼叫各自轉帳，沒有會話的序號與累計金額
+      // exact：每次呼叫各自轉帳，沒有會話的序號與累計金額
       billed:
         req.x402.scheme === "exact"
           ? { payer: req.x402.payer, scheme: "exact", amount: req.x402.price.toString() }

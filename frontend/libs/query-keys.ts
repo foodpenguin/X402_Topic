@@ -1,5 +1,5 @@
 /**
- * React Query 快取鍵（TASK-FE-A2／A3）。本檔不依賴任何套件。
+ * React Query 快取鍵。本檔不依賴任何套件。
  *
  * 規則：
  * - 所有業務資料的鍵都包含「部署範圍」＝ chainId ＋ Vault 地址。合約重新部署（Vault 地址改變）
@@ -61,6 +61,11 @@ export const queryKeys = {
   /** 帳戶的跨鏈入金清單。 */
   crossChainDeposits: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'crosschain-deposits'] as const,
+
+  /** 支出委託：擁有者的委託清單（帳戶資料）、單份委託的現行政策（公開資料）、擁有者錢包的 ETH 餘額（鏈上讀取） */
+  ownerMandates: (scope: DeploymentScope, address: string) => [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'mandates'] as const,
+  mandatePolicy: (scope: DeploymentScope, mandateHash: string, version: number) =>
+    [ROOT, 'public', ...scopeParts(scope), 'mandate-policy', mandateHash.toLowerCase(), version] as const,
 
   /** 資金操作與爭議 */
   userExits: (scope: DeploymentScope, address: string) =>

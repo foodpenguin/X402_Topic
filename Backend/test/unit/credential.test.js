@@ -87,7 +87,7 @@ test("竄改已簽名內容或外層 accepted：拒絕", async () => {
   assert.equal(verifyPaymentPayload(vault, expect()).reason, "wrong_vault");
 });
 
-test("accepted.amount 是客戶端選中的條件（單次價格）：不超過圈存上限即可；0 或超過上限拒絕（D23）", async () => {
+test("accepted.amount 是客戶端選中的條件（單次價格）：不超過圈存上限即可；0 或超過上限拒絕（規格 v3 §18.1）", async () => {
   const p = await makePayload();
   const price = structuredClone(p);
   price.accepted.amount = "1000"; // 供應商 402 的單次價格，代理以它取代 Gateway 填的圈存上限
@@ -114,7 +114,7 @@ test("格式錯誤的輸入不拋例外", () => {
   assert.equal(verifyPaymentPayload({ x402Version: 2, accepted: { scheme: "upto" } }, expect()).reason, "unsupported_scheme");
   const junk = { x402Version: 2, accepted: { scheme: "settle402-batch", network: "eip155:84532" }, payload: { authorization: {}, signature: "0x", gatewayAttestation: "0x" } };
   assert.match(verifyPaymentPayload(junk, expect()).reason, /malformed_payload/);
-  // 過渡期：舊名 batch-settlement 仍被當成同一個 scheme（D23）
+  // 過渡期：舊名 batch-settlement 仍被當成同一個 scheme（規格 v3 §18.1）
   const legacy = { ...junk, accepted: { ...junk.accepted, scheme: "batch-settlement" } };
   assert.match(verifyPaymentPayload(legacy, expect()).reason, /malformed_payload/);
 });

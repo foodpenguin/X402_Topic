@@ -1,7 +1,7 @@
 // test/unit/indexer-handlers.test.js
 // Indexer 的事件處理表必須涵蓋所監看合約 ABI 中的每一個事件。
 // 沒有處理方式的事件會被當成永久錯誤寫入死信，並以帳戶 '*' 標示缺口，讓所有帳戶的資金操作停止。
-// 合約新增事件（例如 FIX_PLAN C-1／C-3 的 ExitChallengeRecorded、ChallengeReleased、EquivocationCompensated）時，
+// 合約新增事件（例如 ExitChallengeRecorded、ChallengeReleased、EquivocationCompensated）時，
 // 這個測試會在重新產生 ABI 後失敗，提醒同時補上處理方式。
 
 "use strict";
@@ -33,7 +33,7 @@ test("Indexer：每個監看合約的每個事件都有處理方式（或明確�
   assert.deepEqual(missing, [], `events without a handler: ${missing.join(", ")}`);
 });
 
-test("Indexer：FIX_PLAN 階段 3 新增的事件都有處理方式", () => {
+test("Indexer：Exit 挑戰與雙簽補償的事件都有處理方式", () => {
   const { HANDLERS } = _handlerTable;
   assert.equal(typeof HANDLERS.exitManager.ExitChallengeRecorded, "function");
   assert.equal(typeof HANDLERS.exitManager.ChallengeReleased, "function");

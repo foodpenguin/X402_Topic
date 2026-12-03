@@ -8,14 +8,14 @@ import {X402Types} from "../src/lib/X402Types.sol";
 
 /**
  * @title SettlementTest
- * @dev 逐筆授權結算（F16／D13／D14／D15／D16，規格 v3 §3、§5）
+ * @dev 逐筆授權結算（規格 v3 §3、§5）
  *
  * 回歸對應：
- *   F16        → test_F16_*            無使用者授權不得扣款
- *   CR-SET-01  → test_CR_SET_01_*      單筆錯誤不毒化整批
- *   CR-SET-02  → test_CR_SET_02_*      同一憑證重送不重複扣款
- *   CR-SIG-01  → test_CR_SIG_01_*      64-byte 簽名在鏈上被拒（後端必須先正規化）
- *   CR-VLT-04  → test_D16_*            暫停時結算仍可上鏈
+ *   test_F16_*            無使用者授權不得扣款
+ *   test_CR_SET_01_*      單筆錯誤不毒化整批
+ *   test_CR_SET_02_*      同一憑證重送不重複扣款
+ *   test_CR_SIG_01_*      64-byte 簽名在鏈上被拒（後端必須先正規化）
+ *   test_D16_*            暫停時結算仍可上鏈
  */
 contract SettlementTest is TestSetup {
     event SettlementItemApplied(
@@ -83,7 +83,7 @@ contract SettlementTest is TestSetup {
         vault.postSettlement(items);
     }
 
-    // ── F16：扣款必須有三方簽名 ──────────────────
+    // ── 扣款必須有三方簽名 ──────────────────
 
     function test_F16_noUserSignature_rejected() public {
         X402Types.LockAuthorization memory auth = _makeLockAuth(M1, 50e6);
@@ -175,7 +175,7 @@ contract SettlementTest is TestSetup {
         _expectRejected(item, 6);
     }
 
-    // ── CR-SET-02：同一憑證只結算一次 ────────────
+    // ── 同一憑證只結算一次 ────────────
 
     function test_CR_SET_02_replaySameItem_noDoubleDebit() public {
         X402Types.LockAuthorization memory auth = _makeLockAuth(M1, 50e6);
@@ -213,7 +213,7 @@ contract SettlementTest is TestSetup {
         assertEq(vault.getUserBalance(user1), 960e6);
     }
 
-    // ── CR-SET-01：單筆錯誤不毒化整批 ────────────
+    // ── 單筆錯誤不毒化整批 ────────────
 
     function test_CR_SET_01_badItemsDoNotPoisonBatch() public {
         // 第二位使用者餘額不足
@@ -256,9 +256,9 @@ contract SettlementTest is TestSetup {
         assertEq(vault.getUserBalance(user2), 0);
     }
 
-    // ── CR-SIG-01：簽名格式 ──────────────────────
+    // ── 簽名格式 ──────────────────────
 
-    /// @dev 鏈上只接受 65-byte；64-byte 形式被跳過而非 revert。後端必須在入口展開（TASK-BE-06）。
+    /// @dev 鏈上只接受 65-byte；64-byte 形式被跳過而非 revert。後端必須在入口展開。
     function test_CR_SIG_01_compactSignatureRejectedNotReverted() public {
         X402Types.LockAuthorization memory auth = _makeLockAuth(M1, 50e6);
         X402Types.SettlementItem memory item = _makeItem(auth, 40e6);
@@ -279,7 +279,7 @@ contract SettlementTest is TestSetup {
         _expectRejected(item, 7);
     }
 
-    // ── D14：兩階段時間窗 ────────────────────────
+    // ── 兩階段時間窗 ────────────────────────
 
     function test_D14_phaseOne_requiresSettlementAttestation() public {
         X402Types.LockAuthorization memory auth = _makeLockAuth(M1, 50e6);
@@ -338,7 +338,7 @@ contract SettlementTest is TestSetup {
         _expectRejected(_makeItem(auth, 40e6), 8);
     }
 
-    // ── D16：pause 不阻擋結算 ────────────────────
+    // ── pause 不阻擋結算 ────────────────────
 
     function test_D16_settlementWorksWhilePaused() public {
         vm.prank(owner);
@@ -378,7 +378,7 @@ contract SettlementTest is TestSetup {
         assertEq(vault.getUserBalance(user2), 80e6);
     }
 
-    // ── Gas 實測（D19：批次大小依據）─────────────
+    // ── Gas 實測（批次大小依據）─────────────
 
     function _gasForBatch(uint256 n, bytes32 salt) internal returns (uint256 gasUsed) {
         X402Types.SettlementItem[] memory items = new X402Types.SettlementItem[](n);

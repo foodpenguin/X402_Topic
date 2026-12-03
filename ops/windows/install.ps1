@@ -6,12 +6,23 @@
 #      遷移前維持「停止＋手動啟動」：重開機也不會自己在舊的資料庫上啟動、不會和現在的 soak 同時執行；
 #      migrate.ps1 切換成功後才改成自動（延遲）啟動
 #   4. 執行身分：跳出視窗輸入你的 Windows 密碼，套用到 X402-*（並授予「以服務方式登入」的權限）。密碼不寫入任何檔案
+#   X402-Agent（代管的代理服務）也在第 3、4 步的清單裡，同樣註冊成「停止＋手動啟動」，且不受 migrate.ps1 影響
+#   （設定與首次啟動見 README「代理服務（X402-Agent）」）。
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\X402_Topic\ops\windows\install.ps1
-param([switch]$SkipAccount)
+#   只註冊或更新指定的服務（略過第 1、2 步，也不會改動其他服務的執行身分），例如第一次加入代理服務：
+#   powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\X402_Topic\ops\windows\install.ps1 -Only X402-Agent
+param([switch]$SkipAccount, [string[]]$Only)
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 Assert-Admin
+# powershell.exe -File 不會把 a,b 解析成陣列，而是一個字串 "a,b"：自己拆開
+if ($Only) { $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+if ($Only) {
+  $unknown = $Only | Where-Object { $_ -notin $AllServices.Id }
+  if ($unknown) { throw "未知的服務：$($unknown -join ', ')（可用：$($AllServices.Id -join ', ')）" }
+}
+$targets = @($AllServices | Where-Object { -not $Only -or $Only -contains $_.Id })
 $transcript = Join-Path $LogDir ("install-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 Start-Transcript -Path $transcript | Out-Null
@@ -24,6 +35,8 @@ function Set-Recovery([string]$id) {
 try {
   if (-not (Test-Path (Join-Path $PgData 'PG_VERSION'))) { throw '還沒有資料目錄：先執行 ops/windows/setup-postgres.ps1（不需要系統管理員）' }
 
+  # -Only 時略過第 1、2 步（Postgres 與 Memurai 已經在服務，不重做、不重啟）。以下兩段不縮排，避免整段重排
+  if ($Only) { Write-Step '指定了 -Only：略過 1（Postgres）與 2（Memurai）' } else {
   # ── 1. PostgreSQL ──
   Write-Step "1. $PgService"
   & icacls.exe $PgData /grant 'NT AUTHORITY\NetworkService:(OI)(CI)M' /T /Q | Out-Null
@@ -105,37 +118,14 @@ try {
   $persist = (& $cli -p $RedisPort info persistence) -join "`n"
   if ($probe -ne 'OK' -or $persist -notmatch 'aof_enabled:1' -or $persist -match 'aof_last_write_status:err') { throw "Memurai 的 AOF 沒有正常運作（set=$probe）" }
   Write-Ok ("可寫入；AOF 開啟；dir → " + ((& $cli -p $RedisPort config get dir) -join ' '))
+  }
 
   # ── 3. X402-* 服務 ──
   Write-Step '3. X402-* 服務（WinSW）'
   if (-not (Test-Path $WinSWExe)) { throw "缺少 $WinSWExe" }
-  foreach ($s in $NodeServices) {
+  foreach ($s in $targets) {
     $exe = Join-Path $SvcDir "$($s.Id).exe"
-    $xml = Join-Path $SvcDir "$($s.Id).xml"
-    $depends = ($s.Depend | ForEach-Object { "  <depend>$_</depend>" }) -join "`r`n"
-    $argsXml = [Security.SecurityElement]::Escape($s.Args)
-    @"
-<service>
-  <id>$($s.Id)</id>
-  <name>$($s.Name)</name>
-  <description>X402_Topic 常駐服務（ops/windows/README.md）</description>
-  <executable>$($s.Exe)</executable>
-  <arguments>$argsXml</arguments>
-  <workingdirectory>$($s.Dir)</workingdirectory>
-  <startmode>Manual</startmode>
-$depends
-  <onfailure action="restart" delay="10 sec"/>
-  <onfailure action="restart" delay="30 sec"/>
-  <onfailure action="restart" delay="60 sec"/>
-  <resetfailure>1 hour</resetfailure>
-  <stoptimeout>30 sec</stoptimeout>
-  <logpath>$LogDir</logpath>
-  <log mode="roll-by-size">
-    <sizeThreshold>10240</sizeThreshold>
-    <keepFiles>8</keepFiles>
-  </log>
-</service>
-"@ | Set-Content -Path $xml -Encoding UTF8
+    Write-ServiceXml $s | Out-Null
     $state = Get-ServiceState $s.Id
     if (-not $state) {
       Copy-Item $WinSWExe $exe -Force
@@ -179,7 +169,7 @@ $depends
     } else { Write-Ok '已有「以服務方式登入」' }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     $plain = $cred.GetNetworkCredential().Password
-    foreach ($s in $NodeServices) {
+    foreach ($s in $targets) {
       $svc = Get-CimInstance Win32_Service -Filter "Name='$($s.Id)'"
       $r = Invoke-CimMethod -InputObject $svc -MethodName Change -Arguments @{ StartName = $account; StartPassword = $plain }
       if ($r.ReturnValue -ne 0) { throw "$($s.Id) 設定執行身分失敗（ReturnValue $($r.ReturnValue)）" }
@@ -188,7 +178,7 @@ $depends
     Write-Ok "X402-* 以 $account 執行（授權與服務設定是同一個帳號）"
   }
 
-  Write-Step '完成。X402-* 目前是停止狀態；下一步：ops/windows/migrate.ps1（系統管理員）'
+  Write-Step '完成。X402-* 目前是停止狀態；Gateway 的下一步：ops/windows/migrate.ps1（系統管理員）；X402-Agent：README「代理服務」一節'
 } catch {
   Write-Host "失敗：$($_.Exception.Message)" -ForegroundColor Red
   Write-Host "記錄：$transcript"

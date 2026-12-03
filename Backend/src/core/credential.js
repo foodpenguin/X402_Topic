@@ -9,14 +9,14 @@
 // （scripts/provider-verify.js 示範用法）。
 //
 // 這是持有者憑證（bearer）：被截取者可在 maxCap 與有效期內使用。以短 TTL 與上限控制損失。
-// 本階段只支援 EOA 簽名（D12）。
+// 本階段只支援 EOA 簽名。
 
 "use strict";
 
 const { ethers } = require("ethers");
 const eip712 = require("./eip712");
 
-// x402 scheme 名稱（D23）。2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名的 EVM 綁定撞名
+// x402 scheme 名稱。2026-11-19 以前叫 "batch-settlement"，與官方 x402 同名的 EVM 綁定撞名
 // （官方是逐通道的單向支付通道，本專案是 Vault 帳戶加鏈下圈存，兩者無法互通），所以改名。
 // 舊名在過渡期仍接受讀取（已簽發、尚未過期的憑證帶的是舊名）；新簽發的一律用新名。
 // scheme 名稱不在任何簽名內（合約與 EIP-712 都沒有它），改名不影響簽名與鏈上狀態。

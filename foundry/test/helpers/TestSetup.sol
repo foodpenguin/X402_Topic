@@ -10,7 +10,6 @@ import {Registry} from "../../src/Registry.sol";
 import {Vault} from "../../src/Vault.sol";
 import {MockMessageTransmitterV2} from "../mocks/MockMessageTransmitterV2.sol";
 import {MockTokenMessengerV2} from "../mocks/MockTokenMessengerV2.sol";
-import {PaymentGateway} from "../../src/PaymentGateway.sol";
 import {Solver} from "../../src/Solver.sol";
 import {Dispute} from "../../src/Dispute.sol";
 import {ExitManager} from "../../src/ExitManager.sol";
@@ -21,7 +20,8 @@ import {X402Types} from "../../src/lib/X402Types.sol";
  * @dev 共用測試 fixture — 使用 MockUSDC 部署所有合約，不需要 fork。
  *
  * 角色佈線與正式部署一致（規格 v3）：只授予 ROLE_DISPUTE 與 ROLE_EXIT。
- * Gas 代付為凍結模組，預設**不**授予角色；測試該模組時另行呼叫 _wireFrozenModules()。
+ * Vault 的 ROLE_PAYMENT_GATEWAY／ROLE_CROSS_CHAIN 預設**不**授予；測試凍結入口（debitUserToTreasury）時，
+ * 另行呼叫 _grantDebitRole() 把 ROLE_PAYMENT_GATEWAY 授予測試帳戶 debiter。
  * 跨鏈（Solver）對 Vault 沒有任何角色；測試時以 _wireSolver() 啟用來源 domain 與白名單。
  * Circle CCTP V2 以 test/mocks 的模擬合約代替：本鏈 domain 6（Base Sepolia），來源 domain 0（Ethereum Sepolia）。
  */
@@ -42,7 +42,7 @@ abstract contract TestSetup is Test {
     address solver1;
     uint256 solver1Pk;
 
-    address paymaster;
+    address debiter;                 // 測試用：持有 ROLE_PAYMENT_GATEWAY 的帳戶（僅 _grantDebitRole 後）
     address relayer;                 // 結算代送者（無任何特權）
 
     address cctpAttester;            // 模擬的 Circle 證明簽署者
@@ -57,7 +57,6 @@ abstract contract TestSetup is Test {
     MockTokenMessengerV2 tokenMessenger;           // 本鏈（目標鏈）
     MockMessageTransmitterV2 srcMessageTransmitter; // 來源鏈（同一個 EVM 內模擬）
     MockTokenMessengerV2 srcTokenMessenger;         // 來源鏈
-    PaymentGateway paymentGateway;
     Solver solverContract;
     Dispute dispute;
     ExitManager exitManager;
@@ -77,7 +76,7 @@ abstract contract TestSetup is Test {
         (user1, user1Pk) = makeAddrAndKey("user1");
         (provider1, provider1Pk) = makeAddrAndKey("provider1");
         (solver1, solver1Pk) = makeAddrAndKey("solver1");
-        paymaster = makeAddr("paymaster");
+        debiter = makeAddr("debiter");
         relayer = makeAddr("relayer");
         (cctpAttester, cctpAttesterPk) = makeAddrAndKey("cctpAttester");
         cctpFeeRecipient = makeAddr("cctpFeeRecipient");
@@ -115,14 +114,7 @@ abstract contract TestSetup is Test {
         tokenMessenger.setRemoteTokenMessenger(SOURCE_DOMAIN, bytes32(uint256(uint160(address(srcTokenMessenger)))));
         srcTokenMessenger.setRemoteTokenMessenger(LOCAL_DOMAIN, bytes32(uint256(uint160(address(tokenMessenger)))));
 
-        // 4. PaymentGateway（凍結模組）
-        PaymentGateway payImpl = new PaymentGateway();
-        paymentGateway = PaymentGateway(address(new ERC1967Proxy(
-            address(payImpl),
-            abi.encodeCall(PaymentGateway.initialize, (address(vault), owner))
-        )));
-
-        // 5. Solver（跨鏈入金；對 Vault 沒有任何角色）
+        // 4. Solver（跨鏈入金；對 Vault 沒有任何角色）
         Solver solverImpl = new Solver();
         solverContract = Solver(address(new ERC1967Proxy(
             address(solverImpl),
@@ -132,14 +124,14 @@ abstract contract TestSetup is Test {
             ))
         )));
 
-        // 6. Dispute
+        // 5. Dispute
         Dispute disputeImpl = new Dispute();
         dispute = Dispute(address(new ERC1967Proxy(
             address(disputeImpl),
             abi.encodeCall(Dispute.initialize, (address(vault), address(registry), EVIDENCE_PERIOD, owner))
         )));
 
-        // 7. ExitManager (challengePeriod = 47hr → EXIT_WINDOW = 48hr)
+        // 6. ExitManager (challengePeriod = 47hr → EXIT_WINDOW = 48hr)
         ExitManager exitImpl = new ExitManager();
         exitManager = ExitManager(address(new ERC1967Proxy(
             address(exitImpl),
@@ -156,12 +148,11 @@ abstract contract TestSetup is Test {
         vm.stopPrank();
     }
 
-    /// @dev 僅供凍結模組（Gas 代付）的測試使用；正式部署不做這些授權（D10）
-    function _wireFrozenModules() internal {
-        vm.startPrank(owner);
-        vault.setAuthorizedContract(vault.ROLE_PAYMENT_GATEWAY(), address(paymentGateway));
-        paymentGateway.setPaymaster(paymaster);
-        vm.stopPrank();
+    /// @dev 僅供測試 Vault 凍結入口 debitUserToTreasury；正式部署不做這個授權
+    function _grantDebitRole() internal {
+        bytes32 role = vault.ROLE_PAYMENT_GATEWAY();
+        vm.prank(owner);
+        vault.setAuthorizedContract(role, debiter);
     }
 
     /// @dev 啟用來源 domain 並把 solver1 加入白名單（不涉及任何 Vault 角色）

@@ -1,5 +1,5 @@
 // test/unit/rpc-provider-roles.test.js
-// 2026-11-18 第二輪修正的回歸測試（TODO §19.6）。
+// 2026-11-18 修正的回歸測試。
 //
 // 第一輪把 ethers.FallbackProvider 當成全系統共用的 provider，造成兩個問題：
 //   1. 啟動即崩潰：verifyDeployment 以 provider.send("eth_chainId") 核對節點的鏈，而 FallbackProvider

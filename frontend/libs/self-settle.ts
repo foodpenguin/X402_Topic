@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 供應商以證據檔自行送鏈結算（規格 v3 §3 階段二、§11「Gateway 失聯」；D14）。純函式，可直接以 node 測試。
+ * 供應商以證據檔自行送鏈結算（規格 v3 §3 階段二、§11「Gateway 失聯」）。純函式，可直接以 node 測試。
  *
  * 規則與 Backend/sdk/provider/evidence.js、settle.js 相同；合約（Vault._trySettle）才是最終判定，這裡只是事先檢查並說明：
  *   now ≤ E + SETTLEMENT_GRACE                      階段一：需要 Gateway 的結算附署；任何人可代送
@@ -27,7 +27,7 @@ export interface SettlementItem {
   settlementAttestation: Hex
 }
 
-/** 圈存授權與兩個簽名：挑戰 Exit 只需要這些，不需要用量回報（FE-REQ-02） */
+/** 圈存授權與兩個簽名：挑戰 Exit 只需要這些，不需要用量回報 */
 export interface LockItem {
   auth: SettlementItem['auth']
   userSig: Hex
@@ -221,7 +221,7 @@ export type EvidenceState =
   | 'waiting'
   | 'settled'
   | 'deadline-passed'
-  /** 用量為 0：鏈下全額釋放，不上鏈（D15） */
+  /** 用量為 0：鏈下全額釋放，不上鏈 */
   | 'zero'
   /** 沒有已簽名的用量回報：這裡無法送出 */
   | 'no-report'
@@ -318,6 +318,19 @@ export function rejectReasonText(code: number): string {
       return t("Gateway 結算附署無效")
     case 10:
       return t("付款人的餘額不足")
+    // 委派簽名（支出委託）的原因（規格 v3 §5；13 是暫時性，區塊時間追上就成立，其餘重送也不會成功）
+    case 11:
+      return t("委託的擁有者不是付款人")
+    case 12:
+      return t("超過委託的單張上限")
+    case 13:
+      return t("委託還沒生效（可在期限前重送）")
+    case 14:
+      return t("委託已撤銷，這張憑證超出撤銷界線")
+    case 15:
+      return t("委託的剩餘額度不夠")
+    case 16:
+      return t("憑證期限在委託期間之外")
     default:
       return t("原因未知（代碼 {0}）", code)
   }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""評估實驗的統計與圖表（docs/Evaluation_Report.md 的每個表與圖都由這支腳本從原始資料重新產生）。
+"""評估實驗的統計與圖表（Backend/experiments/README.md 的每個表與圖都由這支腳本從原始資料重新產生）。
 
     python experiments/analysis/analyze.py
 

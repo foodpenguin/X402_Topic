@@ -6,16 +6,16 @@ import { lazy, t, tn } from '@/libs/i18n'
  *
  *   發起 requestExit(amount)：amount 不得超過 Vault 中當下的可用餘額
  *   等待 Exit 視窗 = MAX_MACAROON_TTL + challengePeriod（> 4 小時）：發起前簽發的憑證都能在這段時間內結算完畢
- *   finalizeExit()：支付 min(amount, 可用餘額 − 未釋放的挑戰上限)，不需要 Gateway 的簽名（FIX_PLAN C-1／C-2 的新版）。
+ *   finalizeExit()：支付 min(amount, 可用餘額 − 未釋放的挑戰上限)，不需要 Gateway 的簽名（的新版）。
  *   被挑戰的圈存在鏈上結算、或過了結算期限後可以釋放；領取時以 finalizeExitWithRelease(可釋放的 id) 先釋放再領取，
  *   一筆交易完成（每批最多 MAX_RELEASE_ITEMS 筆，超過時先以 releaseChallenges 分批釋放）。
  *   舊版部署（沒有 getOutstandingChallenged）沿用 finalizeExit 與舊公式 min(claimable, 可用餘額 − 已挑戰總額)。
  *
  * 狀態直接讀鏈（ExitManager.getExit），不依賴 Gateway；Gateway 的鏡像紀錄只作為歷史清單。
  * 所有鏈上數值（Exit、可用餘額、挑戰上限與清單、每個項目）都在同一個區塊讀取；公開 RPC 的節點落後、沒有那個區塊時，
- * 依 libs/exit-read 的規則退回較早的區塊或 latest，後者會提示「資料可能不在同一個區塊」（第三輪審查 T-7、T-8）。
+ * 依 libs/exit-read 的規則退回較早的區塊或 latest，後者會提示「資料可能不在同一個區塊」（第三輪審查 T-7）。
  * 建置時有釘選部署位址（NEXT_PUBLIC_DEPLOYMENT）時，Gateway 停機或回報與釘選不符的資料、重新整理頁面後仍可查看、發起、領取與取消 Exit：
- * 合約位址改用釘選值、狀態以公開 RPC 讀取（FIX_PLAN FP-2）。進度條只用這次 Exit 自己的發起與可領取時間（F-8）。
+ * 合約位址改用釘選值、狀態以公開 RPC 讀取。進度條只用這次 Exit 自己的發起與可領取時間。
  */
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -280,7 +280,7 @@ export default function ExitView() {
   }
 
   const remaining = ex && phase === 'waiting' ? ex.claimableAt - chainNow : 0
-  // 只用這次 Exit 自己的時間：挑戰期在 Exit 進行中被調整時，已發起的 Exit 不受影響（F-8）
+  // 只用這次 Exit 自己的時間：挑戰期在 Exit 進行中被調整時，已發起的 Exit 不受影響
   const progress = ex && phase === 'waiting' ? exitProgress(ex.requestedAt, ex.claimableAt, chainNow) : phase === 'claimable' ? 100 : 0
 
   return (

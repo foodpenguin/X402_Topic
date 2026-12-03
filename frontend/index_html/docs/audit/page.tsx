@@ -4,8 +4,8 @@ import { t } from '@/libs/i18n'
 import DocsLayout, { DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 
 /**
- * 安全與審查。依據：Backend/docs/X402_Interface_Design.md §15、System_Review_and_Plan.md、
- * IMPLEMENTATION_PROGRESS.md（各階段的獨立審查與測試證據）、Evaluation_Report.md §7～§8、Protocol_Spec_v3.md 的已知限制。
+ * 安全與審查。依據：Backend/docs/Protocol_Spec_v3.md 的已知限制與殘餘風險、
+ * Backend/experiments/README.md 的評估結果，以及各階段的測試與審查紀錄。
  */
 export default function AuditPage() {
   return (
@@ -30,9 +30,9 @@ export default function AuditPage() {
           <DocTable
             head={[t("時間"), t("範圍"), t("結果")]}
             rows={[
-              ['2026-07', t("v2 合約與 Gateway 四輪審計"), t("發現並修復 15 個缺陷（F1～F15），含一個可掏空 Solver 合約的嚴重漏洞")],
-              ['2026-10-01', t("架構複查"), t("發現 5 個設計缺陷（F16～F20）：結算未綁定使用者授權、憑證需共享金鑰、爭議賠付與期限等")],
-              ['2026-10-03', t("後端與合約完整審查"), t("50 項發現與 40 個修正任務；F16～F20 在 v3 以逐筆三方簽名結算、ECDSA 憑證與爭議綁定結算紀錄修正")],
+              ['2026-07', t("v2 合約與 Gateway 四輪審計"), t("發現並修復 15 個缺陷，含一個可掏空 Solver 合約的嚴重漏洞")],
+              ['2026-10-01', t("架構複查"), t("發現 5 個設計缺陷：結算未綁定使用者授權、憑證需共享金鑰、爭議賠付與期限等")],
+              ['2026-10-03', t("後端與合約完整審查"), t("50 項發現與 40 個修正任務；上述 5 個設計缺陷在 v3 以逐筆三方簽名結算、ECDSA 憑證與爭議綁定結算紀錄修正")],
               ['2026-10-04', t("v3 實作的獨立審查"), t("9 項發現，已修正並補上回歸測試")],
               ['2026-10-04', t("跨鏈入金的獨立審查"), t("無 Critical／High；7 項 Medium 與數項 Low 已處理或列為限制")],
               ['2026-10-05', t("Gasless、Zap 與參考實作的獨立審查"), t("指出的問題已修正（例如手續費收款人綁定、代送出金需本人同意、部分成交整筆失敗）")],

@@ -1,10 +1,10 @@
 // src/api/routes/index.js
-// Gateway API v3 路由（契約：docs/Gateway_interface.yaml、docs/API_v3_Frontend_Contract.md）
+// Gateway API v3 路由（契約：docs/Gateway_interface.yaml）
 //
 // 資料來源：
 //   - 資金判斷（簽發、回報、出金）只在服務層以 PostgreSQL 帳本進行。
 //   - 餘額讀取端點先讀 Redis 投影，未命中時讀 PostgreSQL 並回填；兩者不一致由對帳修復。
-//   - 讀取端點為公開（D18）：內容都是鏈上可得或可由鏈上推導的資料。
+//   - 讀取端點為公開：內容都是鏈上可得或可由鏈上推導的資料。
 //     結算證據（含簽名）需以 AuthQuery 簽名證明是當事人才可取得。
 
 "use strict";
@@ -34,12 +34,22 @@ const gaslessService = require("../../gasless/service");
 const zapService = require("../../zap/service");
 const gasless = require("../../gasless");
 const x402Exact = require("../../x402/exact");
+const mandateService = require("../services/mandateService");
+const policyService = require("../services/policyService");
+const mandateChain = require("../services/mandateChain");
 
 const mw = require("../middlewares");
 const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
 
 const router = express.Router();
 const byIp = { keyExtractor: () => null };
+// 擁有者自己要用的寫入端點：憑證簽發（/auth/macaroon/prepare、/auth/macaroon）、出金（/user|provider/:address/withdraw）
+// 與 Gasless 受理（/gasless/deposit、/gasless/burn）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
+// 若以它為鍵，任何人都能打滿擁有者的桶讓本人被擋，所以只以來源 IP 限流。
+// IP 桶的上限維持修正前同一個 IP 的總量上限（單一地址上限 × IP_FACTOR）：換成只看 IP 並不放寬，
+// 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（服務層的 assertVerified：issuanceService.issue、
+// withdrawService.requestWithdraw、gasless/service 的 _submitTransfer），簽名無效的請求只算在 IP 桶。
+const byIpAuth = { keyExtractor: () => null, ipFactor: redis.rateLimiter.IP_FACTOR };
 const TICKET_STATUSES = ["PREPARED", "LOCKED", "SETTLED", "EXPIRED", "DISPUTED", "CANCELLED", "VOID"];
 const ISSUED_STATUSES = ["LOCKED", "SETTLED", "EXPIRED", "VOID", "DISPUTED"];
 const ONCHAIN_STATUSES = ["NONE", "QUEUED", "SENDING", "POSTED", "VOID"];
@@ -212,7 +222,7 @@ router.get(
         attestation: signer.getAddresses().attestationSigner,
         withdraw: signer.getAddresses().withdrawSigner,
       },
-      // 已揭露的信任假設（D17）：測試網沒有 timelock，owner 可即時升級與變更設定
+      // 已揭露的信任假設：測試網沒有 timelock，owner 可即時升級與變更設定
       governance: { timelock: false },
       // 跨鏈入金（規格 v3 §12）；完整設定見 GET /crosschain/config
       crosschain: xc,
@@ -227,11 +237,13 @@ router.get(
 
 // ============================================================
 // 憑證簽發（兩段式）
+// 限流：兩個端點在驗簽前都只以來源 IP 為鍵（byIpAuth）。prepare 本身不驗簽，PREPARED 沒有資金效果、約 120 秒後取消；
+// issue 在驗簽後另以簽名者本人限流。因此第三方宣稱別人的地址，只會耗用自己 IP 的配額。
 // ============================================================
 
 router.post(
   "/auth/macaroon/prepare",
-  rateLimit("auth_prepare"),
+  rateLimit("auth_prepare", byIpAuth),
   asyncRoute(async (req, res) => {
     const { userAddress, providerAddress, maxCapAmount, chainId, ttlSeconds } = req.body || {};
     if (!userAddress || !providerAddress || maxCapAmount === undefined) {
@@ -243,7 +255,7 @@ router.post(
 
 router.post(
   "/auth/macaroon",
-  rateLimit("auth_macaroon"),
+  rateLimit("auth_macaroon", byIpAuth),
   asyncRoute(async (req, res) => {
     const { lockAuthorization, userSignature } = req.body || {};
     if (!lockAuthorization || typeof lockAuthorization !== "object" || !userSignature) {
@@ -328,7 +340,7 @@ function _decodeCursor(text) {
  * 整批匯出：供應商備份自己的證據以便 Gateway 失聯時自行結算；AuthQuery.macaroonId = "*"
  * - onChainStatus 可用逗號分隔多個值（例如 QUEUED,SENDING：等待上鏈與交易在途，Gateway 停機時最需要的兩種）
  * - 帶 cursor（空字串為第一頁）時以 (createdAt, macaroonId) 的游標分頁，回應帶 nextCursor（null 表示沒有下一頁）：
- *   匯出期間有憑證新增或狀態改變時，offset 分頁會漏掉或重複，游標不會（FIX_PLAN F-4）。不帶 cursor 時維持頁碼分頁
+ *   匯出期間有憑證新增或狀態改變時，offset 分頁會漏掉或重複，游標不會。不帶 cursor 時維持頁碼分頁
  * - 每頁最多 200 筆（減少頁數；AuthQuery 簽名的時間窗只有 SIGNATURE_WINDOW_SECONDS）
  */
 router.get(
@@ -417,7 +429,7 @@ router.get(
 router.post(
   "/user/:address/withdraw",
   validateAddressParam,
-  rateLimit("user_withdraw"),
+  rateLimit("user_withdraw", byIpAuth),
   asyncRoute(async (req, res) => {
     const { amount, timestamp, signature, relay } = req.body || {};
     if (amount === undefined || timestamp === undefined || !signature) {
@@ -534,7 +546,7 @@ router.get(
     const [account, activeDisputeCount] = await Promise.all([
       _readAccount(addr),
       // 合約只寫入 EVIDENCE_PERIOD 與各種結案狀態（OPENED、ARBITRATION 是保留值，仲裁期以時間判定）；
-      // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期（FIX_PLAN CP-13）
+      // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期
       prisma.dispute.count({ where: { providerAddress: addr, status: "EVIDENCE_PERIOD" } }),
     ]);
     res.json({
@@ -587,7 +599,7 @@ router.get(
 router.post(
   "/provider/:address/withdraw",
   validateAddressParam,
-  rateLimit("provider_withdraw"),
+  rateLimit("provider_withdraw", byIpAuth),
   asyncRoute(async (req, res) => {
     const { amount, timestamp, signature, relay } = req.body || {};
     if (amount === undefined || timestamp === undefined || !signature) {
@@ -661,7 +673,7 @@ router.get(
               // 鏈上結算額扣掉已因雙簽補償的金額（與 Dispute.openDispute 的上限相同）
               maxDisputableAmount: limits.maxDisputableAmount.toString(),
               windowEndsAt: rec.postedAt + params.disputeWindow,
-              // 以上限爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)（D2），由合約計算
+              // 以上限爭議時的保證金；實際值為 max(0.1 USDC, 爭議金額 × 10%)，由合約計算
               bondForFullAmount: limits.bondForFullAmount.toString(),
             }
           : null,
@@ -746,7 +758,68 @@ router.get(
 );
 
 // ============================================================
-// x402 Facilitator（D23）
+// 支出委託與代理政策（規格 v3 §5.1）
+//   委託的鏈上狀態以 Vault 為準；GET 讀 Indexer 的鏡像（公開：資料本來就在鏈上事件裡，不以簽名隱藏）。
+//   register／revoke 把擁有者簽名的內容交給代送者送上鏈（沒有 Vault 角色，只付 gas）；進度用 GET /gasless/requests/{relayId} 查。
+//   政策由主控台直接上傳擁有者的簽名（不經代理服務）。簽發時的執行見 services/issuanceService.js。
+// ============================================================
+
+router.get(
+  "/mandates",
+  rateLimit("mandate_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await mandateService.listByOwner(req.query.owner));
+  })
+);
+
+router.post(
+  "/mandates/register",
+  rateLimit("mandate_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const out = await mandateService.register({ mandate: b.mandate, ownerSignature: b.ownerSignature, delegateSignature: b.delegateSignature, requestId: req.id });
+    res.status(out.relayId ? 202 : 200).json(out); // 鏈上已登記時沒有代送：200
+  })
+);
+
+router.post(
+  "/mandates/revoke",
+  rateLimit("mandate_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const out = await mandateService.revoke({ mandate: b.mandate, ownerSignature: b.ownerSignature, requestId: req.id });
+    res.status(out.relayId ? 202 : 200).json(out); // 鏈上已撤銷時沒有代送：200
+  })
+);
+
+router.get(
+  "/mandates/:mandateHash",
+  rateLimit("mandate_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await mandateService.getOne(req.params.mandateHash));
+  })
+);
+
+router.post(
+  "/policies",
+  rateLimit("policy_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    if (b.policy === undefined || b.signature === undefined) throw new ApiError("BAD_REQUEST", "policy and signature are required");
+    res.status(201).json(await policyService.upload({ policy: b.policy, signature: b.signature, requestId: req.id }));
+  })
+);
+
+router.get(
+  "/policies/:mandateHash",
+  rateLimit("mandate_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await policyService.get(req.params.mandateHash, req.query.version));
+  })
+);
+
+// ============================================================
+// x402 Facilitator
 //   settle402-batch  本專案的 scheme（舊名 batch-settlement 在過渡期仍接受）：Vault 帳戶加鏈下圈存，
 //                    settle 是圈存並附署，不廣播交易；價值在之後的批次結算上鏈時移轉。
 //   exact            x402 標準 scheme（EIP-3009）：Gateway 代送付款人簽名的 transferWithAuthorization 並付 gas，
@@ -805,7 +878,17 @@ async function _x402Verify(paymentPayload, requirements) {
   } catch {
     return invalid("malformed_payload");
   }
-  if (payer !== auth.user) return invalid("invalid_signature");
+  // 簽名者不是 auth.user：只有「已附署」的委託憑證可能是委派金鑰簽的（委託憑證只經 /auth/macaroon 簽發，settle 不接受未附署者）。
+  // 這時 payer 是付款人 auth.user，簽名者另外回報在 signer；委託與撤銷狀態在下面的附署分支驗證
+  let delegation = null;
+  let signerAddress = null;
+  if (payer !== auth.user) {
+    if (!p.gatewayAttestation) return invalid("invalid_signature");
+    delegation = await issuance.findDelegation(getPrisma(), payer, auth.user);
+    if (!delegation) return invalid("invalid_signature");
+    signerAddress = payer;
+    payer = auth.user;
+  }
   if (Number(auth.chainId) !== config.chain.chainId) return invalid("unsupported_network", payer);
   if (auth.provider !== ethers.getAddress(requirements.payTo)) return invalid("recipient_mismatch", payer);
   if (auth.maxCap < BigInt(requirements.amount)) return invalid("insufficient_amount", payer);
@@ -838,6 +921,18 @@ async function _x402Verify(paymentPayload, requirements) {
     }
     if (!ticket || settlement.isLegacy(ticket) || ticket.status !== "LOCKED" || ticket.userLockSignature !== eip712.normalizeSignature(p.signature)) {
       return invalid("credential_not_active", payer);
+    }
+    if (delegation) {
+      // 委託憑證：帳本中的簽發紀錄必須記著同一份委託與簽名者；委託未撤銷（鏡像與鏈上 latest 都要看）、憑證期限在委託的時間界線內
+      const m = delegation.mandate;
+      if (ticket.mandateHash !== m.mandateHash || ticket.signerAddress !== signerAddress) return invalid("credential_not_active", payer);
+      if (m.revokedAt !== null) return invalid("mandate_revoked", payer);
+      const at = await mandateChain.getRevokedAtLatest(m.mandateHash, { timeoutMs: config.chain.statusReadTimeoutMs });
+      if (at === null) return invalid("chain_unavailable", payer);
+      if (at !== 0n) return invalid("mandate_revoked", payer);
+      const exp = Number(auth.expiresAt);
+      if (!(exp > Number(m.validAfter) && exp <= Number(m.expiresAt) + chain.getParams().maxMacaroonTtl)) return invalid("mandate_invalid", payer);
+      return { isValid: true, payer, signer: signerAddress, delegated: true, extra: { commitmentId: ticket.macaroonId, mandateHash: m.mandateHash } };
     }
     // x402 v2 的 VerifyResponse 只有 isValid／invalidReason／payer／extensions／extra：本 scheme 的附加資訊放在 extra
     return { isValid: true, payer, extra: { commitmentId: ticket.macaroonId } };
@@ -983,11 +1078,9 @@ router.get(
   })
 );
 
-const byFrom = { keyExtractor: (req) => req.body?.from || null };
-
 router.post(
   "/gasless/deposit",
-  rateLimit("gasless_submit", byFrom),
+  rateLimit("gasless_submit", byIpAuth),
   asyncRoute(async (req, res) => {
     res.json(await gaslessService.submitDeposit(req.body, req.id));
   })
@@ -995,7 +1088,7 @@ router.post(
 
 router.post(
   "/gasless/burn",
-  rateLimit("gasless_submit", byFrom),
+  rateLimit("gasless_submit", byIpAuth),
   asyncRoute(async (req, res) => {
     res.json(await gaslessService.submitBurn(req.body, req.id));
   })

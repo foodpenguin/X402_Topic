@@ -4,7 +4,7 @@
 // Zap 交易由使用者自己送出：Router 在同一筆交易內經 Uniswap v3 換成 USDC，再存入 Vault（同鏈）
 // 或經 CCTP 燒毀（跨鏈）。Gateway 不代送、不經手資金，這裡只做唯讀的報價（QuoterV2 的 eth_call）。
 // 報價只是試算：實際成交量以鏈上為準，並受交易中的 minUsdcOut 保護（低於即整筆 revert）。
-// Vault 仍只持有 USDC（D9）；入帳只來自 Vault 的 Deposit 事件。
+// Vault 仍只持有 USDC；入帳只來自 Vault 的 Deposit 事件。
 
 "use strict";
 

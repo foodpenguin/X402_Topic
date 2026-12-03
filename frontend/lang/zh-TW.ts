@@ -10,7 +10,7 @@ export const site = lazy(() => ({
 }))
 
 /**
- * 產品名稱。圖示位置見 js/components/brand/BrandIcon.tsx（目前為預留的佔位，之後換成正式圖示）。
+ * 產品名稱。圖示見 js/components/brand/BrandIcon.tsx。
  * 協議本身仍是 x402；Settle402 是建立在 x402 上的結算服務與介面名稱。
  */
 export const brand = lazy(() => ({
@@ -48,7 +48,8 @@ export type ConsoleIcon =
   | 'overview'
   | 'credentials'
   | 'activity'
-  | 'agents'
+  | 'agentService'
+  | 'approvals'
   | 'deposit'
   | 'withdraw'
   | 'exit'
@@ -71,7 +72,8 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
       { href: '/dashboard', label: t("總覽"), icon: 'overview' },
       { href: '/credentials', label: t("支付憑證"), icon: 'credentials' },
       { href: '/activity', label: t("鏈上活動"), icon: 'activity' },
-      { href: '/agents', label: t("代理錢包"), icon: 'agents' },
+      { href: '/agent', label: t("Claude 代理"), icon: 'agentService' },
+      { href: '/approvals', label: t("待簽付款"), icon: 'approvals' },
     ],
   },
   {
@@ -114,7 +116,7 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
   ],
 }))
 
-/** 目前部署實際使用的鏈（D7、D11）。 */
+/** 目前部署實際使用的鏈。 */
 export const supportedChains = lazy(() => ([
   { name: 'Base Sepolia', role: t("結算鏈（Vault 所在）") },
   { name: 'Ethereum Sepolia', role: t("跨鏈入金來源") },

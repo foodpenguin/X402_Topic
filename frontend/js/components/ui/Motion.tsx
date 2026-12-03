@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 像素印刷風格的微互動（STYLE_DESIGN §8.1）：像素迸發、投幣翻轉、像素進度條。
+ * 像素印刷風格的微互動：像素迸發、投幣翻轉、像素進度條。
  * 只動 transform 與 opacity；系統要求減少動態時由 globals.css 停用動畫。
  */
 import { useEffect, useState } from 'react'

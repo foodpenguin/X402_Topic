@@ -17,11 +17,11 @@
 @tailwind utilities;
 
 /* ── 設計系統：街機帳本 v2.2 × 焙火 ─────────────────────────────────────────────
- * 規格見 docs/STYLE_DESIGN.md。色彩只定義在這裡（--c-* 為 RGB 三元組，tailwind.config.ts 以
+ * 規格見 frontend/README.md。色彩只定義在這裡（--c-* 為 RGB 三元組，tailwind.config.ts 以
  * rgb(var(--c-*)) 引用）；換風格時只改這一段。
  * 原則：區塊用色塊與留白分開，不畫外框、不用錯位硬投影；只有浮層（選單、抽屜）有柔和投影。
  * 橘色系只當底色、大字或非文字指示；狀態色只表示狀態。
- * 深色模式（FE-UX-05）：同一組變數在下方 [data-theme='dark'] 與 prefers-color-scheme 重新定義，元件不用改；
+ * 深色模式：同一組變數在下方 [data-theme='dark'] 與 prefers-color-scheme 重新定義，元件不用改；
  * 切換與記住選擇見 libs/theme.ts。 */
 :root {
   color-scheme: light;
@@ -451,11 +451,6 @@ h1 {
     @apply bg-ink-soft text-cream;
   }
 
-  /* ── 品牌圖示預留位置（正式圖示完成後由 BrandIcon 取代） ─────────────────── */
-  .brand-icon-slot {
-    @apply rounded-lg border-2 border-dashed border-text-muted bg-surface-muted;
-  }
-
   /* ── 資料表格 ──────────────────────────────────────────────────────────── */
   .table-wrap {
     @apply overflow-x-auto;
@@ -549,7 +544,7 @@ h1 {
   }
 }
 
-/* 金額、序號、區塊高度一律用 Space Mono（STYLE_DESIGN §6）；中文退回 Noto Sans TC */
+/* 金額、序號、區塊高度一律用 Space Mono；中文退回 Noto Sans TC */
 .tabular-nums {
   font-family: 'Space Mono', 'Noto Sans TC', ui-monospace, monospace;
 }
@@ -600,7 +595,7 @@ a:focus-visible > .roll .roll-in {
   transform: translateY(-50%);
 }
 
-/* ── 微互動（STYLE_DESIGN §8.1）：像素類用 steps() 逐格，位移類用彈簧 ───────────── */
+/* ── 微互動：像素類用 steps() 逐格，位移類用彈簧 ───────────── */
 .pixel-burst {
   position: absolute;
   left: 50%;

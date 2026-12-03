@@ -132,7 +132,7 @@ test("設定：兩條鏈的 Router、USDC 的簽名 domain 與費用下限；Vau
   const meta = (await env.api("GET", "/meta")).body;
   assert.deepEqual(meta.gasless, { enabled: true, deposit: true, burn: true, withdraw: true, burnSourceChainIds: [xc.SOURCE_CHAIN_ID] });
 
-  // D10：代送不使用 ROLE_PAYMENT_GATEWAY；周邊合約沒有任何 Vault 角色
+  // 代送不使用 ROLE_PAYMENT_GATEWAY；周邊合約沒有任何 Vault 角色
   const vault = env.read.vault;
   assert.equal(await vault.getAuthorizedContract(await vault.ROLE_PAYMENT_GATEWAY()), ethers.ZeroAddress);
   assert.equal(await vault.getAuthorizedContract(await vault.ROLE_CROSS_CHAIN()), ethers.ZeroAddress);
@@ -724,9 +724,9 @@ test("結束時：周邊合約不留資金，沒有未結案的請求，三方�
   await env.assertReconciled(assert);
 });
 
-// ── FIX_PLAN B-9、B-10 的回歸 ─────────────────────────────
+// ── 免費名額與重新送件的回歸 ─────────────────────────────
 
-test("全體每日免費名額（B-9）：不同帳戶並行請求時恰好用完；沒有上鏈的請求退回名額且只退一次", async () => {
+test("全體每日免費名額：不同帳戶並行請求時恰好用完；沒有上鏈的請求退回名額且只退一次", async () => {
   const names = ["other", "provider2", "arbiter"];
   for (const n of names) await env.mintAndDeposit(n, USDC(5));
   await env.sync();
@@ -767,7 +767,7 @@ test("全體每日免費名額（B-9）：不同帳戶並行請求時恰好用�
   }
 });
 
-test("FAILED 的請求重新送件（B-10）：與新的請求一樣受排隊上限限制", async () => {
+test("FAILED 的請求重新送件：與新的請求一樣受排隊上限限制", async () => {
   const amount = USDC(3);
   const fee = USDC(0.02);
   await mintDest("user2", amount);
@@ -802,7 +802,7 @@ test("FAILED 的請求重新送件（B-10）：與新的請求一樣受排隊上
   await env.sync();
 });
 
-test("R-4 代送出金的交易上鏈但執行失敗（Gateway 已付 gas）：最後 FAILED 時不退回免費名額", async () => {
+test("代送出金的交易上鏈但執行失敗（Gateway 已付 gas）：最後 FAILED 時不退回免費名額", async () => {
   await env.mintAndDeposit("arbiter", USDC(5));
   await env.sync();
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
@@ -833,7 +833,7 @@ test("R-4 代送出金的交易上鏈但執行失敗（Gateway 已付 gas）：�
   assert.ok(reverted >= 1);
 });
 
-test("R-5 代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MAX_SKEW − 60 秒（Vault 只容許 300 秒）；不代送的請求照原本的窗口", async () => {
+test("代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MAX_SKEW − 60 秒（Vault 只容許 300 秒）；不代送的請求照原本的窗口", async () => {
   await env.mintAndDeposit("provider2", USDC(5));
   await env.sync();
   const relaysBefore = await env.prisma.relayRequest.count({ where: { account: env.address("provider2") } });
@@ -857,11 +857,11 @@ test("R-5 代送出金的時間戳不得晚於伺服器時間 + RELAY_CONSENT_MA
   assert.equal(self.body.relay, null);
 });
 
-// ── 第二輪審查 S-2、S-3 ─────────────────────────────────────
+// ── ─────────────────────────────────────
 
 const todayBudget = () => xc.relayWithdrawBudgetUsed();
 
-test("S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易用掉：proof 到期回收後，請求結束並退回一次名額", async () => {
+test("代送出金的交易沒有上鏈、代送者的 nonce 被其他交易用掉：proof 到期回收後，請求結束並退回一次名額", async () => {
   await env.mintAndDeposit("other", USDC(5));
   await env.sync();
   const res = await withdraw("other", "user", USDC(1), { relay: true });
@@ -891,7 +891,7 @@ test("S-2 代送出金的交易沒有上鏈、代送者的 nonce 被其他交易
   assert.equal((await env.prisma.withdrawal.findUnique({ where: { id: sent.withdrawalId } })).status, "RECLAIMED");
 
   // 代送者的下一輪：nonce 已用、沒有收據。依規格 v3 §17 規則 5，第一次觀察只記下時間，寬限期後的一輪再查一次收據仍沒有，
-  // 才判定「被取代且沒有收據」——什麼都沒上鏈，結束並退回名額（第三輪審查 T-5；寬限期在測試設為 0）。
+  // 才判定「被取代且沒有收據」——什麼都沒上鏈，結束並退回名額。
   // （時間推進也讓同檔先前測試留下的請求過期；全體名額的變化等於這幾輪退回的列數）
   const refundedRows = () => env.prisma.relayRequest.count({ where: { kind: "WITHDRAW", budgetRefunded: true } });
   const budget0 = await todayBudget();
@@ -942,7 +942,7 @@ function interleave(prisma, hook) {
   return new Proxy(prisma, { get: (t, k) => (k === "$transaction" ? (fn, opts) => t.$transaction((tx) => fn(wrapTx(tx)), opts) : t[k]) });
 }
 
-test("S-3 判斷要不要退名額時鎖住該列：另一個行程在中間把請求改成 SENT（之後就廣播）時，不會依舊的快照退名額", async () => {
+test("判斷要不要退名額時鎖住該列：另一個行程在中間把請求改成 SENT（之後就廣播）時，不會依舊的快照退名額", async () => {
   await env.mintAndDeposit("user2", USDC(3));
   await env.sync();
   const res = await withdraw("user2", "user", USDC(1), { relay: true });

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Storage layout 檢查（TASK-TST-03／TASK-SC-08）
+// Storage layout 檢查
 //
 // 比對 `forge inspect <Contract> storageLayout` 與 storage-layout/<Contract>.json 快照。
 // 規則（UUPS 升級安全的必要條件，非充分條件）：

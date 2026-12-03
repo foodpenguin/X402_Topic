@@ -2,7 +2,7 @@
 // GET /settlements/{id} 的 disputeParams：開爭議的上限必須與 Dispute.openDispute 相同，
 // 即鏈上結算額扣掉已因雙簽補償的金額（Dispute.getCompensated；規格 v3 §6.1、§6.4）。
 // 先前 API 回傳 record.amount，雙簽補償後依它開爭議會被合約以 Dispute__AmountExceedsSettled 拒絕。
-// 保證金 = max(0.1 USDC, 爭議額 / 10)（D2）。整合測試 e09 另以真實合約驗證補償後的回應。單元測試：不需要資料庫、Redis 或鏈。
+// 保證金 = max(0.1 USDC, 爭議額 / 10)（規格 v3 §2）。整合測試 e09 另以真實合約驗證補償後的回應。單元測試：不需要資料庫、Redis 或鏈。
 
 "use strict";
 

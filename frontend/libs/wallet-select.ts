@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 「目前使用哪一個錢包」的選擇規則（TASK-FE-A2）。純函式，可直接以 node 測試。
+ * 「目前使用哪一個錢包」的選擇規則。純函式，可直接以 node 測試。
  *
  * 依據（@privy-io/react-auth 1.99.1，讀自安裝版本的 dist 原始碼與型別註解）：
  * - `useWallets().wallets` 是「所有已連線的錢包」，不等於「登入者的錢包」：瀏覽器裡先前連過的注入式錢包
@@ -14,7 +14,13 @@ import { t } from '@/libs/i18n'
  * - Privy 另外匯出一個未附文件的 `useActiveWallet`，它綁定 Privy 自家的 wallets-pill 對話框元件，
  *   本專案沒有使用該元件，因此不採用。`usePrivy().setActiveWallet` 已標示棄用，同樣不採用。
  *
- * 因此本專案自行決定，順序如下：
+ * 先決定「哪些錢包算是登入者的」（ownedWallets，2026-12-03）：
+ *   - 只要有任何錢包已連結到目前的登入者（Email 登入者的嵌入式錢包、Wallet 登入者登入用的錢包），
+ *     就只列出已連結的錢包。瀏覽器裡先前連過、自動重連的外部錢包（例如上次用 WalletConnect 連的 MetaMask）
+ *     屬於別的身分：不列在選單、不能選，也不會成為目前使用的錢包。否則 Email 登入後可以改用另一個身分簽名。
+ *   - 沒有任何已連結的錢包在線時（Wallet 登入後在錢包內切到另一個帳戶），才列出未連結的錢包，維持下面第 4 點。
+ *
+ * 再從這些錢包中決定目前使用哪一個，順序如下：
  *   1. 使用者在導覽列明確選擇的錢包「來源」（connector）。以來源而非地址記錄，
  *      這樣使用者在該錢包內切換帳戶時，畫面會跟著換到新帳戶。
  *   2. 沒有明確選擇時，採用 Privy 定義的主要錢包 `usePrivy().user.wallet`（型別註解：
@@ -32,6 +38,15 @@ export interface WalletCandidate {
   connectorType: string
   connectedAt: number
   linked: boolean
+}
+
+/**
+ * 屬於登入者的錢包（見檔頭）：有任何已連結的錢包時只留已連結的；一個都沒有時全部保留
+ * （Wallet 登入後在錢包內切到未連結的帳戶）。嵌入式錢包一定屬於登入者。
+ */
+export function ownedWallets<T extends WalletCandidate>(candidates: T[]): T[] {
+  const owned = candidates.filter((wallet) => wallet.linked || wallet.walletClientType === 'privy')
+  return owned.length > 0 ? owned : candidates
 }
 
 /** 錢包來源的識別：同一個來源在帳戶切換前後保持不變。 */
@@ -83,7 +98,7 @@ export function isUserRejection(error: unknown): boolean {
 export type AccountKind = 'eoa' | 'contract' | 'unknown'
 
 /**
- * 依 `eth_getCode` 的結果判斷帳戶型別（D12：本階段只支援 EOA，不支援 ERC-1271 合約錢包）。
+ * 依 `eth_getCode` 的結果判斷帳戶型別（本階段只支援 EOA，不支援 ERC-1271 合約錢包）。
  * - `0x`：EOA。
  * - `0xef0100` ＋ 20 bytes：EIP-7702 委派標記。帳戶仍由私鑰以 ECDSA 簽名，視為 EOA。
  * - 其他非空程式碼：合約錢包。
@@ -97,10 +112,10 @@ export function classifyAccountCode(code: unknown): AccountKind {
 }
 
 export const EOA_CHECK_FAILED_MESSAGE = '無法確認這個錢包是 EOA（讀取帳戶程式碼失敗），沒有簽名。請確認錢包的網路連線後再試。'
-export const CONTRACT_WALLET_MESSAGE = '此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名（D12），沒有簽名。'
+export const CONTRACT_WALLET_MESSAGE = '此錢包是合約錢包。本階段只支援 EOA，不支援 ERC-1271 合約簽名，沒有簽名。'
 
 /**
- * 簽名前的帳戶型別確認（D12、FP-10）：只有確定是 EOA 才放行；合約錢包與「無法判讀」都不放行。
+ * 簽名前的帳戶型別確認：只有確定是 EOA 才放行；合約錢包與「無法判讀」都不放行。
  * `request` 是錢包在「要簽名的那條鏈」上的 EIP-1193 request（合約錢包的程式碼是逐鏈部署的，
  * 所以必須在切換到目標鏈之後才查）。嵌入式錢包必為 EOA，由呼叫端略過。
  * 不符時拋出 Error（訊息已是中文）。

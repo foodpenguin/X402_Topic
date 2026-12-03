@@ -1,6 +1,6 @@
 import { t, lazy } from '@/libs/i18n'
 /**
- * 結算證據的整批匯出（FIX_PLAN FP-1、N-10、F-7、F-4、N-9）。純函式：查詢、簽名、等待與時鐘都由呼叫端注入，
+ * 結算證據的整批匯出。純函式：查詢、簽名、等待與時鐘都由呼叫端注入，
  * 可直接以 node 測試（libs/__tests__/evidence-export.test.mjs）。
  *
  * 檔案格式 settle402-evidence-export-v1：
@@ -81,7 +81,7 @@ export function buildEvidenceExport(args: {
   }
 }
 
-/** 匯出範圍。「等待上鏈」必須同時含 QUEUED 與 SENDING：交易在途或結果未知的憑證最需要備份（F-7）。 */
+/** 匯出範圍。「等待上鏈」必須同時含 QUEUED 與 SENDING：交易在途或結果未知的憑證最需要備份。 */
 export const EVIDENCE_FILTERS = lazy(() => ([
   { value: 'ALL', label: t("全部（圈存中與已結算）"), statuses: null },
   { value: 'PENDING', label: t("等待上鏈（排隊中與交易在途）"), statuses: ['QUEUED', 'SENDING'] },

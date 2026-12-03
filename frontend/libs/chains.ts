@@ -1,10 +1,10 @@
 import { t, lazy } from '@/libs/i18n'
 /**
- * chainId 對應的鏈定義與顯示名稱（TASK-FE-A1）。
+ * chainId 對應的鏈定義與顯示名稱。
  *
  * 前端不寫死「目前使用哪一條鏈」：預期鏈來自 NEXT_PUBLIC_CHAIN_ID，實際鏈來自 `GET /meta`。
  * 這裡只是「已知鏈」的對照表，用於顯示名稱以及提供 Privy 切鏈所需的鏈參數。
- * D7：部署目標限定 L2；31337 僅供本機 anvil 整合測試。
+ * 部署目標限定 L2；31337 僅供本機 anvil 整合測試。
  */
 import { defineChain, type Chain } from 'viem'
 import { arbitrumSepolia, base, baseSepolia, foundry, sepolia } from 'viem/chains'

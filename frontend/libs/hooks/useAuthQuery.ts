@@ -12,6 +12,7 @@ import type { EnvironmentState } from '@/libs/environment'
 import { FlowError } from '@/libs/onchain'
 import { authQueryTypedData, signatureTimestamp } from '@/libs/protocol'
 import { useWalletSession } from '@/libs/hooks/useTxFlow'
+import { guardTypedData } from '@/libs/typed-data-guard'
 
 export function useAuthQuery(env: EnvironmentState) {
   const getSession = useWalletSession()
@@ -19,7 +20,7 @@ export function useAuthQuery(env: EnvironmentState) {
     async (scopeId: string): Promise<AuthHeaders> => {
       if (env.status !== 'ready') throw new FlowError(t("尚未取得部署資訊，無法簽名。"))
       const session = await getSession(env.meta.chainId)
-      // 以 /meta 的 serverTime 校正本機時鐘（F-3）：電腦時間偏差超過 300 秒時仍在 Gateway 的時間窗內
+      // 以 /meta 的 serverTime 校正本機時鐘：電腦時間偏差超過 300 秒時仍在 Gateway 的時間窗內
       const timestamp = signatureTimestamp(env.meta, Date.now())
       const typed = authQueryTypedData({
         chainId: env.meta.chainId,
@@ -28,7 +29,7 @@ export function useAuthQuery(env: EnvironmentState) {
         macaroonId: scopeId,
         timestamp,
       })
-      const signature = await session.walletClient.signTypedData({ account: session.account, ...typed })
+      const signature = await session.walletClient.signTypedData({ account: session.account, ...guardTypedData(typed) })
       return { account: session.account, timestamp, signature }
     },
     [env, getSession]

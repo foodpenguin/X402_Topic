@@ -1,8 +1,8 @@
 import { t, lazy } from '@/libs/i18n'
 /**
- * Gateway API 錯誤型別與中文訊息（TASK-FE-A3）。
+ * Gateway API 錯誤型別與中文訊息。
  *
- * 契約（Backend/docs/API_v3_Frontend_Contract.md）：
+ * 契約（Backend/docs/Gateway_interface.yaml）：
  *   錯誤回應 = HTTP 狀態碼 + `{ code: number, message: string, requestId: string }`
  *   429 另帶 `Retry-After`（秒）。
  */
@@ -24,6 +24,10 @@ export interface ApiErrorInit {
   retryAfterSec?: number | null
   serverMessage?: string | null
   detail?: ApiErrorDetail | null
+  /** 支出委託與政策的錯誤附帶的原因碼（例如 register_by_passed）；只接受小寫英數與底線 */
+  reason?: string | null
+  /** 40914：伺服器要求的政策版本（現行版本加 1） */
+  expected?: number | null
 }
 
 /**
@@ -76,6 +80,23 @@ const CODE_MESSAGES: Record<number, string> = lazy(() => ({
   50301: t("鏈上狀態暫時無法取得，資金操作已暫停"),
   50302: t("Indexer 有未處理的缺口影響此帳戶，資金操作已暫停"),
   50303: t("這條來源鏈暫時無法使用（Gateway 尚未核對它的 RPC，或已停用），可改選其他來源鏈"),
+  // 支出委託與代理政策
+  40057: t("委託的欄位或時間不合法"),
+  40058: t("憑證超出委託的單張上限或時間界線，或委託已到期"),
+  40059: t("代理政策的內容不合法"),
+  40060: t("代理政策的簽發時間超前太多"),
+  40306: t("委託的剩餘額度不夠這張憑證的上限"),
+  40307: t("委託還沒有政策，不能自主付款"),
+  40308: t("供應商不在委託政策的允許清單內"),
+  40406: t("找不到這份委託"),
+  40407: t("這份委託還沒有政策"),
+  40910: t("委託已撤銷"),
+  40911: t("委託暫停自主簽發，等待對帳"),
+  40912: t("委託還沒生效"),
+  40913: t("這把委派金鑰已登記過其他委託"),
+  40914: t("政策版本必須是現行版本加 1，請重新送出"),
+  42903: t("委託政策的每小時簽發上限已達"),
+  50304: t("讀不到委託在鏈上的撤銷狀態，暫停自主簽發"),
 }))
 
 function defaultMessage(init: ApiErrorInit): string {
@@ -112,6 +133,8 @@ export class ApiError extends Error {
   /** Gateway 回傳的原始 message（已截斷）；僅供除錯顯示，不作為判斷依據。 */
   serverMessage: string | null
   detail: ApiErrorDetail | null
+  reason: string | null
+  expected: number | null
 
   constructor(init: ApiErrorInit) {
     super(init.message ?? defaultMessage(init))
@@ -123,6 +146,8 @@ export class ApiError extends Error {
     this.retryAfterSec = init.retryAfterSec ?? null
     this.serverMessage = init.serverMessage ?? null
     this.detail = init.detail ?? null
+    this.reason = init.reason ?? null
+    this.expected = init.expected ?? null
   }
 }
 
@@ -174,12 +199,16 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
   let serverMessage: string | null = null
   let requestId: string | null = null
   let detail: ApiErrorDetail | null = null
+  let reason: string | null = null
+  let expected: number | null = null
 
   if (body !== null && typeof body === 'object') {
     const record = body as Record<string, unknown>
     if (typeof record.code === 'number' && Number.isFinite(record.code)) code = record.code
     if (typeof record.message === 'string') serverMessage = truncate(record.message, 200)
     if (typeof record.requestId === 'string' && record.requestId !== '') requestId = truncate(record.requestId, 100)
+    if (typeof record.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(record.reason)) reason = record.reason
+    if (typeof record.expected === 'number' && Number.isSafeInteger(record.expected) && record.expected > 0) expected = record.expected
     if (record.reason !== undefined || record.scope !== undefined) {
       detail = {
         reason: record.reason === 'LEDGER_ABOVE_CHAIN' || record.reason === 'CHAIN_UNKNOWN' ? record.reason : null,
@@ -194,7 +223,7 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
 
   const retryAfterSec = status === 429 ? parseRetryAfter(headers.get('Retry-After')) : null
 
-  return new ApiError({ kind: 'http', status, code, requestId, retryAfterSec, serverMessage, detail })
+  return new ApiError({ kind: 'http', status, code, requestId, retryAfterSec, serverMessage, detail, reason, expected })
 }
 
 export function isNotFound(error: unknown): boolean {
@@ -228,6 +257,8 @@ export function describeApiError(error: ApiError): string {
     ].filter((part): part is string => part !== null)
     return parts.length > 0 ? t("{0}（{1}）", error.message, parts.join(t("；"))) : error.message
   }
+  // 委託與政策的錯誤：附上伺服器回報的原因碼（只有固定格式的小寫碼會留下）
+  if ((error.code === 40057 || error.code === 40059) && error.reason) return t("{0}（{1}）", error.message, error.reason)
   return error.message
 }
 

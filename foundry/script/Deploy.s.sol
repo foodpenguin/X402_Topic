@@ -13,12 +13,12 @@ import {MockUSDC} from "../test/helpers/MockUSDC.sol";
 
 /**
  * @title Deploy
- * @dev X402 v3 部署腳本（TASK-SC-09）
+ * @dev X402 v3 部署腳本
  *
  * 只部署本階段啟用的四個合約：Registry、Vault、Dispute、ExitManager。
- * Gas 代付（PaymentGateway）為凍結模組，**不部署、不授予角色**（D10）。
+ * Vault 的 ROLE_PAYMENT_GATEWAY 不授予。
  * 跨鏈入金（Solver）由 script/DeploySolver.s.sol 另行部署，不需要任何 Vault 角色；ROLE_CROSS_CHAIN 維持未授予。
- * Vault 只接受 USDC（D9）。
+ * Vault 只接受 USDC。
  *
  * 環境變數：
  *   WITHDRAW_SIGNER     必填  Gateway 出金簽署者地址
@@ -31,14 +31,14 @@ import {MockUSDC} from "../test/helpers/MockUSDC.sol";
  *   CHALLENGE_PERIOD    選填  預設 12 小時（須 > 結算總期限 4 小時）
  *   SETTLEMENT_FEE_BPS  選填  預設 0
  *   預設值與協議規格 v3 §2 一致，只在本機（31337）與測試網（84532、11155111）使用；
- *   其他 chainId（例如主網）上 OWNER 與上面每個參數都必須明確設定，否則部署失敗（FIX_PLAN CP-9）。
+ *   其他 chainId（例如主網）上 OWNER 與上面每個參數都必須明確設定，否則部署失敗。
  *   ABI_VERSION         選填  後端 ABI 檔（Backend/src/chain/abis.generated.json）的 keccak256；寫入 manifest 供核對
  *
  * 執行（本機 anvil）：
  *   forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --private-key <測試私鑰>
  *
  * 產出 deployments/<chainId>.json，供 Gateway 與前端 `/meta` 使用。
- * 腳本最後會讀回全部角色與參數並 require；任何不符即整個部署失敗。manifest 寫入的是讀回的鏈上值（FIX_PLAN CP-8）。
+ * 腳本最後會讀回全部角色與參數並 require；任何不符即整個部署失敗。manifest 寫入的是讀回的鏈上值。
  */
 contract Deploy is Script {
     struct Deployed {
@@ -160,7 +160,7 @@ contract Deploy is Script {
         Vault v = d.vault;
         require(v.getAuthorizedContract(v.ROLE_DISPUTE()) == address(d.dispute), "verify: ROLE_DISPUTE");
         require(v.getAuthorizedContract(v.ROLE_EXIT()) == address(d.exitManager), "verify: ROLE_EXIT");
-        require(v.getAuthorizedContract(v.ROLE_PAYMENT_GATEWAY()) == address(0), "verify: gas sponsorship must be off");
+        require(v.getAuthorizedContract(v.ROLE_PAYMENT_GATEWAY()) == address(0), "verify: ROLE_PAYMENT_GATEWAY must stay unset");
         require(v.getAuthorizedContract(v.ROLE_CROSS_CHAIN()) == address(0), "verify: cross-chain must be off");
         require(v.getUSDCAddress() == d.usdc, "verify: usdc");
         require(v.getWithdrawSigner() == p.withdrawSigner, "verify: withdrawSigner");

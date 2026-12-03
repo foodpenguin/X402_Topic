@@ -14,11 +14,11 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
  * @dev 爭議（規格 v3 §6）
  *
  * 回歸對應：
- *   F20        → test_F20_*           只能對鏈上結算紀錄求償，上限為實付額
- *   CR-VLT-02  → test_F18_providerDrained_*   餘額不足由質押補足，不 revert
- *   CR-REG-01  → test_F18_slashGoesToTreasury
- *   CR-DSP-01  → test_CR_DSP_01_*     裁決類型與金額一致；仲裁逾時可結案
- *   D14        → test_D14_*           雙簽罰沒
+ *   test_F20_*           只能對鏈上結算紀錄求償，上限為實付額
+ *   test_F18_providerDrained_*   餘額不足由質押補足，不 revert
+ *   test_F18_slashGoesToTreasury
+ *   test_CR_DSP_01_*     裁決類型與金額一致；仲裁逾時可結案
+ *   test_D14_*           雙簽罰沒
  */
 contract DisputeTest is TestSetup {
     bytes32 constant M1 = keccak256("m1");
@@ -44,7 +44,7 @@ contract DisputeTest is TestSetup {
         vault.providerWithdraw(bal, deadline, 77, sig);
     }
 
-    // ── 開啟（F20）──────────────────────────────
+    // ── 開啟──────────────────────────────
 
     function test_openDispute_bindsToSettlementRecord() public {
         _settle(M1, 50e6, 40e6);
@@ -294,7 +294,7 @@ contract DisputeTest is TestSetup {
         vm.stopPrank();
     }
 
-    /// @dev CR-REG-01：罰沒款進 Vault 國庫，不滯留 Registry
+    /// @dev 罰沒款進 Vault 國庫，不滯留 Registry
     function test_F18_slashGoesToTreasury() public {
         _settle(M1, 50e6, 40e6);
         bytes32 id = _open(M1, 30e6);
@@ -308,9 +308,9 @@ contract DisputeTest is TestSetup {
         assertEq(dispute.getDispute(id).slashAmount, 200e6);
     }
 
-    // ── F18-1：賠付來源 ─────────────────────────
+    // ── 賠付來源 ─────────────────────────
 
-    /// @dev CR-VLT-02：供應商先提光餘額，退款由質押補足，爭議照常結案
+    /// @dev 供應商先提光餘額，退款由質押補足，爭議照常結案
     function test_F18_providerDrained_compensatedFromStake() public {
         _settle(M1, 50e6, 40e6);
         _drainProvider();
@@ -379,7 +379,7 @@ contract DisputeTest is TestSetup {
         assertFalse(registry.isProviderActive(p2), "understaked provider is delisted");
     }
 
-    // ── 逾時結案（D1、D5）───────────────────────
+    // ── 逾時結案───────────────────────
 
     function test_autoResolve_fullRefund() public {
         _settle(M1, 50e6, 40e6);
@@ -408,7 +408,7 @@ contract DisputeTest is TestSetup {
         dispute.autoResolve(id);
     }
 
-    /// @dev CR-DSP-01：仲裁者缺席不會讓爭議永久卡住
+    /// @dev 仲裁者缺席不會讓爭議永久卡住
     function test_D1_arbitratorAbsent_timeoutClosesWithoutRefund() public {
         _settle(M1, 50e6, 40e6);
         bytes32 id = _open(M1, 30e6);
@@ -441,7 +441,7 @@ contract DisputeTest is TestSetup {
         dispute.resolveByTimeout(id);
     }
 
-    // ── F18-3：只保留爭議金額 ────────────────────
+    // ── 只保留爭議金額 ────────────────────
 
     function test_F18_reserveBlocksOnlyDisputedAmount() public {
         _settle(M1, 50e6, 40e6);
@@ -473,7 +473,7 @@ contract DisputeTest is TestSetup {
         assertEq(dispute.getProviderActiveDisputeCount(provider1), 1);
     }
 
-    // ── D14：雙簽 ───────────────────────────────
+    // ── 雙簽 ───────────────────────────────
 
     function _report(bytes32 id, uint256 amount, uint256 at) internal pure returns (X402Types.UsageReport memory) {
         return X402Types.UsageReport({macaroonId: id, actualAmount: amount, reportedAt: at});
@@ -534,7 +534,7 @@ contract DisputeTest is TestSetup {
         dispute.slashEquivocation(a, sigA, b, sigB);
     }
 
-    /// @dev CP-5：未註冊的簽署者不會被罰（沒有質押），但仍記下已證明的較低金額
+    /// @dev 未註冊的簽署者不會被罰（沒有質押），但仍記下已證明的較低金額
     function test_D14_unregisteredSigner_recordedWithoutSlash() public {
         X402Types.UsageReport memory a = _report(M1, 10e6, 1000);
         X402Types.UsageReport memory b = _report(M1, 20e6, 1000);
@@ -575,7 +575,7 @@ contract DisputeTest is TestSetup {
         assertEq(dispute.getArbitrationPeriod(), 7 days);
     }
 
-    // ── FIX_PLAN C-3／C-4／CP-5：罰沒與補償分開 ─────────────────
+    // ── 罰沒與補償分開 ─────────────────
 
     /// @dev 階段二：供應商不經 Gateway 自行送鏈（不需要結算附署）
     function _selfSettle(X402Types.LockAuthorization memory auth, uint256 amount) internal returns (X402Types.SettlementItem memory item) {
@@ -587,7 +587,7 @@ contract DisputeTest is TestSetup {
         assertEq(applied, 1);
     }
 
-    /// @dev C-3：憑證還沒上鏈就被舉證（罰沒、補償 0）→ 供應商之後自行送出高的金額 → 使用者仍可領取補償。
+    /// @dev 憑證還沒上鏈就被舉證（罰沒、補償 0）→ 供應商之後自行送出高的金額 → 使用者仍可領取補償。
     ///      修正前：第一次舉證就把（憑證、供應商）標為已處理，之後再舉證 revert AlreadyPunished，補償永遠拿不到。
     function test_C3_slashBeforeSettlement_thenClaimCompensation() public {
         X402Types.LockAuthorization memory auth = _makeLockAuth(M1, 50e6);
@@ -621,7 +621,7 @@ contract DisputeTest is TestSetup {
         dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
     }
 
-    /// @dev C-4：爭議以仲裁逾時結案、沒有退款 → 之後的雙簽補償照付。
+    /// @dev 爭議以仲裁逾時結案、沒有退款 → 之後的雙簽補償照付。
     ///      修正前：只要曾有爭議，補償永遠為 0。
     function test_C4_disputeTimedOutWithoutRefund_thenCompensated() public {
         X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 50e6), 10e6);
@@ -636,7 +636,7 @@ contract DisputeTest is TestSetup {
         assertEq(dispute.getCompensated(M1), 9e6, "paid during the slash call");
     }
 
-    /// @dev C-4：爭議部分退款 5 → 雙簽補償只補 10 − 1 − 5 = 4
+    /// @dev 爭議部分退款 5 → 雙簽補償只補 10 − 1 − 5 = 4
     function test_C4_partialRefund_thenCompensationNetOfRefund() public {
         X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 50e6), 10e6);
         bytes32 id = _open(M1, 10e6);
@@ -658,24 +658,28 @@ contract DisputeTest is TestSetup {
         assertEq(dispute.owedEquivocationCompensation(M1), 0);
     }
 
-    /// @dev 爭議進行中舉證：罰沒照常完成、補償延後；爭議結案後才能領取
-    function test_C4_equivocationDuringActiveDispute_slashNowCompensateLater() public {
+    /// @dev 爭議進行中舉證：罰沒照常完成、補償延後；爭議結案時一併支付
+    function test_C4_equivocationDuringActiveDispute_slashNowCompensateAtClose() public {
         X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 50e6), 10e6);
         bytes32 id = _open(M1, 2e6);
         _equivocateAfter(item, 1e6);
-        assertEq(registry.getProvider(provider1).stakeAmount, 900e6, "slashed even while the dispute is open");
+        // 罰沒以「質押 − 尚未付清的應補 9」計算：(1000 − 9) × 10% = 99.1
+        assertEq(registry.getProvider(provider1).stakeAmount, 900.9e6, "slashed even while the dispute is open");
         assertEq(dispute.getCompensated(M1), 0, "compensation deferred");
         vm.expectRevert(abi.encodeWithSelector(Dispute.Dispute__DisputeActive.selector, id));
         dispute.claimEquivocationCompensation(M1);
 
+        uint256 before = vault.getUserBalance(user1);
         vm.prank(owner);
         dispute.resolveDispute(id, IDispute.Resolution.FULL_REFUND, 2e6, 0);
-        // 10 − 1 − 爭議已退 2 = 7
-        assertEq(dispute.claimEquivocationCompensation(M1), 7e6);
+        // 結案時：爭議退款 2，加上雙簽補償 10 − 1 − 2 = 7（另退還保證金）
+        assertEq(dispute.getCompensated(M1), 7e6, "paid at close");
+        assertEq(vault.getUserBalance(user1) - before, 2e6 + 7e6 + dispute.getDispute(id).bond);
+        assertEq(dispute.claimEquivocationCompensation(M1), 0);
         // 總額：爭議 2 + 補償 7 = 9 ≤ 結算 10
     }
 
-    /// @dev CP-5：已解質押的供應商雙簽：不罰沒（沒有質押），補償改由其 Vault 餘額支付
+    /// @dev 已解質押的供應商雙簽：不罰沒（沒有質押），補償改由其 Vault 餘額支付
     function test_CP5_unregisteredProvider_compensatedFromVaultBalance() public {
         X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 50e6), 10e6);
         // 供應商解質押（冷卻期與最後結算的爭議窗口都過了）
@@ -728,7 +732,7 @@ contract DisputeTest is TestSetup {
         return d.status == IDispute.DisputeStatus.REJECTED ? 0 : d.bond;
     }
 
-    // ── FIX_PLAN C-6：退款加罰沒的裁決不再整筆 revert ─────────────
+    // ── 退款加罰沒的裁決不再整筆 revert ─────────────
 
     /// @dev 修正前：補償先動用質押，罰沒上限以扣減後的質押計算，罰沒額大時整筆 revert
     function test_C6_refundFromStakeThenSlash_cappedNotReverted() public {
@@ -770,6 +774,7 @@ contract DisputeTest is TestSetup {
 
     /// @dev 審查發現（先罰沒後補償）：供應商已提光 Vault 餘額時，補償由質押支付，必須先於罰沒。
     ///      修正前：先罰質押的 10% 進國庫，使用者只拿到 900（應補 999），剩下 99 沒有擔保。
+    ///      質押支付的部分延後到最後一筆結算的爭議窗口過後；罰沒先扣掉尚未付清的應補再計算。
     function test_review_compensationBeforeSlash_userPaidFirst() public {
         X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 1000e6), 1000e6);
         _drainProvider();
@@ -780,10 +785,125 @@ contract DisputeTest is TestSetup {
         X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
         dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
 
-        assertEq(vault.getUserBalance(user1) - userBefore, 999e6, "user fully compensated from stake first");
-        assertEq(dispute.owedEquivocationCompensation(M1), 0);
-        // 罰沒以補償後剩下的 1 USDC 質押計算：10%
+        assertEq(vault.getUserBalance(user1), userBefore, "stake part deferred: dispute window still open");
+        assertEq(dispute.owedEquivocationCompensation(M1), 999e6);
+        // 罰沒以「質押 1000 − 尚未付清的應補 999」= 1 USDC 計算：10%
         assertEq(vault.getTreasuryBalance() - treasuryBefore, 0.1e6);
+        assertEq(registry.getProvider(provider1).stakeAmount, 999.9e6);
+
+        // 爭議窗口過後領取：質押足以全額補償
+        vm.warp(vault.getLastSettledAt(provider1) + dispute.DISPUTE_WINDOW());
+        assertEq(dispute.claimEquivocationCompensation(M1), 0, "at the window edge: still deferred");
+        vm.warp(block.timestamp + 1);
+        assertEq(dispute.claimEquivocationCompensation(M1), 999e6);
+        assertEq(vault.getUserBalance(user1) - userBefore, 999e6, "user fully compensated before the treasury");
         assertEq(registry.getProvider(provider1).stakeAmount, 0.9e6);
+    }
+
+    /// @dev 質押補償延後的條件與解除質押的爭議條件相同，但解除質押另需 7 天冷卻，
+    ///      冷卻開始後誠實的 Gateway 不再簽發新憑證，所以質押補償可領取的時間早於可解除質押。
+    function test_audit1_deferredStakeCompensation_claimableBeforeUnstake() public {
+        X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 1000e6), 100e6);
+        _drainProvider();
+        vm.prank(provider1);
+        registry.initiateUnstake();
+        uint256 cooldownEnd = registry.getProvider(provider1).cooldownEnd;
+
+        X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
+        dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
+        assertEq(dispute.owedEquivocationCompensation(M1), 99e6, "stake part deferred");
+
+        uint256 opensAt = vault.getLastSettledAt(provider1) + dispute.DISPUTE_WINDOW() + 1;
+        assertLt(opensAt, cooldownEnd, "claim opens before unstake can complete");
+        vm.warp(opensAt);
+        vm.prank(provider1);
+        vm.expectRevert(abi.encodeWithSelector(Registry.Registry__CooldownNotFinished.selector, cooldownEnd));
+        registry.completeUnstake();
+
+        uint256 before = vault.getUserBalance(user1);
+        assertEq(dispute.claimEquivocationCompensation(M1), 99e6);
+        assertEq(vault.getUserBalance(user1) - before, 99e6);
+    }
+
+    /// @dev 冷卻期已過時（例如 Gateway 被入侵、冷卻開始後仍附署了新憑證），
+    ///      延後中的質押補償會擋住解除質押，供應商無法在同一個區塊搶先取回質押
+    function test_audit1_pendingStakeCompensation_blocksUnstake() public {
+        vm.prank(provider1);
+        registry.initiateUnstake();
+        vm.warp(block.timestamp + 7 days + 1); // 冷卻已過
+        X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 1000e6), 100e6);
+        _drainProvider();
+
+        X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
+        dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
+        assertTrue(dispute.isStakeCompensationDeferred(M1));
+        assertEq(dispute.getDeferredStakeCompensationCount(provider1), 1);
+
+        vm.warp(vault.getLastSettledAt(provider1) + dispute.DISPUTE_WINDOW() + 1);
+        vm.prank(provider1);
+        vm.expectRevert(abi.encodeWithSelector(Registry.Registry__PendingCompensation.selector, 1));
+        registry.completeUnstake();
+
+        // 任何人（包括供應商自己）領取後才能解除質押
+        vm.prank(provider1);
+        assertEq(dispute.claimEquivocationCompensation(M1), 99e6);
+        assertFalse(dispute.isStakeCompensationDeferred(M1));
+        assertEq(dispute.getDeferredStakeCompensationCount(provider1), 0);
+        vm.prank(provider1);
+        registry.completeUnstake();
+        assertFalse(registry.isRegistered(provider1));
+    }
+
+    /// @dev previewResolution 模擬結案時一併支付的雙簽補償：預覽的罰沒額與實際相同
+    function test_previewResolution_includesCloseCompensation() public {
+        X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 500e6), 400e6);
+        _drainProvider();
+        X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
+        dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
+        bytes32 id = _open(M1, 2e6); // 應補 400 − 1 = 399 延後中
+        vm.warp(vault.getLastSettledAt(provider1) + dispute.DISPUTE_WINDOW() + 1); // 質押條件只差這筆爭議
+
+        (uint256 fromBal, uint256 fromStake, uint256 unpaid, uint256 slashApplied) = dispute.previewResolution(id, 2e6, 600e6);
+        vm.prank(owner);
+        dispute.resolveDispute(id, IDispute.Resolution.REFUND_AND_SLASH, 2e6, 600e6);
+        IDispute.DisputeInfo memory d = dispute.getDispute(id);
+        assertEq(dispute.getCompensated(M1), 400e6 - 1e6 - 2e6, "compensation paid from stake at close");
+        assertEq(d.paidFromBalance, fromBal);
+        assertEq(d.paidFromStake, fromStake);
+        assertEq(d.unpaid, unpaid);
+        assertEq(d.slashAmount, slashApplied, "preview matches the applied slash");
+    }
+
+    /// @dev 延後的補償在爭議結案全額退款後應補變 0：清除延後標記，不會永久擋住解除質押
+    function test_audit1_deferredFlagClearedWhenOwedBecomesZero() public {
+        X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 50e6), 10e6);
+        _drainProvider();
+        X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
+        dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
+        assertEq(dispute.getDeferredStakeCompensationCount(provider1), 1);
+
+        bytes32 id = _open(M1, 9e6);
+        vm.prank(owner);
+        dispute.resolveDispute(id, IDispute.Resolution.FULL_REFUND, 9e6, 0); // 退 9：應補 10 − 1 − 9 = 0
+        assertEq(dispute.owedEquivocationCompensation(M1), 0);
+        assertEq(dispute.getDeferredStakeCompensationCount(provider1), 0);
+    }
+
+    /// @dev 供應商有其他進行中的爭議時，質押不支付雙簽補償；餘額部分照付
+    function test_audit1_activeDisputeBlocksStakeCompensation_balancePaid() public {
+        X402Types.SettlementItem memory item = _selfSettle(_makeLockAuth(M1, 1000e6), 100e6);
+        _drainProvider();
+        _settle(keccak256("m2"), 50e6, 30e6); // 供應商可用餘額 30
+        bytes32 other = _open(keccak256("m2"), 30e6); // 保留 30：可用餘額變 0
+        vm.warp(block.timestamp + dispute.DISPUTE_WINDOW() + 1);
+
+        X402Types.UsageReport memory low = _report(M1, 1e6, block.timestamp);
+        dispute.slashEquivocation(low, _signUsageReport(provider1Pk, low), item.report, item.providerSig);
+        assertEq(dispute.getCompensated(M1), 0, "reserved balance and stake are both untouched");
+        assertEq(vault.getUserBalance(provider1), 30e6, "the other dispute's reserve is intact");
+
+        vm.warp(block.timestamp + EVIDENCE_PERIOD + 1);
+        dispute.autoResolve(other); // 爭議結案：退款 30 用掉保留額；之後沒有進行中的爭議
+        assertEq(dispute.claimEquivocationCompensation(M1), 99e6, "stake pays once no dispute is active");
     }
 }

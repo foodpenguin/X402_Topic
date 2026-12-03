@@ -30,7 +30,7 @@ export const ERC20_ABI = [
 
 export const VAULT_ABI = [
   { type: 'function', name: 'deposit', stateMutability: 'nonpayable', inputs: [uint('amount')], outputs: [] },
-  // 代他人入金：USDC 由呼叫者支付，記入 beneficiary 的餘額（代理錢包頁替代理入金）
+  // 代他人入金：USDC 由呼叫者支付，記入 beneficiary 的餘額（替他人入金）
   { type: 'function', name: 'depositFor', stateMutability: 'nonpayable', inputs: [address('beneficiary'), uint('amount')], outputs: [] },
   {
     type: 'function',
@@ -47,6 +47,29 @@ export const VAULT_ABI = [
     outputs: [],
   },
   { type: 'function', name: 'getUSDCAddress', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  // 支出委託：擁有者自己撤銷（Gateway 或代理服務不可用時的退路；撤銷與是否登記無關，已撤銷時重送不會改變 revokedAt）
+  {
+    type: 'function',
+    name: 'revokeMandate',
+    stateMutability: 'nonpayable',
+    inputs: [
+      {
+        name: 'm',
+        type: 'tuple',
+        components: [
+          address('owner'),
+          address('delegate'),
+          uint('maxPerLock'),
+          uint('totalCap'),
+          { name: 'validAfter', type: 'uint64' },
+          { name: 'expiresAt', type: 'uint64' },
+          { name: 'registerBy', type: 'uint64' },
+          { name: 'salt', type: 'bytes32' },
+        ],
+      },
+    ],
+    outputs: [],
+  },
   { type: 'function', name: 'getUserBalance', stateMutability: 'view', inputs: [address('user')], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'getAvailableBalance', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'getReservedAmount', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
@@ -146,7 +169,7 @@ export const EXIT_MANAGER_ABI = [
     ],
   },
   { type: 'function', name: 'getChallengedTotal', stateMutability: 'view', inputs: [uint('exitId')], outputs: [{ type: 'uint256' }] },
-  // ── FIX_PLAN C-1／C-2：挑戰不再扣減 amount；領取 min(amount, 可用餘額 − 未釋放的挑戰上限) ──
+  // ── 挑戰不再扣減 amount；領取 min(amount, 可用餘額 − 未釋放的挑戰上限) ──
   {
     type: 'function',
     name: 'releaseChallenges',
@@ -171,7 +194,7 @@ export const EXIT_MANAGER_ABI = [
     outputs: [{ type: 'tuple', components: [uint('cap'), { name: 'settleDeadline', type: 'uint64' }] }],
   },
   { type: 'function', name: 'MAX_RELEASE_ITEMS', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
-  // ── FE-REQ-02：出示尚未結清的圈存授權，挑戰別人的 Exit（任何人可呼叫） ──
+  // ── 出示尚未結清的圈存授權，挑戰別人的 Exit（任何人可呼叫） ──
   {
     type: 'function',
     name: 'challenge',
@@ -346,7 +369,7 @@ export const DISPUTE_ABI = [
       },
     ],
   },
-  // ── FE-REQ-03：雙簽罰沒（規格 v3 §6.4、D14；任何人可呼叫） ──
+  // ── 雙簽罰沒（規格 v3 §6.4；任何人可呼叫） ──
   {
     type: 'function',
     name: 'slashEquivocation',
@@ -521,6 +544,7 @@ export const CONTRACT_ERRORS = parseAbi([
   'error Registry__CooldownNotFinished(uint256 cooldownEnd)',
   'error Registry__CooldownNotStarted()',
   'error Registry__DisputeWindowOpen(uint256 unlockAt)',
+  'error Registry__PendingCompensation(uint256 count)',
   'error Registry__HasActiveDisputes(uint256 count)',
   'error Registry__InCooldown()',
   'error Registry__InvalidBps()',

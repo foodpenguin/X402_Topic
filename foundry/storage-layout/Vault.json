@@ -118,5 +118,29 @@
     "offset": 0,
     "label": "_usedRelayConsent",
     "type": "mapping(bytes32 => bool)"
+  },
+  {
+    "slot": "20",
+    "offset": 0,
+    "label": "_mandates",
+    "type": "mapping(bytes32 => struct IVault.MandateRecord)"
+  },
+  {
+    "slot": "21",
+    "offset": 0,
+    "label": "_mandateSpent",
+    "type": "mapping(bytes32 => uint256)"
+  },
+  {
+    "slot": "22",
+    "offset": 0,
+    "label": "_mandateRevokedAt",
+    "type": "mapping(bytes32 => uint64)"
+  },
+  {
+    "slot": "23",
+    "offset": 0,
+    "label": "_delegateMandate",
+    "type": "mapping(address => bytes32)"
   }
 ]

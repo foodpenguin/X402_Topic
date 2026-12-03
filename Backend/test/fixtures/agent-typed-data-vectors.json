@@ -1,0 +1,182 @@
+{
+  "_comment": "代理付款核准的 EIP-712 固定測試向量。由 test/fixtures/gen-agent-typed-data-vectors.js 產生，請勿手改。測試金鑰是公開的測試值（0x01 與 0x02 各重複 32 次），沒有任何價值，不得用於任何真實資產。",
+  "version": 1,
+  "testKey": {
+    "privateKey": "0x0101010101010101010101010101010101010101010101010101010101010101",
+    "address": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+    "note": "公開測試值，僅供產生向量；絕不可存放資產"
+  },
+  "sessionKey": {
+    "privateKey": "0x0202020202020202020202020202020202020202020202020202020202020202",
+    "address": "0x5050A4F4b3f9338C3472dcC01A87C76A144b3c9c",
+    "note": "公開測試值，僅供產生向量；絕不可存放資產"
+  },
+  "vectors": {
+    "LockAuthorization": {
+      "primaryType": "LockAuthorization",
+      "domain": {
+        "name": "X402",
+        "version": "1",
+        "chainId": 11155111,
+        "verifyingContract": "0x00000000000000000000000000000000000000A1"
+      },
+      "types": {
+        "LockAuthorization": [
+          {
+            "name": "user",
+            "type": "address"
+          },
+          {
+            "name": "provider",
+            "type": "address"
+          },
+          {
+            "name": "macaroonId",
+            "type": "bytes32"
+          },
+          {
+            "name": "maxCap",
+            "type": "uint256"
+          },
+          {
+            "name": "chainId",
+            "type": "uint256"
+          },
+          {
+            "name": "expiresAt",
+            "type": "uint256"
+          },
+          {
+            "name": "nonce",
+            "type": "uint256"
+          }
+        ]
+      },
+      "typeString": "LockAuthorization(address user,address provider,bytes32 macaroonId,uint256 maxCap,uint256 chainId,uint256 expiresAt,uint256 nonce)",
+      "typeHash": "0x502d7c8c9e1be9b60cdaf7500f14cb3fd99e80fd6acd7c92529e3d8131539fdb",
+      "message": {
+        "user": "0x00000000000000000000000000000000000000b2",
+        "provider": "0x00000000000000000000000000000000000000C3",
+        "macaroonId": "0x2f779c94a35dceba72fe536ce28c5fea7566753044cdf9da29f6402ea964b7f9",
+        "maxCap": "500000",
+        "chainId": "11155111",
+        "expiresAt": "1716120000",
+        "nonce": "42"
+      },
+      "domainSeparator": "0x2a310cfb64a3c810d74159eaab748f178a5c174b2b7db3675d18f29958d4c369",
+      "structHash": "0x4be68f06770a24c0ab9dc3a6bcd9124ac221b19578ff9af1aecc7eed42edd541",
+      "digest": "0x1505ffec8b3f6238400135cbcc23280c0b4a67c2e1c6f4bf6449fa058d5e6e94",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0x90bd83a0dbde126e36cfa96d1e3c08e4044c31b67a42ec7a3fe494a1bf5e2c00256b6d0a1e25d087533a077cc516b07950f5488c5f4efd8bdd904866aacaedd21b",
+      "layers": [
+        "solidity",
+        "backend",
+        "sdk",
+        "frontend"
+      ],
+      "solidity": {
+        "file": "foundry/test/X402TypesVector.t.sol",
+        "digestConstant": "EXPECTED_LOCK_AUTH_DIGEST"
+      }
+    },
+    "SessionKey": {
+      "primaryType": "SessionKey",
+      "domain": {
+        "name": "X402",
+        "version": "1",
+        "chainId": 11155111,
+        "verifyingContract": "0x00000000000000000000000000000000000000A1"
+      },
+      "types": {
+        "SessionKey": [
+          {
+            "name": "macaroonId",
+            "type": "bytes32"
+          },
+          {
+            "name": "sessionKey",
+            "type": "address"
+          },
+          {
+            "name": "expiresAt",
+            "type": "uint256"
+          }
+        ]
+      },
+      "typeString": "SessionKey(bytes32 macaroonId,address sessionKey,uint256 expiresAt)",
+      "typeHash": "0xaafe2a110018c9983bf86f82729976ec5601ae9d8bfbc559eda086c1d41f82d5",
+      "message": {
+        "macaroonId": "0x2f779c94a35dceba72fe536ce28c5fea7566753044cdf9da29f6402ea964b7f9",
+        "sessionKey": "0x5050A4F4b3f9338C3472dcC01A87C76A144b3c9c",
+        "expiresAt": "1716120000"
+      },
+      "domainSeparator": "0x2a310cfb64a3c810d74159eaab748f178a5c174b2b7db3675d18f29958d4c369",
+      "structHash": "0x732f01eb9349fc43623db44913cf07bf7506b4e0c5329cd5e17ae6115bbe384a",
+      "digest": "0xfbf325698b68042b96ae49fa4b922fe97cac25411ec8ee3907d325c7361c3927",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0x53bc9a9b69d8d2c5df68fa1df7327a6f3b250a0be13253e5200e15de6e1bcd6252a52d4f3c339638cce961a784609d46655a479a693a05888eae9a3a3cbff1e51b",
+      "layers": [
+        "sdk",
+        "frontend"
+      ]
+    },
+    "TransferWithAuthorization": {
+      "primaryType": "TransferWithAuthorization",
+      "domain": {
+        "name": "USDC",
+        "version": "2",
+        "chainId": 84532,
+        "verifyingContract": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+      },
+      "types": {
+        "TransferWithAuthorization": [
+          {
+            "name": "from",
+            "type": "address"
+          },
+          {
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "name": "value",
+            "type": "uint256"
+          },
+          {
+            "name": "validAfter",
+            "type": "uint256"
+          },
+          {
+            "name": "validBefore",
+            "type": "uint256"
+          },
+          {
+            "name": "nonce",
+            "type": "bytes32"
+          }
+        ]
+      },
+      "typeString": "TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)",
+      "typeHash": "0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267",
+      "message": {
+        "from": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+        "to": "0x00000000000000000000000000000000000000E5",
+        "value": "10000",
+        "validAfter": "0",
+        "validBefore": "1716120000",
+        "nonce": "0x833d7e3919be6ad272cc724c577c36137b0688855e69bc191f7cbcfb329e49be"
+      },
+      "domainSeparator": "0x71f17a3b2ff373b803d70a5a07c046c1a2bc8e89c09ef722fcb047abe94c9818",
+      "structHash": "0x880bf175fbdff22a0047d57a267dd3ef660d72999b4d1f4df56935e353058fb9",
+      "digest": "0xbbfad166f847164a8a1176969767f661a2d6f212c580e49b718b4a7e80ae4a49",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0x86866b385e1bdac1bdc2e5be0e10a8d50c63972ca3bfb21033fd1b886f2671ab3b964d2d2a0cd04ca98d56bb402f9a04b82832b52992117695f34abc5bd0f7301b",
+      "layers": [
+        "sdk",
+        "gateway-exact",
+        "frontend"
+      ],
+      "canonicalTypeHash": "0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267"
+    }
+  }
+}

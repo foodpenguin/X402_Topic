@@ -125,7 +125,7 @@ test("E9 供應商未回應、Vault 餘額不足：退款由餘額加質押補�
   await env.assertReconciled(assert);
 });
 
-test("E9 供應商已回應但仲裁者缺席：逾時後任何人可結案，不退款、保證金退還（D1）", async () => {
+test("E9 供應商已回應但仲裁者缺席：逾時後任何人可結案，不退款、保證金退還（規格 v3 §6.2）", async () => {
   const t = await postedTicket(2_000000n);
   const userBefore = await env.chainBalance("user");
   const walletBefore = await env.walletBalance("user");
@@ -241,7 +241,7 @@ test("E9 雙簽：Gateway 拒絕第二個金額並保存兩份簽名；任何人
   await env.sync();
   const stakeMid = (await env.read.registry.getProvider(env.address("provider"))).stakeAmount;
   const userMid = await env.chainBalance("user");
-  // 每張憑證只罰一次、只補償一次：重複舉證不再 revert（FIX_PLAN C-3），但不會再罰沒或再付款
+  // 每張憑證只罰一次、只補償一次：重複舉證不再 revert，但不會再罰沒或再付款
   await env.send(asAnyone.slashEquivocation(A, ra.signature, Bn, rb.signature));
   await env.send(asAnyone.claimEquivocationCompensation(macaroonIdHash));
   await env.sync();
@@ -270,7 +270,7 @@ test("E9 雙簽：Gateway 拒絕第二個金額並保存兩份簽名；任何人
   await env.assertReconciled(assert);
 });
 
-test("E9 供應商曝險上限（D6）：未上鏈應收不得超過質押的倍數", async () => {
+test("E9 供應商曝險上限（規格 v3 §8.1）：未上鏈應收不得超過質押的倍數", async () => {
   // provider2 質押 100 USDC × 10 = 上限 1000 USDC
   const a = await env.issue("user2", "provider2", 600_000000n);
   assert.equal(a.res.status, 200, j(a.res.body));
@@ -363,7 +363,7 @@ test("E9 回歸：身兼付款人的供應商被爭議保留後，先前已附�
   await env.assertReconciled(assert);
 });
 
-test("E9 曝險上限的並行簽發（FIX_PLAN B-2；放在最後：會用完 provider2 的額度）：上限只剩一筆的額度時，10 個不同使用者同時簽發，恰好 1 筆成功", async () => {
+test("E9 曝險上限的並行簽發（放在最後：會用完 provider2 的額度）：上限只剩一筆的額度時，10 個不同使用者同時簽發，恰好 1 筆成功", async () => {
   const provider2 = env.address("provider2");
   const limit = 100_000000n * 10n; // provider2 質押 100 USDC × 10
   const row = await env.prisma.$queryRawUnsafe(
@@ -400,7 +400,7 @@ test("E9 曝險上限的並行簽發（FIX_PLAN B-2；放在最後：會用完 p
   assert.ok(results.filter((r) => r.status !== 200).every((r) => r.body.code === 40050), "the others hit the exposure limit");
 });
 
-test("E9 罰沒到低於 MIN_STAKE（FIX_PLAN N-12；放在 B-2 之後：會停用 provider2）：供應商被下架，Gateway 不再對它簽發", async () => {
+test("E9 罰沒到低於 MIN_STAKE（放在曝險上限的並行簽發之後：會停用 provider2）：供應商被下架，Gateway 不再對它簽發", async () => {
   const provider2 = env.address("provider2");
   const minStake = await env.read.registry.getMinStake();
   assert.equal((await env.read.registry.getProvider(provider2)).stakeAmount, minStake, "provider2 staked exactly the minimum");
@@ -429,7 +429,7 @@ test("E9 罰沒到低於 MIN_STAKE（FIX_PLAN N-12；放在 B-2 之後：會停�
   await env.assertReconciled(assert);
 });
 
-test("R-2 任何人以自己的金鑰對別人的憑證簽兩份回報並舉證：鏈上照收（未註冊者不罰沒），但這張憑證不被標成雙簽", async () => {
+test("任何人以自己的金鑰對別人的憑證簽兩份回報並舉證：鏈上照收（未註冊者不罰沒），但這張憑證不被標成雙簽", async () => {
   await env.mintAndDeposit("user", 1_000000n);
   await env.sync();
   const t = await env.issue("user", "provider", 500000n);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/provider-settle.js
-// 供應商自行送鏈結算（規格 v3 §3 階段二；D14；TASK-BE-18）— **不需要 Gateway 在線**
+// 供應商自行送鏈結算（規格 v3 §3 階段二）— **不需要 Gateway 在線**
 //
 // 只需要：一個 RPC、供應商保存的證據包、以及付 gas 的金鑰。不讀取 Gateway 的資料庫、設定或 API。
 // 參考實作：供應商可原樣使用，或依此在自己的系統內實作。
@@ -23,14 +23,14 @@
 // 項目多時依交易的 gas 與大小上限分成多筆交易、期限早的先送（Base 的單筆交易約 120 筆就會超過上限）。
 // 在途交易的重送、加價、放棄與「被取代」依規格 v3 §17（與 Gateway 共用的規則）。
 // 一直重試到每張憑證都有最終結果，最多等 --max-wait-minutes（預設 30）分鐘；每輪之間有間隔（5 秒起、加倍到 60 秒）。
-// 最終結果只有三種：已在鏈上結算、沒有可結算的金額、結算期限已過。在途、被放棄、被取代的交易與 RPC 錯誤都不是：下一輪重新預檢（第三輪審查 T-2）。
+// 最終結果只有三種：已在鏈上結算、沒有可結算的金額、結算期限已過。在途、被放棄、被取代的交易與 RPC 錯誤都不是：下一輪重新預檢。
 //
 // 結束狀態：
 //   0  每張憑證都有最終結果（--dry-run 一律 0）
 //   1  證據或設定錯誤（鏈不符、缺 authorization、混了不同 Vault），或其他非 RPC 的錯誤
 //   2  用法錯誤
 //   3  等待超過 --max-wait-minutes 仍有憑證沒有最終結果（輸出的 items 逐筆列出原因）
-//   4  連續 --max-rpc-errors（預設 5）輪都遇到 RPC 錯誤（審查 R-7）
+//   4  連續 --max-rpc-errors（預設 5）輪都遇到 RPC 錯誤
 //
 // 時間規則（由合約強制，本腳本只是事先檢查並說明）：
 //   now ≤ expiresAt + SETTLEMENT_GRACE              需要 Gateway 結算附署
@@ -83,12 +83,12 @@ function exitCodeOf(loop, { dryRun = false } = {}) {
 }
 
 /**
- * 重試迴圈（審查 R-7；第三輪審查 T-2）：呼叫 run() 直到每張憑證都有最終結果（selfSettle 的 items[].final）、逾時，或連續的 RPC 錯誤超過上限。
+ * 重試迴圈：呼叫 run() 直到每張憑證都有最終結果（selfSettle 的 items[].final）、逾時，或連續的 RPC 錯誤超過上限。
  * 每輪之間等待 initialDelayMs，之後加倍到 maxDelayMs；有交易上鏈（有進展）時間隔重新開始。
- *   - 一輪是否「遇到 RPC 錯誤」以 selfSettle 回報的 out.rpcErrors 判斷（第二輪審查 S-7），不比對原因字串：
+ *   - 一輪是否「遇到 RPC 錯誤」以 selfSettle 回報的 out.rpcErrors 判斷，不比對原因字串：
  *     交易在途時查收據、查 nonce、重送的錯誤不會出現在各筆的原因裡。
  *   - run() 拋出的錯誤：只有連線、逾時、限流這類（sdk/common/txpool.js 的 retryable）才當成 RPC 錯誤重試；
- *     證據與設定的錯誤（INVALID_EVIDENCE：鏈不符、缺 authorization、混了不同 Vault）與其他錯誤立即結束（S-6）。
+ *     證據與設定的錯誤（INVALID_EVIDENCE：鏈不符、缺 authorization、混了不同 Vault）與其他錯誤立即結束。
  *   - 被放棄或被取代的在途交易不是最終結果：它的項目在下一輪重新預檢（不因為這一輪沒有待送的批次就結束）。
  * @returns {Promise<{out:object|null, all:{txs:object[], rejected:object[]}, rounds:number, ok:boolean|null, reason:string, error?:string}>}
  *   reason：done（全部都有最終結果）｜timeout（等待超過上限）｜rpc-errors｜invalid-evidence｜error

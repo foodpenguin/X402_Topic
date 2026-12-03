@@ -1,7 +1,7 @@
 // test/unit/rpc-proxy-failover.test.js
 // 測試網 soak 以外的情境測試（t01～t06）都經過 test/integration/harness.js 的 RPC 故障注入代理，
 // 所以備援端點必須在代理這一層也成立 —— 否則逗號分隔的清單會被當成一個網址，整個備援機制在
-// L3 層失效。2026-11-18 的修正（TODO §19）之後補上的回歸測試。
+// L3 層失效。2026-11-18 的修正之後補上的回歸測試。
 //
 // 用兩個假的 JSON-RPC 上游（純 http.Server），不需要 anvil、資料庫或網路。
 

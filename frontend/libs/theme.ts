@@ -1,5 +1,5 @@
 /**
- * 淺色／深色模式（FE-UX-05；色票見 docs/STYLE_DESIGN.md §5）。
+ * 淺色／深色模式（色票見 frontend/README.md）。
  *
  * - 沒有選過時跟隨系統（prefers-color-scheme），系統切換時跟著變；按過切換鈕後記住選擇。
  * - 選擇記在 localStorage（只是個人偏好，讀寫失敗時退回跟隨系統）。

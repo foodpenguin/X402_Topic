@@ -1,4 +1,4 @@
-// 本機沒有紀錄時從 Gateway 找回進行中的入金與代送（libs/resume.ts；MANUAL_TEST_CHECKLIST 2.5）。
+// 本機沒有紀錄時從 Gateway 找回進行中的入金與代送（libs/resume.ts）。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RESUME_WINDOW_SECONDS, decideAutoPick, duplicateGuard, isActiveRelay, pickActiveRelay, pickResumableDeposit, relayToResume } from '../resume.ts'

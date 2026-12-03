@@ -1,5 +1,5 @@
 // src/workers/outboxWorker.js
-// Outbox → Redis 投影（D8；TASK-BE-07／WK-01）
+// Outbox → Redis 投影
 //
 // PostgreSQL 是權威帳本；Redis 只保存帳戶餘額快照。本 worker 消費 ACCOUNT_PROJECTION 事件：
 // 讀取 PG 當下的 Account 列，以版本號覆寫 Redis 快照（只會前進，重複或亂序投遞都安全）。

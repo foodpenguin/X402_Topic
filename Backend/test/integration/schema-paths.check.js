@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // test/integration/schema-paths.check.js
-// TASK-OPS-01 驗收：空庫建置與既有 v2 資料庫升級兩條路徑得到相同的 schema。
+// 空庫建置與既有 v2 資料庫升級兩條路徑得到相同的 schema。
 //   路徑 A：空資料庫 → prisma migrate deploy（0000＋0001＋0002）
 //   路徑 B：既有 v2 資料庫（只有 0000＋0001 的結構，沒有 migration 歷史）→ migrate resolve ×2 → migrate deploy
 // 以 pg_dump --schema-only 比對（排除 _prisma_migrations 的內容）。需要測試用 PostgreSQL 容器。

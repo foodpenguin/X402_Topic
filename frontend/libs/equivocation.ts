@@ -1,6 +1,6 @@
 import { t } from '@/libs/i18n'
 /**
- * 雙簽舉證（FE-REQ-03；規格 v3 §6.4、D14）。純函式，可直接以 node 測試。
+ * 雙簽舉證（規格 v3 §6.4）。純函式，可直接以 node 測試。
  *
  * 衝突：同一供應商對同一張憑證簽了兩份 actualAmount 不同的 UsageReport。金額相同、只有 reportedAt 不同是合法重試，不算衝突。
  * 任何人可呼叫 Dispute.slashEquivocation(reportA, sigA, reportB, sigB)：合約記下較低的金額（之後依此補償使用者），

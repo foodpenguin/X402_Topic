@@ -1,2 +1,21 @@
 # 相依套件由 npm install 產生，不進版控
 node_modules/
+
+# 內部規劃、審查、進度與過時文件：只留在本機，不上遠端
+/AGENTS.md
+/TODO.md
+/IMPLEMENTATION_PROGRESS.md
+/PROJECT_OVERVIEW.md
+/*_PLAN_*.md
+/CODE_REVIEW_*.md
+/FIX_PLAN_*.md
+/AUDIT_TRIAGE_*.md
+/Backend/docs/*
+!/Backend/docs/Protocol_Spec_v3.md
+!/Backend/docs/Gateway_interface.yaml
+/frontend/docs/
+/frontend/DESIGN_RECONSTRUCTION_REPORT.md
+/frontend/config/README.md
+
+# 稽核工具的本機工作紀錄
+/foundry/.solidity-auditor/

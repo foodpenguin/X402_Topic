@@ -681,7 +681,7 @@ export interface RelayRequestList {
 }
 
 /**
- * `GET /user/{address}/gasless/requests`：付款人、出金帳戶或受益人為此地址的代送請求（FE-REQ-06）。
+ * `GET /user/{address}/gasless/requests`：付款人、出金帳戶或受益人為此地址的代送請求。
  * 單筆格式錯誤時整頁視為無效：清單是用來追蹤資金的，不能默默少一筆。
  */
 export async function fetchUserRelayRequests(
@@ -811,7 +811,7 @@ export interface ZapQuote {
   value: string
   deadline: UnixSeconds
   approval: { token: Address; spender: Address; amount: string } | null
-  /** Gateway 的路徑說明；畫面一律顯示由 swaps[0].path 解碼的路徑，這裡只用來核對兩者一致（N-7） */
+  /** Gateway 的路徑說明；畫面一律顯示由 swaps[0].path 解碼的路徑，這裡只用來核對兩者一致 */
   route: { path: string; tokens: Address[]; fees: number[] }
   quotedAtBlock: number | null
   /** 只有跨鏈 Zap：燒毀的條件（Circle 費用上限依試算估計） */

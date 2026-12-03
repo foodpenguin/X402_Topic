@@ -11,7 +11,7 @@
 // 資料傳輸不經 Gateway：請求直接到供應商，Gateway 只在憑證簽發與結算回報時出現（直連模式）。
 //
 // 重要的不變條件：
-//   - 同一張憑證只簽一份 UsageReport。簽出兩個不同金額是可被罰沒的雙簽（D14），所以回報在簽名前先關閉會話，
+//   - 同一張憑證只簽一份 UsageReport。簽出兩個不同金額是可被罰沒的雙簽，所以回報在簽名前先關閉會話，
 //     並由 store 保證只保存一份（signOnce）；重試時重送同一份。
 //   - 用量與票根在回應送出**之前**寫入 store；行程中途結束不會少記已提供的服務。
 //   - 每個會話串行處理，Voucher 的序號檢查不會被並行請求繞過。行程之間則靠 store 的「比較後寫入」：
@@ -30,7 +30,7 @@ const session = require("../common/session");
 const e2ee = require("../common/e2ee");
 const eip3009 = require("../common/eip3009");
 const { MemoryStore, FileStore, StoreConflict } = require("./store");
-const { selfSettle, SKIP, DEFAULTS: SETTLE_DEFAULTS } = require("./settle");
+const { selfSettle, SKIP, PERMANENT_MANDATE_REASONS, DEFAULTS: SETTLE_DEFAULTS } = require("./settle");
 const { shortMessage } = require("../common/redact");
 const { ALREADY_SETTLED, DEADLINE_PASSED } = SKIP;
 
@@ -178,13 +178,23 @@ function runBuffered(req, res, next, { finalize, onError, timeoutMs }) {
  * @param {string} [o.gatewayUrl]                 Gateway 的 API 位址（含 /v1）；省略時不回報，全部走自行結算
  * @param {object} o.store                        持久的 store（FileStore 或自己的實作；介面見 store.js）。必填
  * @param {boolean} [o.allowMemoryStore]          測試用：沒有給 store 時使用記憶體（行程結束即遺失，不可用於真實收款）
+ * @param {string} [o.exitManager]                ExitManager 位址（選填，不設定就不讀）。設定時，新憑證首次出現時讀鏈確認付款帳戶（auth.user）沒有進行中的 Exit，
+ *                                                有就拒絕（`payer_exit_active`）；誠實的 Gateway 本來就不會對這種帳戶簽發憑證，這是不必信任 Gateway 的自行核對。讀不到鏈時回 503，不接單
+ * @param {number|null} [o.maxCredentialTtlSeconds=3600]  憑證的 expiresAt 不得晚於 now + 這個值 + 時鐘誤差（300 秒），否則拒絕（`ttl_too_long`）；離線檢查，不需要 RPC。
+ *                                                預設等於 Vault.MAX_MACAROON_TTL；傳 null 關閉。期限更長的憑證，結算期限可能晚於付款帳戶 Exit 的 claimableAt，Exit 挑戰保護不到它
  * @param {boolean} [o.requireSession=true]       要求會話協議；false 時也接受單純的持有者憑證
+ * @param {boolean} [o.delegatedSigners=false]    接受「委派簽名」的憑證（支出委託；協議規格 v3 §5、§15）：
+ *                                                LockAuthorization 由 Vault 上登記的委派金鑰（而不是擁有者）簽名，擁有者只簽過 SpendingMandate。
+ *                                                開啟時 402 的 extra 會宣告 `delegatedSigners: true`（代理只對有宣告的供應商使用委託憑證），
+ *                                                驗證時改以 `delegation: "allow"` 還原簽名者，並讀鏈確認簽名者是已登記的委派金鑰且委託可用
+ *                                                （checkOnChain 的 delegated 分支；注入自己的 checkOnChain 時必須自己處理 `delegated`，否則任何人簽的憑證都會被接受）。
+ *                                                這是輔助判斷：額度與撤銷在驗證之後仍可能改變，結算失敗的損失由供應商承擔。預設關閉：行為與沒有委託功能時完全相同
  * @param {string} [o.e2eePrivateKey]             X25519 私鑰；提供時接受加密的請求
  * @param {boolean} [o.requireE2ee=false]
  * @param {number} [o.suggestedCalls=10]          402 回應中建議的圈存額度（extra.suggestedCommitment）= 價格 × 這個數字
  * @param {number} [o.maxTimeoutSeconds=600]      402 回應的 maxTimeoutSeconds
  * @param {string} [o.description]                402 回應的 resource.description
- * @param {object} [o.exact]                      另外接受 x402 標準的 `exact` scheme（D23；EIP-3009，款項直接轉給收款方、不經過 Vault）。
+ * @param {object} [o.exact]                      另外接受 x402 標準的 `exact` scheme（EIP-3009，款項直接轉給收款方、不經過 Vault）。
  *                                                省略時只接受 settle402-batch
  * @param {string} o.exact.facilitatorUrl                      facilitator 的位址（POST {url}/verify、{url}/settle），例如 Gateway 的 .../v1/x402
  * @param {string} [o.exact.payTo]                             收款地址；預設是供應商自己的地址
@@ -218,10 +228,14 @@ function createProvider(o) {
   }
   const store = o.store || new MemoryStore();
   const checkOnChain = o.checkOnChain || credential.checkOnChain; // 測試可替換；預設直接讀鏈上的 Vault
+  const exitManager = o.exitManager ? ethers.getAddress(o.exitManager) : null;
+  const checkExit = o.checkExit || credential.checkExit; // 測試可替換
+  const maxTtl = o.maxCredentialTtlSeconds === undefined ? credential.MAX_MACAROON_TTL : o.maxCredentialTtlSeconds;
   const reportTimeoutMs = o.reportTimeoutMs ?? 10000;
   const now = o.now || (() => Math.floor(Date.now() / 1000));
   const doFetch = o.fetch || fetch;
   const requireSession = o.requireSession !== false;
+  const delegatedSigners = o.delegatedSigners === true;
   const closeBefore = o.closeBeforeExpirySeconds ?? 60;
   const idleClose = o.idleCloseSeconds ?? 0;
   const autoSettle = o.autoSettle || null;
@@ -240,7 +254,7 @@ function createProvider(o) {
   const log = o.logger || (() => {});
   const priceOf = async (req) => BigInt(typeof o.price === "function" ? await o.price(req) : o.price);
 
-  // x402 標準 exact scheme（D23）：驗證與結算交給 facilitator；款項由 USDC 依付款人的簽名直接轉給 payTo
+  // x402 標準 exact scheme：驗證與結算交給 facilitator；款項由 USDC 依付款人的簽名直接轉給 payTo
   const exact = o.exact || null;
   if (exact && !exact.facilitatorUrl) throw new Error("exact.facilitatorUrl is required");
   const exactPayTo = exact ? ethers.getAddress(exact.payTo || wallet.address) : null;
@@ -336,6 +350,8 @@ function createProvider(o) {
           pricePerCall: price.toString(),
           suggestedCommitment: (price * BigInt(o.suggestedCalls ?? 10)).toString(),
           session: { required: requireSession },
+          // 支出委託：宣告接受委派金鑰簽的憑證。沒有宣告的供應商，代理不會對它使用委託憑證（規格 v3 §5.1）
+          ...(delegatedSigners ? { delegatedSigners: true } : {}),
           // 公鑰僅供參考：使用者必須以鏈上 Registry 登記的公鑰為準
           e2ee: e2eePublicKey ? { alg: "X25519-HKDF-SHA256-AES-256-GCM", publicKey: e2eePublicKey, required: !!o.requireE2ee } : null,
           gateway: o.gatewayUrl || null,
@@ -462,7 +478,16 @@ function createProvider(o) {
       // ── 憑證 ──
       let s = await store.get(id);
       if (!s) {
-        const v = credential.verifyPaymentPayload(payment, { provider: wallet.address, chainId: ctx.chainId, vault: ctx.vault, asset: usdc, minCap: price, now: now() });
+        const v = credential.verifyPaymentPayload(payment, {
+          provider: wallet.address,
+          chainId: ctx.chainId,
+          vault: ctx.vault,
+          asset: usdc,
+          minCap: price,
+          now: now(),
+          delegation: delegatedSigners ? "allow" : "reject",
+          maxTtlSeconds: maxTtl,
+        });
         if (!v.ok) return reject(req, res, 402, v.reason, price);
         let oc;
         try {
@@ -472,9 +497,21 @@ function createProvider(o) {
           return reject(req, res, 503, "chain_unavailable", price);
         }
         if (!oc.ok) return reject(req, res, 402, oc.reason, price);
+        if (exitManager) {
+          let ex;
+          try {
+            ex = await checkExit(o.rpc, exitManager, v.payer);
+          } catch (e) {
+            return reject(req, res, 503, "chain_unavailable", price);
+          }
+          if (!ex.ok) return reject(req, res, 402, ex.reason, price);
+        }
         s = {
           macaroonId: id,
-          payer: v.payer,
+          payer: v.payer, // auth.user：被扣款的帳戶
+          signer: v.signer, // LockAuthorization 的簽名者；委派簽名時是委派金鑰，會話授權也必須由它簽（規格 v3 §15）
+          delegated: v.delegated,
+          mandateHash: (oc.mandate && oc.mandate.hash) || null,
           maxCap: v.maxCap.toString(),
           expiresAt: v.expiresAt,
           attester: v.attester,
@@ -517,7 +554,8 @@ function createProvider(o) {
         if (!s.sessionKey) {
           const grant = t.decodeHeader(header(req, H.SESSION));
           if (!grant) return reject(req, res, 402, "session_required", price);
-          const g = session.verifySessionKey(ctx, grant, { payer: s.payer, macaroonId: id, now: now() });
+          // 簽名者必須等於憑證的簽名者（舊版保存的會話沒有 signer 欄位，一律是擁有者本人簽的，退回 payer）
+          const g = session.verifySessionKey(ctx, grant, { signer: s.signer || s.payer, macaroonId: id, now: now() });
           if (!g.ok) return reject(req, res, 402, g.reason, price);
           s.sessionKey = g.sessionKey;
           s.sessionExpiresAt = g.expiresAt;
@@ -575,7 +613,7 @@ function createProvider(o) {
         req.body = plain.length > 0 ? plain : {};
       }
       req._body = true; // 之後的 body parser 不再讀取
-      req.x402 = { payer: s.payer, macaroonId: id, seq: Number(seq), cumulativeAmount: cumulative, price, e2ee: !!responseKey };
+      req.x402 = { payer: s.payer, signer: s.signer || s.payer, delegated: !!s.delegated, macaroonId: id, seq: Number(seq), cumulativeAmount: cumulative, price, e2ee: !!responseKey };
 
       // ── 執行服務：緩衝回應，成功才計費並回簽票根 ──
       await runBuffered(req, res, next, {
@@ -729,7 +767,7 @@ function createProvider(o) {
         const ok = await _report(draft);
         s = await _update(id, (cur) => {
           for (const k of ["evidence", "reportResult", "lastReportError", "reportRejected"]) if (draft[k] !== undefined) cur[k] = draft[k];
-          // 另一個共用 store 的行程可能已把它標為終態（已在鏈上結算或已逾期）：不改回待結算（FIX_PLAN B-7）
+          // 另一個共用 store 的行程可能已把它標為終態（已在鏈上結算或已逾期）：不改回待結算
           if (!TERMINAL.has(cur.status)) cur.status = ok ? "REPORTED" : "SELF_SETTLE"; // 沒送成時證據已在本地；Gateway 恢復後 tick() 會再試
         });
       }
@@ -757,7 +795,7 @@ function createProvider(o) {
   }
 
   /**
-   * 巡一輪：該回報的會話回報，之前沒送成的重送。上一輪還沒結束時略過這一輪（FIX_PLAN B-4）：
+   * 巡一輪：該回報的會話回報，之前沒送成的重送。上一輪還沒結束時略過這一輪：
    * 自行結算可能在等收據，重入會讓同一批憑證被重新認領、再送一次。
    */
   let ticking = false;
@@ -845,10 +883,10 @@ function createProvider(o) {
     if (r.pending) out.pending = r.pending.hash;
     if (r.posted > 0) log("info", "self-settled on-chain", { tx: r.tx, txs: (r.txs || []).map((x) => x.hash), posted: r.posted, applied: r.applied, rejected: r.rejected });
     if (r.pending) log("info", "self-settle transaction still pending; will check again next round", { tx: r.pending.hash, items: r.pending.items.length, lastError: r.pending.lastError || undefined });
-    // 手續費到上限、替換交易被節點拒絕（審查 R-3）：交易仍在途，但可能要人處理（提高上限或補足 gas）
+    // 手續費到上限、替換交易被節點拒絕：交易仍在途，但可能要人處理（提高上限或補足 gas）
     for (const a of r.alerts || []) log("warn", `self-settle: ${a.type}`, a);
     if (r.alerts && r.alerts.length) out.alerts = r.alerts;
-    // 簽名或 pendingTx store 讀寫失敗（第五輪審查 V-9）：selfSettle 不拋出，在途交易留到下一輪；這裡告警，
+    // 簽名或 pendingTx store 讀寫失敗：selfSettle 不拋出，在途交易留到下一輪；這裡告警，
     // 同一個行程每 IO_ALERT_SECONDS 秒最多一次（避免每輪洗版），但每一輪的結果都帶著 ioErrors
     if (r.ioErrors > 0) {
       out.ioErrors = r.ioErrors;
@@ -913,9 +951,12 @@ function createProvider(o) {
         const settled = posted || item.reason === ALREADY_SETTLED;
         // 鏈上沒有結算紀錄，結算期限也過了：這筆款項收不到了。標記後不再重試
         const lapsed = item.reason === DEADLINE_PASSED;
+        // 委派簽名的憑證被永久拒絕（委託已撤銷、額度用完等，原因碼 11、12、14、15、16）：重試不會成功，同樣標記後不再重試。
+        // 13（尚未生效）不在內，會在期限前重送
+        const mandateRejected = !settled && PERMANENT_MANDATE_REASONS.has(item.reason);
         // 交易還在途：延長認領，免得在等收據的時候被重新認領、再送一次
         const inFlight = item.action === "pending";
-        if (!settled && !lapsed && !inFlight) continue;
+        if (!settled && !lapsed && !mandateRejected && !inFlight) continue;
         await withLock(mid, () =>
           _update(mid, (cur) => {
             if (inFlight) {
@@ -923,10 +964,12 @@ function createProvider(o) {
               return;
             }
             cur.status = settled ? "SETTLED_ONCHAIN" : "LAPSED";
+            if (mandateRejected) cur.lapsedReason = item.reason;
             if (posted) cur.settleTx = item.tx || result.tx;
           })
         );
         if (lapsed) log("error", "settlement deadline passed without an on-chain settlement; the amount is lost", { macaroonId: mid });
+        if (mandateRejected) log("error", "the delegated credential was permanently rejected on-chain (the mandate no longer covers it); the amount is lost ", { macaroonId: mid, reason: item.reason });
       }
     }
     return result;

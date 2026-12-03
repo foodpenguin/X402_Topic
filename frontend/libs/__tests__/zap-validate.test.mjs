@@ -1,4 +1,4 @@
-// Zap 報價的本地核對（FIX_PLAN F-1、N-6、N-7）：逐一竄改每個欄位都要被拒絕，未竄改的報價通過。
+// Zap 報價的本地核對：逐一竄改每個欄位都要被拒絕，未竄改的報價通過。
 // 報價的形狀依 Backend/src/zap/service.js 的 getQuote（固定一筆 swap）。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -121,7 +121,7 @@ test('逐一竄改：每一種都被拒絕', () => {
     '路徑中段換成不在允許清單的代幣': ethQuote({ swaps: [{ ...ethQuote().swaps[0], path: evilPath }], route: { path: evilPath, tokens: [WETH, EVIL, USDC], fees: [500, 500] } }),
     '不允許的 fee tier': ethQuote({ swaps: [{ ...ethQuote().swaps[0], path: badFeePath }], route: { path: badFeePath, tokens: [WETH, USDC], fees: [2500] } }),
     '滑價不符': ethQuote({ slippageBps: 300, minUsdcOut: '2425000' }),
-    '實際路徑與說明的路徑不同（N-7）': ethQuote({ swaps: [{ ...ethQuote().swaps[0], path: evilPath }] }),
+    '實際路徑與說明的路徑不同': ethQuote({ swaps: [{ ...ethQuote().swaps[0], path: evilPath }] }),
     'Router 不同': ethQuote({ router: EVIL }),
     '輸入數量不同': ethQuote({ swaps: [{ ...ethQuote().swaps[0], amountIn: '1' }] }),
     'ETH 輸入卻要求授權': ethQuote({ approval: { token: WETH, spender: ROUTER, amount: '1000000000000000' } }),
@@ -135,7 +135,7 @@ test('逐一竄改：每一種都被拒絕', () => {
 
   const tknIndependent = BigInt(9_000_000)
   const tknCases = {
-    'approval.amount 加大（N-6）': tknQuote({ approval: { token: TKN, spender: ROUTER, amount: '5000000000000000001' } }),
+    'approval.amount 加大': tknQuote({ approval: { token: TKN, spender: ROUTER, amount: '5000000000000000001' } }),
     '授權對象不是 Router': tknQuote({ approval: { token: TKN, spender: EVIL, amount: '5000000000000000000' } }),
     'ERC-20 輸入沒有授權內容': tknQuote({ approval: null }),
     'ERC-20 輸入附帶 ETH': tknQuote({ value: '1' }),

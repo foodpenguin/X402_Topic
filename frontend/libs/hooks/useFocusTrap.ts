@@ -2,7 +2,7 @@
 import { useEffect, type RefObject } from 'react'
 
 /**
- * 對話框（抽屜、手機選單）的焦點鎖定（FE-FIX-01）。
+ * 對話框（抽屜、手機選單）的焦點鎖定。
  *
  * 開啟期間按 Tab／Shift+Tab 只在容器內的可聚焦元素之間循環，不會移到背後的頁面。
  * 只在目前焦點位於容器內（或落在 body）時接手：錢包簽名視窗等另外以 portal 開在頁面最外層的對話框

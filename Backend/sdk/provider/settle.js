@@ -1,23 +1,23 @@
 // sdk/provider/settle.js
-// 供應商自行送鏈結算（規格 v3 §3 階段二；D14）。只需要一個 RPC、保存的證據包與付 gas 的金鑰；不需要 Gateway 在線。
+// 供應商自行送鏈結算（規格 v3 §3 階段二）。只需要一個 RPC、保存的證據包與付 gas 的金鑰；不需要 Gateway 在線。
 //
 // 時間規則由合約強制，這裡只是事先檢查並說明原因：
 //   now ≤ expiresAt + SETTLEMENT_GRACE              需要 Gateway 的結算附署
 //   之後到 expiresAt + GRACE + SELF_SETTLE_WINDOW    不需要結算附署
 //   更晚                                             不能再結算
 //
-// 交易的限制（FIX_PLAN B-1）：Gateway 長時間停機後，待結算的項目可能有上百筆。單筆交易有 gas 上限
+// 交易的限制：Gateway 長時間停機後，待結算的項目可能有上百筆。單筆交易有 gas 上限
 // （Base 為 16,777,216）與交易池的大小上限（約 128 KiB），每筆項目約 1 KB、87k～137k gas，約 120～145 筆就送不出去。
 // 所以這裡依兩個上限切批、期限早的先送，逐批送出、逐批等待；某一批失敗不影響下一批。
 //
-// 交易的送出（FIX_PLAN B-4；規格 v3 §17）：先簽名並保存原始交易（pendingTx），再廣播；同一個付 gas 的帳戶一次只有一筆在途的批次。
+// 交易的送出（規格 v3 §17）：先簽名並保存原始交易（pendingTx），再廣播；同一個付 gas 的帳戶一次只有一筆在途的批次。
 // 在途交易的重送、加價、放棄與「被取代」的判定全部交給共用的規則（sdk/common/txpool.js 的狀態機、sdk/common/txrunner.js 執行），
-// 與 Gateway 的結算代送、Gasless 代送相同（第三輪審查 T-1～T-10）：
+// 與 Gateway 的結算代送、Gasless 代送相同：
 //   - 每一輪重送手續費最高的版本；被節點接受卻等夠久仍未上鏈時，以同一個 nonce、以簽過的最高版本為基準提高手續費（有上限）。
 //   - 節點回應依 §17.3 分類：替換價格不足是正常的；低於節點最低價格立即加價；餘額不足告警但不放棄、不加價；其他明確拒絕計入放棄。
 //   - 放棄只在 nonce 未用、兩次相隔的檢查所有版本都不在交易池，而且從未被接受時拒絕次數或期限已近、曾被接受時期限已過；
-//     項目下一輪重新預檢（第四輪審查 U-2、U-5）。
-//   - 簽名或 store 讀寫失敗不拋錯：在途交易留到下一次呼叫，次數記在 out.ioErrors（U-7）。
+//     項目下一輪重新預檢。
+//   - 簽名或 store 讀寫失敗不拋錯：在途交易留到下一次呼叫，次數記在 out.ioErrors。
 //   - nonce 被別的交易用掉、所有版本都沒有收據時，寬限期後再查一次收據才判定被取代；項目下一輪重新預檢。
 //   - 在途紀錄以版本號比較後寫入；共用 store 的另一個行程已更新時重新讀取、重新判定。
 // 鏈上以 macaroonId 去重，重送或另一個版本上鏈都不會重複扣款。
@@ -26,6 +26,8 @@
 
 const { ethers } = require("ethers");
 const { toSettlementItem } = require("../common/credential");
+const t = require("../common/types");
+const mandateRules = require("../common/mandate");
 const txpool = require("../common/txpool");
 const txrunner = require("../common/txrunner");
 const { redactUrls } = require("../common/redact");
@@ -34,6 +36,13 @@ const VAULT_ABI = [
   "function SETTLEMENT_GRACE() view returns (uint256)",
   "function SELF_SETTLE_WINDOW() view returns (uint256)",
   "function isSettled(bytes32) view returns (bool)",
+  // 支出委託：模擬被拒時，用它們把原因歸類到 11～16（classifyMandateRejection）
+  "function MAX_MACAROON_TTL() view returns (uint256)",
+  "function REVOKE_GRACE() view returns (uint256)",
+  "function getDelegateMandate(address delegate) view returns (bytes32)",
+  "function getMandate(bytes32 mandateHash) view returns (tuple(address owner, uint64 validAfter, uint64 expiresAt, uint96 maxPerLock, uint96 totalCap))",
+  "function getMandateSpent(bytes32 mandateHash) view returns (uint256)",
+  "function getMandateRevokedAt(bytes32 mandateHash) view returns (uint64)",
   "function postSettlement(tuple(tuple(address user, address provider, bytes32 macaroonId, uint256 maxCap, uint256 chainId, uint256 expiresAt, uint256 nonce) auth, bytes userSig, bytes lockAttestation, tuple(bytes32 macaroonId, uint256 actualAmount, uint256 reportedAt) report, bytes providerSig, bytes settlementAttestation)[] items) returns (uint256 applied, uint256 rejected)",
   "event SettlementItemApplied(bytes32 indexed macaroonId, address indexed user, address indexed provider, uint256 amount, uint256 fee)",
   "event SettlementItemRejected(bytes32 indexed macaroonId, address indexed user, uint8 reason)",
@@ -50,7 +59,17 @@ const REJECT_REASONS = {
   8: "DEADLINE_PASSED",
   9: "INVALID_SETTLEMENT_ATTESTATION",
   10: "INSUFFICIENT_BALANCE",
+  // 委派簽名（支出委託）的原因，與合約 Vault.sol、協議規格 v3 §5 同步；13 是暫時性，其餘永久
+  ...mandateRules.MANDATE_REASON_NAMES,
 };
+
+// 永久的委託原因（11、12、14、15、16）：重送也不會成功。13（MANDATE_NOT_YET_VALID）不在內：區塊時間追上 validAfter 就會成立，
+// 可以在結算期限前重送
+const PERMANENT_MANDATE_REASONS = new Set(
+  Object.entries(mandateRules.MANDATE_REASON_NAMES)
+    .filter(([code]) => mandateRules.isPermanentMandateReason(Number(code)))
+    .map(([, name]) => name)
+);
 
 // 略過的原因中，會改變會話最終狀態的兩種（供應商的 store 依此標記「已在鏈上結算」或「已逾期」）
 const SKIP = {
@@ -58,8 +77,9 @@ const SKIP = {
   DEADLINE_PASSED: "settlement deadline has passed",
   NOTHING_TO_SETTLE: "zero or missing report (nothing to settle)",
 };
-// 最終狀態（第三輪審查 T-2）：已在鏈上結算、沒有可結算的金額、或期限已過。其他（在途、被放棄、被取代、RPC 錯誤、模擬被拒、等待附署期限）都不是
-const FINAL_REASONS = new Set(Object.values(SKIP));
+// 最終狀態：已在鏈上結算、沒有可結算的金額、或期限已過。其他（在途、被放棄、被取代、RPC 錯誤、模擬被拒、等待附署期限）都不是。
+// 例外：永久的委託原因（規格 v3 §5.1）也是最終狀態，重試沒有意義；13 不是
+const FINAL_REASONS = new Set([...Object.values(SKIP), ...PERMANENT_MANDATE_REASONS]);
 
 // 預設的交易上限：低於 Base 的單筆交易 gas 上限 16,777,216 與交易池約 128 KiB，留出估算誤差與交易其他欄位的空間
 const DEFAULTS = {
@@ -129,7 +149,7 @@ function memoryPendingTx() {
  *   txs：這次呼叫上鏈的每一批 {hash, items, applied, rejected, status}
  *   pending：呼叫結束時仍在途的交易 {hash, nonce, items}，沒有時為 null
  */
-/** 證據或設定本身的錯誤：重試不會改變結果（第二輪審查 S-6），code 為 INVALID_EVIDENCE */
+/** 證據或設定本身的錯誤：重試不會改變結果，code 為 INVALID_EVIDENCE */
 function evidenceError(message) {
   return Object.assign(new Error(message), { code: "INVALID_EVIDENCE" });
 }
@@ -148,8 +168,8 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
 
   const vault = new ethers.Contract(vaultAddr, vaultAbi || VAULT_ABI, wallet);
   const store = pendingTx || memoryPendingTx();
-  // rpcErrors：這一輪遇到的 RPC 錯誤次數（連線、逾時、限流；含在途交易的查詢與重送），呼叫端可據以判斷是否該停止（第二輪審查 S-7）
-  // ioErrors：在途交易的簽名或 pendingTx store 讀寫失敗的次數（不拋出；在途交易留到下一輪，第四輪審查 U-7）；ioError 是最後一次的訊息
+  // rpcErrors：這一輪遇到的 RPC 錯誤次數（連線、逾時、限流；含在途交易的查詢與重送），呼叫端可據以判斷是否該停止
+  // ioErrors：在途交易的簽名或 pendingTx store 讀寫失敗的次數（不拋出；在途交易留到下一輪）；ioError 是最後一次的訊息
   // chainNow：這一輪讀到的鏈上時間（秒）；讀不到時為 null
   const out = { vault: vaultAddr, chainId: Number(chainId), dryRun, items: [], posted: 0, tx: null, txs: [], applied: 0, rejected: [], pending: null, alerts: [], rpcErrors: 0, ioErrors: 0, chainNow: null };
   const byId = new Map(); // macaroonId（小寫）→ out.items 的列
@@ -216,7 +236,15 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
       } else {
         item = toSettlementItem(e);
         const [applied] = await vault.postSettlement.staticCall([item]);
-        if (applied !== 1n) skip = "simulation: item would be rejected (check signatures and the user's on-chain balance)";
+        if (applied !== 1n) {
+          // 委派簽名的憑證被拒時，歸類出委託的原因（11～16），讓呼叫端知道是永久還是暫時的；歸類不出來才用泛用的訊息
+          const mandateReason = await classifyMandateRejection(vault, item, now, { chainId: Number(chainId), vault: vaultAddr });
+          // 競態：staticCall 回傳的只有筆數，看不到每筆的原因。若這張憑證在上面的 isSettled 之後、模擬之前被別人代送，模擬的拒絕其實是
+          // ALREADY_SETTLED，而且它的結算已經把委託的 spent 拉高，歸類器會誤報成永久的 MANDATE_TOTAL_EXCEEDED（供應商會把會話標為已失效）。
+          // 所以歸類「之後」再查一次：已結算是單向的（false→true），此時仍未結算代表歸類讀到的 spent 不含這張憑證
+          if (await vault.isSettled(id)) skip = SKIP.ALREADY_SETTLED;
+          else skip = mandateReason || "simulation: item would be rejected (check signatures and the user's on-chain balance)";
+        }
       }
     } catch (err) {
       out.rpcErrors++;
@@ -234,7 +262,7 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   candidates.sort((a, b) => (a.expiresAt < b.expiresAt ? -1 : a.expiresAt > b.expiresAt ? 1 : 0));
 
   // ── 3. 依位元組上限切批，再以 estimateGas 對半切到不超過 gas 上限 ─────────
-  // ABI 編碼的長度可以逐筆累加（每筆是一個 offset 字加上自己的內容），每筆只編碼一次（審查 R-10：原本每加一筆就重編整批）
+  // ABI 編碼的長度可以逐筆累加（每筆是一個 offset 字加上自己的內容），每筆只編碼一次（原本每加一筆就重編整批）
   const byteBatches = [];
   let cur = [];
   let size = CALLDATA_OVERHEAD;
@@ -320,8 +348,45 @@ async function selfSettle({ wallet, evidences, dryRun = false, vaultAbi, pending
   return _finish(out);
 }
 
+/**
+ * 一筆 SettlementItem 若由「已登記的委派金鑰」簽名，模擬被拒時依合約相同的順序歸類原因（mandate.js 的 classifyDelegated）。
+ * 回傳原因名稱（MANDATE_OWNER_MISMATCH 等，11～16），不是委派簽名、查不到委託或讀鏈失敗時回傳 null（呼叫端改用泛用的訊息）。
+ * 失敗一律回傳 null，不拋出：這只影響訊息與是否視為最終狀態，不影響是否上鏈。
+ * @param {{getDelegateMandate:Function, getMandate:Function, getMandateSpent:Function, getMandateRevokedAt:Function, MAX_MACAROON_TTL:Function, REVOKE_GRACE:Function}} vault
+ * @param {object} item toSettlementItem 的結果
+ * @param {bigint} blockTimestamp 判斷用的區塊時間
+ * @param {{chainId:number, vault:string}} ctx
+ * @returns {Promise<string|null>}
+ */
+async function classifyMandateRejection(vault, item, blockTimestamp, ctx) {
+  try {
+    if (typeof vault.getDelegateMandate !== "function") return null;
+    const auth = item.auth;
+    const normalized = t.normalizeLockAuth({ ...auth, maxCap: auth.maxCap.toString(), chainId: auth.chainId.toString(), expiresAt: auth.expiresAt.toString(), nonce: auth.nonce.toString() });
+    const digest = ethers.TypedDataEncoder.hash(t.domain(ctx.chainId, ctx.vault), t.LOCK_AUTHORIZATION_TYPES, normalized);
+    const signer = ethers.recoverAddress(digest, item.userSig);
+    if (signer === normalized.user) return null; // 擁有者本人簽的：不是委託的問題
+    const h = await vault.getDelegateMandate(signer);
+    if (h === ethers.ZeroHash) return null;
+    const [m, spent, revokedAt, ttl, grace] = await Promise.all([vault.getMandate(h), vault.getMandateSpent(h), vault.getMandateRevokedAt(h), vault.MAX_MACAROON_TTL(), vault.REVOKE_GRACE()]);
+    const { reason } = mandateRules.classifyDelegated({
+      auth: normalized,
+      amount: item.report.actualAmount,
+      mandate: { owner: m.owner, validAfter: m.validAfter, expiresAt: m.expiresAt, maxPerLock: m.maxPerLock, totalCap: m.totalCap },
+      spent,
+      revokedAt,
+      blockTimestamp,
+      maxMacaroonTtl: ttl,
+      revokeGrace: grace,
+    });
+    return mandateRules.isMandateReason(reason) ? mandateRules.MANDATE_REASON_NAMES[reason] : null;
+  } catch {
+    return null;
+  }
+}
+
 function _finish(out) {
-  // final：這張憑證已有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）；其餘下一輪重新處理（T-2）
+  // final：這張憑證已有最終結果（已在鏈上結算、沒有可結算的金額、期限已過）；其餘下一輪重新處理
   for (const i of out.items) i.final = i.applied === true || FINAL_REASONS.has(i.reason);
   out.posted = out.dryRun ? out.items.filter((i) => i.action === "post").length : out.txs.reduce((n, t) => n + t.items.length, 0);
   out.applied = out.txs.reduce((n, t) => n + t.applied, 0);
@@ -389,10 +454,10 @@ async function _signAndSave({ provider, wallet, vault, store, batch, gas, L, now
   return rec;
 }
 
-// 第三輪審查之前的版本以 status 記下最後一次廣播的結果：accepted（節點接受或已在池中）｜underpriced｜nonce-used｜unsent（沒有得到節點的接受）｜null
+// 較早的版本以 status 記下最後一次廣播的結果：accepted（節點接受或已在池中）｜underpriced｜nonce-used｜unsent（沒有得到節點的接受）｜null
 const LEGACY_STATUS = { accepted: txpool.CLASS.ACCEPTED, underpriced: txpool.CLASS.REPLACEMENT_UNDERPRICED, "nonce-used": txpool.CLASS.NONCE_USED };
 
-/** 舊版本的 status 轉成一筆廣播紀錄（「是否曾被接受」決定放棄與加價的條件；第四輪審查 U-2、U-5）。legacy：由舊資料推得 */
+/** 舊版本的 status 轉成一筆廣播紀錄（「是否曾被接受」決定放棄與加價的條件）。legacy：由舊資料推得 */
 function _legacyBroadcasts(v) {
   const result = LEGACY_STATUS[v.status];
   const at = Number(v.sentAt ?? v.signedAt);
@@ -400,8 +465,8 @@ function _legacyBroadcasts(v) {
 }
 
 /**
- * 沒有 settleBy 的在途紀錄只會是舊格式（新紀錄建立時一定帶 settleBy）：第三輪審查之前寫入的，或被第四輪的 SDK 存回過的
- *（後者的廣播紀錄已沒有 legacy 標記，不能靠標記辨認）。沒有期限時，曾被接受的紀錄永遠不放棄，這個帳戶不再送任何批次（第五輪審查 V-4）。
+ * 沒有 settleBy 的在途紀錄只會是舊格式（新紀錄建立時一定帶 settleBy）：較早版本寫入的，或被中間版本的 SDK 存回過的
+ *（後者的廣播紀錄已沒有 legacy 標記，不能靠標記辨認）。沒有期限時，曾被接受的紀錄永遠不放棄，這個帳戶不再送任何批次。
  *
  * 期限 = 紀錄所含**每一張**憑證的 expiresAt + 寬限期 + 自行結算時段，取最早的。expiresAt 先看這次的 evidences，找不到再問 expiresAtOf。
  * 只要有一張找不到，就不能確定最早的期限（用找得到的算出來可能偏晚，而且一經保存就不再重算，帳戶會被擋得更久）：
@@ -451,7 +516,7 @@ async function _withLegacyDeadline({ rec, vault, evidences, expiresAtOf, out }) 
 }
 
 /**
- * 舊格式的在途紀錄（第三輪審查之前：版本有 status／sentAt、沒有 broadcasts）轉成共用的格式；版本與原始交易照舊保留。
+ * 舊格式的在途紀錄（較早版本：版本有 status／sentAt、沒有 broadcasts）轉成共用的格式；版本與原始交易照舊保留。
  * 舊的 status 只轉成廣播紀錄，不再用來排除版本：依規則 2，任何版本都不會被永久排除。
  */
 function _normalize(rec) {
@@ -537,7 +602,7 @@ async function _drive({ provider, wallet, vault, store, rec, out, setItem, L, no
         cleared = await _clear(store, final, r.outcome === "mined" ? r.hash : null);
       } catch {
         // store 寫不進去（例如磁碟 I/O）：結論仍然成立，照常回報；紀錄留在 store，下一次呼叫讀到後重新判定
-        //（上鏈的交易會再回報一次，以 macaroonId 標記的結果相同；第四輪審查 U-7）
+        //（上鏈的交易會再回報一次，以 macaroonId 標記的結果相同）
         out.ioErrors++;
         cleared = "cleared";
       }
@@ -630,4 +695,4 @@ function _applyReceipt(vault, rec, receipt, out, setItem) {
   if (receipt.status === 1) out.txs.push({ hash, items: [...rec.items], applied: appliedIds.size, rejected, status: receipt.status });
 }
 
-module.exports = { selfSettle, memoryPendingTx, REJECT_REASONS, SKIP, DEFAULTS };
+module.exports = { selfSettle, memoryPendingTx, classifyMandateRejection, REJECT_REASONS, FINAL_REASONS, PERMANENT_MANDATE_REASONS, SKIP, DEFAULTS };

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/dead-letters.js
-// Indexer 死信（無法套用的鏈上事件）檢視與重試（TASK-IX-02）
+// Indexer 死信（無法套用的鏈上事件）檢視與重試
 //
 //   node scripts/dead-letters.js list              列出全部死信
 //   node scripts/dead-letters.js retry <id>        重試一筆（原因已排除後）

@@ -1,5 +1,5 @@
 // experiments/lib.js
-// 評估實驗（docs/Evaluation_Report.md）共用的工具：注入網路延遲的轉送代理、CSV 輸出、環境紀錄。
+// 評估實驗（見 Backend/experiments/README.md）共用的工具：注入網路延遲的轉送代理、CSV 輸出、環境紀錄。
 
 "use strict";
 

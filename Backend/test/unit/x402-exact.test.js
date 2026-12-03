@@ -1,5 +1,5 @@
 // test/unit/x402-exact.test.js
-// Gateway 的 x402 exact facilitator（D23）：verify 的規則。鏈上讀取以替身代替（不需要鏈、資料庫或 Redis）；
+// Gateway 的 x402 exact facilitator（規格 v3 §18.2）：verify 的規則。鏈上讀取以替身代替（不需要鏈、資料庫或 Redis）；
 // 代送交易、冪等與鏈上狀態由 test/integration/x06-x402-exact.test.js 以 anvil 驗證。
 
 "use strict";

@@ -1,5 +1,5 @@
 /**
- * 讀取 Exit 的鏈上狀態（審查 R-9；第二輪審查 S-8；第三輪審查 T-7、T-8、T-10）。
+ * 讀取 Exit 的鏈上狀態（審查 R-9；第二輪審查 S-8；第三輪審查 T-7）。
  *
  * 同一個區塊（T-8）：getExit、getExitWindow、可用餘額、未釋放的挑戰上限、挑戰清單、MAX_RELEASE_ITEMS 與每個項目的狀態，
  * 全部以同一個 blockNumber 讀取；「是否已過結算期限」用的鏈上時間也取自這個區塊。不會出現「Exit 是新的、項目是舊的」這種混合的畫面。
@@ -48,7 +48,7 @@ export function isUnknownBlockError(error: unknown): boolean {
 }
 
 /**
- * 以同一個區塊讀取一組資料（T-7、T-8）：先用 head；節點還沒有這個區塊時整組改用 head − 2 重讀一次；
+ * 以同一個區塊讀取一組資料（T-7）：先用 head；節點還沒有這個區塊時整組改用 head − 2 重讀一次；
  * 仍失敗則以 latest 讀取（read(null)），consistent 為 false。其他錯誤原樣拋出。
  */
 export async function readAtSameBlock<T>(
@@ -80,7 +80,7 @@ export interface ExitSnapshot {
   available: bigint
   /** 讀取的那個區塊的時間（秒） */
   blockTimestamp: number
-  /** 新版 ExitManager（C-1／C-2）；舊部署沒有 getOutstandingChallenged 時為 false */
+  /** 新版 ExitManager；舊部署沒有 getOutstandingChallenged 時為 false */
   v2: boolean
   /** v2：未釋放的挑戰上限；舊版：已挑戰總額 */
   outstanding: bigint
@@ -95,7 +95,7 @@ export interface ExitSnapshot {
 }
 
 /**
- * Exit 的完整狀態，全部來自同一個區塊（T-8；節點落後時見 readAtSameBlock）。
+ * Exit 的完整狀態，全部來自同一個區塊（節點落後時見 readAtSameBlock）。
  * @param p.isMissingFunction  呼叫的函式在合約上不存在（舊版部署）；由呼叫端提供（libs/onchain 的 isMissingContractFunction）
  */
 export async function readExitSnapshot(
@@ -150,7 +150,7 @@ export async function readExitSnapshot(
 
 /**
  * 被挑戰項目的狀態。
- * @param p.blockNumber  釘選的區塊；省略時先讀目前的區塊高度再釘選；null 表示以 latest 讀取（節點一直沒有釘選的區塊，T-7）
+ * @param p.blockNumber  釘選的區塊；省略時先讀目前的區塊高度再釘選；null 表示以 latest 讀取（節點一直沒有釘選的區塊）
  */
 export async function readChallengeItems(
   reader: Reader,

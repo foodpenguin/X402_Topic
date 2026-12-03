@@ -1,0 +1,32 @@
+{
+  "name": "settle402-agent-service",
+  "version": "0.1.0",
+  "description": "Settle402 代管的代理服務：MCP（Streamable HTTP）加 OAuth 2.1，擁有者以 SIWE 登入主控台，逐張憑證以錢包簽名核准付款",
+  "private": true,
+  "license": "ISC",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "db:generate": "prisma generate",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "postinstall": "prisma generate",
+    "gen:master-key": "node src/crypto/genMasterKey.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@prisma/adapter-pg": "7.8.0",
+    "@prisma/client": "7.8.0",
+    "ethers": "6.17.0",
+    "express": "5.3.0",
+    "pg": "8.21.0",
+    "pg-connection-string": "2.13.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "prisma": "7.8.0"
+  }
+}

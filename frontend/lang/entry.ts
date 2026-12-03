@@ -1,7 +1,7 @@
 import { t, lazy } from '@/libs/i18n'
 /**
  * 主控台入口（選擇身分）文案。身分只決定主控台先顯示哪一組選單；資料權限由錢包簽名決定
- * （讀取端點依 D18 公開，結算證據由 AuthQuery 簽名保護），不能把這一頁說成權限控管。
+ * （讀取端點依設計公開，結算證據由 AuthQuery 簽名保護），不能把這一頁說成權限控管。
  */
 export const entryText = lazy(() => ({
   kicker: t("SELECT PLAYER · 選擇身分"),

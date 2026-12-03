@@ -5,7 +5,10 @@
 //   DEPOSIT   DepositRouter.depositWithAuthorization   USDC 依使用者的 EIP-3009 簽名轉給 Router，扣手續費後存入 Vault
 //   BURN      SourceRouter.burnWithAuthorization       同上，扣手續費後在來源鏈燒毀（之後的流程同一般跨鏈入金）
 //   WITHDRAW  Vault.userWithdrawFor／providerWithdrawFor  既有的 WithdrawProof 加上帳戶對出金請求的簽名；款項只付給帳戶本人
-//   EXACT     USDC.transferWithAuthorization              x402 exact（D23）：付款人簽名的轉帳，款項直接轉給 payTo，不經過 Vault
+//   EXACT     USDC.transferWithAuthorization              x402 exact：付款人簽名的轉帳，款項直接轉給 payTo，不經過 Vault
+//   MANDATE_REGISTER／MANDATE_REVOKE  Vault.registerMandate／revokeMandateFor   支出委託的登記與撤銷（規格 v3 §5.1）：
+//             擁有者（登記時另加委派金鑰）簽名的內容送上鏈，代送者只付 gas；沒有資金效果，也不能更改簽名涵蓋的欄位。
+//             「是否已使用」= 委託已登記（登記）／已有撤銷時間（撤銷）；兩者在合約都是冪等的，多送的交易最多 revert，不會重複生效。
 //
 // 每筆請求的處理一律先讀鏈上的「是否已使用」（與同一輪讀到的區塊高度一致地讀取）：
 //   DEPOSIT／BURN：USDC.authorizationState(from, nonce)；WITHDRAW：Vault.isNonceUsed(account, nonce)
@@ -18,9 +21,9 @@
 // 而這筆交易沒有收據時（被取代或丟棄），才重新建立交易。
 // 已廣播的交易怎麼重送、何時判定被取代或放棄，依與結算共用的規則（規格 v3 §17；sdk/common/txpool.js，由 txrunner 執行）：
 //   - 被取代：nonce 已用、沒有收據時先等 GASLESS_REPLACED_GRACE_MS，之後再查一次收據仍沒有才判定。
-//     出金 proof 已回收時的結案分支也用同一個判定（第三輪審查 T-5）：收據查不到時不提早退回免費名額。
+//     出金 proof 已回收時的結案分支也用同一個判定：收據查不到時不提早退回免費名額。
 //   - 放棄：nonce 未用、兩次相隔的檢查都不在交易池，而且從未被接受時一直被明確拒絕或授權快到期、曾被接受時授權已過期
-//     → 依「沒有在鏈上生效」處理（第四輪審查 U-2）。
+//     → 依「沒有在鏈上生效」處理。
 //   - 代送不加價（成本由使用者簽名的手續費支付；gas 價格過高時暫停送出）。
 //
 // 終態：
@@ -79,11 +82,11 @@ async function touch(prisma, r, data = {}) {
   return res.count > 0;
 }
 
-// 沒有在鏈上生效的終態（FIX_PLAN B-9）：只有在「沒有任何交易上鏈」時才退回免費代送出金的名額（審查 R-4；規劃 5.2）。
+// 沒有在鏈上生效的終態：只有在「沒有任何交易上鏈」時才退回免費代送出金的名額。
 //   - 有交易被打包（gasSpent，即使執行失敗）：Gateway 已付 gas，不退（由 refundBudget 的條件把關）。
 //   - 結案時仍有已廣播、結果未判明的交易（SENT 且有 txHash）：可能已上鏈，不退。
 //   - 從未廣播（模擬即失敗、期限到了還沒送），或呼叫端已確認被取代而沒有收據（data 清掉 txHash）：退一次。
-// 判斷依據是在同一個交易內以 SELECT … FOR UPDATE 鎖住的那一列（第二輪審查 S-3）：另一個行程不能在讀取與更新之間把請求改成 SENT 並廣播
+// 判斷依據是在同一個交易內以 SELECT … FOR UPDATE 鎖住的那一列：另一個行程不能在讀取與更新之間把請求改成 SENT 並廣播
 //（它的更新會等到這邊結案，之後因為已是終態而更新不到，也就不會廣播）。
 const NO_EFFECT = new Set(["FAILED", "EXPIRED", "CANCELLED"]);
 
@@ -95,7 +98,7 @@ async function finish(prisma, r, status, data = {}) {
     if (NO_EFFECT.has(status)) {
       const txAfter = "txHash" in data ? data.txHash : cur.txHash;
       const unresolved = cur.status === "SENT" && !!txAfter;
-      if (!unresolved) await service.refundBudget(tx, r); // gasSpent 為 true 時 refundBudget 不退（S-10）
+      if (!unresolved) await service.refundBudget(tx, r); // gasSpent 為 true 時 refundBudget 不退
     }
     return true;
   });
@@ -108,6 +111,7 @@ const confirm = (prisma, r, d) =>
 
 /** 這筆請求在鏈上的「是否已使用」：true／false／null（未知） */
 function consumed(r, blockTag) {
+  if (gasless.isMandateKind(r.kind)) return gasless.mandateConsumed(r, blockTag);
   if (r.kind === KIND.WITHDRAW) return chain.isNonceUsed(r.account, Number(r.authNonce), blockTag);
   return gasless.authorizationState(r, r.account, r.authNonce, blockTag);
 }
@@ -119,10 +123,10 @@ function consumed(r, blockTag) {
 async function rejected(prisma, r, reason, { mined = false } = {}) {
   const used = await consumed(r);
   if (used === null) return "unknown";
-  if (used) return r.kind === KIND.WITHDRAW ? resolveWithdrawUsed(prisma, r) : resolveConsumed(prisma, r);
+  if (used) return r.kind === KIND.WITHDRAW || gasless.isMandateKind(r.kind) ? resolveWithdrawUsed(prisma, r) : resolveConsumed(prisma, r);
   const attempts = r.attempts + 1;
   const data = { attempts, lastError: `not accepted on-chain: ${reason}`.slice(0, 400), ...CLEAR_TX, txRev: { increment: 1 } };
-  // 交易已上鏈（執行失敗）：Gateway 付了 gas。記下來，之後結案時不退免費名額（審查 R-4）
+  // 交易已上鏈（執行失敗）：Gateway 付了 gas。記下來，之後結案時不退免費名額
   if (mined) data.gasSpent = true;
   if (attempts >= config.gasless.maxAttempts) await finish(prisma, r, "FAILED", data);
   else await touch(prisma, r, { status: "QUEUED", ...data });
@@ -146,13 +150,13 @@ function relayPolicy({ reclaim = false } = {}) {
   };
 }
 
-/** RelayRequest → 在途紀錄（只有一個版本）。第三輪審查之前寫入的列沒有 txState：由 rawTx 組出。_rev 是 txRev */
+/** RelayRequest → 在途紀錄（只有一個版本）。較早版本寫入的列沒有 txState：由 rawTx 組出。_rev 是 txRev */
 function relayRecord(r) {
   const st = r.txState && typeof r.txState === "object" && !Array.isArray(r.txState) ? r.txState : {};
   const signedAt = (r.sentAt || r.createdAt).getTime();
   let versions = Array.isArray(st.versions) && st.versions.length ? st.versions : null;
   if (!versions) {
-    // 舊列沒有逐次的廣播結果：已廣播（SENT），視為可能已被接受（期限之前不放棄；第四輪審查 U-2）
+    // 舊列沒有逐次的廣播結果：已廣播（SENT），視為可能已被接受（期限之前不放棄）
     const base = r.rawTx ? versionFromRaw(r.rawTx, signedAt) : { hash: r.txHash, raw: null, type: 2, maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: null, signedAt };
     versions = [{ ...base, broadcasts: legacyBroadcasts(signedAt) }];
   }
@@ -199,7 +203,7 @@ async function judgeSent(prisma, r, provider, relayerAddress, { reclaim = false,
   for (const a of res.alerts) {
     log("alert", "gasless-relayer", a.type === "insufficient_funds" ? "relayer cannot pay gas; keep it funded (the transaction is retried every round)" : a.type, { ...a, id: r.id, kind: r.kind, relayer: relayerAddress });
   }
-  // 簽名或寫回 RelayRequest 失敗（例如 PostgreSQL 寫入錯誤）：txrunner 不拋出，交易留在途；這裡告警（alerts 依類別節流；第五輪審查 V-9）
+  // 簽名或寫回 RelayRequest 失敗（例如 PostgreSQL 寫入錯誤）：txrunner 不拋出，交易留在途；這裡告警（alerts 依類別節流）
   if (res.ioErrors > 0) {
     log("alert", "gasless-relayer", "could not sign or save the relay transaction record; keeping it in flight", { id: r.id, kind: r.kind, reason: res.reason, error: res.ioError, ioErrors: res.ioErrors });
   }
@@ -232,7 +236,7 @@ async function settleSent(prisma, r, provider, relayerAddress, head = null) {
     return "unknown"; // 收據成功但「是否已使用」讀到 false：讀到落後的節點，下一輪再看
   }
   if (res.outcome === "replaced") {
-    // 寬限期後再查一次收據仍沒有：被取代且沒有上鏈。呼叫端在同一輪繼續判斷（期限已過就結案並依規則退名額），不停在 pending（第二輪審查 S-2）
+    // 寬限期後再查一次收據仍沒有：被取代且沒有上鏈。呼叫端在同一輪繼續判斷（期限已過就結案並依規則退名額），不停在 pending
     return (await clearReplaced(prisma, r, res.record._rev)) ? "replaced" : "pending";
   }
   if (res.outcome === "abandoned") {
@@ -391,6 +395,53 @@ async function processTransfer(prisma, r, parked) {
   });
 }
 
+// ── 支出委託的登記與撤銷 ────────────────────
+
+/** 委託代送：以 RelayRequest.params 還原 Vault 的 SpendingMandate 參數 */
+function mandateArg(p) {
+  const m = p.mandate;
+  return { owner: m.owner, delegate: m.delegate, maxPerLock: BigInt(m.maxPerLock), totalCap: BigInt(m.totalCap), validAfter: BigInt(m.validAfter), expiresAt: BigInt(m.expiresAt), registerBy: BigInt(m.registerBy), salt: m.salt };
+}
+
+async function processMandate(prisma, r, parked) {
+  const t = gasless.target(r);
+  const head = await gasless.latestBlock(r);
+  if (!head) return "unknown";
+  const used = await consumed(r, head.number);
+  if (used === null) return "unknown";
+  if (used) return resolveWithdrawUsed(prisma, r); // 與出金相同：已生效，依收據或標為外部送出
+
+  const relayer = gasless.getRelayer(r);
+  let sent = await settleSent(prisma, r, t.provider, relayer.address, head);
+  if (sent === "replaced") {
+    r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
+    sent = null;
+  }
+  if (sent) return sent;
+  if (BigInt(head.timestamp) >= r.validBefore) {
+    await finish(prisma, r, "EXPIRED", { lastError: r.kind === KIND.MANDATE_REGISTER ? "registerBy passed before the mandate could be registered" : "request expired before it could be relayed" });
+    return "expired";
+  }
+  if (shouldWait(r)) return "skipped";
+  if (parked[laneOf(r)]) {
+    await touch(prisma, r, { lastError: "gas price is above the configured limit; waiting" });
+    return "skipped";
+  }
+
+  const vault = chain.getVault(relayer);
+  const p = r.params;
+  return queueOf(r)(async () => {
+    const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
+    if (!fresh || fresh.status !== "QUEUED") return "skipped";
+    if ((await consumed(r)) !== false) return "unknown";
+    return send(prisma, fresh, relayer, () =>
+      r.kind === KIND.MANDATE_REGISTER
+        ? vault.registerMandate.populateTransaction(mandateArg(p), p.ownerSignature, p.delegateSignature)
+        : vault.revokeMandateFor.populateTransaction(mandateArg(p), p.ownerSignature)
+    );
+  });
+}
+
 // ── 出金 ────────────────────────────────────
 
 /** 出金 nonce 已在鏈上使用：帳本由 Indexer 依事件銷帳；這裡只記錄代送的結果 */
@@ -415,8 +466,8 @@ async function processWithdraw(prisma, r, parked) {
   // Indexer 已依 Withdrawn 事件銷帳（依 finality），或 reclaimCron 已在 finality 確認未使用後回收
   if (w.status === "USED") return confirm(prisma, r, { txHash: w.txHash, rawTx: null, finalized: true, external: !!w.txHash && w.txHash !== r.txHash });
   if (w.status === "RECLAIMED") {
-    // 結案前先判定在途的交易（第二輪審查 S-2）。不重送：proof 已過期，上鏈也只會 revert。
-    // 「被取代」與其他分支用同一個判定（規格 v3 §17 規則 5；第三輪審查 T-5）：nonce 已用而查不到收據時先等寬限期、再查一次收據，
+    // 結案前先判定在途的交易。不重送：proof 已過期，上鏈也只會 revert。
+    // 「被取代」與其他分支用同一個判定（規格 v3 §17 規則 5）：nonce 已用而查不到收據時先等寬限期、再查一次收據，
     // 不在節點落後時把已上鏈（已付 gas）的交易當成沒上鏈而退回免費名額
     const data = { lastError: "proof expired unused and was reclaimed" };
     if (r.status === "SENT" && r.txHash) {
@@ -490,6 +541,12 @@ async function verifyFinality(prisma) {
   const finals = {};
   for (const r of rows) {
     if (r.blockNumber === null || !r.txHash) {
+      // 由別人送出、沒有交易可核對的委託登記／撤銷：鏈上狀態仍成立就視為已 finalized（兩者都不會被撤回，重組之外沒有回復路徑）
+      if (gasless.isMandateKind(r.kind) && (await consumed(r)) === true) {
+        await prisma.relayRequest.updateMany({ where: { id: r.id, status: "CONFIRMED" }, data: { finalized: true } });
+        out.finalized++;
+        continue;
+      }
       // 由別人送出、沒有交易可核對的出金：以 Indexer 的銷帳為準
       if (r.kind === KIND.WITHDRAW) {
         const w = await prisma.withdrawal.findUnique({ where: { id: r.withdrawalId } });
@@ -546,7 +603,7 @@ async function verifyFinality(prisma) {
 }
 
 async function runOnce() {
-  if (!config.gasless.enabled && !config.x402.exact.enabled) return { disabled: true };
+  if (!config.gasless.enabled && !config.x402.exact.enabled && !config.mandate.relay.enabled) return { disabled: true };
   const prisma = getPrisma();
   const out = { confirmed: 0, external: 0, pending: 0, unknown: 0, skipped: 0, rejected: 0, expired: 0, cancelled: 0, errors: 0, finalized: 0, reopened: 0 };
   try {
@@ -562,8 +619,11 @@ async function runOnce() {
   const lanes = [
     { key: KIND.WITHDRAW, where: { kind: KIND.WITHDRAW }, ref: KIND.WITHDRAW },
     { key: KIND.DEPOSIT, where: { kind: KIND.DEPOSIT }, ref: KIND.DEPOSIT },
-    // x402 exact（D23）：與入金同在目標鏈、共用代送者金鑰與佇列
+    // x402 exact：與入金同在目標鏈、共用代送者金鑰與佇列
     { key: KIND.EXACT, where: { kind: KIND.EXACT }, ref: KIND.EXACT },
+    // 支出委託的登記與撤銷：同在目標鏈、共用代送者金鑰與佇列
+    { key: KIND.MANDATE_REGISTER, where: { kind: KIND.MANDATE_REGISTER }, ref: KIND.MANDATE_REGISTER },
+    { key: KIND.MANDATE_REVOKE, where: { kind: KIND.MANDATE_REVOKE }, ref: KIND.MANDATE_REVOKE },
   ];
   // 代送燒毀：每條來源鏈一批（含設定已移除 Router 的舊請求所在的鏈，那些請求會被略過、不會被送出）
   const burnChains = await prisma.relayRequest.findMany({ where: { kind: KIND.BURN, status: { in: OPEN } }, distinct: ["chainId"], select: { chainId: true } });
@@ -580,7 +640,12 @@ async function runOnce() {
     for (const r of rows) {
       let result;
       try {
-        result = r.kind === KIND.WITHDRAW ? await processWithdraw(prisma, r, parked) : await processTransfer(prisma, r, parked);
+        result =
+          r.kind === KIND.WITHDRAW
+            ? await processWithdraw(prisma, r, parked)
+            : gasless.isMandateKind(r.kind)
+              ? await processMandate(prisma, r, parked)
+              : await processTransfer(prisma, r, parked);
       } catch (e) {
         result = "errors";
         log("error", "gasless-relayer", "request processing failed", { id: r.id, kind: r.kind, chainId: r.chainId, error: e.message });

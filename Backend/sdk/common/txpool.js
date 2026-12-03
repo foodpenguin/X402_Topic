@@ -1,27 +1,27 @@
 // sdk/common/txpool.js
-// 已簽名交易的重送、加價、放棄與「被取代」的判定（規格 v3 §17；第三輪審查 T-1～T-10）。
+// 已簽名交易的重送、加價、放棄與「被取代」的判定（規格 v3 §17）。
 //
 // 純函式的狀態機：輸入在途紀錄與這一輪的觀察，輸出一個動作。不呼叫 RPC、不讀時鐘、不寫入任何東西；
 // 收集觀察、執行動作與寫回紀錄由 sdk/common/txrunner.js 負責。
 // 供應商的自行結算（sdk/provider/settle.js）、Gateway 的結算代送（src/workers/settlementPoster.js）與 Gasless 代送
-//（src/workers/gaslessRelayer.js）都只用這一份規則。只依賴 Node 內建模組；sdk 不引用 Backend/src（AGENTS.md）。
+//（src/workers/gaslessRelayer.js）都只用這一份規則。只依賴 Node 內建模組；sdk 不引用 Backend/src。
 //
 // 在途紀錄（同一個付 gas 的帳戶、同一個 nonce）：
 //   { nonce, versions: [{hash, raw, type, maxFeePerGas, maxPriorityFeePerGas, gasPrice, signedAt, broadcasts: [...]}],
 //     rejections, belowMinimum, capAlerted, absentSince, nonceUsedSince, settleBy }
 //   手續費以十進位字串保存；時間是毫秒（settleBy 是 Unix 秒）。versions 只增不刪。
-//   broadcasts：每一種分類結果一筆 {result, count, first, last, error}，最近一次的結果排在最後（大小有上限；第四輪審查 U-8）。
+//   broadcasts：每一種分類結果一筆 {result, count, first, last, error}，最近一次的結果排在最後（大小有上限）。
 //
 // 規則（§17.2）：
 //   1. 加價的基準是簽過的手續費最高的版本；新版本的 maxFee 與 tip 都 ≥ 基準 ×（1 + bump%）且 ≥ 行情，再截到上限。
 //      截到上限後不足基準的 +10% 時不建立，對這筆紀錄發一次 fee_cap_reached。
 //      只在有版本被節點接受過（在交易池卻沒上鏈），或出現過低於最低價格、替換交易出價過低時加價；
-//      只得到餘額不足、可重試或其他拒絕時不加價（U-5、V-5）。
+//      只得到餘額不足、可重試或其他拒絕時不加價。
 //   2. 每一輪重送手續費最高的版本（間隔至少 rebroadcastMs）。replacement transaction underpriced 是正常結果，不排除任何版本。
 //   3. 節點回應的分類只在這裡（classifyBroadcastError）。替換價格不足與低於節點最低價格是不同的規則。
 //   4. 放棄：nonce 未用、相隔 absentRecheckMs 的兩次檢查所有版本都不在交易池、連續明確拒絕達上限或期限已近，三者同時成立。
-//      拒絕次數與「期限已近」只對從未被接受的紀錄成立；曾被接受的紀錄要等期限過了才可以放棄（U-2）。
-//      收據查不到（RPC 錯誤）的一輪、以及同一輪有了新的廣播結果之後，都不判定（U-6、U-4）。
+//      拒絕次數與「期限已近」只對從未被接受的紀錄成立；曾被接受的紀錄要等期限過了才可以放棄。
+//      收據查不到（RPC 錯誤）的一輪、以及同一輪有了新的廣播結果之後，都不判定。
 //   5. 被取代（nonce 已用、沒有收據）：第一次觀察只記時間；寬限期後的一輪仍查不到任何收據才判定。
 //   6. 多個行程共用的紀錄以比較後寫入；寫入失敗就重新讀取、重新判定（txrunner）。
 //   7. 每一輪最多一個新版本；加價的計時從最後一個版本的建立時間（若較晚，則從第一次被接受的時間）起算。
@@ -130,7 +130,7 @@ function feeCap(rec, policy) {
 
 /**
  * 以 base 為底、在上限內已建立不了新版本（不論行情多少，nextFees 都會回傳 null）：base 的 +10% 已超過上限。
- * 這時不必再讀行情（第四輪審查 U-9）。
+ * 這時不必再讀行情。
  */
 function capReached(base, cap) {
   const [maxFee, tip] = rank(base);
@@ -186,7 +186,7 @@ function newRecord({ nonce, hash, raw, fees, signedAt, settleBy = null }) {
 /**
  * 讀回的在途紀錄（store、資料表的 JSON 欄位）補上 §17.1 的欄位預設值。紀錄的欄位只在這裡與 newRecord 定義；
  * 呼叫端自己的欄位（SDK 的 items、Gateway 的 _rev 等）由呼叫端另外加上。nonce 未知（null）時保持 null。
- * 各版本的廣播紀錄在這裡整理一次（每種結果一筆；第四輪之前的紀錄合併），之後的讀取都用這個結果（第五輪審查 V-10）。
+ * 各版本的廣播紀錄在這裡整理一次（每種結果一筆；較早版本的紀錄合併），之後的讀取都用這個結果。
  */
 function normalizeRecord(st) {
   return {
@@ -224,7 +224,7 @@ function addVersion(rec, { hash, raw, fees, signedAt }) {
 
 /**
  * 一個版本的廣播紀錄：每一種結果一筆 {result, count, first, last, error}，依最後一次出現的先後排列（最近的在最後）。
- * 第四輪審查之前的紀錄同一種結果可能有多筆（連續相同的才合併），在這裡合併。
+ * 較早版本的紀錄同一種結果可能有多筆（連續相同的才合併），在這裡合併。
  * 由舊資料推得的那一筆（legacy: true，見 src/chain/txversion.js）合併後仍保留標記。
  */
 function summarize(list) {
@@ -248,7 +248,7 @@ function summarize(list) {
 }
 
 // 以下的讀取都直接讀 v.broadcasts：紀錄由 normalizeRecord（或 newRecord、recordBroadcast）產生，已經整理過。
-// 對第四輪之前、還沒整理的清單，這些讀取的結果也相同（最早的接受時間、最後一筆的結果與訊息不因合併而改變）。
+// 對較早版本、還沒整理的清單，這些讀取的結果也相同（最早的接受時間、最後一筆的結果與訊息不因合併而改變）。
 
 /** 這個版本最近一次的廣播結果；沒有廣播過為 null */
 function latestBroadcast(v) {
@@ -274,7 +274,7 @@ function firstAcceptedAt(rec) {
 
 /**
  * 記下一次廣播的結果。每一種結果只保存一筆（次數、第一次與最後一次的時間、最後一次的節點訊息），
- * 所以紀錄的大小有上限（分類的種數），不隨重送的次數增長（第四輪審查 U-8）。
+ * 所以紀錄的大小有上限（分類的種數），不隨重送的次數增長。
  *   accepted／known：連續拒絕次數歸零；版本進入交易池，放棄的第一次檢查重新計算
  *   rejected：連續拒絕次數加一
  *   below-minimum：累計次數加一
@@ -327,8 +327,8 @@ const NEED_CHAIN_NOW = Symbol("need chainNow");
 /**
  * 放棄的第三個條件（規則 4）。從未被接受（所有廣播都被拒或沒有送達）：連續拒絕達上限，或期限只剩安全邊際以內。
  * 曾被接受：那個版本可能仍在某個節點的交易池、之後上鏈，所以期限之前不放棄（照常重送、加價）；
- * 期限過了，最早的項目已不可能上鏈，才放棄，由項目的重新預檢依 D22 判定（第四輪審查 U-2）。
- * 只有需要時才要鏈上時間：回傳 NEED_CHAIN_NOW（第四輪審查 U-9）。
+ * 期限過了，最早的項目已不可能上鏈，才放棄，由項目的重新預檢判定。
+ * 只有需要時才要鏈上時間：回傳 NEED_CHAIN_NOW。
  */
 function abandonReason(rec, obs, P) {
   const accepted = firstAcceptedAt(rec) !== null;
@@ -343,7 +343,7 @@ function abandonReason(rec, obs, P) {
 }
 
 /**
- * 加價計時的起點（規則 1、7；第四輪審查 U-5；第五輪審查 V-5）。
+ * 加價計時的起點（規則 1、7）。
  *   有版本被接受過：最後一個版本的建立時間與第一次被接受的時間中較晚者；
  *   從未被接受，但出現過低於最低價格或替換交易出價過低：最後一個版本的建立時間。後者代表池中有另一筆同 nonce、
  *     手續費不低於我們的交易佔住（例如節點回了落後的 pending nonce，或共用金鑰的另一筆交易），要加價才能取代它；
@@ -405,8 +405,8 @@ function step(rec, obs, policy = {}) {
   if (nonceKnown && r.nonceUsedSince != null) set({ nonceUsedSince: null }); // 例如重組後 nonce 又回到未用
 
   // 3. 放棄（規則 4）：nonce 確定未用、拒絕次數或期限的條件成立時，才需要觀察交易池。
-  //    收據查不到的一輪不判定：nonce 可能讀自落後的節點，交易其實已上鏈（U-6）。
-  //    這一輪已有新的廣播結果時也不判定：交易池是在廣播之前觀察的，不能沿用（U-4）；放棄的判斷在每一輪廣播之前做
+  //    收據查不到的一輪不判定：nonce 可能讀自落後的節點，交易其實已上鏈。
+  //    這一輪已有新的廣播結果時也不判定：交易池是在廣播之前觀察的，不能沿用；放棄的判斷在每一輪廣播之前做
   if (P.abandon && nonceKnown && obs.receiptsKnown !== false && !obs.broadcast) {
     const reason = abandonReason(r, obs, P);
     if (reason === NEED_CHAIN_NOW) return done({ type: "need", need: "chainNow" });

@@ -10,9 +10,9 @@ import {CctpMessageV2} from "../src/lib/CctpMessageV2.sol";
  * @dev 跨鏈模組的安全性回歸測試。
  *
  * 舊版（凍結模組）的三項缺陷，在新版應不再成立：
- *   CR-XC-01 Solver 被移除後流動性與報銷取不回
- *   CR-XC-02 報銷由受信任的見證者回報，不驗證 USDC 是否實際到帳
- *   CR-XC-03 費率設定了但沒有生效
+ *   Solver 被移除後流動性與報銷取不回
+ *   報銷由受信任的見證者回報，不驗證 USDC 是否實際到帳
+ *   費率設定了但沒有生效
  * 以及新設計需要守住的性質：受益人與金額只來自已證明的訊息、墊付與報銷一一對應、
  * owner 不能動用 Solver 的流動性。
  */
@@ -27,7 +27,7 @@ contract SolverSecurityTest is SolverFixture {
         _fundSolver(solver1, 1_000e6);
     }
 
-    // ── CR-XC-01：被移除的 Solver ───────────────
+    // ── 被移除的 Solver ───────────────
 
     function test_removedSolver_canStillWithdrawLiquidity() public {
         vm.prank(owner);
@@ -70,7 +70,7 @@ contract SolverSecurityTest is SolverFixture {
         vm.stopPrank();
     }
 
-    // ── CR-XC-02：報銷必須有真實到帳的 USDC ─────
+    // ── 報銷必須有真實到帳的 USDC ─────
 
     function test_settle_revert_forgedAttestation() public {
         BurnParams memory p = _burn(user1, SALT);
@@ -151,7 +151,7 @@ contract SolverSecurityTest is SolverFixture {
         solverContract.settle(message, "");
     }
 
-    // ── CR-XC-03：費率實際生效且有上限 ──────────
+    // ── 費率實際生效且有上限 ──────────
 
     function test_setFees_takesEffect() public {
         vm.prank(owner);

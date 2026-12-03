@@ -1,13 +1,14 @@
 'use client'
 
 /**
- * 全站 Provider（TASK-FE-A2、A3）：React Query ＋ Privy ＋ 目前使用的錢包。
+ * 全站 Provider：React Query ＋ Privy ＋ 目前使用的錢包。
  * 由 index_html/layout.tsx 包住 children；layout 其餘內容不變。
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { PrivyProvider, type PrivyClientConfig } from '@privy-io/react-auth'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import LocaleProvider, { LangBoundary, useLocale } from '@/js/components/LocaleProvider'
+import PushClickListener from '@/js/components/agent/PushClickListener'
 import { walletText } from '@/lang/app'
 import { crossChainSourceChains, getKnownChain } from '@/libs/chains'
 import { appConfig } from '@/libs/config'
@@ -40,7 +41,7 @@ function buildPrivyConfig(): PrivyClientConfig {
     loginMethods: ['wallet', 'email'],
     // Email 使用者沒有錢包，由 Privy 建立嵌入式錢包（EOA）。
     embeddedWallets: { createOnLogin: 'users-without-wallets' },
-    // D12：只支援 EOA。Coinbase Wallet 預設可能開啟智慧合約錢包，這裡限定為 EOA。
+    // 只支援 EOA。Coinbase Wallet 預設可能開啟智慧合約錢包，這裡限定為 EOA。
     externalWallets: { coinbaseWallet: { connectionOptions: 'eoaOnly' } },
     appearance: { walletChainType: 'ethereum-only' },
     // 預期鏈，加上跨鏈入金的來源鏈（只用於在來源鏈送出燒毀交易；錢包停在來源鏈時仍視為「網路不符」）。
@@ -59,6 +60,7 @@ function PrivyWalletBridge({ children }: { children: ReactNode }) {
 export default function AppProviders({ children }: { children: ReactNode }) {
   return (
     <LocaleProvider>
+      <PushClickListener />
       <Providers>{children}</Providers>
     </LocaleProvider>
   )

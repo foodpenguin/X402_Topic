@@ -40,9 +40,13 @@ async function signSessionKey(userWallet, ctx, { macaroonId, sessionKey, expires
 }
 
 /**
+ * 驗證使用者對會話金鑰的授權。簽名者必須等於「這張憑證 LockAuthorization 的簽名者」（規格 v3 §15；支出委託：
+ * 委派金鑰簽的憑證，會話授權也要由同一把委派金鑰簽，不能由擁有者以外的任何人替擁有者本人簽的憑證綁定會話）。
  * @param {{grant:object, signature:string}} envelope
- * @param {{payer:string, macaroonId:string, now?:number}} expect
- * @returns {{ok:true, sessionKey:string, expiresAt:number}|{ok:false, reason:string}}
+ * @param {{signer?:string, payer?:string, macaroonId:string, now?:number}} expect
+ *        signer：憑證的簽名者（verifyPaymentPayload 回傳的 signer）。省略時退回 payer（擁有者本人簽的憑證，兩者相同），
+ *        兩者都沒有時拒絕；不會因為缺少而放行
+ * @returns {{ok:true, sessionKey:string, expiresAt:number, signer:string}|{ok:false, reason:string}}
  */
 function verifySessionKey(ctx, envelope, expect) {
   const fail = (reason) => ({ ok: false, reason });
@@ -51,11 +55,13 @@ function verifySessionKey(ctx, envelope, expect) {
     if (!g || !envelope.signature || !t.isBytes32(g.macaroonId) || !ethers.isAddress(g.sessionKey)) return fail("malformed_session");
     if (g.macaroonId.toLowerCase() !== expect.macaroonId.toLowerCase()) return fail("session_wrong_credential");
     const grant = { macaroonId: g.macaroonId, sessionKey: ethers.getAddress(g.sessionKey), expiresAt: BigInt(g.expiresAt) };
+    const want = expect.signer ?? expect.payer;
+    if (!want) return fail("signer_required");
     const signer = ethers.verifyTypedData(t.domain(ctx.chainId, ctx.vault), t.SESSION_KEY_TYPES, grant, t.normalizeSignature(envelope.signature));
-    if (signer !== ethers.getAddress(expect.payer)) return fail("session_not_signed_by_payer");
+    if (signer !== ethers.getAddress(want)) return fail("session_not_signed_by_payer");
     const now = expect.now ?? Math.floor(Date.now() / 1000);
     if (grant.expiresAt <= BigInt(now)) return fail("session_expired");
-    return { ok: true, sessionKey: grant.sessionKey, expiresAt: Number(grant.expiresAt) };
+    return { ok: true, sessionKey: grant.sessionKey, expiresAt: Number(grant.expiresAt), signer };
   } catch (e) {
     return fail(`malformed_session: ${e.message}`);
   }

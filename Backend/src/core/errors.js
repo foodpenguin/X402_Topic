@@ -1,9 +1,8 @@
 // src/core/errors.js
-// 統一業務錯誤碼 — 對應設計文件 §3 錯誤碼表與 Gateway_interface.yaml
+// 統一業務錯誤碼 — 對應 Gateway_interface.yaml
 //
 // ⚠️ 三層同步要求: 此處新增/修改錯誤碼時，必須同步
 //    docs/Gateway_interface.yaml 的 ErrorResponse.code 說明
-//    docs/X402_Interface_Design.md §3 統一錯誤碼表
 //    frontend/libs/api/errors.ts 的 CODE_MESSAGES
 //
 // 標示「保留」的碼目前沒有程式丟出，但前端仍有對應訊息，保留以免舊版或日後恢復時無法顯示。
@@ -52,6 +51,8 @@ const ERRORS = {
   PROVIDER_NOT_FOUND:     { code: 40402, status: 404, message: "Provider not found" },
   DEPOSIT_NOT_FOUND:      { code: 40404, status: 404, message: "Cross-chain deposit not found" },
   RELAY_NOT_FOUND:        { code: 40405, status: 404, message: "Relay request not found" },
+  MANDATE_NOT_FOUND:      { code: 40406, status: 404, message: "Spending mandate not found" },
+  POLICY_NOT_FOUND:       { code: 40407, status: 404, message: "No policy has been uploaded for this mandate" },
 
   // ── 衝突 / 冪等 ──
   ALREADY_SETTLED:        { code: 40901, status: 409, message: "Macaroon already settled (replay rejected)" },
@@ -62,18 +63,34 @@ const ERRORS = {
   RECONCILIATION_HOLD:    { code: 40909, status: 409, message: "Reconciliation found the ledger above the on-chain balance (or could not read it); issuance and withdrawals are paused until it clears" },
   CONFLICTING_REPORT:     { code: 40907, status: 409, message: "A different usage amount was already reported for this credential" },
 
+  // ── 支出委託與代理政策（規格 v3 §5.1）：回應另帶 error（小寫蛇形原因，例如 mandate_revoked）──
+  INVALID_MANDATE:        { code: 40057, status: 400, message: "Invalid spending mandate fields or time window" },
+  MANDATE_INVALID:        { code: 40058, status: 400, message: "The credential is outside the mandate's per-lock cap or time bounds" },
+  INVALID_POLICY:         { code: 40059, status: 400, message: "Invalid agent policy document" },
+  ISSUED_IN_FUTURE:       { code: 40060, status: 400, message: "Policy issuedAt is too far in the future" },
+  MANDATE_REVOKED:        { code: 40910, status: 409, message: "The spending mandate has been revoked" },
+  MANDATE_PAUSED:         { code: 40911, status: 409, message: "Issuance against this mandate is paused pending reconciliation" },
+  MANDATE_NOT_YET_VALID:  { code: 40912, status: 409, message: "The spending mandate is not valid yet" },
+  DELEGATE_USED:          { code: 40913, status: 409, message: "This delegate key is already registered to another mandate" },
+  VERSION_MISMATCH:       { code: 40914, status: 409, message: "Policy version must be the current version plus one" },
+  MANDATE_QUOTA_EXCEEDED: { code: 40306, status: 403, message: "The mandate's remaining quota is lower than this credential's cap" },
+  POLICY_MISSING:         { code: 40307, status: 403, message: "The mandate has no policy; issuance is denied" },
+  PROVIDER_NOT_ALLOWED:   { code: 40308, status: 403, message: "The provider is not in the mandate policy's allow list" },
+
   // ── 認證 ──
   UNAUTHORIZED:           { code: 40100, status: 401, message: "Unauthorized" },
   FORBIDDEN:              { code: 40300, status: 403, message: "Forbidden" },
 
   // ── 限流 / 系統 ──
   RATE_LIMITED:           { code: 42901, status: 429, message: "Rate limit exceeded. Try again later." },
+  POLICY_RATE_LIMITED:    { code: 42903, status: 429, message: "The mandate policy's hourly issuance limit has been reached" },
   RELAY_LIMIT_REACHED:    { code: 42902, status: 429, message: "Relay quota for this account is used up; send the transaction yourself or try again later" },
   REDIS_UNAVAILABLE:      { code: 50001, status: 500, message: "Redis connection failed" },
   SIGNER_UNAVAILABLE:     { code: 50002, status: 500, message: "Signing service unavailable" }, // 保留（目前未丟出）：金鑰未設定時丟出一般錯誤（50000）
   FEATURE_DISABLED:       { code: 50003, status: 501, message: "Feature disabled" },
   CHAIN_UNAVAILABLE:      { code: 50301, status: 503, message: "On-chain state is temporarily unavailable; fund operations are paused" },
   SYNC_DEGRADED:          { code: 50302, status: 503, message: "Indexer has unresolved gaps affecting this account; fund operations are paused" },
+  MANDATE_STATUS_UNAVAILABLE: { code: 50304, status: 503, message: "The mandate's revocation status could not be read from the chain; delegated issuance is paused" },
   SOURCE_CHAIN_UNAVAILABLE: { code: 50303, status: 503, message: "This source chain is not available (its RPC could not be verified, or it was disabled at startup)" },
   INTERNAL:               { code: 50000, status: 500, message: "Internal server error" },
 };
