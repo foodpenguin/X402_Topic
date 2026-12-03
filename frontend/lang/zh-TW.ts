@@ -10,7 +10,7 @@ export const site = lazy(() => ({
 }))
 
 /**
- * 產品名稱。圖示位置見 js/components/brand/BrandIcon.tsx（目前為預留的佔位，之後換成正式圖示）。
+ * 產品名稱。圖示見 js/components/brand/BrandIcon.tsx。
  * 協議本身仍是 x402；Settle402 是建立在 x402 上的結算服務與介面名稱。
  */
 export const brand = lazy(() => ({
