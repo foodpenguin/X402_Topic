@@ -26,6 +26,7 @@ import { AgentServiceError } from '@/libs/agent-service'
 import { isApiError } from '@/libs/api/errors'
 import type { IssuedCredential, PreparedAuthorization } from '@/libs/api/credential-issue'
 import type { PinnedDeployment } from '@/libs/config'
+import { matchAllowlist, type AllowlistEntry } from '@/libs/agent-allowlist'
 import { formatUsdc, hostnameFromEndpoint, USDC_DECIMALS } from '@/libs/format'
 import { flowErrorMessage } from '@/libs/onchain'
 import { parseDecimalInput, usdcDomainMatches } from '@/libs/protocol'
@@ -98,6 +99,7 @@ export type FindingCode =
   | 'zero_stake'
   | 'unstaking'
   | 'payee_unverified'
+  | 'payee_allowlisted'
 
 export interface Finding {
   code: FindingCode
@@ -126,12 +128,16 @@ export interface ProviderAssessment {
   onchain: OnchainProvider | null
   findings: Finding[]
   blocking: boolean
+  /** 符合的白名單項目（以供應商地址或鏈上登記的端點主機比對）；有的話，供應商警示不再要求勾選確認，但仍顯示 */
+  allowlisted: AllowlistEntry | null
 }
 
 export interface PayeeAssessment {
   /** 目標網址的主機；無法解析時 null */
   host: string | null
   finding: Finding
+  /** 符合的白名單項目（以收款地址或目標網址的主機比對）；有的話不需要確認收款地址 */
+  allowlisted: AllowlistEntry | null
 }
 
 export interface ReviewChanges {
@@ -340,14 +346,17 @@ export function assessProvider(input: {
   onchain: OnchainProvider | null
   nowSec: number
   newProviderSeconds?: number
+  /** 擁有者的白名單；沒有或讀不到時給空陣列（照常要求確認） */
+  allowlist?: readonly AllowlistEntry[]
 }): ProviderAssessment {
   const { view, onchain, nowSec } = input
+  const allowlist = input.allowlist ?? []
   const findings: Finding[] = []
   const add = (code: FindingCode, level: Finding['level'], blocking: boolean, ack: AckKey | null, params: string[] = []) => findings.push({ code, level, blocking, ack, params })
 
   if (!onchain) {
     add('provider_unreadable', 'danger', true, null)
-    return { chainHost: null, onchain: null, findings, blocking: true }
+    return { chainHost: null, onchain: null, findings, blocking: true, allowlisted: null }
   }
   const chainHost = hostnameFromEndpoint(onchain.endpointUrl)
   if (!onchain.registered) add('provider_not_registered', 'danger', true, null)
@@ -361,18 +370,35 @@ export function assessProvider(input: {
     if (onchain.stakeAmount === ZERO) add('zero_stake', 'warn', false, 'provider')
     if (onchain.cooldownEnd > 0) add('unstaking', 'warn', false, 'provider', [String(onchain.cooldownEnd)])
   }
+  // 白名單只免去「供應商警示」的勾選確認：警示照常顯示；擋下核准的檢查（讀不到、沒註冊、已停用、端點不符）不受影響。
+  // 端點主機用鏈上登記的，不用代理服務轉述的（轉述的可能被換掉）；只有註冊過的供應商才有鏈上端點可比對。
+  // 註冊無須許可：任何人都能另外註冊一個登記同一主機的新供應商。所以只以網址相符時，「註冊不到 7 天」仍要勾選確認；
+  // 以地址相符（擁有者自己存的供應商地址）才全部免除。
+  const allowlisted = matchAllowlist(allowlist, { address: view.provider, endpointUrl: onchain.registered ? onchain.endpointUrl : null })
+  if (allowlisted) {
+    const byAddress = allowlisted.kind === 'address'
+    for (const f of findings) if (f.ack === 'provider' && (byAddress || f.code !== 'recently_registered')) f.ack = null
+  }
   return {
     chainHost,
     onchain,
     findings,
     blocking: findings.some((f) => f.blocking),
+    allowlisted,
   }
 }
 
-/** exact 的收款地址由代理服務轉述，主控台無法獨立驗證：一律要擁有者自己確認（規劃 2.2 第 3 點、3.3）。 */
-export function assessPayee(input: { endpointUrl: string }): PayeeAssessment {
+/**
+ * exact 的收款地址由代理服務轉述，主控台無法獨立驗證：預設要擁有者自己確認（規劃 2.2 第 3 點、3.3）。
+ * 收款地址或目標網址的主機在擁有者的白名單內時，改為資訊提示、不需要勾選（地址是擁有者自己存的，不是轉述的）。
+ * 轉述的地址與白名單的網址項目只靠主機相符：擁有者若只存了網址，換掉收款地址的請求也會相符，
+ * 這是白名單「地址或網址擇一」的取捨；收款地址在畫面上仍完整顯示，改變時另有變更提示。
+ */
+export function assessPayee(input: { endpointUrl: string; payTo?: string | null; allowlist?: readonly AllowlistEntry[] }): PayeeAssessment {
   const host = hostnameFromEndpoint(input.endpointUrl)
-  return { host, finding: { code: 'payee_unverified', level: 'warn', blocking: false, ack: 'payee', params: [host ?? '?'] } }
+  const allowlisted = matchAllowlist(input.allowlist ?? [], { address: input.payTo ?? null, endpointUrl: input.endpointUrl })
+  if (allowlisted) return { host, finding: { code: 'payee_allowlisted', level: 'info', blocking: false, ack: null, params: [host ?? '?'] }, allowlisted }
+  return { host, finding: { code: 'payee_unverified', level: 'warn', blocking: false, ack: 'payee', params: [host ?? '?'] }, allowlisted: null }
 }
 
 /** 找出 finding 的說明文字（繁中／英文） */
@@ -394,6 +420,8 @@ export function findingMessage(f: Finding): string {
       return t("這個供應商正在解除質押。")
     case 'payee_unverified':
       return t("收款地址由代理服務轉述，無法獨立驗證。請自己確認。")
+    case 'payee_allowlisted':
+      return t("這個付款對象在你的白名單內。")
   }
 }
 
@@ -691,6 +719,8 @@ export interface ApprovalDeps {
   deviceId: string
   /** 建置時釘選的部署；沒有時不能簽 */
   pin: PinnedDeployment | null
+  /** 擁有者目前的白名單；載入中或載入失敗時給空陣列（照常要求確認）。每次組 review 時才讀。 */
+  getAllowlist(): readonly AllowlistEntry[]
   /**
    * 最後一個簽名完成之後（例如登出 Privy）；錯誤會被忽略。之後的交付與輪詢不再需要錢包。
    * flowContinues：true 表示交付（exact 是送出）剛完成、流程還要輪詢結果；false 表示流程已經停下（失敗、取消、完成、離開頁面）。
@@ -1059,7 +1089,7 @@ export class ApprovalFlow {
             onchain = null
           }
         }
-        return assessProvider({ view, onchain, nowSec: Math.floor(this.nowMs() / 1000) })
+        return assessProvider({ view, onchain, nowSec: Math.floor(this.nowMs() / 1000), allowlist: this.deps.getAllowlist() })
       })
       try {
         balance = await this.deps.gateway.availableBalance(this.deps.owner)
@@ -1067,7 +1097,7 @@ export class ApprovalFlow {
         balance = null
       }
     } else {
-      payee = await this.step('payee', async () => assessPayee({ endpointUrl: view.endpointUrl }))
+      payee = await this.step('payee', async () => assessPayee({ endpointUrl: view.endpointUrl, payTo: view.payTo, allowlist: this.deps.getAllowlist() }))
     }
     return buildReview({ view, probe, changes: changes ?? undefined, provider, payee, balance })
   }

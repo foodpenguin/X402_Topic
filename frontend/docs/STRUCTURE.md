@@ -50,7 +50,7 @@ frontend/
 │   ├── activity/                 # 鏈上活動頁
 │   ├── deposit/                  # 入金分頁：錢包、Gasless、跨鏈、Zap
 │   ├── withdraw/、exit/、disputes/
-│   ├── agent/                    # Claude 代理頁：登入代理服務、OAuth 同意頁、客戶端清單、連接器網址、推播通知
+│   ├── agent/                    # Claude 代理頁：登入代理服務、OAuth 同意頁、客戶端清單、白名單、連接器網址、推播通知
 │   ├── approvals/                # 待簽付款：清單、單筆處理（鎖定、核對、簽名、交付、輪詢）、Email 錢包的二次確認條件
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
@@ -73,6 +73,7 @@ frontend/
 │   ├── agent-typed-data.ts       # 代理付款核准要簽的 EIP-712 型別、簽名型別白名單 assertAllowedTypedData
 │   ├── typed-data-guard.ts       # 每次 signTypedData 之前呼叫的白名單檢查（釘選的 Vault 與部署鏈）
 │   ├── agent-approvals.ts        # 待簽付款的代理服務 API：檢視解析、客戶端、錯誤碼說明、deviceId、自動登出偏好
+│   ├── agent-allowlist.ts        # Claude 代理的白名單（純函式）：輸入正規化（地址或網址主機）、清單解析、matchAllowlist
 │   ├── agent-approval-flow.ts    # 待簽付款的核准流程狀態機 ApprovalFlow 與純函式（供應商與收款方評估、圈存上限、typed data 核對）
 │   ├── agent-approval-wallet.ts  # 待簽付款的錢包條件（唯讀、連錯鏈、合約錢包、Email 錢包的二次確認）
 │   ├── browser-storage.ts        # localStorage 的最小介面 StorageLike 與 browserStorage()（不能用時回傳 null）
@@ -167,7 +168,8 @@ frontend/
 | `libs/agent-service.ts` | 純函式與 fetch 客戶端：`buildSiweMessage`（與 `Backend/agent-service/src/siwe/message.js` 逐字相同）、`buildLoginMessage`（domain、uri、chainId 以本站為準，核對 nonce 回應）、`AgentSessionStore`（Bearer 權杖只在記憶體）、`createAgentServiceClient`（`signIn`、`logout`、`getOAuthRequest`、`consent`、`listClients`、`revokeClient`；401 清掉登入狀態）、`isAllowedRedirect`／`checkConsentRedirect`（只前往 claude.ai 或 loopback）、`describeAgentServiceError` |
 | `libs/hooks/useAgentService.ts` | `useAgentService()`：是否啟用、登入狀態、`login()`（`useWalletSession` 確認 EOA 並切到部署鏈，再 `personal_sign`）、`logout()`；`useAgentLoad()`：登入後才載入資料 |
 | `libs/typed-data-guard.ts` | `guardTypedData(td, { usdc?, chainId? })`：簽名前檢查型別在白名單內、欄位與規格相同、domain 符合釘選的 Vault 與部署鏈（沒有釘選時只檢查結構）；已接在 `GaslessDeposit`、`CrossChainGaslessForm`、`WithdrawView`、`useAuthQuery` 的 `signTypedData` 之前，`libs/__tests__/typed-data-guard.test.mjs` 會掃描原始碼確認每個呼叫都經過它 |
-| `js/components/agent/` | `AgentServiceView`（`/agent`，頁面標題「Claude 代理」）、`AuthorizeView`（`/agent/authorize`）、`AgentLoginCard`、`ClientsCard`、`ConnectorCard`、`PushCard` |
+| `js/components/agent/` | `AgentServiceView`（`/agent`，頁面標題「Claude 代理」）、`AuthorizeView`（`/agent/authorize`）、`AgentLoginCard`、`AllowlistCard`（白名單）、`ClientsCard`、`ConnectorCard`、`PushCard` |
+| `libs/agent-allowlist.ts` | 白名單（`GET/POST /console/allowlist`、`POST /console/allowlist/:id/delete`）的純函式：`parseAllowlistInput`（`0x`＋40 位十六進位是地址，其他是網址，正規化與代理服務相同：地址 EIP-55，網址只留 `URL.host`）、`parseAllowlistEntries`（逐筆檢查，壞的丟掉）、`matchAllowlist`（地址不分大小寫；網址以主機含埠完全相等，被截斷的長主機不符合）。客戶端方法 `listAllowlist`、`addAllowlistEntry`、`removeAllowlistEntry` 在 `libs/agent-service.ts`；讀取用 `libs/hooks/useAgentAllowlist.ts`（載入中或失敗時是空清單） |
 | `js/components/ui/ConfirmDialog.tsx` | 破壞性操作的確認對話框（撤銷客戶端）：焦點先在「取消」、Esc 取消、處理中不能關閉 |
 
 安全重點：客戶端自報的名稱一律標示不可信，辨識以 redirect 主機與建立時間為準；同意頁在轉址主機不是 claude.ai 或 loopback 時不提供同意；登入訊息的 domain 與 uri 不採用代理服務回傳的值，只用來核對本站的 origin；權杖不進 cookie、localStorage、sessionStorage。測試：`libs/__tests__/agent-service.test.mjs`（含與 `parseSiweMessage` 的對拍，以及對真的代理服務〔記憶體 repository〕做 SIWE 登入、授權同意、清單、撤銷、登出的端對端；代理服務的相依套件沒安裝時只略過這一項）、`typed-data-guard.test.mjs`。
@@ -183,11 +185,13 @@ frontend/
 | `libs/agent-approval-flow.ts` | `ApprovalFlow` 狀態機（不含 React；錢包、Gateway、讀鏈、代理服務都由 deps 注入）與純函式：`assessProvider`、`assessPayee`、`capRange`／`chooseCap`、`checkExactTypedData`、`startAvailability` |
 | `libs/agent-approval-wallet.ts` | `signingBlockReason`：沒有釘選、環境未就緒、唯讀檢視、沒有連線、合約錢包、連錯鏈、Email 錢包沒有註冊任何一種二次確認（hasMfa）都不能簽 |
 | `libs/hooks/useAgentApprovals.ts` | 接線：deviceId、自動登出偏好、讀鏈（Registry、Vault 的 USDC 與 DOMAIN_SEPARATOR，位址只取自釘選的部署）、把狀態機接到 React |
-| `js/components/approvals/` | `ApprovalsView`（登入、清單或單筆）、`ApprovalList`、`ApprovalDetail`、`ApprovalWorkbench`（處理畫面）、`ReviewParts`（摘要、變更、核對、上限、確認、揭露、結果）、`EmbeddedMfaPanel`（Email 錢包的二次確認：未註冊才顯示註冊按鈕；核准後自動登出 Privy 的選項） |
+| `js/components/approvals/` | `ApprovalsView`（登入、清單或單筆）、`ApprovalList`、`AllowlistBadge`（「白名單」徽章加暱稱）、`ApprovalDetail`、`ApprovalWorkbench`（處理畫面）、`ReviewParts`（摘要、變更、核對、上限、確認、揭露、結果）、`EmbeddedMfaPanel`（Email 錢包的二次確認：未註冊才顯示註冊按鈕；核准後自動登出 Privy 的選項） |
 
 流程（settle402-batch）：按「在這個瀏覽器上處理」才 `lock`（打開頁面只讀、不鎖定）→ `reprobe`（價格或端點改變要醒目提示並勾選確認）→ 讀鏈核對供應商（Registry 狀態、質押、註冊時間、端點；主機以鏈上為準；不在本機常用清單或新註冊要強警示）→ Gateway `prepare`，拿到 `macaroonId` 立即回填 `/prepared` → 核對 prepare 回傳的授權（使用者、供應商、圈存上限、鏈、期限；嚴格模式的上限固定等於單次價格，非嚴格只能調低）→ 簽 `LockAuthorization` → `POST /auth/macaroon` → `/session-key` → 簽 `SessionKey` → `/deliver`（202）→ 輪詢到 `DONE`／`FAILED`／`UNKNOWN`。`UNKNOWN` 的說明是「結果不明，不會自動重送」。exact：`lock` → `reprobe` → 以本機「主機 → 收款地址」表核對收款方（不在表中要勾選確認）→ `/exact/typed-data`（核對付款人、收款人、金額、期限、USDC domain 對鏈上）→ 簽 `TransferWithAuthorization` → `/exact/submit` → 輪詢；409 `requirements_changed` 回到確認，顯示新舊條件；頁面註明 exact 沒有爭議與 Exit 保障（D23）。
 
 錢包條件：唯讀檢視（`?address=`）、連錯鏈、合約錢包、沒有釘選部署位址時不能簽；Email 錢包（Privy 內嵌）必須已註冊任何一種 MFA（`usePrivy().user.mfaMethods` 不是空的；可用的方法由 Privy 後台決定；沒註冊才顯示按鈕，開 Privy 的 MFA 註冊視窗），並顯示 15 分鐘免再驗證的揭露與「核准後自動登出 Privy」（電腦預設開啟、手機主畫面的 App 預設關閉，只對 Email 錢包有意義，偏好存 localStorage）。每次簽名前都經 `guardTypedData`（流程內一次，錢包邊界再一次）。
+
+白名單（2026-12-03）：settle402 的供應商地址，或鏈上登記的端點主機，在白名單內時，`assessProvider` 把 `recently_registered`、`zero_stake`、`unstaking` 的 `ack` 設為 null：警示照常顯示，但不用勾選「供應商」確認；讀不到、沒註冊、已停用、端點不符照樣擋下。exact 的收款地址或目標網址的主機在白名單內時，`assessPayee` 回傳資訊層級的 `payee_allowlisted`（不需勾選）。清單載入中或失敗時當成空清單（照常要求確認）。清單列的徽章只是提示，settle402 只用供應商地址比對，是否免確認以處理畫面讀鏈後的結果為準。
 
 限制：簽名、prepare 的結果與憑證只存在頁面記憶體；settle402 一旦 prepare 之後頁面中斷，這個請求無法在原瀏覽器接續（Gateway 的 prepare 不能重新取得，伺服器也不讓同一個請求換一張憑證），要拒絕請求讓 Claude 重新提出。測試：`libs/__tests__/agent-approval-flow.test.mjs`（以假的代理服務、假的 Gateway、假的錢包跑完整流程）、`agent-approvals.test.mjs`、`agent-approval-wallet.test.mjs`。
 

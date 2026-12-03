@@ -1,4 +1,5 @@
 import { getAddress, isAddress } from 'viem'
+import { parseAllowlistEntries, parseAllowlistEntry, type AllowlistEntry, type AllowlistKind } from '@/libs/agent-allowlist'
 import { t } from '@/libs/i18n'
 
 /**
@@ -109,6 +110,10 @@ export function describeAgentServiceError(error: unknown): string {
     case 'invalid_message':
     case 'invalid_version':
       return t("代理服務不接受這份登入訊息的格式。")
+    case 'invalid_request':
+      return t("輸入的內容格式不對。")
+    case 'allowlist_full':
+      return t("白名單已滿（最多 200 筆），請先刪除不用的項目。")
     case 'misdirected_request':
       return t("代理服務拒絕了這個請求的主機名稱（Host），請聯絡營運方。")
     default:
@@ -694,6 +699,12 @@ export interface AgentServiceClient {
   consent(request: OAuthConsentRequest, approve: boolean): Promise<{ redirectUrl: string; approved: boolean }>
   listClients(): Promise<AgentClientInfo[]>
   revokeClient(clientId: string): Promise<void>
+  /** 白名單（`GET /console/allowlist`，最舊的在前）；格式不對的項目丟掉 */
+  listAllowlist(): Promise<AllowlistEntry[]>
+  /** 新增（201）；同樣的地址或主機已存在時只更新暱稱（200，created=false） */
+  addAllowlistEntry(input: { kind: AllowlistKind; value: string; label?: string }): Promise<{ entry: AllowlistEntry; created: boolean }>
+  /** 刪除（`POST /console/allowlist/:id/delete`）；找不到時拋 not_found */
+  removeAllowlistEntry(id: string): Promise<void>
   /** 這個擁有者的憑證（會話）清單：`GET /console/credentials` */
   listCredentials(): Promise<AgentCredentialInfo[]>
   /** 一張憑證的證據（原始 JSON）：`GET /console/credentials/:macaroonId/evidence`。只確認是 JSON 物件，內容由呼叫端（libs/agent-evidence-store.ts）檢查 */
@@ -823,6 +834,25 @@ export function createAgentServiceClient(opts: AgentServiceOptions): AgentServic
     async revokeClient(clientId) {
       if (!SERVICE_ID_RE.test(clientId)) throw new AgentServiceError('http', { status: 404, code: 'not_found' })
       await request('POST', `/console/clients/${encodeURIComponent(clientId)}/revoke`, { auth: true, body: {} })
+    },
+
+    async listAllowlist() {
+      const body = await request('GET', '/console/allowlist', { auth: true })
+      if (!isObject(body) || !Array.isArray(body.entries)) throw invalid('allowlist')
+      return parseAllowlistEntries(body)
+    },
+
+    async addAllowlistEntry({ kind, value, label }) {
+      const body = await request('POST', '/console/allowlist', { auth: true, body: label ? { kind, value, label } : { kind, value } })
+      if (!isObject(body) || typeof body.created !== 'boolean') throw invalid('allowlist.add')
+      const entry = parseAllowlistEntry(body.entry)
+      if (!entry) throw invalid('allowlist.entry')
+      return { entry, created: body.created }
+    },
+
+    async removeAllowlistEntry(id) {
+      if (!SERVICE_ID_RE.test(id)) throw new AgentServiceError('http', { status: 404, code: 'not_found' })
+      await request('POST', `/console/allowlist/${encodeURIComponent(id)}/delete`, { auth: true, body: {} })
     },
 
     async listCredentials() {

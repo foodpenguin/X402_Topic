@@ -12,6 +12,7 @@ import {
   checkExactTypedData,
   chooseCap,
   parseCapInput,
+  requiredAcksOf,
   secondsRemaining,
   startAvailability,
 } from '../agent-approval-flow.ts'
@@ -268,6 +269,7 @@ function makeFlow(view, parts = {}) {
       owner: owner.address,
       deviceId: DEVICE,
       pin: parts.pin === undefined ? PIN : parts.pin,
+      getAllowlist: () => parts.allowlist ?? [],
       afterSigning: (info) => {
         events.push('afterSigning')
         callsAtLogout.push(service.calls.map((c) => c[0]))
@@ -356,6 +358,114 @@ test('assessPayee：收款地址無法獨立驗證，一律要擁有者確認（
   const bad = assessPayee({ endpointUrl: 'not a url' })
   assert.equal(bad.host, null)
   assert.equal(bad.finding.ack, 'payee')
+})
+
+// ── 白名單 ──────────────────────────────────────────────────────────────────
+
+const wl = (over = {}) => ({ id: 'w1', kind: 'address', value: PROVIDER, label: 'My provider', createdAt: '2026-12-03T00:00:00.000Z', ...over })
+const warnOnchain = { ...registered, registeredAt: NOW_SEC - 3600, stakeAmount: BigInt(0), cooldownEnd: NOW_SEC + 100 }
+
+test('assessProvider：供應商地址在白名單內：警示照常顯示，但不再要求勾選（ack 為 null），並帶出符合的項目', () => {
+  const entry = wl()
+  const a = assessProvider({ view: makeView(), onchain: warnOnchain, nowSec: NOW_SEC, allowlist: [entry] })
+  assert.deepEqual(codes(a), ['recently_registered', 'zero_stake', 'unstaking'])
+  assert.ok(a.findings.every((f) => f.ack === null && !f.blocking && f.level === 'warn'))
+  assert.equal(a.allowlisted, entry)
+  assert.equal(a.blocking, false)
+  assert.deepEqual(requiredAcksOf({ hasChanges: false, provider: a, payee: null }), [])
+  // 沒有白名單：照舊要勾選
+  const plain = assessProvider({ view: makeView(), onchain: warnOnchain, nowSec: NOW_SEC })
+  assert.ok(plain.findings.every((f) => f.ack === 'provider'))
+  assert.equal(plain.allowlisted, null)
+  assert.deepEqual(requiredAcksOf({ hasChanges: false, provider: plain, payee: null }), ['provider'])
+})
+
+test('assessProvider：以鏈上登記的端點主機比對網址項目；連接埠不同不符合；代理服務轉述的端點不能拿來比對', () => {
+  const byHost = wl({ kind: 'url', value: 'api.provider.example', label: 'Host' })
+  const hostHit = assessProvider({ view: makeView({ provider: OTHER.address }), onchain: warnOnchain, nowSec: NOW_SEC, allowlist: [byHost] })
+  assert.equal(hostHit.allowlisted, byHost)
+  // 只以網址相符：別人可以另外註冊同主機的新供應商，所以「註冊不到 7 天」仍要勾選，其他警示免除
+  assert.deepEqual(hostHit.findings.map((f) => [f.code, f.ack]), [['recently_registered', 'provider'], ['zero_stake', null], ['unstaking', null]])
+  assert.deepEqual(requiredAcksOf({ hasChanges: false, provider: hostHit, payee: null }), ['provider'])
+  const oldOnchain = { ...warnOnchain, registeredAt: NOW_SEC - 30 * 86400 }
+  const oldHit = assessProvider({ view: makeView({ provider: OTHER.address }), onchain: oldOnchain, nowSec: NOW_SEC, allowlist: [byHost] })
+  assert.deepEqual(requiredAcksOf({ hasChanges: false, provider: oldHit, payee: null }), [])
+  const wrongPort = wl({ kind: 'url', value: 'api.provider.example:8443' })
+  const noMatch = assessProvider({ view: makeView({ provider: OTHER.address }), onchain: warnOnchain, nowSec: NOW_SEC, allowlist: [wrongPort] })
+  assert.equal(noMatch.allowlisted, null)
+  assert.ok(noMatch.findings.every((f) => f.ack === 'provider'))
+  // 鏈上登記的是 api.provider.example；請求轉述成 evil.example：端點不符擋下，白名單裡存 evil.example 也不會因此符合
+  const spoof = assessProvider({ view: makeView({ provider: OTHER.address, endpointUrl: 'https://evil.example/' }), onchain: warnOnchain, nowSec: NOW_SEC, allowlist: [wl({ kind: 'url', value: 'evil.example' })] })
+  assert.equal(spoof.allowlisted, null)
+  assert.ok(spoof.blocking)
+})
+
+test('assessProvider：在白名單內，擋下核准的檢查照樣擋（讀不到、沒註冊、已停用、端點不符）', () => {
+  const allowlist = [wl(), wl({ id: 'w2', kind: 'url', value: 'api.provider.example' })]
+  const unreadable = assessProvider({ view: makeView(), onchain: null, nowSec: NOW_SEC, allowlist })
+  assert.ok(unreadable.blocking)
+  assert.deepEqual(codes(unreadable), ['provider_unreadable'])
+  assert.equal(unreadable.allowlisted, null)
+  const unregistered = assessProvider({ view: makeView(), onchain: { ...registered, registered: false }, nowSec: NOW_SEC, allowlist })
+  assert.deepEqual(codes(unregistered), ['provider_not_registered'])
+  assert.ok(unregistered.blocking)
+  const inactive = assessProvider({ view: makeView(), onchain: { ...registered, isActive: false }, nowSec: NOW_SEC, allowlist })
+  assert.deepEqual(codes(inactive), ['provider_inactive'])
+  assert.ok(inactive.blocking)
+  const mismatch = assessProvider({ view: makeView({ endpointUrl: 'https://evil.example/' }), onchain: registered, nowSec: NOW_SEC, allowlist })
+  assert.deepEqual(codes(mismatch), ['endpoint_mismatch'])
+  assert.ok(mismatch.blocking)
+})
+
+test('assessPayee：收款地址或目標主機在白名單內：資訊提示、不需要確認；不符合就照舊要確認', () => {
+  const byAddress = wl({ value: PAY_TO })
+  const a = assessPayee({ endpointUrl: 'https://api.provider.example/pay', payTo: PAY_TO, allowlist: [byAddress] })
+  assert.equal(a.allowlisted, byAddress)
+  assert.equal(a.finding.code, 'payee_allowlisted')
+  assert.equal(a.finding.level, 'info')
+  assert.equal(a.finding.ack, null)
+  assert.equal(a.finding.blocking, false)
+  assert.deepEqual(requiredAcksOf({ hasChanges: false, provider: null, payee: a }), [])
+
+  const byHost = wl({ kind: 'url', value: 'api.provider.example' })
+  assert.equal(assessPayee({ endpointUrl: 'https://api.provider.example/pay', payTo: PAY_TO, allowlist: [byHost] }).allowlisted, byHost)
+
+  for (const miss of [wl({ value: PROVIDER }), wl({ kind: 'url', value: 'api.provider.example:8443' }), wl({ kind: 'url', value: 'other.example' })]) {
+    const b = assessPayee({ endpointUrl: 'https://api.provider.example/pay', payTo: PAY_TO, allowlist: [miss] })
+    assert.equal(b.allowlisted, null)
+    assert.equal(b.finding.code, 'payee_unverified')
+    assert.equal(b.finding.ack, 'payee')
+  }
+  assert.equal(assessPayee({ endpointUrl: 'https://api.provider.example/pay', payTo: PAY_TO, allowlist: [] }).finding.ack, 'payee')
+})
+
+test('settle402 流程：供應商在白名單內，警示不需勾選就能核准；空白名單時要先勾選', async () => {
+  const chainOpts = { provider: warnOnchain }
+  const withList = makeFlow(makeView(), { chainOpts, allowlist: [wl()] })
+  await withList.flow.begin()
+  const s = withList.flow.getState()
+  assert.equal(s.phase, 'review')
+  assert.deepEqual(s.review.requiredAcks, [])
+  assert.equal(s.review.provider.allowlisted.label, 'My provider')
+  assert.equal(s.review.provider.findings.length, 3)
+  await withList.flow.approve()
+  assert.equal(withList.flow.getState().phase, 'finished')
+
+  const empty = makeFlow(makeView(), { chainOpts, allowlist: [] })
+  await empty.flow.begin()
+  assert.deepEqual(empty.flow.getState().review.requiredAcks, ['provider'])
+  await empty.flow.approve()
+  assert.equal(empty.flow.getState().failure.code, 'ack_required')
+  assert.equal(empty.signer.requests.length, 0)
+})
+
+test('settle402 流程：在白名單內但供應商已停用：仍然擋下，不能核准', async () => {
+  const t = makeFlow(makeView(), { chainOpts: { provider: { ...registered, isActive: false } }, allowlist: [wl()] })
+  await t.flow.begin()
+  assert.equal(t.flow.getState().review.blockers.length, 1)
+  await t.flow.approve()
+  assert.equal(t.signer.requests.length, 0)
+  assert.notEqual(t.flow.getState().phase, 'finished')
 })
 
 // ── settle402：正常路徑 ──────────────────────────────────────────────────────
@@ -809,6 +919,32 @@ test('exact：收款地址無法獨立驗證：沒勾選確認就不能核准', 
   t.flow.setAck('payee', true)
   await t.flow.approve()
   assert.equal(t.flow.getState().phase, 'finished')
+})
+
+test('exact：收款地址在白名單內：不需要勾選就能核准並簽名', async () => {
+  const entry = wl({ value: PAY_TO, label: 'Shop' })
+  const t = makeFlow(exactView(), { allowlist: [entry] })
+  await t.flow.begin()
+  const s = t.flow.getState()
+  assert.deepEqual(s.review.requiredAcks, [])
+  assert.equal(s.review.payee.finding.code, 'payee_allowlisted')
+  assert.equal(s.review.payee.allowlisted, entry)
+  await t.flow.approve()
+  assert.equal(t.flow.getState().phase, 'finished')
+  assert.equal(t.signer.requests.length, 1)
+})
+
+test('exact：目標主機在白名單內（網址項目）也免確認；連接埠不同的網址項目不符合，照舊要確認', async () => {
+  const hit = makeFlow(exactView(), { allowlist: [wl({ kind: 'url', value: 'api.provider.example' })] })
+  await hit.flow.begin()
+  assert.deepEqual(hit.flow.getState().review.requiredAcks, [])
+
+  const miss = makeFlow(exactView(), { allowlist: [wl({ kind: 'url', value: 'api.provider.example:8443' })] })
+  await miss.flow.begin()
+  assert.deepEqual(miss.flow.getState().review.requiredAcks, ['payee'])
+  await miss.flow.approve()
+  assert.equal(miss.flow.getState().failure.code, 'ack_required')
+  assert.equal(miss.signer.requests.length, 0)
 })
 
 test('exact：409 requirements_changed 回到 review，顯示新舊條件，確認全部清掉，要重新確認才能簽', async () => {

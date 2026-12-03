@@ -17,6 +17,7 @@ const { createOAuthRouter } = require("./oauth/routes");
 const { createConsoleRouter, bodyParseError } = require("./console/routes");
 const { createMcpRouter } = require("./mcp/routes");
 const { registerPaymentTools } = require("./mcp/paymentTools");
+const { createMemoryAllowlistStore } = require("./allowlist/store");
 
 /**
  * Host 標頭檢查（防 DNS rebinding）：服務只綁 127.0.0.1，但瀏覽器上的惡意網頁可以把自己的網域解析到 127.0.0.1，
@@ -44,6 +45,8 @@ function hostGuard(config) {
  *   payments?: { service: object, hookRepo: (repo: object) => object },  createPayments() 的結果；有的話啟用付款層
  *   siwe?: object,       createSiweService() 的結果；main() 先建立，讓推播與付款層共用同一個登入驗證
  *   push?: { router: import("express").Router },  createPush() 的結果；有的話掛在 /console/push
+ *   allowlistStore?: object,  收款對象白名單的儲存（src/allowlist/）；沒有就用記憶體實作。main() 傳 Prisma 實作
+ *   allowlistMaxPerOwner?: number,  每個擁有者的白名單上限（預設 200；測試用）
  * }} deps
  */
 function createApp(deps) {
@@ -55,6 +58,8 @@ function createApp(deps) {
 
   const payments = deps.payments || null;
   const siwe = deps.siwe || createSiweService({ config, repo, now });
+  // 白名單只需要 siwe 與儲存，不依賴付款層，所以只有身分層時也提供
+  const allowlistStore = deps.allowlistStore || createMemoryAllowlistStore();
   // 付款層：撤銷授權家族時立刻停用它綁定的會話（AC-2）
   const oauth = createOAuthProvider({ config, repo: payments ? payments.hookRepo(repo) : repo, now });
 
@@ -67,7 +72,7 @@ function createApp(deps) {
   app.use(createOAuthRouter({ config, provider: oauth, limiters }));
   // 推播訂閱（Bearer、CORS 由它自己的 router 處理）；要掛在 /console 之前，否則會被主控台的 404 接走
   if (deps.push) app.use("/console/push", deps.push.router);
-  app.use("/console", createConsoleRouter({ config, siwe, oauth, limiters, payments: payments ? payments.service : null }));
+  app.use("/console", createConsoleRouter({ config, siwe, oauth, limiters, payments: payments ? payments.service : null, allowlist: { store: allowlistStore, maxPerOwner: deps.allowlistMaxPerOwner, now } }));
   const tools = registerTools || (payments ? (server) => registerPaymentTools(server, { service: payments.service, config, log: payments.log }) : undefined);
   app.use(config.mcpPath, createMcpRouter({ config, verifier: oauth, registerTools: tools }));
 
@@ -85,7 +90,7 @@ function createApp(deps) {
     res.status(500).json({ error: "server_error", error_description: "Internal Server Error" });
   });
 
-  return { app, siwe, oauth, limiters, payments, push: deps.push || null };
+  return { app, siwe, oauth, limiters, payments, push: deps.push || null, allowlistStore };
 }
 
 /** 監聽 127.0.0.1。port 可以傳 0（測試用隨機埠）。回傳 { server, port, close } */
@@ -118,6 +123,7 @@ async function main(env = process.env) {
   const { createPayments } = require("./payments");
   const { createSafeFetch } = require("./net/safeFetch");
   const { createPush, createPrismaPushStore } = require("./push");
+  const { createPrismaAllowlistStore } = require("./allowlist");
   const pc = config.payments;
 
   // 1. 沒有主金鑰就拒絕啟動
@@ -166,7 +172,7 @@ async function main(env = process.env) {
     const recovered = await payments.service.recoverOnStartup();
     if (recovered.sessions || recovered.requests) console.warn(`[agent-service] 啟動恢復：${recovered.sessions} 個會話與 ${recovered.requests} 個請求因結果不明被標記`);
 
-    ({ app, oauth } = createApp({ config, repo, payments, siwe, push }));
+    ({ app, oauth } = createApp({ config, repo, payments, siwe, push, allowlistStore: createPrismaAllowlistStore({ prisma }) }));
     listener = await listen(app, { host: config.host, port: config.port });
   } catch (e) {
     // 啟動失敗：釋放已取得的資源（singleton 鎖與連線），不留下占著資料庫的行程

@@ -7,15 +7,18 @@ import { t } from '@/libs/i18n'
  */
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import AllowlistBadge from '@/js/components/approvals/AllowlistBadge'
 import EvidenceButton from '@/js/components/approvals/EvidenceButton'
 import { ChevronRight, Inbox } from 'lucide-react'
 import Notice from '@/js/components/status/Notice'
 import { EmptyState, StatusBadge, Usdc } from '@/js/components/ui/primitives'
+import { matchAllowlist, type AllowlistEntry } from '@/libs/agent-allowlist'
 import { hasEvidenceBundle, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
 import { secondsRemaining, statusLabel } from '@/libs/agent-approval-flow'
 import type { Tone } from '@/libs/credentials'
 import { formatDateTime } from '@/libs/format'
 import { useEvidenceCatchUp, type AgentEvidenceState } from '@/libs/hooks/useAgentEvidence'
+import { useAllowlistEntries } from '@/libs/hooks/useAgentAllowlist'
 import { useAgentLoad } from '@/libs/hooks/useAgentService'
 import { useNowSec } from '@/libs/hooks/useNow'
 
@@ -55,7 +58,12 @@ export function formatCountdown(seconds: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`
 }
 
-function Row({ view, nowSec, evidence }: { view: ApprovalView; nowSec: number; evidence: AgentEvidenceState }) {
+/**
+ * 清單上的白名單徽章只是提示：exact 以收款地址或目標主機比對；settle402 只以供應商地址比對
+ * （清單沒有讀鏈，代理服務轉述的端點不可信）。是否免確認以處理畫面讀鏈後的結果為準。
+ */
+function Row({ view, nowSec, evidence, allowlist }: { view: ApprovalView; nowSec: number; evidence: AgentEvidenceState; allowlist: readonly AllowlistEntry[] }) {
+  const allowlisted = matchAllowlist(allowlist, view.kind === 'exact' ? { address: view.payTo, endpointUrl: view.endpointUrl } : { address: view.provider })
   const left = secondsRemaining(view, nowSec * 1000)
   const open = view.status !== 'DONE' && view.status !== 'FAILED' && view.status !== 'UNKNOWN' && view.status !== 'EXPIRED' && view.status !== 'REJECTED'
   return (
@@ -69,6 +77,7 @@ function Row({ view, nowSec, evidence }: { view: ApprovalView; nowSec: number; e
             <StatusBadge tone={statusTone(view.status)}>{statusLabel(view.status)}</StatusBadge>
             <span className="text-xs text-text-muted">{kindLabel(view.kind)}</span>
             {view.strict && <span className="text-xs text-text-muted">{t("嚴格（只試一次）")}</span>}
+            {allowlisted && <AllowlistBadge entry={allowlisted} />}
           </div>
           {/* 主機與路徑是外部文字：只當資料顯示，不做成連結 */}
           <p className="break-all text-sm font-medium text-ink">
@@ -112,6 +121,7 @@ export default function ApprovalList({ api, ownerKey, evidence }: { api: Approva
   const list = useAgentLoad<ApprovalView[]>(() => api.list(scope), `approvals:${ownerKey}:${scope}`)
   const nowSec = useNowSec(1_000)
   const { reload } = list
+  const allowlist = useAllowlistEntries(ownerKey)
 
   // 頁面在前景時定期更新（新的請求出現、別的裝置處理完）
   useEffect(() => {
@@ -166,7 +176,7 @@ export default function ApprovalList({ api, ownerKey, evidence }: { api: Approva
       {rows.length > 0 && (
         <ul className="divide-y-2 divide-dashed divide-line">
           {rows.map((view) => (
-            <Row key={view.id} view={view} nowSec={nowSec} evidence={evidence} />
+            <Row key={view.id} view={view} nowSec={nowSec} evidence={evidence} allowlist={allowlist} />
           ))}
         </ul>
       )}

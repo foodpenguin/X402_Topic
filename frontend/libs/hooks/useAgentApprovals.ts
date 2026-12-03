@@ -25,6 +25,7 @@ import { appConfig, type PinnedDeployment } from '@/libs/config'
 import { ERC20_ABI, REGISTRY_ABI } from '@/libs/contracts'
 import { pinnedContracts } from '@/libs/environment'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
+import { useAllowlistEntries } from '@/libs/hooks/useAgentAllowlist'
 import { useWalletSession } from '@/libs/hooks/useTxFlow'
 import { readClient, verifyDeployment } from '@/libs/onchain'
 import { guardTypedData } from '@/libs/typed-data-guard'
@@ -112,6 +113,8 @@ export function useApprovalController(args: {
   const { view, owner, deviceId, api, autoLogout } = args
   const wallet = useActiveWallet()
   const getSession = useWalletSession()
+  // 白名單：載入中或失敗時是空陣列，照常要求確認
+  const allowlist = useAllowlistEntries(owner)
 
   const makeDeps = (): ApprovalDeps => {
     const pin = appConfig.deployment
@@ -142,6 +145,7 @@ export function useApprovalController(args: {
       owner,
       deviceId,
       pin,
+      getAllowlist: () => allowlist,
       // 最後一個簽名完成、交付之後登出 Privy（清掉 Email 錢包同一台裝置 15 分鐘內免再驗證的狀態）；只對 Email 錢包有意義。
       // 流程還要輪詢結果時，暫時保留代理服務的登入（keepThroughWalletLogout），流程停下時取消（下面的 effect），
       // 錢包仍是登出狀態就照常結束登入。流程已經停下（失敗、取消、離開頁面）時不保留。登出失敗就立刻取消標記。

@@ -310,3 +310,19 @@ model PushSubscription {
 
   @@index([ownerAddress])
 }
+
+// 收款對象白名單（migration 0004_allowlist）：擁有者在主控台維護的「信任的收款對象」，位址或網址主機二擇一。
+// 伺服器只儲存與驗證，不在付款流程中強制；主控台核准付款時用它略過「請確認收款對象」並顯示暱稱。
+//   - kind：address（EIP-55 校驗和位址）或 url（URL.host：小寫、punycode、非預設埠才帶埠）。
+//   - 擁有者位址一律小寫；沒有指向 Owner 的外鍵（同付款層）。
+model AllowlistEntry {
+  id           String   @id // 隨機 16 位元組 base64url
+  ownerAddress String
+  kind         String
+  value        String
+  label        String   @default("")
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([ownerAddress, kind, value])
+  @@index([ownerAddress, createdAt])
+}

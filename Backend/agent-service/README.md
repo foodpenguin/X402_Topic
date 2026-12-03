@@ -100,6 +100,9 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 | `POST /console/oauth/consent` | `{ request_id, approve }`；回傳 `{ redirect_url }`，主控台讓瀏覽器前往該網址（含 `code` 或 `error`，`state` 原樣帶回） |
 | `GET /console/clients` | 這個擁有者授權過的客戶端，依 redirect 主機與建立時間辨識 |
 | `POST /console/clients/:id/revoke` | 撤銷這個擁有者在該客戶端的全部權杖 |
+| `GET /console/allowlist` | 收款對象白名單（`src/allowlist/`）：`{ entries: [{ id, kind, value, label, createdAt }] }`，依建立時間由舊到新；只存與驗證，付款流程不強制，不需要付款層 |
+| `POST /console/allowlist` | `{ kind: "address" | "url", value, label? }`；位址存成 EIP-55 校驗和（混合大小寫須通過校驗），網址只存 `URL.host`（小寫、punycode、非預設埠才帶埠，拒絕帳密與非 http(s)）；`label` 最多 32 字元。新增回 201 `{ entry, created: true }`，已存在則更新暱稱回 200；每人最多 200 筆（409 `allowlist_full`）；輸入不合法 400 `invalid_request`；與 `/approvals` 共用每擁有者限流 |
+| `POST /console/allowlist/:id/delete` | 刪除一筆（CORS 只開 GET／POST，所以用 POST）：200 `{ ok: true, removed: true }`；不存在或是別人的 404 `not_found` |
 
 ### MCP
 

@@ -563,7 +563,7 @@ test('客戶端 consent：回傳的轉址不在允許範圍時不給網址', asy
 test('錯誤說明：每個錯誤碼在繁中與英文介面都有說明（英文不含中文）', () => {
   const errors = [
     ...['disabled', 'network', 'timeout', 'unauthorized', 'invalid_response', 'siwe_mismatch', 'redirect_blocked'].map((kind) => new AgentServiceError(kind)),
-    ...['unauthorized', 'not_found', 'invalid_nonce', 'domain_mismatch', 'uri_mismatch', 'chain_mismatch', 'not_yet_valid', 'message_too_old', 'expired', 'invalid_signature', 'signer_mismatch', 'invalid_message', 'invalid_version', 'misdirected_request', 'invalid_request', 'too_many_requests'].map(
+    ...['unauthorized', 'not_found', 'invalid_nonce', 'domain_mismatch', 'uri_mismatch', 'chain_mismatch', 'not_yet_valid', 'message_too_old', 'expired', 'invalid_signature', 'signer_mismatch', 'invalid_message', 'invalid_version', 'misdirected_request', 'invalid_request', 'allowlist_full', 'too_many_requests'].map(
       (code) => new AgentServiceError('http', { status: 400, code })
     ),
     new AgentServiceError('http', { status: 429, retryAfterSeconds: 9 }),

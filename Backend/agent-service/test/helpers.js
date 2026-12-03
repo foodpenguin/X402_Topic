@@ -53,7 +53,7 @@ function freePort() {
  * 起一個應用。預設 config 的對外網址是假的（https://agent.example.com），請求仍然打到 127.0.0.1:隨機埠。
  * 傳 { realBase: true } 時，PUBLIC_BASE_URL 設成實際的 http://127.0.0.1:埠（給 MCP SDK 的 client 用）。
  */
-async function startApp({ env = {}, repo = createMemoryRepo(), clock = makeClock(), limiters, registerTools, realBase = false, payments, pushEnv } = {}) {
+async function startApp({ env = {}, repo = createMemoryRepo(), clock = makeClock(), limiters, registerTools, realBase = false, payments, pushEnv, allowlistStore, allowlistMaxPerOwner } = {}) {
   let port = 0;
   let envFinal = env;
   if (realBase) {
@@ -70,7 +70,7 @@ async function startApp({ env = {}, repo = createMemoryRepo(), clock = makeClock
     siwe = require("../src/siwe/service").createSiweService({ config, repo, now: clock.now });
     push = require("../src/push").createPush({ env: pushEnv, config, siwe, now: clock.now, logger: { info() {}, warn() {}, error() {} } });
   }
-  const built = createApp({ config, repo, now: clock.now, limiters: lim, registerTools, payments, siwe, push });
+  const built = createApp({ config, repo, now: clock.now, limiters: lim, registerTools, payments, siwe, push, allowlistStore, allowlistMaxPerOwner });
   const l = await listen(built.app, { port });
   const base = `http://127.0.0.1:${l.port}`;
   return { ...built, config, repo, clock, base, port: l.port, close: l.close };

@@ -13,6 +13,7 @@ const { SiweError } = require("../siwe/message");
 const { OAuthError } = require("@modelcontextprotocol/sdk/server/auth/errors.js");
 const { rateLimitMiddleware } = require("../http/rateLimit");
 const { createApprovalsRouter, createCredentialsRouter } = require("./approvals");
+const { createAllowlistRouter } = require("../allowlist/routes");
 
 const checksum = (addr) => ethers.getAddress(addr);
 
@@ -44,10 +45,11 @@ function consoleCors(config) {
 }
 
 /**
- * @param {{ config: object, siwe: object, oauth: object, limiters: { siwe: object, approvals?: object }, payments?: object }} deps
+ * @param {{ config: object, siwe: object, oauth: object, limiters: { siwe: object, approvals?: object }, payments?: object, allowlist?: { store: object, maxPerOwner?: number, now?: () => Date } }} deps
  *   payments：付款層的服務（src/payments/service.js）。沒有時不提供 /approvals 與 /credentials（只有身分層）
+ *   allowlist：收款對象白名單（src/allowlist/）。只需要 siwe 與儲存，不依賴付款層；沒有時不提供 /allowlist
  */
-function createConsoleRouter({ config, siwe, oauth, limiters, payments }) {
+function createConsoleRouter({ config, siwe, oauth, limiters, payments, allowlist }) {
   const router = express.Router();
   router.use(consoleCors(config));
   router.use((_req, res, next) => {
@@ -167,6 +169,9 @@ function createConsoleRouter({ config, siwe, oauth, limiters, payments }) {
       next(e);
     }
   });
+
+  // 收款對象白名單（刪除用 POST：CORS 只允許 GET、POST、OPTIONS）
+  if (allowlist) router.use("/allowlist", createAllowlistRouter({ store: allowlist.store, requireSession, limiter: limiters.approvals, maxPerOwner: allowlist.maxPerOwner, now: allowlist.now }));
 
   // 付款層：待簽請求、憑證與證據
   if (payments) {

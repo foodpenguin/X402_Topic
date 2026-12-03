@@ -1958,8 +1958,8 @@ t07 的四個情境（Base Sepolia、真的 Circle USDC、不設 `spendControls`
   - 進度（2026-12-03）：程式與測試完成（`src/push/`、`frontend/public/sw.js`、`app/manifest.ts`；`SESSION_KEY_GRACE_SECONDS`、`RESULT_RETENTION_SECONDS`、`REQUEST_RETENTION_SECONDS`；`push-*.test.js`）。**未勾選原因：實機推播（iOS／Android PWA）尚未測試**，待 A0(2)。
 - [ ] A1d SSRF 防護、Windows 服務 `X402-Agent`（`ops/windows`）、Tunnel 子網域、主金鑰與資料庫分開備份、監控
   - 進度（2026-12-03）：SSRF 防護完成並有測試；`ops/windows` 已有 `install.ps1`（服務 `X402-Agent`）、`agent-firewall.ps1`、`backup-agent.ps1`、`setup-agent-db.ps1`、`update-agent.ps1` 與 `agent.env.example`。**未完成：在閒置主機實際安裝、Tunnel 子網域 ingress、備份還原演練、監控。**
-- [ ] A2 主控台：SIWE 登入、代理設定檔、待簽付款（倒數、嚴格模式、鎖定、價格變動、強警示、passkey）、瀏覽器本機的供應商與 exact 收款地址清單（匯出／匯入）、typed data 與向量、證據同步與匯出、舊頁面改標自架模式
-  - 進度（2026-12-03）：`/agent`、`/agent/authorize`、`/approvals` 已完成（SIWE、待簽付款的倒數／嚴格模式／鎖定／價格變動與漂移偵測、簽完即登出錢包、本機清單匯出匯入、證據同步與 bundleHash 驗證、`/agents` 改標自架模式）；前端 554/554、`tsc` 與 build 通過，端對端 S2～S5 以 `ApprovalFlow` 實際簽署。**未勾選原因：WalletConnect 與 Email 錢包 passkey 的實機簽名尚未測試**，待 A0(2)。
+- [ ] A2 主控台：SIWE 登入、代理設定檔、待簽付款（倒數、嚴格模式、鎖定、價格變動、強警示、passkey）、白名單（2026-12-03 改存代理服務，取代瀏覽器本機清單）、typed data 與向量、證據同步與匯出、舊的自架頁（`/agents`）刪除
+  - 進度（2026-12-03）：`/agent`、`/agent/authorize`、`/approvals` 已完成（SIWE、待簽付款的倒數／嚴格模式／鎖定／價格變動與漂移偵測、簽完即登出錢包、白名單（代理服務 `/console/allowlist`，地址或網址加暱稱；2026-12-03 取代本機清單，`/agents` 自架頁已刪除）、證據同步與 bundleHash 驗證）；前端 554/554、`tsc` 與 build 通過，端對端 S2～S5 以 `ApprovalFlow` 實際簽署。**未勾選原因：WalletConnect 與 Email 錢包 passkey 的實機簽名尚未測試**，待 A0(2)。
 - [x] G1 Gateway 限流修正（A3 的前置條件）：`/auth/macaroon/prepare` 與 `/auth/macaroon` 驗簽前只以 IP 為鍵，驗簽後以簽名者為鍵（`middlewares/index.js:86-95`）；附回歸測試
   - 證據：`Backend/src/api/middlewares/index.js`（驗簽前 `keyExtractor: () => null`＋`ipFactor` 只用來源 IP；驗簽後以簽名者為鍵）、`routes/index.js` 的 `auth_macaroon` 路由；回歸測試 `Backend/test/unit/rate-limit-auth.test.js`（攻擊者以擁有者地址打滿不影響擁有者、換地址繞不過 IP 上限、驗簽後的簽名者桶）。2026-12-03 Backend unit 316/316。
 - [x] 另案（G1 盤點時發現）：出金 `POST /user/:address/withdraw`、`/provider/:address/withdraw`（每分 5 次）與 `gasless_submit`（以 `body.from` 為鍵）同樣以宣稱的地址限流，第三方可以讓擁有者在 60 秒內無法出金或免 gas 入金；比照 G1 改成驗簽前只看 IP、驗簽後以簽名者限流。

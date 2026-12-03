@@ -10,6 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import Notice from '@/js/components/status/Notice'
 import { AddressText, StatusBadge, TxHashLink, Usdc } from '@/js/components/ui/primitives'
+import AllowlistBadge from '@/js/components/approvals/AllowlistBadge'
 import { formatCountdown, kindLabel, statusTone } from '@/js/components/approvals/ApprovalList'
 import {
   findingMessage,
@@ -181,6 +182,7 @@ export function ProviderCard({ assessment, provider }: { assessment: ProviderAss
             {provider && (
               <Row label={t("供應商")}>
                 <AddressText address={provider} full />
+                {assessment.allowlisted && <div className="mt-1"><AllowlistBadge entry={assessment.allowlisted} /></div>}
               </Row>
             )}
             <Row label={t("鏈上登記的主機")}>
@@ -224,6 +226,7 @@ export function PayeeCard({ payee, payTo }: { payee: PayeeAssessment; payTo: str
           <Row label={t("目標主機")}>{payee.host ?? '—'}</Row>
           <Row label={t("收款地址")}>
             <AddressText address={payTo} full />
+            {payee.allowlisted && <div className="mt-1"><AllowlistBadge entry={payee.allowlisted} /></div>}
           </Row>
         </dl>
         <FindingNotice finding={payee.finding} />
