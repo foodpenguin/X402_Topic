@@ -1966,7 +1966,10 @@ t07 的四個情境（Base Sepolia、真的 Circle USDC、不設 `spendControls`
   - 證據（2026-12-03）：`Backend/src/api/routes/index.js` 兩條 withdraw 與 `/gasless/deposit`、`/gasless/burn` 改用 `byIpAuth`（移除 `byFrom`）；驗簽後的簽名者桶沿用服務層 `assertVerified`（`withdrawService.js:92`、`gasless/service.js:314`，簽名無效只計入 IP 桶）。回歸測試 `Backend/test/unit/rate-limit-owner-writes.test.js` 23 個，套在修正前的路由上 12 個失敗（重現漏洞）；Backend unit 339/339、integration 196/196；OpenAPI 與 `Redis_key_struct.txt` 已同步。殘餘：同一 NAT 共用 IP 桶（上限為單一地址的 5 倍，與 G1 相同）；部署須設定 `TRUST_PROXY`。
 - [ ] 另案（G1 盤點時發現）：`CANCELLED` 的 PREPARED 列從不刪除，prepare 也會為任意地址建立 `User` 列，需要定期清理
 - [ ] A3 測試網驗收：真正的 Claude Code、Desktop、claude.ai 連線，擁有者在手機簽名；外部錢包與 Email 錢包（含 passkey）都要測試；規劃的 AC-1～AC-12（不需要重新部署）
+  - 進度（2026-12-03）：使用者回報測試網已跑通，並同意依規劃開始 23.2。本 repo 尚未收到逐項的驗收紀錄（AC-1～AC-12、各錢包與客戶端），所以先不勾選；紀錄補齊後再勾。
 
 ### 23.2 支出委託與自主付款
 
 規格：[AGENT_MANDATE_PLAN_2026-12.md](AGENT_MANDATE_PLAN_2026-12.md)。**設計已定案（2026-12-03）**：第四輪審查（該規劃 §11.1：高 2、中 9、低 9）的功能性問題已改文，R4-H-1、R4-H-2 依決定 8 不處理；§10 七項依建議定案（決定 9）；編譯原型確認不需要 `via_ir`、Vault 22,486 bytes（§4.7）。開工前提仍是 23.1 完成並通過 A3；§10 第 1、2 點的數值於實作時實測確認。需要修改合約（Vault、ExitManager）、會話協議 §15 與 Gateway，並重新部署測試網。
+- 進度（2026-12-03）：依使用者指示開工（A3 由使用者回報通過）。第一階段：合約（Vault、ExitManager，第 4 節）與共用型別、`AgentPolicy`、原因碼分類、跨語言向量；第二階段：Gateway、SDK、代理服務、主控台。測試網重新部署（第 8 節）在伺服器上進行，不在本機執行。
+- 進度（2026-12-03，合約審計）：AI 審計報告的判定與修法見 [AUDIT_TRIAGE_2026-12-03.md](AUDIT_TRIAGE_2026-12-03.md)。依使用者決定修了委託挑戰（第 2、3 項，選項 A）與爭議（第 1、4、5 項，另含第 10、13 項），第 6 項寫進規格 §6.3。第二輪依建議處理其餘項目（解除質押須無延後中的質押補償、分頁溢位、第 17／18／21／22 項揭露、供應商 SDK 拒收過長期限與 Exit 中付款人的憑證）。本機驗證：`forge test` 418 通過（4 略過）、後端單元 483、整合 230、agent-service 441（10 略過）、委託端對端 14 全數通過。尚未提交，測試網尚未重新部署。

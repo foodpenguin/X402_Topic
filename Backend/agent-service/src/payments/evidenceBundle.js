@@ -17,6 +17,8 @@
 const { ethers } = require("ethers");
 
 const BUNDLE_VERSION = "settle402-agent-evidence-v1";
+/** 委託模式（委派金鑰簽的憑證）：v1 的欄位加上 mandate 與 signer（規格 §15.2）。擁有者本人簽的憑證與舊憑證維持 v1 */
+const BUNDLE_VERSION_V2 = "settle402-agent-evidence-v2";
 
 /**
  * 參與雜湊的欄位（允許清單）。回應裡的其他欄位（generatedAt、note、state、calls、cumulative、keyDestroyedAt、
@@ -41,6 +43,15 @@ const BUNDLE_FIELDS = Object.freeze([
   "invalidReceipts",
   "events",
 ]);
+
+/**
+ * v2 參與雜湊的欄位：v1 的十六個欄位（version 的值改為 v2）加兩個：
+ *   mandate  { owner, delegate, maxPerLock, totalCap, validAfter, expiresAt, registerBy, salt, ownerSignature, delegateSignature, registerTxHash, registerBlock }
+ *            來自 Gateway 的 GET /mandates/{hash}（Indexer 的 SpendingMandate 表）。位址 EIP-55；maxPerLock、totalCap 是十進位字串；
+ *            validAfter、expiresAt、registerBy（Unix 秒）與 registerBlock 是 JSON 數字（小整數，不超過 2^53）；兩份簽名是 0x 十六進位字串
+ *   signer   委派金鑰的地址（小寫，同 owner、provider 的寫法）
+ */
+const BUNDLE_FIELDS_V2 = Object.freeze([...BUNDLE_FIELDS, "mandate", "signer"]);
 
 function isPlainObject(v) {
   const proto = Object.getPrototypeOf(v);
@@ -83,16 +94,17 @@ function jcsHash(value) {
   return ethers.keccak256(jcsBytes(value));
 }
 
-/** 從完整回應（或任何含這些欄位的物件）取出參與雜湊的欄位；缺的欄位不補（缺少與 null 的雜湊不同） */
+/** 從完整回應（或任何含這些欄位的物件）取出參與雜湊的欄位；缺的欄位不補（缺少與 null 的雜湊不同）。欄位表依 version 決定（v2 多 mandate 與 signer） */
 function pickBundle(response) {
   const out = {};
-  for (const k of BUNDLE_FIELDS) if (Object.prototype.hasOwnProperty.call(response, k) && response[k] !== undefined) out[k] = response[k];
+  const fields = response && response.version === BUNDLE_VERSION_V2 ? BUNDLE_FIELDS_V2 : BUNDLE_FIELDS;
+  for (const k of fields) if (Object.prototype.hasOwnProperty.call(response, k) && response[k] !== undefined) out[k] = response[k];
   return out;
 }
 
-/** 證據包的雜湊：只取 BUNDLE_FIELDS 的欄位 */
+/** 證據包的雜湊：只取 BUNDLE_FIELDS（v2 是 BUNDLE_FIELDS_V2）的欄位 */
 function evidenceBundleHash(response) {
   return jcsHash(pickBundle(response));
 }
 
-module.exports = { BUNDLE_VERSION, BUNDLE_FIELDS, jcs, jcsBytes, jcsHash, pickBundle, evidenceBundleHash };
+module.exports = { BUNDLE_VERSION, BUNDLE_VERSION_V2, BUNDLE_FIELDS, BUNDLE_FIELDS_V2, jcs, jcsBytes, jcsHash, pickBundle, evidenceBundleHash };

@@ -1,5 +1,5 @@
 // src/console/routes.js
-// 主控台使用的 API：SIWE 登入、OAuth 授權同意、客戶端清單與撤銷。
+// 主控台使用的 API：SIWE 登入、OAuth 授權同意、客戶端清單與撤銷、客戶端的自主付款旗標、支出委託（./mandates.js）。
 //
 //   - 只接受 Authorization: Bearer（不用 cookie：避開 Safari 與 iOS PWA 的第三方 cookie 限制，也沒有 CSRF 面）。
 //   - CORS 只允許 CONSOLE_ORIGIN（Authorization 標頭會觸發預檢，這裡處理 OPTIONS）。
@@ -13,6 +13,7 @@ const { SiweError } = require("../siwe/message");
 const { OAuthError } = require("@modelcontextprotocol/sdk/server/auth/errors.js");
 const { rateLimitMiddleware } = require("../http/rateLimit");
 const { createApprovalsRouter, createCredentialsRouter } = require("./approvals");
+const { createMandatesRouter } = require("./mandates");
 const { createAllowlistRouter } = require("../allowlist/routes");
 
 const checksum = (addr) => ethers.getAddress(addr);
@@ -45,11 +46,12 @@ function consoleCors(config) {
 }
 
 /**
- * @param {{ config: object, siwe: object, oauth: object, limiters: { siwe: object, approvals?: object }, payments?: object, allowlist?: { store: object, maxPerOwner?: number, now?: () => Date } }} deps
+ * @param {{ config: object, siwe: object, oauth: object, limiters: { siwe: object, approvals?: object }, payments?: object, mandates?: object, allowlist?: { store: object, maxPerOwner?: number, now?: () => Date } }} deps
  *   payments：付款層的服務（src/payments/service.js）。沒有時不提供 /approvals 與 /credentials（只有身分層）
+ *   mandates：支出委託的管理（src/payments/mandates.js）。沒有時不提供 /mandates
  *   allowlist：收款對象白名單（src/allowlist/）。只需要 siwe 與儲存，不依賴付款層；沒有時不提供 /allowlist
  */
-function createConsoleRouter({ config, siwe, oauth, limiters, payments, allowlist }) {
+function createConsoleRouter({ config, siwe, oauth, limiters, payments, mandates, allowlist }) {
   const router = express.Router();
   router.use(consoleCors(config));
   router.use((_req, res, next) => {
@@ -132,9 +134,10 @@ function createConsoleRouter({ config, siwe, oauth, limiters, payments, allowlis
 
   router.post("/oauth/consent", requireSession, async (req, res, next) => {
     try {
-      const { request_id: requestId, approve } = req.body || {};
+      const { request_id: requestId, approve, autonomous } = req.body || {};
       if (typeof approve !== "boolean") return fail(res, 400, "invalid_request", "approve 必須是 boolean");
-      const out = await oauth.decide({ ownerAddress: req.console.ownerAddress, requestId, approve });
+      if (autonomous !== undefined && typeof autonomous !== "boolean") return fail(res, 400, "invalid_request", "autonomous 必須是 boolean");
+      const out = await oauth.decide({ ownerAddress: req.console.ownerAddress, requestId, approve, autonomous: autonomous === true });
       res.json({ redirect_url: out.redirectUrl, approved: out.approved });
     } catch (e) {
       if (e instanceof OAuthError) return fail(res, 400, e.errorCode, e.message);
@@ -170,6 +173,20 @@ function createConsoleRouter({ config, siwe, oauth, limiters, payments, allowlis
     }
   });
 
+  // 客戶端的自主付款旗標：開啟後這個客戶端才能在委託額度內自主付款（其餘客戶端維持每張確認）。立即生效，不需要重新授權
+  router.post("/clients/:id/autonomous", requireSession, async (req, res, next) => {
+    try {
+      const enabled = (req.body || {}).enabled;
+      if (typeof enabled !== "boolean") return fail(res, 400, "invalid_request", "enabled 必須是 boolean");
+      const r = await oauth.setClientAutonomous(req.console.ownerAddress, req.params.id, enabled);
+      if (r === undefined) return fail(res, 501, "autonomous_unavailable", "這個服務沒有啟用付款層，沒有自主付款功能");
+      if (!r) return fail(res, 404, "not_found", "找不到這個客戶端的授權");
+      res.json({ ok: true, autonomous: r.autonomous });
+    } catch (e) {
+      next(e);
+    }
+  });
+
   // 收款對象白名單（刪除用 POST：CORS 只允許 GET、POST、OPTIONS）
   if (allowlist) router.use("/allowlist", createAllowlistRouter({ store: allowlist.store, requireSession, limiter: limiters.approvals, maxPerOwner: allowlist.maxPerOwner, now: allowlist.now }));
 
@@ -178,6 +195,8 @@ function createConsoleRouter({ config, siwe, oauth, limiters, payments, allowlis
     router.use("/approvals", createApprovalsRouter({ service: payments, requireSession, limiter: limiters.approvals }));
     router.use("/credentials", createCredentialsRouter({ service: payments, requireSession, limiter: limiters.approvals }));
   }
+  // 支出委託：產生委派金鑰與簽名、列表、丟棄（契約 §1～§3）
+  if (mandates) router.use("/mandates", createMandatesRouter({ mandates, requireSession, limiter: limiters.approvals }));
 
   // 請求本文的解析錯誤（express.json）：JSON 不合法 → 400、超過上限 → 413，不是 500，也不記成伺服器錯誤
   // eslint-disable-next-line no-unused-vars

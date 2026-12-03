@@ -165,7 +165,7 @@ test('ABI：postSettlement 與事件的欄位順序和合約產生的 ABI 相同
 test('拒絕原因：代碼與 Vault.sol 的 R_* 常數相同，每個都有專屬說明', () => {
   const source = readFileSync(path.join(repo, 'foundry/src/Vault.sol'), 'utf8')
   const codes = [...source.matchAll(/uint8 internal constant R_\w+ = (\d+);/g)].map((m) => Number(m[1]))
-  assert.deepEqual(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
   const texts = codes.map(rejectReasonText)
   assert.equal(new Set(texts).size, codes.length)
   assert.match(rejectReasonText(99), /99/)

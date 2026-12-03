@@ -10,7 +10,7 @@
 | 產品名稱 | **Settle402** | `lang/zh-TW.ts` 的 `brand.name` |
 | 中文副標 | AI 微支付結算協定 | `brand.tagline` |
 | 計畫完整名稱 | 基於區塊鏈之 AI 微支付系統設計：結合 x402 協議與跨鏈即時資金結算機制<br>Design of a Blockchain-Based AI Micropayment System: Integrating the x402 Protocol with Cross-Chain Real-Time Fund Settlement Mechanisms | `project.titleZh`／`titleEn`；顯示於首頁主標下方、每頁頁尾、`/docs/about`、主控台側欄底部 |
-| 圖示 | **預留位置**（虛線方框），正式圖示完成後只需改 `js/components/brand/BrandIcon.tsx` | 導覽列、側欄、登入頁、頁尾 |
+| 圖示 | Settle402 官方圖示（`public/brand/logo.svg`，由 `js/components/brand/BrandIcon.tsx` 載入） | 導覽列、側欄、登入頁、頁尾 |
 
 協議本身仍稱 x402；Settle402 是建立在其上的結算服務、合約與介面的名稱。
 
@@ -78,7 +78,6 @@
 | `input`、`segmented` | 輸入框、分段切換 |
 | `table-wrap`、`data-table`、`sort-button` | 資料表 |
 | `step-index` | 步驟編號 |
-| `brand-icon-slot` | 品牌圖示的預留位置 |
 | `eyebrow`、`label`、`link`、`address`、`stat-value`、`skeleton` | 文字與載入狀態 |
 
 舊類別名稱（`porcelain-card`、`glass-card`、`btn-warm-primary` 等）在 `globals.css` 末段對應到新元件；新程式請用上表的名稱。

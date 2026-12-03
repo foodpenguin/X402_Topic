@@ -155,6 +155,10 @@ function loadConfig(env = process.env, opts = {}) {
       callsPerSession: intEnv(env, "CALLS_PER_SESSION", 10, { max: 1000 }),
       minProviderStake: BigInt(intEnv(env, "MIN_PROVIDER_STAKE", 0, { min: 0 })),
       maxExactAmount: BigInt(intEnv(env, "MAX_EXACT_AMOUNT", 1_000_000)),
+      // 支出委託與自主付款（AGENT_MANDATE_PLAN_2026-12）
+      delegatedTtlSeconds: intEnv(env, "DELEGATED_TTL_SECONDS", 600, { min: 60, max: 900 }), // 委派簽名的憑證有效期（Gateway 上限 900；自主路徑沒有人工簽名的延遲，plan §10 第 2 點）
+      mandateCacheTtlMs: intEnv(env, "MANDATE_CACHE_TTL_MS", 5_000, { min: 0, max: 30_000 }), // Gateway 的委託與政策讀取快取（上限 30 秒；緊急停用在這段時間內傳到沿用中的會話，新憑證由 Gateway 立即拒絕）
+      mandateRegisterGraceSeconds: intEnv(env, "MANDATE_REGISTER_GRACE_SECONDS", 900, { min: 0, max: 3600 }), // registerBy 之後再等多久才把「從沒登記」的金鑰退役（Indexer 看到鏈上登記要時間）
     }),
 
     // 有效期（秒）

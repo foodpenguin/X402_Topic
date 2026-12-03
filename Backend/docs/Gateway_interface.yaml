@@ -34,6 +34,13 @@ info:
     也不能更改簽名涵蓋的條件；這些端點不改帳本。出金的代送由 withdraw 端點的 `relay: true` 要求（免費，有每日次數上限）。
     **原子化 Zap**（`/zap/*`，規格 §14）：唯讀的設定與報價；Zap 交易由使用者自己送出。
 
+    **支出委託與代理政策**（`/mandates*`、`/policies*`；AGENT_MANDATE_PLAN_2026-12）：擁有者簽一份委託（`SpendingMandate`），
+    授權一把「委派金鑰」在額度內代簽 `LockAuthorization`（`user` 仍是擁有者）；Vault 在鏈上強制單張上限、總額、期限與撤銷。
+    Gateway 另外強制擁有者簽名的政策（供應商允許清單、每小時簽發張數）。`GET /mandates*`、`GET /policies/*` 公開（D18）。
+    登記與撤銷由擁有者簽名後交給代送者送上鏈（`POST /mandates/register`、`POST /mandates/revoke`；代送者沒有 Vault 角色、只付 gas、手續費 0）；
+    進度用 `GET /gasless/requests/{relayId}` 查（`relayId` 就是該資源的 `id`；`kind` 為 `MANDATE_REGISTER`／`MANDATE_REVOKE`）。
+    委託相關的錯誤回應除數字 `code` 外另帶 `error`（小寫蛇形原因，例如 `mandate_revoked`），客戶端以 `error` 判斷。
+
     **已停用**（本階段不提供，D10）：經 `PaymentGateway` 合約（`ROLE_PAYMENT_GATEWAY`）的 Gas 代付、v2 的 `/settlement/batches`、
     `/internal/webhook/*`、`/admin/solvers*`、經 Gateway 代理的爭議寫入端點（爭議直接在鏈上操作）。
 
@@ -53,6 +60,7 @@ tags:
   - name: x402
   - name: crosschain
   - name: gasless
+  - name: mandate
   - name: zap
   - name: system
   - name: admin
@@ -76,6 +84,8 @@ paths:
       description: |
         限流：驗簽之前只以來源 IP 為鍵（上限為單一地址上限的 5 倍），不看請求裡宣稱的 `userAddress`，
         所以第三方無法以他人地址耗盡擁有者的配額。
+        委託簽發（簽名者是委派金鑰）也用這個端點：`userAddress` 是擁有者；委託憑證的 TTL 上限 900 秒（`MACAROON_DELEGATED_MAX_TTL`），在簽發時檢查。
+        本機直接呼叫（loopback 且沒有 proxy 標頭）的 IP 桶乘上 `AGENT_LOOPBACK_IP_FACTOR`（預設 20）。
       requestBody:
         required: true
         content:
@@ -113,6 +123,22 @@ paths:
         單一 PostgreSQL 交易內完成：比對 prepare 紀錄、鎖定帳戶、檢查可動用額與供應商曝險、圈存、Gateway 附署。
         同一簽名重送回傳相同結果（`replay: true`），不重複圈存。
         限流：驗簽前只以來源 IP 為鍵（上限為單一地址上限的 5 倍）；驗簽通過後另以簽名者本人限流（每分鐘 30 次）。
+        本機直接呼叫（來源 IP 為 loopback 且沒有 proxy 標頭，即同一台主機上的代理服務）的 IP 桶再乘上 `AGENT_LOOPBACK_IP_FACTOR`（預設 20）；
+        其餘來源不變，所以不給任何外部來源特權。
+
+        **委託簽發**：簽名者不是 `lockAuthorization.user`、而是登記給 `user` 的委派金鑰時（`SpendingMandate.delegateAddress` = 簽名者，已登記，owner = user），
+        依序檢查（失敗時回應帶 `error`）：
+        1. 開 PG 交易之前，以 **latest** 區塊（`CHAIN_STATUS_READ_TIMEOUT_MS`）讀鏈上撤銷狀態：讀取失敗 → 503 `mandate_status_unavailable`；已撤銷 → 409 `mandate_revoked`。
+           這是只會拒絕的讀取，屬於 D20（Indexer 使用 safe）之外的例外；同一份簽名的重送（已是 LOCKED）不重新檢查。
+        2. 既有檢查（帳戶可操作、無進行中的 Exit、供應商曝險、餘額）；委託列的 `pausedReason` 不為空，或有未解除的 `MANDATE_LEDGER_BEHIND` 對帳 hold → 409 `mandate_paused`。
+        3. 鎖順序：憑證列 → 帳戶列 → `SpendingMandate` 列（FOR UPDATE）→ 供應商 advisory lock。
+        4. 時間與上限：現在早於 `validAfter` → 409 `mandate_not_yet_valid`；委託已到期、`expiresAt` 不在 `(validAfter, 委託 expiresAt + MAX_MACAROON_TTL]`、
+           `maxCap > maxPerLock` → 400 `mandate_invalid`（`reason`：`mandate_expired`｜`time_bound`｜`cap_per_lock`）。
+        5. 額度：`used + open + maxCap ≤ totalCap`，否則 403 `mandate_quota_exceeded`（`remaining` 可為負值，不截斷）。
+        6. 政策：沒有現行政策 → 403 `policy_missing`；供應商不在允許清單（空 = 全部不允許，即緊急停用）→ 403 `provider_not_allowed`；
+           最近 60 分鐘這份委託已簽發的張數或對該供應商的張數達上限 → 429 `policy_rate_limited`（`scope`：`mandate`｜`provider`）。
+        委託憑證的 TTL 上限為 `MACAROON_DELEGATED_MAX_TTL`（預設 900 秒；預設值 600 秒），超過回 400。成功時回應多 `delegated: true`、`signer`（委派金鑰）、`mandateHash`；
+        憑證記錄 `mandateHash`／`signerAddress`，稽核紀錄標記委派簽發。`/x402/settle` 不簽發委託憑證（未經 prepare 的委派簽名一律拒絕）。
       requestBody:
         required: true
         content:
@@ -131,9 +157,10 @@ paths:
               schema: { $ref: "#/components/schemas/IssuedCredential" }
         "400": { description: 簽名無效（40017）、與 prepare 不符或已逾時（40019）、金額無效（40011） }
         "402": { description: 可動用餘額不足（40012） }
-        "403": { description: 供應商無效（40020）或曝險上限（40050） }
-        "409": { description: ID 已存在（40906）、Exit 進行中（40049）、帳戶為負餘額待對帳（40048）、對帳發現帳本高於鏈上或無法讀取鏈上餘額（40909） }
-        "503": { description: Indexer 有缺口或停滯（50302） }
+        "403": { description: 供應商無效（40020）、曝險上限（40050）；委託簽發：額度不足 mandate_quota_exceeded（40306）、沒有政策 policy_missing（40307）、供應商不在允許清單 provider_not_allowed（40308） }
+        "409": { description: ID 已存在（40906）、Exit 進行中（40049）、帳戶為負餘額待對帳（40048）、對帳發現帳本高於鏈上或無法讀取鏈上餘額（40909）；委託簽發：mandate_revoked（40910）、mandate_paused（40911）、mandate_not_yet_valid（40912） }
+        "429": { description: 限流（42901）；委託簽發：政策的每小時簽發張數上限 policy_rate_limited（42903） }
+        "503": { description: Indexer 有缺口或停滯（50302）；委託簽發：無法讀取鏈上撤銷狀態 mandate_status_unavailable（50304） }
 
   /provider/report:
     post:
@@ -609,6 +636,9 @@ paths:
       description: |
         以請求中的 `paymentRequirements` 為準，不採信 payload 自述的 `accepted`。
         - `settle402-batch`：`amount` 是單次價格，圈存上限（`maxCap`）必須涵蓋它；已簽發的憑證另回 `extra.commitmentId`。
+          **委託憑證**（簽名者是登記的委派金鑰；只有已附署的憑證才接受，未附署的委派簽名回 `invalid_signature`）：另驗委託與撤銷狀態
+          （鏡像與鏈上 latest 都要未撤銷；憑證期限在委託的時間界線內）。回應的 `payer` 是付款人 `auth.user`（擁有者），另外有 `signer`（委派金鑰）與 `delegated: true`，
+          `extra.mandateHash`；撤銷時 `invalidReason: mandate_revoked`，期限不符 `mandate_invalid`，鏈上讀取失敗 `chain_unavailable`。
         - `exact`：驗簽（`from`）、`to == payTo`、`value >= amount`、金額在 `X402_EXACT_MIN/MAX_AMOUNT` 之內、
           以鏈上時間檢查 `validAfter`／`validBefore`、授權尚未使用、餘額足夠，最後以代送者身分模擬
           `transferWithAuthorization`。鏈上讀取失敗時回 `invalidReason: chain_unavailable`（不當成通過）。
@@ -636,9 +666,11 @@ paths:
                       simulation_failed、facilitator_unavailable、chain_unavailable；本服務的狀態：authorization_used
                       （鏈上已使用，或本服務已受理這份授權）、payer_pending_limit、facilitator_budget_exhausted
                   payer: { $ref: "#/components/schemas/Address" }
+                  signer: { $ref: "#/components/schemas/Address" }
+                  delegated: { type: boolean, description: "只有委託憑證，為 true" }
                   extra:
                     type: object
-                    description: settle402-batch 已簽發的憑證：`{ commitmentId }`（憑證 UUID）。2026-11-19 以前在頂層
+                    description: settle402-batch 已簽發的憑證：`{ commitmentId }`（憑證 UUID；委託憑證另有 `mandateHash`）。2026-11-19 以前在頂層
 
   /x402/settle:
     post:
@@ -891,6 +923,162 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/RelayRequest" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+
+  /mandates:
+    get:
+      tags: [mandate]
+      summary: 擁有者的支出委託（公開；含尚未登記就被撤銷的雜湊）
+      description: |
+        資料來自 Indexer 的鏡像（`SpendingMandate`）；鏈上狀態以 Vault 為準。新的在前，最多 200 筆。
+        `used` 是已用額度的鏡像、`open` 是額度占用（LOCKED，以及 SETTLED 但尚未上鏈入帳且未釋放的憑證的 `maxCap` 加總，含回報 0 者）、
+        `openZeroReport` 是 `open` 之中回報 0 的部分、`remaining = totalCap − used − open`（**可為負值**，不截斷；未登記的委託為 null）。
+      parameters:
+        - { name: owner, in: query, required: true, schema: { $ref: "#/components/schemas/Address" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandates: { type: array, items: { $ref: "#/components/schemas/MandateView" } }
+        "400": { description: owner 缺少或不是合法地址（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /mandates/register:
+    post:
+      tags: [mandate]
+      summary: 代送委託登記（Vault.registerMandate）
+      description: |
+        擁有者簽 `SpendingMandate`（domain A），委派金鑰對 `mandateHash` 簽 `DelegateAcceptance`（proof of possession）。
+        Gateway 與合約相同地驗證欄位（`owner`／`delegate` 非 0 且不同、`maxPerLock`／`totalCap` 非 0 且不超過 uint96、`maxPerLock ≤ totalCap`、`validAfter < expiresAt`）、
+        時間（以鏈上最新區塊時間：`now ≤ registerBy`、`now < expiresAt`、`expiresAt ≤ now + 30 天`；`registerBy` 還要晚於區塊時間至少 `MANDATE_RELAY_MIN_VALIDITY_SECONDS`）與兩份簽名，
+        再讀鏈上（latest）確認可登記，最後建立一列 RelayRequest（`kind = MANDATE_REGISTER`；手續費 0，每日全體預算 `MANDATE_RELAY_DAILY_TX_BUDGET`，每個帳戶排隊上限同 Gasless）。
+        冪等：同一份委託重送回傳同一列（`replay: true`）；先前 FAILED 的重新排入。鏈上已登記（含擁有者自己送出的）時回 200、`relayId: null`、`alreadyRegistered: true`，不再代送。
+        進度：`GET /gasless/requests/{relayId}`；`CONFIRMED` 不代表鏡像已更新，看 `GET /mandates/{mandateHash}` 的 `registered`。
+        登記受 pause 限制（合約 `whenNotPaused`）：pause 期間代送會失敗，解除後重送即可。
+        限流：驗簽前只以來源 IP 為鍵；驗簽後以擁有者本人限流。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MandateRegisterRequest" }
+      responses:
+        "202":
+          description: 已受理（或同一份委託的現況）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MandateRelayResponse" }
+        "200":
+          description: 鏈上已登記，沒有代送
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MandateRelayResponse" }
+        "400": { description: "invalid_mandate（40057；`reason` 為 validateMandateFields／checkMandateTime 的原因碼，例如 delegate_is_owner、max_per_lock_above_total_cap、register_by_passed、expired、duration_too_long、register_by_too_soon）；bad_signature（40013）" }
+        "409": { description: mandate_revoked（40910；已撤銷，含尚未登記就撤銷）、delegate_used（40913；這把委派金鑰已登記給另一份委託） }
+        "429": { description: 限流（42901）、此帳戶排隊中的委託代送已達上限，或今日全體預算用完（42902） }
+        "501": { description: FEATURE_DISABLED（50003）：MANDATE_RELAY_ENABLED 未啟用或沒有代送者金鑰 }
+        "503": { description: CHAIN_UNAVAILABLE（50301） }
+
+  /mandates/revoke:
+    post:
+      tags: [mandate]
+      summary: 代送委託撤銷（Vault.revokeMandateFor）
+      description: |
+        擁有者簽 `RevokeMandate`（巢狀的 `SpendingMandate`，錢包會顯示委託內容）。已登記或尚未登記的委託都可以撤銷（鏈上 `revokedAt` 與是否登記無關）；
+        登記不了的委託（例如欄位不合規）也可以撤銷，只要格式能算出同一個 `mandateHash`。撤銷不受 pause 影響。
+        建立一列 RelayRequest（`kind = MANDATE_REVOKE`；沒有期限，會一直重送到鏈上生效），其餘規則與登記相同。鏈上已撤銷時回 200、`relayId: null`、`alreadyRevoked: true`。
+        撤銷成立後 Gateway 立即拒絕附署；**撤銷前已簽發、仍在期限內的憑證仍會結算**（鏈上保證的界線是 `expiresAt ≤ revokedAt + MAX_MACAROON_TTL + REVOKE_GRACE`）。
+        Gateway 停機時擁有者可自己送 `revokeMandate`，或把簽名交給任何人用 `revokeMandateFor` 代送；代送不是撤銷的前提。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MandateRevokeRequest" }
+      responses:
+        "202":
+          description: 已受理（或同一份撤銷的現況）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MandateRelayResponse" }
+        "200":
+          description: 鏈上已撤銷，沒有代送
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MandateRelayResponse" }
+        "400": { description: invalid_mandate（40057；欄位格式不合法）、bad_signature（40013） }
+        "429": { description: 限流（42901）、排隊上限或今日全體預算用完（42902） }
+        "501": { description: FEATURE_DISABLED（50003） }
+        "503": { description: CHAIN_UNAVAILABLE（50301） }
+
+  /mandates/{mandateHash}:
+    get:
+      tags: [mandate]
+      summary: 單一委託（公開）；含兩份簽名與登記區塊（證據包用）
+      parameters:
+        - { name: mandateHash, in: path, required: true, schema: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MandateDetail" }
+        "400": { description: mandateHash 格式錯誤（40001） }
+        "404": { description: "not_found（40406）：Indexer 還沒有這份委託的紀錄" }
+
+  /policies:
+    post:
+      tags: [mandate]
+      summary: 上傳擁有者簽名的代理政策
+      description: |
+        `policy` 依 `sdk/common/agentPolicy.js` 的 `normalizePolicy` 驗證並正規化（未知欄位一律拒絕；缺少的欄位補預設值）。
+        委託必須存在、已登記，且 `policy.owner` 等於委託的擁有者；簽名必須是擁有者對 `AgentPolicy` typed data
+        （domain `{ name: "Settle402 Agent", version: "1", chainId, verifyingContract: Vault }`）的簽名。
+        `issuedAt` 超過伺服器時間 + 300 秒者拒絕（只作稽核與顯示，不參與排序）。
+        **版本規則**：`version` 必須恰好等於現行版本加 1（第一份為 1），在鎖住委託列的交易內檢查（並行的上傳由 (mandateHash, version) 的唯一索引擋下，回 409）。
+        不接受跳號：簽了很大版本號的被入侵主控台卡不住之後的政策；緊急停用（空白允許清單）永遠只需要「現行版本 + 1」，不需要 gas、立即生效。
+        限流：驗簽前只以來源 IP 為鍵；驗簽後以擁有者本人限流。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PolicyUploadRequest" }
+      responses:
+        "201":
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandateHash: { type: string }
+                  version: { type: integer }
+                  policyHash: { type: string }
+        "400": { description: "invalid_policy（40059；`path`、`reason` 指出出錯欄位，owner 不符為 `path: owner, reason: owner_mismatch`）；issued_in_future（40060）" }
+        "401": { description: bad_signature（40100）：簽名無效或不是擁有者簽的 }
+        "404": { description: mandate_not_found（40406）：委託不存在或尚未登記 }
+        "409": { description: version_mismatch（40914；`expected` 為應送的版本） }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /policies/{mandateHash}:
+    get:
+      tags: [mandate]
+      summary: 現行（或指定版本的）政策（公開；D18）
+      description: |
+        回傳正規化的政策文件、擁有者的簽名與可直接驗簽的 typed data。主控台上傳後以它讀回確認生效的 `policyHash`；
+        代理服務從這裡讀同一份政策（單次價格上限、exact 主機、每日次數、門檻條件由代理服務執行），不自己保存另一份。
+      parameters:
+        - { name: mandateHash, in: path, required: true, schema: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" } }
+        - { name: version, in: query, required: false, schema: { type: integer, minimum: 1 }, description: 省略時為現行版本 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyView" }
+        "400": { description: mandateHash 或 version 格式錯誤（40001） }
+        "404": { description: not_found（40407）：沒有政策（或沒有該版本） }
 
   /zap/config:
     get:
@@ -1580,6 +1768,95 @@ components:
             maxFee: { type: string, default: "0", description: 允許 Circle 收取的最高費用 }
             minFinalityThreshold: { type: integer, enum: [1000, 2000], default: 2000 }
             sourceChainId: { type: integer, description: 簽名所在的來源鏈（與 chainId 同義）。只有一條有 SourceRouter 的來源鏈時可省略 }
+    MandateFields:
+      type: object
+      description: EIP-712 `SpendingMandate`（domain A）。數字欄位為十進位字串或整數；salt 為 bytes32
+      required: [owner, delegate, maxPerLock, totalCap, validAfter, expiresAt, registerBy, salt]
+      properties:
+        owner: { $ref: "#/components/schemas/Address" }
+        delegate: { $ref: "#/components/schemas/Address" }
+        maxPerLock: { $ref: "#/components/schemas/Amount" }
+        totalCap: { $ref: "#/components/schemas/Amount" }
+        validAfter: { type: string, description: "Unix 秒（不限制過去）" }
+        expiresAt: { type: string, description: "Unix 秒" }
+        registerBy: { type: string, description: "Unix 秒；登記截止" }
+        salt: { type: string, description: "bytes32" }
+    MandateRegisterRequest:
+      type: object
+      required: [mandate, ownerSignature, delegateSignature]
+      properties:
+        mandate: { $ref: "#/components/schemas/MandateFields" }
+        ownerSignature: { $ref: "#/components/schemas/Signature" }
+        delegateSignature: { $ref: "#/components/schemas/Signature" }
+    MandateRevokeRequest:
+      type: object
+      required: [mandate, ownerSignature]
+      properties:
+        mandate: { $ref: "#/components/schemas/MandateFields" }
+        ownerSignature: { $ref: "#/components/schemas/Signature" }
+    MandateRelayResponse:
+      type: object
+      properties:
+        mandateHash: { type: string }
+        relayId: { type: string, format: uuid, nullable: true, description: "對應 GET /gasless/requests/{id}；鏈上已生效而沒有代送時為 null" }
+        status: { type: string, enum: [QUEUED, SENT, CONFIRMED, FAILED, EXPIRED, CANCELLED] }
+        txHash: { type: string, nullable: true }
+        replay: { type: boolean, description: "只在重送同一份請求時出現" }
+        alreadyRegistered: { type: boolean, description: "只在鏈上已登記時出現（HTTP 200）" }
+        alreadyRevoked: { type: boolean, description: "只在鏈上已撤銷時出現（HTTP 200）" }
+    MandateView:
+      type: object
+      description: 委託的鏡像與額度。未登記就被撤銷的雜湊只有 mandateHash、owner、revokedAt（其餘為 null）
+      properties:
+        mandateHash: { type: string }
+        chainId: { type: integer }
+        owner: { $ref: "#/components/schemas/Address" }
+        delegate: { type: string, nullable: true }
+        maxPerLock: { type: string, nullable: true }
+        totalCap: { type: string, nullable: true }
+        validAfter: { type: integer, nullable: true }
+        expiresAt: { type: integer, nullable: true }
+        registerBy: { type: integer, nullable: true }
+        salt: { type: string, nullable: true }
+        registered: { type: boolean }
+        registerTxHash: { type: string, nullable: true }
+        revokedAt: { type: integer, nullable: true, description: "鏈上撤銷時間（Unix 秒）；null 表示未撤銷" }
+        used: { type: string, pattern: "^[0-9]+$", description: "鏈上 mandateSpent 的鏡像（毛額，含手續費）；已用額度不回沖" }
+        open: { type: string, pattern: "^[0-9]+$", description: "額度占用：LOCKED，以及 SETTLED 而 onChainStatus 不是 POSTED 且尚未釋放的憑證的 maxCap 加總（含回報 0）" }
+        openZeroReport: { type: string, pattern: "^[0-9]+$", description: "open 之中回報 0 的部分" }
+        remaining: { type: string, nullable: true, description: "totalCap − used − open；可為負值（不截斷）" }
+        pausedReason: { type: string, nullable: true, description: "對帳不符而暫停簽發的原因；null 表示正常" }
+        policy:
+          type: object
+          nullable: true
+          properties:
+            version: { type: integer }
+            policyHash: { type: string }
+            issuedAt: { type: integer }
+    MandateDetail:
+      allOf:
+        - { $ref: "#/components/schemas/MandateView" }
+        - type: object
+          properties:
+            ownerSignature: { type: string, nullable: true, description: "由登記交易的 calldata 解出（證據包 v2）" }
+            delegateSignature: { type: string, nullable: true }
+            registerBlock: { type: integer, nullable: true }
+    PolicyUploadRequest:
+      type: object
+      required: [policy, signature]
+      properties:
+        policy: { type: object, description: "政策文件：owner、mandateHash、version、issuedAt 必填；allowedProviders、maxIssuedPerHour、maxIssuedPerProviderPerHour、agent 選填（預設值見 sdk/common/agentPolicy.js）" }
+        signature: { $ref: "#/components/schemas/Signature" }
+    PolicyView:
+      type: object
+      properties:
+        mandateHash: { type: string }
+        version: { type: integer }
+        issuedAt: { type: integer }
+        policyHash: { type: string }
+        policy: { type: object, description: "正規化後的政策文件" }
+        signature: { $ref: "#/components/schemas/Signature" }
+        typedData: { type: object, description: "擁有者簽名的 AgentPolicy typed data（allowedProviders 與兩個簽發上限在內，policyHash 涵蓋整份文件）" }
     RelayRequest:
       type: object
       description: |
@@ -1588,7 +1865,7 @@ components:
         CONFIRMED 不代表 Gateway 帳本已更新：入金看 `credit.ledgerApplied`，跨鏈看對應的跨鏈入金，出金看 `withdrawal.status`。
       properties:
         id: { type: string, format: uuid }
-        kind: { type: string, enum: [DEPOSIT, BURN, WITHDRAW] }
+        kind: { type: string, enum: [DEPOSIT, BURN, WITHDRAW, EXACT, MANDATE_REGISTER, MANDATE_REVOKE] }
         status: { type: string, enum: [QUEUED, SENT, CONFIRMED, FAILED, EXPIRED, CANCELLED] }
         finalized: { type: boolean, description: 已達 finality 並再次核對收據。為 false 的 CONFIRMED 仍可能因重組退回 QUEUED，由 Gateway 自動重送 }
         chainId: { type: integer }
@@ -1631,6 +1908,12 @@ components:
             id: { type: string }
             status: { type: string, nullable: true }
             txHash: { type: string, nullable: true }
+        mandate:
+          type: object
+          description: 只有 MANDATE_REGISTER／MANDATE_REVOKE（沒有資金效果：amount 是佔位值 1、fee 為 0）；另有 `relayId`（同 id）與 `error`（同 lastError）
+          properties:
+            mandateHash: { type: string }
+            owner: { $ref: "#/components/schemas/Address" }
     ZapSide:
       type: object
       properties:

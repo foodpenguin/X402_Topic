@@ -53,14 +53,19 @@ Key   : {prefix}:rl:{routeId}:{鍵 小寫}
 TTL   : 窗口秒數（60）
 鍵    : 請求中的地址（未經簽名驗證），以及來源 IP（"ip:{addr}"）。
         帶地址的請求同時計入兩個桶：地址桶（路由上限）與 IP 桶（路由上限 × 5），任一超過即 429。
-        例外：擁有者自己要用的寫入端點（auth_prepare、auth_macaroon、user_withdraw、provider_withdraw、gasless_submit）
+        例外：擁有者自己要用的寫入端點（auth_prepare、auth_macaroon、user_withdraw、provider_withdraw、gasless_submit、mandate_write、policy_write）
         驗簽之前不看請求裡的地址（任何人都能用別人的地址打滿他的桶），只計入 IP 桶（上限同樣是路由上限 × 5）；
         驗簽後另有簽名者桶（下一段）。簽名無效的請求只算在 IP 桶。
         簽名驗證之後另有一個桶 "verified:{簽名者地址 小寫}"（rateLimiter.assertVerified，FIX_PLAN BP-5），
         上限與該路由相同，鍵是簽名者本人：宣稱別人的地址或不帶地址都無法繞過。
         例如簽發（auth_macaroon、x402_settle）、出金（user_withdraw、provider_withdraw）、Gasless 受理（gasless_submit）。
         這一步在 Redis 不可用時同樣回 50001。
+        委託簽發（簽名者是登記的委派金鑰）沿用同一套：驗簽前只算 IP 桶，驗簽後 "verified:{委派金鑰地址 小寫}"，每份委託一個桶。
         IP 取自 req.ip；只有設定 TRUST_PROXY 時才採信 X-Forwarded-For。
+        本機直接呼叫的 IP 桶上限再乘 AGENT_LOOPBACK_IP_FACTOR（預設 20；AGENT_MANDATE_PLAN 第 10 節第 6 點）：條件是 req.ip 為 loopback
+        而且沒有 X-Forwarded-For／Forwarded／CF-Connecting-IP（middlewares.isLocalDirect）。代理服務從同一台主機呼叫 Gateway，所有租戶落在同一個 "ip:127.0.0.1" 桶，
+        所以需要較大的配額；經 Tunnel 轉進來的外部請求一定帶 proxy 標頭，不套用，因此不給任何外部來源特權（與「無須許可」不衝突）。
+        新增的路由：mandate_read（120／分，公開查詢）、mandate_write（10／分，POST /mandates/register 與 /revoke）、policy_write（20／分，POST /policies）。
 實作  : Lua rateLimit（INCR＋首次 EXPIRE，原子）。各路由上限見 src/redis/rateLimiter.js。
 Redis 不可用時：GET 放行；POST 回 500（50001）—— 沒有濫用防護時不簽發。
 

@@ -59,9 +59,13 @@ function sanitizeName(name) {
 }
 
 /**
- * @param {{ config: object, repo: object, now?: () => Date }} deps
+ * @param {{
+ *   config: object, repo: object, now?: () => Date,
+ *   modes?: { set: (owner: string, clientId: string, enabled: boolean) => Promise<void>, listAutonomous: (owner: string) => Promise<string[]>, clear: (owner: string, clientId: string) => Promise<void> },
+ *     modes：每個 (擁有者, 客戶端) 是否可以自主付款（付款層提供；沒有付款層就沒有這個功能）
+ * }} deps
  */
-function createOAuthProvider({ config, repo, now = () => new Date() }) {
+function createOAuthProvider({ config, repo, now = () => new Date(), modes = null }) {
   const resourceHref = new URL(config.mcpResourceUrl).href;
   const maxClients = config.maxClients || MAX_CLIENTS;
   const unusedClientMs = (config.unusedClientTtlSeconds || 24 * 3600) * 1000;
@@ -304,7 +308,7 @@ function createOAuthProvider({ config, repo, now = () => new Date() }) {
      * 擁有者同意或拒絕。回傳讓瀏覽器前往的網址（含 code 或 error，state 原樣帶回）。
      * 請求只能用一次；找不到、過期、已使用都拋 InvalidRequestError。
      */
-    async decide({ ownerAddress, requestId, approve }) {
+    async decide({ ownerAddress, requestId, approve, autonomous = false }) {
       if (typeof requestId !== "string" || requestId.length > 100) throw new InvalidRequestError("request 無效");
       const t = now();
       const req = await repo.consumeAuthRequest(requestId, t);
@@ -330,6 +334,8 @@ function createOAuthProvider({ config, repo, now = () => new Date() }) {
           expiresAt: new Date(t.getTime() + config.authCodeTtlSeconds * 1000),
         });
         target.searchParams.set("code", code);
+        // 擁有者在同意頁勾選「允許自主付款」：存成這個 (擁有者, 客戶端) 的旗標（預設不允許）。沒有付款層就沒有這個功能，旗標忽略
+        if (modes) await modes.set(ownerAddress, req.clientId, autonomous === true);
       }
       if (req.state) target.searchParams.set("state", req.state);
       // 同意也不更新 lastUsedAt（SIWE 登入不需許可）：只有成功兌換授權碼才算「用過」
@@ -354,6 +360,7 @@ function createOAuthProvider({ config, repo, now = () => new Date() }) {
         if (tok.createdAt < e.firstIssuedAt) e.firstIssuedAt = tok.createdAt;
         byClient.set(tok.clientId, e);
       }
+      const autonomousClients = new Set(modes ? await modes.listAutonomous(ownerAddress) : []);
       const out = [];
       for (const [clientId, e] of byClient) {
         const c = await repo.getClient(clientId);
@@ -372,6 +379,7 @@ function createOAuthProvider({ config, repo, now = () => new Date() }) {
           lastAuthorizedAt: e.lastIssuedAt,
           activeAuthorizations: active,
           status,
+          autonomous: autonomousClients.has(clientId),
         });
       }
       out.sort((a, b) => b.createdAt - a.createdAt);
@@ -383,7 +391,25 @@ function createOAuthProvider({ config, repo, now = () => new Date() }) {
       // 家族來自權杖與授權碼：授權碼還在兌換中（尚無權杖）的授權也要撤銷
       if ((await repo.listFamiliesForClientOwner(clientId, ownerAddress)).length === 0) return null;
       const revoked = await repo.revokeClientOwnerTokens(clientId, ownerAddress, now());
+      // 撤銷客戶端：自主付款的旗標一併清掉（重新授權要重新同意；沒有留下可以被重用的許可）
+      if (modes) await modes.clear(ownerAddress, clientId);
       return { revoked };
+    },
+
+    /**
+     * 開啟或關閉某個客戶端的自主付款。擁有者從沒授權過這個客戶端回 null（404）。
+     * 只有擁有者本人（主控台 Bearer）能呼叫；不需要重新授權，但關閉後立即生效（付款流程每次都讀旗標）。
+     */
+    async setClientAutonomous(ownerAddress, clientId, enabled) {
+      if (!modes) return undefined; // 沒有付款層：沒有這個功能
+      if ((await repo.listFamiliesForClientOwner(clientId, ownerAddress)).length === 0) return null;
+      // 已撤銷的客戶端沒有可用的授權：不能開啟（撤銷時旗標已清掉）；關閉仍是冪等的
+      if (enabled) {
+        const c = (await this.listClientsForOwner(ownerAddress)).find((x) => x.id === clientId);
+        if (!c || c.status === "revoked") return null;
+      }
+      await modes.set(ownerAddress, clientId, !!enabled);
+      return { autonomous: !!enabled };
     },
 
     /** 清理：到期紀錄與沒在用的客戶端。refresh token 保留到它自己到期，重用偵測在那之前都有效 */

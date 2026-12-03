@@ -24,6 +24,8 @@
 import { keccak256, stringToBytes, type Hex } from 'viem'
 
 export const AGENT_EVIDENCE_VERSION = 'settle402-agent-evidence-v1'
+/** 委託模式（委派金鑰簽發的憑證）的證據包；規格 §15.2。擁有者本人簽的憑證與舊憑證維持 v1 */
+export const AGENT_EVIDENCE_VERSION_V2 = 'settle402-agent-evidence-v2'
 
 /**
  * 參與雜湊的欄位（允許清單）。回應裡的其他欄位（generatedAt、note、state、calls、cumulative、keyDestroyedAt、
@@ -47,6 +49,17 @@ export const AGENT_EVIDENCE_FIELDS = [
   'invalidReceipts',
   'events',
 ] as const
+
+/**
+ * v2 的欄位：v1 的十六個欄位，另加 `mandate`（SpendingMandate 的欄位、ownerSignature、delegateSignature、registerTxHash、registerBlock）
+ * 與 `signer`（委派金鑰的地址）。序列化與雜湊規則與 v1 相同（JCS 加 keccak256；金額一律是十進位字串）。
+ */
+export const AGENT_EVIDENCE_FIELDS_V2 = [...AGENT_EVIDENCE_FIELDS, 'mandate', 'signer'] as const
+
+/** 這份證據包依哪一版的欄位清單雜湊；版本不是 v2 的一律照 v1（v1 的證據包多出的欄位不參與雜湊） */
+export function evidenceFieldsFor(response: Record<string, unknown>): readonly string[] {
+  return response.version === AGENT_EVIDENCE_VERSION_V2 ? AGENT_EVIDENCE_FIELDS_V2 : AGENT_EVIDENCE_FIELDS
+}
 
 function isPlainObject(v: object): boolean {
   const proto = Object.getPrototypeOf(v)
@@ -93,7 +106,7 @@ export function jcsHash(value: unknown): Hex {
 /** 從完整回應取出參與雜湊的欄位；缺的欄位不補（欄位不存在與值是 null 是不同的證據包） */
 export function pickEvidenceBundle(response: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const k of AGENT_EVIDENCE_FIELDS) {
+  for (const k of evidenceFieldsFor(response)) {
     if (Object.prototype.hasOwnProperty.call(response, k) && response[k] !== undefined) out[k] = response[k]
   }
   return out

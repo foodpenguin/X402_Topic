@@ -91,7 +91,10 @@ test("Indexer 停滯或最近一輪失敗：簽發與出金停止；恢復後照
 
 test("限流：更換未經驗證的地址不能繞過（同一來源 IP 有總量上限）", async () => {
   const saved = env.config.server.rateLimitMultiplier;
+  const savedLoopback = env.config.agent.loopbackIpFactor;
   env.config.server.rateLimitMultiplier = 1;
+  // 測試從 loopback 呼叫：AGENT_LOOPBACK_IP_FACTOR（本機代理服務的 IP 桶倍數，預設 1；環境若有開啟）要先關掉，才量得到一般來源的 IP 上限
+  env.config.agent.loopbackIpFactor = 1;
   await env.redis.getClient().flushdb();
   try {
     const { LIMITS, IP_FACTOR } = env.redis.rateLimiter;
@@ -124,6 +127,7 @@ test("限流：更換未經驗證的地址不能繞過（同一來源 IP 有總�
     assert.ok(Number(r.headers.get("retry-after")) > 0);
   } finally {
     env.config.server.rateLimitMultiplier = saved;
+    env.config.agent.loopbackIpFactor = savedLoopback;
     await env.redis.getClient().flushdb();
   }
 });

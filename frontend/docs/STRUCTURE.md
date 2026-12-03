@@ -37,7 +37,7 @@ frontend/
 ├── index_html/                   # 頁面實作（依路由分資料夾）；site-layout.tsx、console-layout.tsx
 ├── css/                          # 全域樣式、CSS 變數（色票）、元件類別（見 docs/DESIGN.md）
 ├── js/components/
-│   ├── brand/                    # BrandIcon（圖示預留位置）、BrandMark
+│   ├── brand/                    # BrandIcon（官方圖示 SVG）、BrandMark
 │   ├── console/                  # ConsoleShell（側欄、頂列、手機抽屜）
 │   ├── Navbar, Footer, PageShell, PageHeader, NetworkStatus, WalletControl
 │   ├── LocaleProvider, LanguageSwitcher  # 介面語言狀態與切換（libs/i18n.ts）
@@ -50,7 +50,7 @@ frontend/
 │   ├── activity/                 # 鏈上活動頁
 │   ├── deposit/                  # 入金分頁：錢包、Gasless、跨鏈、Zap
 │   ├── withdraw/、exit/、disputes/
-│   ├── agent/                    # Claude 代理頁：登入代理服務、OAuth 同意頁、客戶端清單、白名單、連接器網址、推播通知
+│   ├── agent/                    # Claude 代理頁：登入代理服務、OAuth 同意頁、客戶端清單、白名單、支出委託（自主付款額度）、連接器網址、推播通知
 │   ├── approvals/                # 待簽付款：清單、單筆處理（鎖定、核對、簽名、交付、輪詢）、Email 錢包的二次確認條件
 │   ├── provider-dashboard/       # 收益總覽、註冊與質押、結算證據
 │   ├── providers/                # 供應商目錄（主從詳情）
@@ -73,6 +73,9 @@ frontend/
 │   ├── agent-typed-data.ts       # 代理付款核准要簽的 EIP-712 型別、簽名型別白名單 assertAllowedTypedData
 │   ├── typed-data-guard.ts       # 每次 signTypedData 之前呼叫的白名單檢查（釘選的 Vault 與部署鏈）
 │   ├── agent-approvals.ts        # 待簽付款的代理服務 API：檢視解析、客戶端、錯誤碼說明、deviceId、自動登出偏好
+│   ├── mandate.ts、agent-policy.ts      # 支出委託與代理政策的簽名型別、雜湊與欄位規則（Backend/sdk/common 的 TypeScript 移植；見「支出委託」）
+│   ├── agent-mandates.ts、mandate-view.ts、mandate-flow.ts、mandate-policy-form.ts、mandate-wallet.ts  # 委託的型別、狀態與額度合併、主控台流程、政策表單、簽名條件
+│   ├── api/mandates.ts           # Gateway 的委託與政策端點（讀取、登記與撤銷代送、政策上傳）
 │   ├── agent-allowlist.ts        # Claude 代理的白名單（純函式）：輸入正規化（地址或網址主機）、清單解析、matchAllowlist
 │   ├── agent-approval-flow.ts    # 待簽付款的核准流程狀態機 ApprovalFlow 與純函式（供應商與收款方評估、圈存上限、typed data 核對）
 │   ├── agent-approval-wallet.ts  # 待簽付款的錢包條件（唯讀、連錯鏈、合約錢包、Email 錢包的二次確認）
@@ -194,6 +197,29 @@ frontend/
 白名單（2026-12-03）：settle402 的供應商地址，或鏈上登記的端點主機，在白名單內時，`assessProvider` 把 `recently_registered`、`zero_stake`、`unstaking` 的 `ack` 設為 null：警示照常顯示，但不用勾選「供應商」確認；讀不到、沒註冊、已停用、端點不符照樣擋下。exact 的收款地址或目標網址的主機在白名單內時，`assessPayee` 回傳資訊層級的 `payee_allowlisted`（不需勾選）。清單載入中或失敗時當成空清單（照常要求確認）。清單列的徽章只是提示，settle402 只用供應商地址比對，是否免確認以處理畫面讀鏈後的結果為準。
 
 限制：簽名、prepare 的結果與憑證只存在頁面記憶體；settle402 一旦 prepare 之後頁面中斷，這個請求無法在原瀏覽器接續（Gateway 的 prepare 不能重新取得，伺服器也不讓同一個請求換一張憑證），要拒絕請求讓 Claude 重新提出。測試：`libs/__tests__/agent-approval-flow.test.mjs`（以假的代理服務、假的 Gateway、假的錢包跑完整流程）、`agent-approvals.test.mjs`、`agent-approval-wallet.test.mjs`。
+
+## 支出委託（2026-12-03 新增）
+
+規劃見 `AGENT_MANDATE_PLAN_2026-12.md` 第 2、5.3、7、9 節。擁有者用外部錢包簽一份支出委託（總額、單張上限、期限），再簽代理政策；Claude 在額度內自主付款，不用逐筆簽名。卡片在 `/agent`（白名單之後、已連線的客戶端之前）。
+
+| 位置 | 內容 |
+|------|------|
+| `libs/mandate.ts` | `SpendingMandate`、`DelegateAcceptance`、`RevokeMandate` 的型別、typed data 與 `mandateHash`（domain A）；`validateMandateFields`／`checkMandateTime`（與鏈上登記規則相同）；`verifyPreparedMandate`（代理服務的候選委託必須通過：擁有者是目前的錢包、金額與時間等於表單、重算的雜湊相同、委派簽名驗得過，才會請錢包簽）；表單換算（`buildMandateRequest`：validAfter = 現在、registerBy = 現在 + 1 小時、預設 5／1 USDC、7 天） |
+| `libs/agent-policy.ts` | `normalizePolicy`、`policyHash`（JCS）與「Settle402 Agent」typed data（與 `Backend/sdk/common/agentPolicy.js` 逐項相同）；`nextPolicyVersion`（現行 + 1）、`emergencyStopPolicy`、`policySummaryRows`（代理區塊在錢包只有雜湊，畫面逐項列出） |
+| `libs/typed-data-guard.ts`、`libs/agent-typed-data.ts` | 白名單新增 `SpendingMandate`、`RevokeMandate`（巢狀的 SpendingMandate 必須存在且欄位相同）、`AgentPolicy`（domain「Settle402 Agent」）；`DelegateAcceptance` 不在白名單（委派金鑰簽的）。永遠自己組出要簽的內容，不簽代理服務給的 typed data |
+| `libs/mandate-wallet.ts` | 簽名條件：只有外部錢包（`isEmbedded` 的 Email 錢包拒絕，一行原因）、EOA、已釘選部署、環境就緒；連錯鏈不擋（送出時才切鏈並確認 EOA） |
+| `libs/api/mandates.ts` | Gateway：`GET /mandates?owner=`、`GET /mandates/{hash}`、`POST /mandates/register`、`POST /mandates/revoke`、`POST /policies`、`GET /policies/{hash}`；額度原樣解析（剩餘可為負）；代送進度用既有的 `fetchRelayRequest` |
+| `libs/agent-service.ts`、`libs/agent-mandates.ts` | 代理服務：`prepareMandate`、`listMandates`、`retireMandate`、`setClientAutonomous`、`consent(…, { autonomous })`；客戶端清單多 `autonomous`，憑證清單多 `delegated`、`mandateHash`、`signer`；錯誤說明含 `invalid_mandate`、`too_many_prepared` |
+| `libs/mandate-flow.ts` | 不含 React 的流程（代理服務、Gateway、錢包、時間由 deps 注入）：`createMandate`（prepare → 核對 → 簽 → 登記 → 等代送確認 → 等鏡像 registered）、`submitPolicy`（版本 = Gateway 現行 + 1，404 為 1；上傳後讀回核對 policyHash）、`stopMandate`（下一版、允許清單空）、`revokeMandate`（簽 RevokeMandate → Gateway 代送，或擁有者自己送 `Vault.revokeMandate` → 等鏡像撤銷時間 → 銷毀委派金鑰；順序不能反）、`exportSignedRevoke`（簽好的撤銷存成 JSON，交給 `Backend/scripts/revoke-mandate.js`）。請求已送出、交易已確認、鏡像已同步是三個獨立步驟，逾時的同步標為「等待中」而不是失敗 |
+| `libs/mandate-view.ts` | 合併代理服務清單與 Gateway 鏡像：狀態（draft／active／paused／revoked／expired）、已用、占用（open）、剩餘（可為負，原樣）、回報 0 的占用比例（以 totalCap 為分母，達 50% 用警示色）、今日呼叫；Gateway 資料沒載入時額度是未知，不是 0 |
+| `libs/hooks/useMandates.ts` | 接線：兩個資料來源各自的載入中／空／失敗、每份委託的現行政策（讀回後以 policyHash 核對）、擁有者的 ETH 餘額（太少警示：撤銷、Exit 與爭議是自己的交易）、動作（同一時間只做一件事，簽名前一律經 `guardTypedData`） |
+| `libs/mandate-policy-form.ts` | 政策表單：預設值（單次價格與單張圈存上限不超過委託的單張上限）、逐欄檢查、白名單地址項目當供應商快速選取 |
+| `js/components/agent/` | `MandateCard`（`MandateCardView` 只依資料繪製）、`MandateForm`、`MandateItem`、`MandatePolicyForm`；`ClientsCard` 的「自主付款」開關；`AuthorizeView` 的「允許自主付款」勾選（預設關閉，只在同意時送出）；`approvals/EvidenceButton` 標示委託簽發的憑證（證據 v2） |
+| `libs/agent-evidence-hash.ts`、`libs/agent-evidence-store.ts` | 證據包 v2（`settle402-agent-evidence-v2`）：v1 的欄位加 `mandate` 與 `signer`，同樣 JCS 加 keccak256；本機保存、合併與匯出與 v1 並存 |
+
+撤銷與停用的退路：緊急停用只簽下一版政策（不需要 gas）；撤銷可由 Gateway 代送，或擁有者自己送（要有 ETH），或匯出簽好的撤銷交給任何人用 `revoke-mandate.js` 送出。撤銷前已簽發、仍在期限內的憑證之後仍可能結算（卡片與對話框各有一行說明）。
+
+測試：`libs/__tests__/mandate.test.mjs`（與後端、Solidity 共用的固定雜湊；不經過 hashTypedData 的手算）、`agent-policy.test.mjs`（`Backend/test/fixtures/agent-policy-vectors.json` 的全部案例）、`mandate-typed-data-guard.test.mjs`、`mandate-flow.test.mjs`（以假的代理服務、Gateway 與錢包跑完整遍）、`mandate-view.test.mjs`、`mandate-policy-form.test.mjs`、`agent-evidence-v2.test.mjs`（依規格 §15.2 手寫的雜湊，加上 `Backend/agent-service/test/fixtures/agent-evidence-v2-vectors.json` 的共用向量）。這些是單元與 mock 測試，不是與真實 Gateway、代理服務與錢包的整合驗收。
 
 ## 唯讀檢視
 

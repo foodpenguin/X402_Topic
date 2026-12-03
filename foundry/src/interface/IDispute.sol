@@ -80,8 +80,11 @@ interface IDispute {
         address indexed reporter
     );
 
-    /// @notice 雙簽補償已付給使用者（slashEquivocation 時順便付，或之後以 claimEquivocationCompensation 領取）
+    /// @notice 雙簽補償已付給使用者（slashEquivocation 時順便付、該憑證的爭議結案時一併付，或之後以 claimEquivocationCompensation 領取）
     event EquivocationCompensated(bytes32 indexed macaroonId, address indexed provider, address indexed user, uint256 amount);
+    /// @notice 雙簽補償的質押部分延後（供應商有進行中的爭議，或最後一筆結算的爭議窗口未過）。
+    ///         條件成立後任何人可呼叫 claimEquivocationCompensation；在那之前供應商不能解除質押
+    event StakeCompensationDeferred(bytes32 indexed macaroonId, address indexed provider);
 
     event EvidencePeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
 
@@ -156,6 +159,9 @@ interface IDispute {
     function getDispute(bytes32 disputeId) external view returns (DisputeInfo memory);
     function getMacaroonDispute(bytes32 macaroonId) external view returns (bool hasDispute, bytes32 disputeId);
     function getProviderActiveDisputeCount(address provider) external view returns (uint256);
+    /// @notice 質押補償延後中的筆數；不為 0 時 Registry.completeUnstake 會 revert
+    function getDeferredStakeCompensationCount(address provider) external view returns (uint256);
+    function isStakeCompensationDeferred(bytes32 macaroonId) external view returns (bool);
     function getEvidencePeriod() external view returns (uint256);
     function getDisputeWindow() external pure returns (uint256);
     function getArbitrationPeriod() external pure returns (uint256);

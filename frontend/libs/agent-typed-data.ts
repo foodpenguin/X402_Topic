@@ -17,6 +17,8 @@
  */
 import { isAddress, keccak256, stringToBytes, type Hex } from 'viem'
 import type { PinnedDeployment } from './config'
+import { AGENT_POLICY_TYPES, POLICY_DOMAIN_NAME, POLICY_DOMAIN_VERSION } from './agent-policy'
+import { REVOKE_MANDATE_TYPES, SPENDING_MANDATE_TYPES } from './mandate'
 import { AUTH_QUERY_TYPES, RECEIVE_WITH_AUTHORIZATION_TYPES, WITHDRAW_REQUEST_TYPES, x402Domain } from './protocol'
 
 type Address = `0x${string}`
@@ -362,7 +364,16 @@ export const ALLOWED_TYPED_DATA = {
   AuthQuery: { fields: AUTH_QUERY_TYPES.AuthQuery, domain: 'x402' },
   WithdrawRequest: { fields: WITHDRAW_REQUEST_TYPES.WithdrawRequest, domain: 'x402' },
   ReceiveWithAuthorization: { fields: RECEIVE_WITH_AUTHORIZATION_TYPES.ReceiveWithAuthorization, domain: 'usdc' },
+  // 支出委託（AGENT_MANDATE_PLAN_2026-12 第 3、5.3 節）：只在擁有者的外部錢包簽，內容一律由主控台自己組出，不採用代理服務提供的 typed data
+  //   SpendingMandate、RevokeMandate  domain A（X402）；RevokeMandate 的 types 另含巢狀的 SpendingMandate（欄位必須與規格相同）
+  //   AgentPolicy                     domain「Settle402 Agent」（綁定部署鏈與 Vault）
+  // DelegateAcceptance 是委派金鑰簽的，主控台不簽它，所以不在白名單內。
+  SpendingMandate: { fields: SPENDING_MANDATE_TYPES.SpendingMandate, domain: 'x402' },
+  RevokeMandate: { fields: REVOKE_MANDATE_TYPES.RevokeMandate, domain: 'x402', nested: { SpendingMandate: REVOKE_MANDATE_TYPES.SpendingMandate } },
+  AgentPolicy: { fields: AGENT_POLICY_TYPES.AgentPolicy, domain: 'agent' },
 } as const
+
+type FieldDef = { name: string; type: string }
 
 export type AllowedPrimaryType = keyof typeof ALLOWED_TYPED_DATA
 
@@ -408,17 +419,25 @@ export function assertAllowedTypedData<T extends { domain?: unknown; types?: unk
 
   const types = td.types
   if (!types || typeof types !== 'object') return reject('malformed', explain("簽名請求缺少型別定義。"))
+  // 巢狀型別：只有規格明列的（RevokeMandate 的 SpendingMandate）可以出現，而且欄位必須與規格相同
+  const nested = (spec as { nested?: Record<string, readonly FieldDef[]> }).nested ?? {}
   for (const key of Object.keys(types)) {
-    // EIP712Domain 由錢包依 domain 補上；其他型別（巢狀結構）一律不允許
-    if (key !== primaryType && key !== 'EIP712Domain') return reject('extra_type', explain("簽名請求夾帶了不允許的型別 {0}。", key))
+    // EIP712Domain 由錢包依 domain 補上；其他型別一律不允許
+    if (key !== primaryType && key !== 'EIP712Domain' && !Object.prototype.hasOwnProperty.call(nested, key)) {
+      return reject('extra_type', explain("簽名請求夾帶了不允許的型別 {0}。", key))
+    }
   }
-  const fields = (types as Record<string, unknown>)[primaryType]
-  const canonical = spec.fields as readonly { name: string; type: string }[]
-  const same =
+  const sameFields = (fields: unknown, canonical: readonly FieldDef[]): boolean =>
     Array.isArray(fields) &&
     fields.length === canonical.length &&
     fields.every((f, i) => f && typeof f === 'object' && f.name === canonical[i].name && f.type === canonical[i].type)
-  if (!same) return reject('fields_mismatch', explain("{0} 的欄位定義與規格不同。", primaryType))
+  if (!sameFields((types as Record<string, unknown>)[primaryType], spec.fields as readonly FieldDef[])) {
+    return reject('fields_mismatch', explain("{0} 的欄位定義與規格不同。", primaryType))
+  }
+  // 規格要求的巢狀型別必須存在（缺少時錢包無法編碼，也不能讓內容少一段）
+  for (const [name, canonical] of Object.entries(nested)) {
+    if (!sameFields((types as Record<string, unknown>)[name], canonical)) return reject('fields_mismatch', explain("{0} 的欄位定義與規格不同。", name))
+  }
 
   const domain = td.domain as Record<string, unknown> | undefined
   if (!domain || typeof domain !== 'object') return reject('malformed', explain("簽名請求缺少 domain。"))
@@ -429,11 +448,17 @@ export function assertAllowedTypedData<T extends { domain?: unknown; types?: unk
   if (spec.domain === 'x402' && (domain.name !== 'X402' || domain.version !== '1')) {
     return reject('domain_mismatch', explain("{0} 必須使用 X402 domain。", primaryType))
   }
-  if (spec.domain === 'usdc' && domain.name === 'X402') return reject('domain_mismatch', explain("{0} 必須使用 USDC 的 domain。", primaryType))
+  if (spec.domain === 'agent' && (domain.name !== POLICY_DOMAIN_NAME || domain.version !== POLICY_DOMAIN_VERSION)) {
+    return reject('domain_mismatch', explain("{0} 必須使用 Settle402 Agent domain。", primaryType))
+  }
+  if (spec.domain === 'usdc' && (domain.name === 'X402' || domain.name === POLICY_DOMAIN_NAME)) {
+    return reject('domain_mismatch', explain("{0} 必須使用 USDC 的 domain。", primaryType))
+  }
   if (expect.chainId !== undefined && domain.chainId !== expect.chainId) {
     return reject('domain_mismatch', explain("簽名請求的 chainId（{0}）不是部署鏈（{1}）。", domain.chainId, expect.chainId))
   }
-  const pinned = spec.domain === 'x402' ? expect.vault : expect.usdc
+  // X402 與 Settle402 Agent 的 domain 都綁定 Vault；USDC 的 domain 綁定 USDC
+  const pinned = spec.domain === 'usdc' ? expect.usdc : expect.vault
   if (pinned !== undefined && domain.verifyingContract.toLowerCase() !== pinned.toLowerCase()) {
     return reject('domain_mismatch', explain("簽名請求的 verifyingContract（{0}）不是預期的合約（{1}）。", domain.verifyingContract, pinned))
   }

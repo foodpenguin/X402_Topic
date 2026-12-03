@@ -29,6 +29,10 @@
 //               SessionKey 授權與 EIP-3009，代理以 adoptSession()／buildExact()／submitExact() 匯入，之後只用
 //               會話金鑰簽 Voucher。沒有 signer 時，任何需要擁有者簽名的路徑都拋 signer_required，不會送出付款。
 //               代管模式建議固定：call(..., { allowNewSession: false })、policy.exact.enabled=false、policy.topUp.mode="none"。
+//   委託模式    傳入 delegate: { signer, mandateHash }（支出委託，AGENT_MANDATE_PLAN_2026-12 §5.4）：沒有擁有者的 signer，
+//               只有一把已在 Vault 登記的委派金鑰。它**只**用來簽開新會話時的 LockAuthorization（user 必須是 payer）與 SessionKey；
+//               payExact、補充餘額（Gasless、Zap）一律仍要擁有者的 signer，沒有就拋 signer_required，委派金鑰永遠不會被這些路徑取用。
+//               只對宣告 extra.delegatedSigners 的供應商開委託憑證；被拒原因是簽名不符時不自動重開。
 
 "use strict";
 
@@ -42,6 +46,11 @@ const { MemorySessionStore, foldEvidence, DEFAULT_CLIENT } = require("./store");
 
 const H = t.HEADERS;
 const coder = ethers.AbiCoder.defaultAbiCoder();
+
+// 供應商以這些原因拒絕委派簽名的憑證時，代表它不接受委派簽名（沒有宣告支援、驗不過簽名者、會話授權不是同一把金鑰簽的）：
+// 重開一張同樣由委派金鑰簽的憑證只會再被拒，還白白占用委託的額度，所以不自動重開（AGENT_MANDATE_PLAN §5.4）
+const DELEGATION_REFUSED_REASONS = new Set(["invalid_user_signature", "session_not_signed_by_payer"]);
+const DELEGATION_REFUSED_SECONDS = 3600; // 被拒之後，這個行程多久內不再對同一個供應商開委託憑證
 
 const REGISTRY_ABI = [
   "function getProvider(address provider) view returns (tuple(string endpointUrl, bytes pubKey, address stakeToken, uint256 stakeAmount, bool isActive, string openapiURI, uint256 registeredAt, uint256 cooldownEnd))",
@@ -143,6 +152,10 @@ class Agent {
    * @param {string} [o.payer]                   付款人（擁有者）的地址；沒有 wallet 時必填
    * @param {import('ethers').Provider} [o.provider]  唯讀的 RPC（讀 Registry、Vault、USDC）；省略時用 wallet.provider
    * @param {import('ethers').Signer} [o.signer] 擁有者的簽名者（可選）。沒有時所有需要擁有者簽名的路徑都拋 signer_required
+   * @param {{signer: import('ethers').Signer, mandateHash: string}} [o.delegate]
+   *        委派簽名者（支出委託）：已在 Vault 登記的委派金鑰與它的委託編號（mandateHash）。**只**用於開新會話的 LockAuthorization
+   *        （user 必須是 payer）與 SessionKey；有擁有者的 signer 時優先用擁有者的。地址必須不同於 payer。
+   *        payExact、補充餘額仍需要擁有者的 signer，不會用到它
    * @param {string} [o.clientId]                預設的客戶端識別（代管模式每個請求的客戶端不同，改在每次呼叫傳 clientId）；預設 "default"
    * @param {object} [o.store]                   會話與證據的 store（介面見 store.js）；預設記憶體
    * @param {string} o.gatewayUrl                Gateway 的 API 位址（含 /v1）
@@ -169,6 +182,17 @@ class Agent {
     if (!payer) throw new AgentError("BAD_CONFIG", "payer (or a wallet / signer) is required");
     if (own && ethers.getAddress(own) !== payer) throw new AgentError("BAD_CONFIG", "the signer is not the payer");
     this.address = payer;
+    // 委派簽名者（支出委託）：獨立於 this.signer，只在 _requireSessionSigner 取用，_requireSigner 永遠看不到它
+    this.delegate = null;
+    this._delegateSigner = null;
+    this._delegationRefused = new Map(); // clientId\n供應商 → 被拒的時間（秒）
+    if (o.delegate) {
+      const d = o.delegate;
+      if (!d.signer || typeof d.signer.signTypedData !== "function") throw new AgentError("BAD_CONFIG", "delegate.signer must be a signer that can sign typed data");
+      if (!t.isBytes32(d.mandateHash)) throw new AgentError("BAD_CONFIG", "delegate.mandateHash must be a bytes32 hex string");
+      if (d.signer.address && ethers.getAddress(d.signer.address) === payer) throw new AgentError("BAD_CONFIG", "the delegate signer must differ from the payer");
+      this.delegate = { signer: d.signer, mandateHash: d.mandateHash.toLowerCase() };
+    }
     this.clientId = o.clientId || DEFAULT_CLIENT;
     this.store = o.store || new MemorySessionStore();
     this.gatewayUrl = o.gatewayUrl.replace(/\/$/, "");
@@ -210,6 +234,78 @@ class Agent {
       this._signerChecked = true;
     }
     return this.signer;
+  }
+
+  /**
+   * 開新會話（LockAuthorization 與 SessionKey）用的簽名者：有擁有者的 signer 就用它，否則用委派簽名者（支出委託）。
+   * 兩者都沒有就停止（signer_required），不會送出任何付款。
+   * 委派簽名者包了一層：只簽 LockAuthorization（user 必須是 payer）與 SessionKey，其他型別一律拋 DELEGATE_SCOPE。
+   * 只有開新會話走這裡；payExact、補充餘額仍走 _requireSigner，所以委派簽名者永遠不會簽出擁有者的 EIP-3009 或入金授權。
+   * @returns {Promise<{signer: object, delegated: boolean, address: string}>}
+   */
+  async _requireSessionSigner(what) {
+    if (this.signer) return { signer: await this._requireSigner(what), delegated: false, address: this.address };
+    if (!this.delegate) throw new AgentError("signer_required", `${what} needs the owner's signature, and this agent has no signer`, { action: what });
+    if (!this._delegateSigner) {
+      const raw = this.delegate.signer;
+      const address = ethers.getAddress(await raw.getAddress());
+      if (address === this.address) throw new AgentError("BAD_CONFIG", "the delegate signer must differ from the payer");
+      this._delegateSigner = this._scopeDelegateSigner(raw, address);
+    }
+    return { signer: this._delegateSigner, delegated: true, address: this._delegateSigner.address };
+  }
+
+  /** 把委派簽名者限縮成只能簽兩種 typed data（見 _requireSessionSigner） */
+  _scopeDelegateSigner(raw, address) {
+    const agent = this;
+    const deny = (why) => new AgentError("DELEGATE_SCOPE", `the delegate signer only signs LockAuthorization (user = payer) and SessionKey: ${why}`);
+    return Object.freeze({
+      address,
+      getAddress: async () => address,
+      async signTypedData(domain, types, value) {
+        const names = Object.keys(types || {});
+        if (names.length !== 1) throw deny("unexpected type set");
+        const want = t.domain(agent.ctx.chainId, agent.ctx.vault);
+        const same =
+          domain && domain.name === want.name && domain.version === want.version && Number(domain.chainId) === want.chainId && ethers.isAddress(domain.verifyingContract) && ethers.getAddress(domain.verifyingContract) === want.verifyingContract;
+        if (!same) throw deny("wrong domain");
+        if (names[0] === "LockAuthorization") {
+          if (JSON.stringify(types) !== JSON.stringify(t.LOCK_AUTHORIZATION_TYPES)) throw deny("LockAuthorization has an unexpected shape");
+          if (!value || !ethers.isAddress(value.user) || ethers.getAddress(value.user) !== agent.address) throw deny("LockAuthorization.user must be the payer");
+        } else if (names[0] === "SessionKey") {
+          if (JSON.stringify(types) !== JSON.stringify(t.SESSION_KEY_TYPES)) throw deny("SessionKey has an unexpected shape");
+        } else {
+          throw deny(names[0]);
+        }
+        return raw.signTypedData(domain, types, value);
+      },
+    });
+  }
+
+  /**
+   * 這張會話的憑證是不是委派簽名的。有 delegated 欄位就用它；store 沒有保存這個欄位時（例如資料庫版本的欄位表沒有它），
+   * 退而由憑證本身的簽名還原簽名者判斷（簽名者不是 auth.user 就是委派簽名）。判斷不出來時當成不是（維持原本的行為）。
+   */
+  _sessionDelegated(s) {
+    if (s.delegated !== undefined && s.delegated !== null) return !!s.delegated;
+    try {
+      const p = s.payment.payload;
+      const auth = t.normalizeLockAuth(p.authorization);
+      const digest = ethers.TypedDataEncoder.hash(t.domain(this.ctx.chainId, this.ctx.vault), t.LOCK_AUTHORIZATION_TYPES, auth);
+      return ethers.recoverAddress(digest, t.normalizeSignature(p.signature)) !== auth.user;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 這個供應商近期以簽名不符拒絕過委派簽名的憑證：不再對它開委託憑證（避免每次呼叫都占用一次額度） */
+  _delegationRefusedFor(clientId, providerAddress) {
+    const k = `${clientId}\n${providerAddress}`;
+    const at = this._delegationRefused.get(k);
+    if (at === undefined) return false;
+    if (this.now() - at < DELEGATION_REFUSED_SECONDS) return true;
+    this._delegationRefused.delete(k);
+    return false;
   }
 
   _emit(step, detail = {}) {
@@ -510,14 +606,21 @@ class Agent {
   }
 
   async _openSession(provider, url, method, maxPrice, clientId = this.clientId) {
-    // 開新會話要擁有者簽圈存授權與會話授權：沒有 signer 就在探測之前停止（不佔頻率名額、不碰 Gateway）
-    const signer = await this._requireSigner("opening a new session");
+    // 開新會話要擁有者（或委派金鑰）簽圈存授權與會話授權：都沒有就在探測之前停止（不佔頻率名額、不碰 Gateway）
+    const { signer, delegated, address: signerAddress } = await this._requireSessionSigner("opening a new session");
+    if (delegated && this._delegationRefusedFor(clientId, provider.address)) {
+      throw new AgentError("DELEGATION_REFUSED", "this provider recently rejected a delegated signature; not opening another delegated credential with it", { provider: provider.address });
+    }
     // 開新會話會圈存一筆額度（可能還會補充餘額）：限制頻率，轉送者反覆回 402 也不會一直開下去
     const rateKey = `${clientId}\n${provider.address}`;
     const recent = (this._opens.get(rateKey) || []).filter((t0) => Date.now() - t0 < 60000);
     if (recent.length >= this.policy.maxSessionsPerMinute) throw new AgentError("SESSION_RATE_LIMIT", "too many new sessions with this provider in the last minute");
     // 探測之後才計入：探測失敗（例如供應商只接受 exact、價格超過政策）沒有開會話，不佔名額
     const { price, accepted, resource } = await this._probe(provider, url, method);
+    // 委派簽名的憑證只給有宣告支援的供應商（決定 5）：沒宣告就停在簽發之前，不佔頻率名額、不占用委託的額度
+    if (delegated && accepted.extra?.delegatedSigners !== true) {
+      throw new AgentError("DELEGATION_NOT_SUPPORTED", "the provider did not declare delegatedSigners; a delegated credential would be rejected", { provider: provider.address });
+    }
     recent.push(Date.now());
     this._opens.set(rateKey, recent);
     // 呼叫端這一次願意付的上限（選填）：價格以這次探測的為準，所以要在這裡核對，不能只信呼叫前的詢價
@@ -569,6 +672,7 @@ class Agent {
       cumulative: 0n,
       receipts: [],
       broken: null,
+      ...(delegated ? { delegated: true, signerAddress, mandateHash: this.delegate.mandateHash } : {}),
     };
     await this._register(s, clientId);
     this._emit("credential", { provider: provider.address, macaroonId: s.uuid, maxCap: cap.toString(), expiresAt: s.expiresAt, sessionKey: sessionWallet.address });
@@ -602,6 +706,8 @@ class Agent {
           expiresAt: s.expiresAt,
           sessionKey: s.sessionWallet.address,
           adopted: !!extra.adopted,
+          // 委派簽名（支出委託）的憑證：證據包 v2 需要知道簽名者與委託編號（AGENT_MANDATE_PLAN §5.4）；其他憑證的 meta 不變
+          ...(s.delegated ? { delegated: true, signer: s.signerAddress, mandateHash: s.mandateHash ?? null } : {}),
         },
         grant: s.grant,
       });
@@ -706,10 +812,12 @@ class Agent {
    * 之後 call() 走與自己開的會話相同的路徑：以 sessionSigner 簽 Voucher、核對票根。
    *
    * 驗證（任何一項不符都拋 AgentError，不建立會話）：
-   *   - 憑證：以 sdk/common/credential.js 驗證；付款人必須是這個代理的 payer、收款人是這個供應商、鏈與 Vault 相符、
+   *   - 憑證：以 sdk/common/credential.js 驗證；付款人（auth.user）必須是這個代理的 payer、收款人是這個供應商、鏈與 Vault 相符、
    *     USDC 相符、未過期；有 RPC 時另讀鏈確認附署者有效且尚未結算（checkOnChain: false 可略過）。
-   *   - SessionKey 授權：簽名者必須是付款人、macaroonId 與憑證相同、授權的會話金鑰就是 sessionSigner、
-   *     授權的期限不得晚於憑證的期限。
+   *     簽名者預設必須是付款人本人；建構時設定了 delegate（支出委託）才接受委派簽名，此時簽名者必須是那把委派金鑰、
+   *     供應商必須宣告 extra.delegatedSigners，有 RPC 時另讀鏈確認委託可用（輔助判斷，不是保證）。
+   *   - SessionKey 授權：簽名者必須等於憑證的簽名者（擁有者本人簽的憑證由付款人簽；委派簽的憑證由同一把委派金鑰簽）、
+   *     macaroonId 與憑證相同、授權的會話金鑰就是 sessionSigner、授權的期限不得晚於憑證的期限。
    *   - 同一張憑證（macaroonId）不能匯入兩次：它的序號已經用過，重來會讓 Voucher 重放。
    * 這個客戶端對這個供應商原本使用的會話被取代（金鑰丟棄、證據保留）。
    *
@@ -726,7 +834,8 @@ class Agent {
    * @param {object} [o.resource]     x402 的 resource
    * @param {string} [o.clientId]     這張憑證屬於哪個客戶端；預設是建構時的 clientId
    * @param {boolean} [o.checkOnChain=true]
-   * @returns {Promise<{macaroonId:string, macaroonIdHash:string, provider:string, clientId:string, price:bigint, maxCap:bigint, expiresAt:number, sessionKey:string}>}
+   * @returns {Promise<{macaroonId:string, macaroonIdHash:string, provider:string, clientId:string, price:bigint, maxCap:bigint, expiresAt:number, sessionKey:string, payer:string, signer:string, delegated:boolean}>}
+   *          payer 是憑證的 auth.user；signer 是憑證的簽名者（擁有者本人簽時等於 payer，委派簽名時是委派金鑰）
    */
   async adoptSession(provider, o = {}) {
     await this.init();
@@ -742,10 +851,15 @@ class Agent {
     const payment = { ...pp, accepted: { ...accepted }, ...(o.resource ? { resource: o.resource } : {}) };
     const now = this.now();
 
-    // 憑證
-    const v = credential.verifyPaymentPayload(payment, { provider: addr, chainId: this.ctx.chainId, vault: this.ctx.vault, asset: this.usdc, now });
+    // 憑證。有設定委派簽名者（支出委託）時才接受委派簽名，而且簽名者必須就是它；否則簽名者必須是擁有者本人（原本的行為）
+    const v = credential.verifyPaymentPayload(payment, { provider: addr, chainId: this.ctx.chainId, vault: this.ctx.vault, asset: this.usdc, now, delegation: this.delegate ? "allow" : "reject" });
     if (!v.ok) throw bad("CREDENTIAL_INVALID", v.reason);
     if (v.payer !== this.address) throw bad("CREDENTIAL_INVALID", "wrong_payer");
+    if (v.delegated) {
+      const want = ethers.getAddress(await this.delegate.signer.getAddress());
+      if (v.signer !== want) throw bad("CREDENTIAL_INVALID", "wrong_delegate_signer");
+      if (!accepted.extra || accepted.extra.delegatedSigners !== true) throw bad("CREDENTIAL_INVALID", "provider_did_not_declare_delegated_signers");
+    }
     if (!accepted.extra || !accepted.extra.vault) throw bad("CREDENTIAL_INVALID", "wrong_vault");
     if (o.maxCap !== undefined && o.maxCap !== null && BigInt(o.maxCap) !== v.maxCap) throw bad("CREDENTIAL_MISMATCH", "maxCap differs from the credential");
     if (o.expiresAt !== undefined && o.expiresAt !== null && Number(o.expiresAt) !== v.expiresAt) throw bad("CREDENTIAL_MISMATCH", "expiresAt differs from the credential");
@@ -766,7 +880,8 @@ class Agent {
     // SessionKey 授權
     const sk = o.sessionSigner;
     if (!sk || typeof sk.signTypedData !== "function" || !ethers.isAddress(sk.address)) throw bad("SESSION_KEY_INVALID", "sessionSigner must be a wallet that can sign typed data");
-    const g = session.verifySessionKey(this.ctx, o.grant, { payer: this.address, macaroonId: v.macaroonId, now });
+    // 會話授權的簽名者必須等於憑證的簽名者（擁有者本人簽的憑證由擁有者簽，委派簽的憑證由同一把委派金鑰簽，規格 §15）
+    const g = session.verifySessionKey(this.ctx, o.grant, { signer: v.signer, macaroonId: v.macaroonId, now });
     if (!g.ok) throw bad("SESSION_KEY_INVALID", g.reason);
     if (g.sessionKey !== ethers.getAddress(sk.address)) throw bad("SESSION_KEY_INVALID", "session_key_mismatch");
     if (g.expiresAt > v.expiresAt) throw bad("SESSION_KEY_INVALID", "session_outlives_credential");
@@ -786,13 +901,13 @@ class Agent {
         if (!resume) throw bad("SESSION_EXISTS", "this credential was already adopted");
       }
       if (this.rpc && o.checkOnChain !== false) {
-        const c = await credential.checkOnChain(this.rpc, this.ctx.vault, { attester: v.attester, macaroonId: v.macaroonId });
+        const c = await credential.checkOnChain(this.rpc, this.ctx.vault, { attester: v.attester, macaroonId: v.macaroonId, delegated: v.delegated, signer: v.signer, authorization: v.authorization });
         if (!c.ok) throw bad("CREDENTIAL_INVALID", c.reason);
       }
       if (resume) {
         await this._registerRest(resume.session, clientId, { adopted: true }, { skipEvidence: resume.hasSessionEvidence });
         this._emit("credential", { provider: addr, macaroonId: resume.session.uuid, maxCap: resume.session.maxCap.toString(), expiresAt, sessionKey: sk.address, adopted: true, resumed: true });
-        return { macaroonId: resume.session.uuid, macaroonIdHash: resume.session.macaroonId, provider: addr, clientId, price, maxCap: resume.session.maxCap, expiresAt, sessionKey: ethers.getAddress(sk.address) };
+        return { macaroonId: resume.session.uuid, macaroonIdHash: resume.session.macaroonId, provider: addr, clientId, price, maxCap: resume.session.maxCap, expiresAt, sessionKey: ethers.getAddress(sk.address), payer: v.payer, signer: v.signer, delegated: v.delegated };
       }
       const s = {
         provider: { ...p, address: addr },
@@ -809,10 +924,11 @@ class Agent {
         receipts: [],
         broken: null,
         adopted: true,
+        ...(v.delegated ? { delegated: true, signerAddress: v.signer, mandateHash: this.delegate.mandateHash } : {}),
       };
       await this._register(s, clientId, { adopted: true });
       this._emit("credential", { provider: addr, macaroonId: s.uuid, maxCap: s.maxCap.toString(), expiresAt, sessionKey: sk.address, adopted: true });
-      return { macaroonId: s.uuid, macaroonIdHash: s.macaroonId, provider: addr, clientId, price, maxCap: s.maxCap, expiresAt, sessionKey: ethers.getAddress(sk.address) };
+      return { macaroonId: s.uuid, macaroonIdHash: s.macaroonId, provider: addr, clientId, price, maxCap: s.maxCap, expiresAt, sessionKey: ethers.getAddress(sk.address), payer: v.payer, signer: v.signer, delegated: v.delegated };
     }));
   }
 
@@ -991,7 +1107,10 @@ class Agent {
       await this.store.clearCurrent(clientId, provider.address, id);
       await this._retire(id, `rejected: ${reason}`);
       this._emit("session_rejected", { provider: provider.address, reason });
-      if (canRetryRejected) return { retry: true, rejected: true };
+      // 委派簽名的憑證被以簽名不符拒絕：不自動重開（同樣的委派簽名只會再被拒），記下這個供應商，回報錯誤
+      const refusedDelegation = this._sessionDelegated(s) && DELEGATION_REFUSED_REASONS.has(reason);
+      if (refusedDelegation) this._delegationRefused.set(`${clientId}\n${provider.address}`, this.now());
+      if (canRetryRejected && !refusedDelegation) return { retry: true, rejected: true };
       throw new AgentError("PAYMENT_REJECTED", `the provider rejected the payment: ${reason}`, { reason });
     }
 

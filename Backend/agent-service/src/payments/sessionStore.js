@@ -122,6 +122,10 @@ function createSessionStore({ payRepo, keyring, locks, ctx = null, now = () => n
         broken: s.broken ?? null,
         blobCipher,
         now: now(),
+        // 委託模式（委派金鑰簽的憑證）：只在建立時寫入，repo 更新既有列時忽略。SDK 在會話物件上放 delegated、signerAddress、mandateHash
+        delegated: !!s.delegated,
+        signerAddress: s.delegated && s.signerAddress ? String(s.signerAddress).toLowerCase() : null,
+        mandateHash: s.delegated && s.mandateHash ? String(s.mandateHash).toLowerCase() : null,
       });
     },
 

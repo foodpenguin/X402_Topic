@@ -8,6 +8,8 @@ const fs = require("fs");
 const path = require("path");
 const { ethers } = require("ethers");
 const generated = require("./abis.generated.json");
+// 支出委託的原因碼名稱（11～16）在 sdk/common/mandate.js 只定義一份，這裡併入同一張表（AGENT_MANDATE_PLAN 第 4.2 節）
+const { MANDATE_REASON_NAMES } = require("../../sdk/common/mandate");
 
 /** ABI 檔的版本：abis.generated.json 內容（LF 換行）的 keccak256。部署腳本寫入 manifest，啟動時核對（FIX_PLAN CP-8） */
 const ABI_VERSION = ethers.keccak256(
@@ -31,6 +33,8 @@ const SETTLEMENT_REJECT_REASON = {
   8: "DEADLINE_PASSED",
   9: "INVALID_SETTLEMENT_ATTESTATION",
   10: "INSUFFICIENT_BALANCE",
+  // 委派金鑰簽的憑證（支出委託）：11、12、14、15、16 是永久原因，13 是暫時原因（區塊時間追上 validAfter 就會成立）
+  ...MANDATE_REASON_NAMES,
 };
 
 // OpenZeppelin 基底合約的事件（治理可見性，TASK-SC-08）

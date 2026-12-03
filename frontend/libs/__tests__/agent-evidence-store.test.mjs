@@ -104,12 +104,12 @@ test('evidenceEntryCount：憑證、授權、Voucher、Receipt、無效 Receipt 
   assert.equal(evidenceEntryCount({}), 0)
 })
 
-test('checkEvidence：版本與編號都對才收；編號可以是 UUID 或雜湊，大小寫不拘', () => {
+test('checkEvidence：版本（v1 或 v2）與編號都對才收；編號可以是 UUID 或雜湊，大小寫不拘', () => {
   const ev = evidence(ID_A)
   assert.equal(checkEvidence(ev, ID_A), ev)
   assert.equal(checkEvidence(ev, ID_A.toUpperCase()), ev)
   assert.equal(checkEvidence(ev, ev.macaroonIdHash), ev)
-  for (const bad of [null, [], 'x', { ...ev, version: 'settle402-agent-evidence-v2' }, { ...ev, version: undefined }, evidence(ID_B)]) {
+  for (const bad of [null, [], 'x', { ...ev, version: 'settle402-agent-evidence-v3' }, { ...ev, version: undefined }, evidence(ID_B)]) {
     assert.throws(() => checkEvidence(bad, ID_A), EvidenceFormatError)
   }
 })

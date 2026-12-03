@@ -264,16 +264,19 @@ test('checkSessionKeyGrant：別張憑證、晚於憑證期限、過期、地址
 
 // ── 簽名型別白名單 ────────────────────────────────────────────────────────────
 
-test('白名單：清單內容固定（代理付款三種加上既有頁面用到的型別）', () => {
+test('白名單：清單內容固定（代理付款三種、既有頁面用到的型別，加上支出委託的三種）', () => {
   assert.deepEqual([...ALLOWED_PRIMARY_TYPES].sort(), [
+    'AgentPolicy',
     'AuthQuery',
     'LockAuthorization',
     'ReceiveWithAuthorization',
+    'RevokeMandate',
     'SessionKey',
+    'SpendingMandate',
     'TransferWithAuthorization',
     'WithdrawRequest',
   ])
-  for (const banned of ['Permit', 'PermitSingle', 'PermitBatch', 'PermitTransferFrom', 'Order', 'Delegation', 'SafeTx', 'UsageReport']) {
+  for (const banned of ['Permit', 'PermitSingle', 'PermitBatch', 'PermitTransferFrom', 'Order', 'Delegation', 'SafeTx', 'UsageReport', 'DelegateAcceptance']) {
     assert.ok(!ALLOWED_PRIMARY_TYPES.includes(banned), banned)
   }
 })

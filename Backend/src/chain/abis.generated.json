@@ -210,6 +210,38 @@
     },
     {
       "type": "error",
+      "name": "Vault__MandateDelegateUsed",
+      "inputs": [
+        {
+          "name": "delegate",
+          "type": "address",
+          "internalType": "address"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "Vault__MandateInvalid",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "Vault__MandateRevoked",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "Vault__MandateSigInvalid",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "Vault__NonceAlreadyUsed",
       "inputs": [
         {
@@ -429,6 +461,43 @@
     },
     {
       "type": "event",
+      "name": "DelegatedSettlementApplied",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "spentAfter",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
       "name": "Deposit",
       "inputs": [
         {
@@ -589,6 +658,92 @@
       "inputs": [
         {
           "name": "version",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "MandateRegistered",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "delegate",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "maxPerLock",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "totalCap",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "validAfter",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        },
+        {
+          "name": "expiresAt",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        },
+        {
+          "name": "registerBy",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        },
+        {
+          "name": "salt",
+          "type": "bytes32",
+          "indexed": false,
+          "internalType": "bytes32"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "MandateRevoked",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "revokedAt",
           "type": "uint64",
           "indexed": false,
           "internalType": "uint64"
@@ -899,6 +1054,82 @@
     },
     {
       "type": "function",
+      "name": "delegatedChallengeView",
+      "inputs": [
+        {
+          "name": "auth",
+          "type": "tuple",
+          "internalType": "struct X402Types.LockAuthorization",
+          "components": [
+            {
+              "name": "user",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "provider",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "macaroonId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "maxCap",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "nonce",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "name": "userSig",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "reason",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "exhausted",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "revokedBeyondBound",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "deposit",
       "inputs": [
         {
@@ -1152,12 +1383,115 @@
     },
     {
       "type": "function",
+      "name": "getDelegateMandate",
+      "inputs": [
+        {
+          "name": "delegate",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "getLastSettledAt",
       "inputs": [
         {
           "name": "provider",
           "type": "address",
           "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getMandate",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct IVault.MandateRecord",
+          "components": [
+            {
+              "name": "owner",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "validAfter",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "maxPerLock",
+              "type": "uint96",
+              "internalType": "uint96"
+            },
+            {
+              "name": "totalCap",
+              "type": "uint96",
+              "internalType": "uint96"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getMandateRevokedAt",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint64",
+          "internalType": "uint64"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getMandateSpent",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
         }
       ],
       "outputs": [
@@ -1437,7 +1771,44 @@
     },
     {
       "type": "function",
+      "name": "mandateReleasable",
+      "inputs": [
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "settleDeadline",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "MAX_MACAROON_TTL",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "MAX_MANDATE_DURATION",
       "inputs": [],
       "outputs": [
         {
@@ -1690,6 +2061,71 @@
     },
     {
       "type": "function",
+      "name": "registerMandate",
+      "inputs": [
+        {
+          "name": "m",
+          "type": "tuple",
+          "internalType": "struct X402Types.SpendingMandate",
+          "components": [
+            {
+              "name": "owner",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "delegate",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "maxPerLock",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "totalCap",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "validAfter",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "registerBy",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ]
+        },
+        {
+          "name": "ownerSig",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "delegateSig",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
       "name": "RELAY_CONSENT_MAX_SKEW",
       "inputs": [],
       "outputs": [
@@ -1806,12 +2242,140 @@
     },
     {
       "type": "function",
+      "name": "REVOKE_GRACE",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "revokeAttestationSigner",
       "inputs": [
         {
           "name": "signer",
           "type": "address",
           "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "revokeMandate",
+      "inputs": [
+        {
+          "name": "m",
+          "type": "tuple",
+          "internalType": "struct X402Types.SpendingMandate",
+          "components": [
+            {
+              "name": "owner",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "delegate",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "maxPerLock",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "totalCap",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "validAfter",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "registerBy",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ]
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "revokeMandateFor",
+      "inputs": [
+        {
+          "name": "m",
+          "type": "tuple",
+          "internalType": "struct X402Types.SpendingMandate",
+          "components": [
+            {
+              "name": "owner",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "delegate",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "maxPerLock",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "totalCap",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "validAfter",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "registerBy",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ]
+        },
+        {
+          "name": "ownerSig",
+          "type": "bytes",
+          "internalType": "bytes"
         }
       ],
       "outputs": [],
@@ -2248,6 +2812,17 @@
       "type": "error",
       "name": "Registry__NotRegistered",
       "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "Registry__PendingCompensation",
+      "inputs": [
+        {
+          "name": "count",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
     },
     {
       "type": "error",
@@ -3712,6 +4287,25 @@
     },
     {
       "type": "event",
+      "name": "StakeCompensationDeferred",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "provider",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
       "name": "Upgraded",
       "inputs": [
         {
@@ -3847,6 +4441,25 @@
           "name": "macaroonId",
           "type": "bytes32",
           "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getDeferredStakeCompensationCount",
+      "inputs": [
+        {
+          "name": "provider",
+          "type": "address",
+          "internalType": "address"
         }
       ],
       "outputs": [
@@ -4153,6 +4766,25 @@
           "name": "provider",
           "type": "address",
           "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "isStakeCompensationDeferred",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
         }
       ],
       "outputs": [
@@ -4651,6 +5283,22 @@
     },
     {
       "type": "error",
+      "name": "Exit__MandateRejected",
+      "inputs": [
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "reason",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ]
+    },
+    {
+      "type": "error",
       "name": "Exit__NoActiveExit",
       "inputs": [
         {
@@ -4991,6 +5639,43 @@
     },
     {
       "type": "event",
+      "name": "MandateChallengeSkipped",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "mandateHash",
+          "type": "bytes32",
+          "indexed": false,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "why",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "uint8"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
       "name": "OwnershipTransferred",
       "inputs": [
         {
@@ -5183,6 +5868,30 @@
               "internalType": "uint64"
             }
           ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getChallengeMandate",
+      "inputs": [
+        {
+          "name": "exitId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "macaroonId",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
         }
       ],
       "stateMutability": "view"

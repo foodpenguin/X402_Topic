@@ -11,6 +11,9 @@
 //   AC-6  並行呼叫由鎖（同一張憑證）排隊；送出途中當機：啟動時恢復，標為 UNKNOWN、保留證據、不重送。
 //   AC-7  每個核准的請求只在擁有者為它簽的那張憑證上執行：憑證採用到請求專屬的槽位（sessionStore.slotClientId），
 //         執行完、仍有額度的非嚴格憑證才升為家族的目前憑證（SDK 的 promoteSession）。
+//   AC-16 委託模式（規劃（二）§6、§9）：自主付款只經 agentFactory.forMandate（唯一解密委派金鑰的路徑，要出示資格憑據）；其餘路徑
+//         （forContext、pay_x402、補充餘額）永遠沒有任何簽名者；委託模式的 Agent 上 payExact 與補充餘額仍拋 signer_required。
+//         只有「擁有者在主控台把這個客戶端設為自主」才會嘗試；任何一項資格不符都退回上面的每張確認，並在結果標出 autonomous_skipped。
 //   AC-8  結果不確定就標 UNKNOWN，不標 FAILED（FAILED 會讓 Claude 再問一次、擁有者再付一次）：
 //         是否已送出以「這張憑證上的 Voucher 證據」判斷，不看會話目前的狀態（撤銷、退役都不會洗掉證據）。
 //
@@ -32,7 +35,7 @@ const { randomId } = require("../util/crypto");
 const { STATUS, ACTIVE_STATUSES, TERMINAL_STATUSES, UniqueViolation } = require("../repo/payErrors");
 const inputs = require("./inputs");
 const { createSessionStore, slotClientId } = require("./sessionStore");
-const { evidenceBundleHash, BUNDLE_VERSION } = require("./evidenceBundle");
+const { evidenceBundleHash, BUNDLE_VERSION, BUNDLE_VERSION_V2 } = require("./evidenceBundle");
 
 const TERMINAL = new Set(TERMINAL_STATUSES);
 /** 到期就自動結束的狀態（EXECUTING 不隨時間結束，由執行結果決定） */
@@ -99,6 +102,22 @@ function createPaymentsService(deps) {
   const claims = new Map();
   const ownedHere = (id) => liveRuns.has(id) || claims.has(id);
   let providersCache = null;
+  /** 支出委託的管理與資格檢查（沒有就不提供自主付款；src/payments/mandates.js） */
+  const mandates = deps.mandates || null;
+  /** 供應商以「簽名不符」拒絕過委派簽名的憑證：這個行程內一小時不再對它自主付款（SDK 的 _delegationRefused 只活在單一 Agent 實例，每個請求都是新的） */
+  const DELEGATION_REFUSED_MS = 3600_000;
+  const delegationRefused = new Map();
+  const refusalKey = (owner, providerAddr) => `${lower(owner)}|${lower(providerAddr)}`;
+  const refusedDelegation = (owner, providerAddr) => {
+    const k = refusalKey(owner, providerAddr);
+    const at = delegationRefused.get(k);
+    if (at === undefined) return false;
+    if (now().getTime() - at < DELEGATION_REFUSED_MS) return true;
+    delegationRefused.delete(k);
+    return false;
+  };
+  /** 這些 PAYMENT_REJECTED 的原因代表供應商不接受委派簽名（同 SDK 的 DELEGATION_REFUSED_REASONS） */
+  const DELEGATION_REFUSED_REASONS = new Set(["invalid_user_signature", "session_not_signed_by_payer"]);
 
   /** 暫時性的資料庫錯誤重試幾次（結局與付款後的收尾寫入用）：寫不進去會讓請求卡在 EXECUTING */
   async function retrying(fn, { tries = 4, delayMs = 150 } = {}) {
@@ -280,6 +299,18 @@ function createPaymentsService(deps) {
     const sessions = await payRepo.listSessions({ ownerAddress: lower(ctx.ownerAddress), familyId: ctx.familyId });
     const live = sessions.filter((s) => s.blobCipher && !s.deactivatedAt && !s.broken && s.expiresAt > now());
     const out = { owner_address: ctx.ownerAddress, active_credentials: live.length, committed_lock: str(live.reduce((a, s) => a + (s.maxCap - s.cumulative), 0n)) };
+    // 自主付款：只有擁有者把這個連線設為自主時才顯示委託的剩餘額度（其他連線用不到，也不需要知道）
+    if (mandates) {
+      out.autonomous = await mandates.isAutonomousClient(ctx.ownerAddress, ctx.clientId);
+      if (out.autonomous) {
+        try {
+          out.mandates = await mandates.summaryFor(ctx.ownerAddress);
+        } catch (e) {
+          out.mandates = null;
+          out.mandates_error = shortError(e);
+        }
+      }
+    }
     try {
       const b = await agent.ledger();
       out.balance = {
@@ -367,6 +398,7 @@ function createPaymentsService(deps) {
       calls: s.calls,
       expires_at: iso(s.expiresAt),
       request_id: s.requestId || undefined,
+      ...(s.delegated ? { delegated: true } : {}), // 委派金鑰簽的憑證（自主付款）
     };
   }
 
@@ -571,7 +603,9 @@ function createPaymentsService(deps) {
   }
 
   /**
-   * paid_call：這個家族對這個供應商有可用的會話就直接呼叫；否則建立待簽請求並等待（最多 approvalWaitSeconds）。
+   * paid_call：這個家族對這個供應商有可用的會話就直接呼叫；否則（擁有者開啟了自主付款、而且全部資格都通過時）以委派金鑰自主付款；
+   * 再否則建立待簽請求並等待（最多 approvalWaitSeconds）。
+   * 自主付款退回每張確認時，結果帶 autonomous_skipped（原因），讓 Claude 與擁有者看得到為什麼；沒有開啟自主的客戶端不帶這個欄位。
    * @param {{ ownerAddress, familyId, clientId }} ctx
    * @param {{ provider, path, method, body?, reason?, strict?, expectedCalls?, maxPrice? }} input  已通過 inputs 檢查
    * @param {{ signal?: AbortSignal, onTick?: Function, waitSeconds?: number }} [hooks]
@@ -579,35 +613,57 @@ function createPaymentsService(deps) {
   async function paidCall(ctx, input, hooks = {}) {
     const agent = await agentFactory.forContext(ctx);
     const provider = await resolveActiveProvider(agent, input.provider);
+    let autonomousSkipped = null;
 
     // 1. 已有可用的會話：直接呼叫。嚴格模式的憑證只給它自己的那次執行用，不走這條路（AC-3）
     const curId = await payRepo.getCurrent(ctx.familyId, provider.address);
     const curRow = curId ? await payRepo.getSession(curId) : null;
-    if (curRow && !curRow.strict && curRow.blobCipher && !curRow.deactivatedAt && !curRow.broken) {
+    // 已過期（或離到期不到 90 秒）、額度用完的會話不走這條路：SDK 也不會用它，只會丟 NEW_SESSION_NOT_ALLOWED
+    if (curRow && !curRow.strict && curRow.blobCipher && !curRow.deactivatedAt && !curRow.broken && sessionUsable(curRow)) {
       // max_price：SDK 只在開新會話時檢查 maxPrice，沿用既有會話是照這張憑證的價格扣款。
       // 所以這裡自己比：憑證的單次價格超過 Claude 這次給的上限就拒絕，不呼叫供應商、不扣款
       if (input.maxPrice !== undefined && curRow.price > input.maxPrice) {
         throw new ServiceError(422, "PRICE_ABOVE_LIMIT", `既有憑證的單次價格 ${curRow.price} 超過這次呼叫的上限 ${input.maxPrice}，沒有送出`);
       }
-      try {
-        const res = await agent.call(provider, input.path, {
-          method: input.method,
-          body: input.body,
-          allowNewSession: false,
-          maxPrice: input.maxPrice,
-          timeoutMs: pc.callTimeoutMs,
-        });
-        return renderResult(
-          { status: res.status, ok: res.ok, data: dataToText(res.data), receipt: res.receipt, session: sessionOf(res.session) },
-          null,
-        );
-      } catch (e) {
-        // 沒有可用的會話（用完、過期、被供應商拒絕）：走核准流程。其他錯誤原樣丟出
-        if (!(e instanceof AgentError && e.code === "NEW_SESSION_NOT_ALLOWED")) throw directCallError(e, agent, curRow);
+      // 委派金鑰簽的憑證（自主付款）：每次呼叫前重新確認委託與政策（緊急停用要在下一次呼叫就生效，AC-5），並保留今日名額
+      // （只有真的送出的呼叫才算一次：沒有送出就退還，見下面的 catch）
+      let gate = { ok: true };
+      if (curRow.delegated) {
+        gate = await delegatedReuseGate(ctx, curRow);
+        // client_not_autonomous 是非自主客戶端的正常狀態（擁有者關掉了旗標）：不當成「自主付款被跳過」顯示
+        if (!gate.ok && gate.reason !== "client_not_autonomous") autonomousSkipped = gate.reason;
+      }
+      if (gate.ok) {
+        const reservation = gate.reservation || null;
+        try {
+          const res = await agent.call(provider, input.path, {
+            method: input.method,
+            body: input.body,
+            allowNewSession: false,
+            maxPrice: input.maxPrice,
+            timeoutMs: pc.callTimeoutMs,
+          });
+          const out = renderResult(
+            { status: res.status, ok: res.ok, data: dataToText(res.data), receipt: res.receipt, session: sessionOf(res.session) },
+            null,
+          );
+          return curRow.delegated ? { ...out, autonomous: true, mandate: mandates.shortHash(curRow.mandateHash), mandate_remaining: gate.remaining } : out;
+        } catch (e) {
+          // 沒有送出（沒有可用會話、被 402 拒絕、送出前失敗）就退還名額；可能已送出（含結果不明）的保留
+          if (reservation && !(await mayHaveSent(e, curRow))) await reservation.release();
+          if (curRow.delegated && e instanceof AgentError && e.code === "PAYMENT_REJECTED") {
+            // 供應商以 402 拒絕（沒有計入）：不重開、不自動重試，改走每張確認
+            noteRefusal(ctx.ownerAddress, provider.address, e);
+            autonomousSkipped = "provider_rejected_delegation";
+          } else if (!(e instanceof AgentError && e.code === "NEW_SESSION_NOT_ALLOWED")) {
+            // 沒有可用的會話（用完、過期、被供應商拒絕）：走核准流程。其他錯誤原樣丟出
+            throw directCallError(e, agent, curRow);
+          }
+        }
       }
     }
 
-    // 2. 需要擁有者簽名：先探測價格（不花錢、不送內容）
+    // 2. 需要擁有者簽名（或自主付款）：先探測價格（不花錢、不送內容）
     checkQuoteRate(ctx);
     let q;
     try {
@@ -618,6 +674,13 @@ function createPaymentsService(deps) {
     }
     if (!q.withinPolicy) throw new ServiceError(422, "PRICE_ABOVE_POLICY", `單次價格 ${q.price} 超過服務的政策上限 ${pc.maxPricePerCall}`);
     if (input.maxPrice !== undefined && q.price > input.maxPrice) throw new ServiceError(422, "PRICE_ABOVE_LIMIT", `單次價格 ${q.price} 超過這次呼叫的上限 ${input.maxPrice}`);
+
+    // 2b. 自主付款（擁有者把這個客戶端設為自主、資格全部通過才會進行；任何一項不符都退回每張確認）
+    const auto = await tryAutonomous(ctx, input, provider, q);
+    if (auto.result) return auto.result;
+    if (auto.skip) autonomousSkipped = auto.skip;
+    const annotate = (out) => (autonomousSkipped ? { ...out, autonomous_skipped: autonomousSkipped } : out);
+
     const strict = input.strict !== false;
     const cap = capFor(q.price, strict, input.expectedCalls);
 
@@ -643,7 +706,193 @@ function createPaymentsService(deps) {
 
     // 4. 在同一個 POST 內等待擁有者簽名
     const waited = await waitForRequest(row, { timeoutMs: (hooks.waitSeconds ?? pc.approvalWaitSeconds) * 1000, signal: hooks.signal, onTick: hooks.onTick });
-    return outcomeOf(waited);
+    return annotate(await outcomeOf(waited));
+  }
+
+  // ---------------------------------------------------------------------------
+  // 自主付款（規劃（二）§6）
+  // ---------------------------------------------------------------------------
+
+  /** 記下供應商以簽名不符拒絕了委派簽名（之後一小時不再對它自主付款） */
+  function noteRefusal(owner, providerAddr, e) {
+    const reason = e && e.detail && e.detail.reason;
+    if (DELEGATION_REFUSED_REASONS.has(String(reason))) delegationRefused.set(refusalKey(owner, providerAddr), now().getTime());
+  }
+
+  /**
+   * 沿用委託會話之前的檢查與計次（mandates.reuseGate 加每日次數）。確定不能再用的，停用這張會話（原因記在會話上）；
+   * 只是現在無法確認（Gateway 讀不到）的，保留會話、這次不付款。
+   * @returns {Promise<{ ok: true, remaining: string|null } | { ok: false, reason: string }>}
+   */
+  async function delegatedReuseGate(ctx, row) {
+    if (!mandates) {
+      await retireSession(row.macaroonId, "mandates_unavailable").catch(() => {});
+      return { ok: false, reason: "mandates_unavailable" };
+    }
+    const gate = await mandates.reuseGate(ctx, row);
+    if (!gate.ok) {
+      if (gate.retire) await retireSession(row.macaroonId, gate.reason).catch((e) => log("error", "停用委託會話失敗", { error: shortError(e) }));
+      return { ok: false, reason: gate.reason };
+    }
+    // 保留今日名額（原子；並行的呼叫不會一起越過上限）。呼叫端在沒有送出的每一條路徑退還 reservation.release()
+    const reservation = await mandates.reserveCall(row.mandateHash, gate.maxCallsPerDay);
+    if (!reservation.ok) {
+      await retireSession(row.macaroonId, "daily_calls_exhausted").catch((e) => log("error", "停用委託會話失敗", { error: shortError(e) }));
+      return { ok: false, reason: "daily_calls_exhausted" };
+    }
+    return { ok: true, remaining: gate.remaining, reservation };
+  }
+
+  /** 這張會話（資料列）現在還能不能再送一次呼叫：與 SDK 的 _usable 同一條規則（沒壞、離到期超過 90 秒、累計加單價不超過圈存上限） */
+  function sessionUsable(row) {
+    return !row.broken && now().getTime() < row.expiresAt.getTime() - 90_000 && row.cumulative + row.price <= row.maxCap;
+  }
+
+  /**
+   * 沿用路徑的 agent.call 丟出例外後：這一次呼叫有沒有可能已經把 Voucher 送給供應商（要不要保留今日名額）。
+   *   - NEW_SESSION_NOT_ALLOWED（送出前就沒有可用會話，或被供應商 402 拒絕後不許重開）、PAYMENT_REJECTED（402，沒有計費）：沒有送出
+   *   - 其餘看這張會話的資料列：累計呼叫數增加、被標記停用（結果不明、票根無效）、或還有進行中的呼叫 → 可能已送出
+   *   - 讀不到、列不見：不能說沒送出 → 當作可能已送出（多計是安全的一邊）
+   */
+  async function mayHaveSent(e, sessionRow) {
+    if (e instanceof AgentError && (e.code === "NEW_SESSION_NOT_ALLOWED" || e.code === "PAYMENT_REJECTED")) return false;
+    try {
+      const cur = await payRepo.getSession(sessionRow.macaroonId);
+      if (!cur) return true;
+      if (cur.calls > sessionRow.calls || cur.broken) return true;
+      return !!(await payRepo.getInFlight(sessionRow.macaroonId));
+    } catch {
+      return true;
+    }
+  }
+
+  /** 自主路徑失敗（沒有送出過任何 Voucher）的原因碼：Gateway 的簽發拒絕（mandate_*、policy_*、provider_not_allowed、mandate_status_unavailable…）原樣帶出 */
+  function autonomousFailureReason(e) {
+    const code = e && e.code;
+    if (code === "GATEWAY_ERROR") {
+      const body = e.detail && e.detail.body;
+      if (body && typeof body.error === "string" && body.error) return body.error;
+      return `gateway_error_${(e.detail && e.detail.status) || "unknown"}`;
+    }
+    switch (code) {
+      case "DELEGATION_NOT_SUPPORTED":
+        return "provider_no_delegation";
+      case "DELEGATION_REFUSED":
+        return "provider_refused_delegation";
+      case "PAYMENT_REJECTED":
+        return "provider_rejected_delegation";
+      case "INSUFFICIENT_BALANCE":
+        return "insufficient_balance";
+      case "SESSION_RATE_LIMIT":
+        return "session_rate_limited";
+      case "PRICE_ABOVE_POLICY":
+        return "price_above_limit";
+      default:
+        if (e instanceof AgentError) return `autonomous_failed_${String(code).toLowerCase()}`;
+        return "gateway_unavailable"; // fetch 失敗、逾時等：還沒有任何東西送給供應商
+    }
+  }
+
+  /** 這次自主嘗試期間建立的委託會話（加上這個家族對這個供應商目前的委託會話）：用來判斷有沒有送出過 Voucher、補存憑證證據 */
+  async function attemptSessions(ctx, provider, mandateHash, since) {
+    const rows = await payRepo.listSessions({ ownerAddress: lower(ctx.ownerAddress), familyId: ctx.familyId, providerAddress: provider.address, limit: 10 });
+    const mine = rows.filter((r) => r.delegated && r.mandateHash === mandateHash && r.createdAt >= since);
+    const curId = await payRepo.getCurrent(ctx.familyId, provider.address);
+    if (curId && !mine.some((r) => r.macaroonId === curId)) {
+      const cur = await payRepo.getSession(curId);
+      if (cur && cur.delegated && cur.mandateHash === mandateHash) mine.push(cur);
+    }
+    return mine;
+  }
+
+  /** 委託憑證本身（paymentPayload）寫進證據（採用憑證的流程在 executeClaimed 寫過；自主路徑由會話物件取出）。盡力而為，已寫過不重寫 */
+  async function persistCredentialEvidence(ctx, rows) {
+    for (const r of rows) {
+      try {
+        if ((await payRepo.getEvidence(r.macaroonId)).some((e) => e.kind === "credential")) continue;
+        const store = createSessionStore({ payRepo, keyring, locks, ctx: { ownerAddress: ctx.ownerAddress, familyId: ctx.familyId }, now });
+        const s = await store.getSession(r.macaroonId);
+        if (s && s.payment) await payRepo.appendEvidence(r.macaroonId, { kind: "credential", at: Date.now(), paymentPayload: s.payment }, now());
+      } catch (e) {
+        log("error", "寫入委託憑證的證據失敗（不影響付款）", { macaroonIdHash: r.macaroonId, error: shortError(e) });
+      }
+    }
+  }
+
+  /**
+   * 自主付款：資格全部通過才以委派金鑰開新會話並呼叫（agentFactory.forMandate 是唯一解密委派金鑰的地方）。
+   * 資格不符，或 Gateway／供應商在還沒有送出任何 Voucher 之前拒絕，回傳 { skip: 原因 } 讓呼叫端退回每張確認，不重試、不重開。
+   * 已經送出 Voucher 才失敗的（結果不明或可能已計費），絕不退回每張確認（會再付一次）：照直接呼叫的做法丟出錯誤，證據已保存。
+   * @returns {Promise<{ result: object } | { skip: string|null }>}  skip 為 null：這個客戶端沒有開自主，不顯示任何欄位
+   */
+  async function tryAutonomous(ctx, input, provider, q) {
+    if (!mandates) return { skip: null };
+    if (!(await mandates.isAutonomousClient(ctx.ownerAddress, ctx.clientId))) return { skip: null };
+    const skip = (reason) => ({ skip: reason });
+    if (!q.accepted || !q.accepted.extra || q.accepted.extra.delegatedSigners !== true) return skip("provider_no_delegation");
+    if (refusedDelegation(ctx.ownerAddress, provider.address)) return skip("provider_refused_delegation");
+    // 自主憑證是可重複使用的（strict 是每張確認的概念）：圈存上限 = 單價 × 預期次數，不超過政策的門檻、委託的單張上限與服務上限
+    const callsPerSession = input.expectedCalls || pc.callsPerSession;
+    const ev = await mandates.evaluate(ctx, { provider: provider.address, price: q.price, callsPerSession });
+    if (!ev.ok) return skip(ev.reason);
+    const hash = ev.key.mandateHash;
+    // 先保留今日名額（原子；並行的呼叫不會一起越過上限）。只有真的把 Voucher 送給供應商（或可能已送出）才算一次：
+    // 其餘每一條路徑（金鑰無法使用、Gateway 簽發被拒、供應商 402 拒絕、任何例外）都在 finally 退還
+    const reservation = await mandates.reserveCall(hash, ev.policy.agent.maxCallsPerDay);
+    if (!reservation.ok) return skip("daily_calls_exhausted");
+    let counted = false;
+    try {
+      let mAgent;
+      try {
+        mAgent = await agentFactory.forMandate({ ownerAddress: ctx.ownerAddress, familyId: ctx.familyId }, ev.key, ev.token);
+      } catch (e) {
+        log("error", "委派金鑰無法使用，自主付款不進行", { mandate: hash, error: shortError(e) });
+        return skip("mandate_key_unavailable");
+      }
+      const since = now();
+      try {
+        const res = await mAgent.call(provider, input.path, {
+          method: input.method,
+          body: input.body,
+          allowNewSession: true,
+          maxPrice: input.maxPrice,
+          timeoutMs: pc.callTimeoutMs,
+          clientId: ctx.familyId,
+        });
+        counted = true; // 供應商已收到 Voucher 並回應：之後的收尾失敗不改變這一點
+        const mine = await attemptSessions(ctx, provider, hash, since);
+        await persistCredentialEvidence(ctx, mine);
+        const out = renderResult(
+          { status: res.status, ok: res.ok, data: dataToText(res.data), receipt: res.receipt, session: sessionOf(res.session) },
+          null,
+        );
+        const remaining = res.newSession ? ev.remaining - ev.cap : ev.remaining;
+        return { result: { ...out, autonomous: true, mandate: mandates.shortHash(hash), mandate_remaining: remaining.toString() } };
+      } catch (e) {
+        let mine = [];
+        let sent = false;
+        try {
+          mine = await attemptSessions(ctx, provider, hash, since);
+          for (const r of mine) {
+            const a = await assessSent(r.macaroonId);
+            if (a.state === CHARGED || a.state === "unknown") sent = true;
+          }
+        } catch {
+          sent = true; // 讀不到證據：不能說「沒有送出」，不退回每張確認
+        }
+        await persistCredentialEvidence(ctx, mine);
+        if (sent) {
+          counted = true;
+          throw directCallError(e, mAgent, { autonomous: true });
+        }
+        if (e instanceof AgentError && e.code === "PAYMENT_REJECTED") noteRefusal(ctx.ownerAddress, provider.address, e);
+        const reason = autonomousFailureReason(e);
+        log("log", "自主付款沒有進行，改走每張確認", { mandate: hash, reason, error: shortError(e) });
+        return skip(reason);
+      }
+    } finally {
+      if (!counted) await reservation.release();
+    }
   }
 
   function sessionOf(s) {
@@ -1438,7 +1687,38 @@ function createPaymentsService(deps) {
 
   async function listCredentials(owner, { limit = 100 } = {}) {
     const rows = await payRepo.listSessions({ ownerAddress: lower(owner), limit });
-    return rows.map((s) => ({ ...sessionSummary(s), key_destroyed_at: iso(s.keyDestroyedAt), deactivated_at: iso(s.deactivatedAt), client_id_hash: undefined }));
+    return rows.map((s) => ({
+      ...sessionSummary(s),
+      key_destroyed_at: iso(s.keyDestroyedAt),
+      deactivated_at: iso(s.deactivatedAt),
+      client_id_hash: undefined,
+      // 委託模式（契約 §5）：委派金鑰簽的憑證才有 mandateHash 與 signer
+      delegated: !!s.delegated,
+      mandateHash: s.delegated && s.mandateHash ? s.mandateHash : null,
+      signer: s.delegated && s.signerAddress ? ethers.getAddress(s.signerAddress) : null,
+    }));
+  }
+
+  /** v2 證據包的 mandate 欄位：Gateway 的 GET /mandates/{hash}。重算 mandateHash 與這張憑證綁定的相同才採用 */
+  async function delegatedMandateEvidence(row) {
+    const unavailable = (why) => new ServiceError(503, "mandate_evidence_unavailable", `無法取得這張委託憑證的委託資料（${why}）；請稍後再試，證據包 v2 需要擁有者與委派金鑰的簽名`);
+    if (!row.mandateHash) throw unavailable("憑證沒有記錄委託編號");
+    let m;
+    try {
+      m = await gatewayReader.getMandate(row.mandateHash, { fresh: true });
+    } catch (e) {
+      throw unavailable(shortError(e));
+    }
+    if (!m || !m.registered || !m.ownerSignature || !m.delegateSignature) throw unavailable("Gateway 還沒有這份委託的登記與簽名");
+    const fields = { owner: ethers.getAddress(m.owner), delegate: ethers.getAddress(m.delegate), maxPerLock: String(m.maxPerLock), totalCap: String(m.totalCap), validAfter: Number(m.validAfter), expiresAt: Number(m.expiresAt), registerBy: Number(m.registerBy), salt: String(m.salt).toLowerCase() };
+    if (lower(t.mandateHash(t.domain(config.chainId, config.vaultAddress), fields)) !== lower(row.mandateHash)) throw new ServiceError(502, "mandate_evidence_mismatch", "Gateway 回傳的委託欄位算出的 mandateHash 與這張憑證綁定的不同");
+    return {
+      ...fields,
+      ownerSignature: m.ownerSignature,
+      delegateSignature: m.delegateSignature,
+      registerTxHash: m.registerTxHash ?? null,
+      registerBlock: m.registerBlock === null || m.registerBlock === undefined ? null : Number(m.registerBlock),
+    };
   }
 
   /** 一張憑證的證據（JSON）：憑證本身、SessionKey 授權、全部 Voucher 與 Receipt、狀態事件。不含任何私鑰 */
@@ -1448,8 +1728,9 @@ function createPaymentsService(deps) {
     const entries = await payRepo.getEvidence(row.macaroonId);
     const f = foldEvidence(entries);
     const credential = entries.find((e) => e.kind === "credential");
+    const delegated = !!row.delegated;
     const bundle = {
-      version: BUNDLE_VERSION,
+      version: delegated ? BUNDLE_VERSION_V2 : BUNDLE_VERSION,
       generatedAt: now().toISOString(),
       note: "bundleHash 是證據包（規格 Protocol_Spec_v3 §15）依 RFC 8785（JCS）序列化後的 keccak256，只含規格列出的欄位；generatedAt、note、state、calls、cumulative、keyDestroyedAt、requestId、strict 不參與雜湊。不含任何私鑰。",
       chainId: Number(f.meta && f.meta.chainId !== undefined ? f.meta.chainId : config.chainId),
@@ -1474,6 +1755,13 @@ function createPaymentsService(deps) {
       invalidReceipts: f.invalidReceipts,
       events: f.events,
     };
+    if (delegated) {
+      // 證據包 v2（規格 §15.2）：加上委託（擁有者簽名、委派簽名、登記交易與區塊，取自 Gateway 的 Indexer 鏡像）與委派金鑰地址。
+      // 沒有這些資料的 v2 沒有意義（第三方無法驗證委派簽名代表擁有者），所以讀不到就回錯誤，不輸出殘缺的證據包
+      bundle.mandate = await delegatedMandateEvidence(row);
+      bundle.signer = lower(row.signerAddress || bundle.mandate.delegate);
+      bundle.note = "bundleHash 是證據包 v2（規格 Protocol_Spec_v3 §15.2）依 RFC 8785（JCS）序列化後的 keccak256，只含 v1 的十六個欄位加 mandate 與 signer；generatedAt、note、state、calls、cumulative、keyDestroyedAt、requestId、strict 不參與雜湊。這張憑證由委派金鑰代簽：擁有者簽 SpendingMandate、委派金鑰簽憑證與 SessionKey。不含任何私鑰。";
+    }
     bundle.bundleHash = evidenceBundleHash(bundle);
     return bundle;
   }
@@ -1506,6 +1794,22 @@ function createPaymentsService(deps) {
       }
     }
     return { sessions, requests };
+  }
+
+  /**
+   * 這份委託綁定的會話全部停用並銷毀金鑰（證據保留）：委託撤銷、到期、退役、不再符合政策。回傳這次新停用的張數。
+   * 與 deactivateFamilies 同一套做法；重複呼叫沒有副作用
+   */
+  async function retireMandateSessions(mandateHash, reason) {
+    const t0 = now();
+    let n = 0;
+    for (const id of await payRepo.deactivateMandateSessions(mandateHash, reason, t0)) {
+      await payRepo.appendEvidence(id, { kind: "event", event: "retired", reason }, t0);
+      if (await payRepo.destroySessionKey(id, t0)) await payRepo.appendEvidence(id, { kind: "event", event: "key_destroyed", reason }, t0);
+      await payRepo.clearCurrentById(id);
+      n++;
+    }
+    return n;
   }
 
   /** 對帳：還握有金鑰的會話所屬的家族若已不再 live（撤銷或到期），停用它們。撤銷的即時掛鉤失敗時的後盾 */
@@ -1554,6 +1858,14 @@ function createPaymentsService(deps) {
       }
     }
     await reconcileFamilies();
+    // 支出委託：PREPARED 已登記 → ACTIVE；撤銷、到期、沒在期限內登記 → 退役（清密文、停用會話）。Gateway 讀不到的下一輪再試，不影響上面的工作
+    if (mandates) {
+      try {
+        out.mandates = await mandates.runMaintenance();
+      } catch (e) {
+        log("error", "委託維護失敗，下一輪再試", { error: shortError(e) });
+      }
+    }
     out.purged = await payRepo.deleteTerminalRequests(new Date(t0.getTime() - pc.terminalRetentionSeconds * 1000));
     return out;
   }
@@ -1605,6 +1917,7 @@ function createPaymentsService(deps) {
     credentialEvidence,
     // 維運
     deactivateFamilies,
+    retireMandateSessions,
     reconcileFamilies,
     runMaintenance,
     recoverOnStartup,

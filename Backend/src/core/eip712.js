@@ -14,6 +14,8 @@
 
 const { ethers } = require("ethers");
 const { config } = require("./config");
+// 支出委託的型別、欄位規則與 digest 在 sdk/common/types.js 只定義一份（SDK 不引用本檔，所以方向是 src → sdk）
+const sdkTypes = require("../../sdk/common/types");
 
 // ── Domains ─────────────────────────────────
 
@@ -84,6 +86,9 @@ const WITHDRAW_REQUEST_TYPES = {
     { name: "timestamp", type: "uint256" },
   ],
 };
+
+// 支出委託（規格 v3 §5；AGENT_MANDATE_PLAN_2026-12 §3）：domain A，欄位順序與 X402Types.sol 相同
+const { SPENDING_MANDATE_TYPES, DELEGATE_ACCEPTANCE_TYPES, REVOKE_MANDATE_TYPES } = sdkTypes;
 
 // 取回證據用；macaroonId 為 UUID 字串，或 "*" 表示該帳戶的全部證據
 const AUTH_QUERY_TYPES = {
@@ -196,6 +201,47 @@ function recoverAuthQuerySigner(query, signature, opts = {}) {
   return ethers.recoverAddress(digest, normalizeSignature(signature));
 }
 
+// ── 支出委託（只是以 opts 帶入 domain 的薄包裝；mandateHash 即鏈上的委託編號）──
+
+function mandateHash(mandate, opts = {}) {
+  return sdkTypes.mandateHash(domain(opts.chainId, opts.vault), mandate);
+}
+
+function delegateAcceptanceDigest(hash, opts = {}) {
+  return sdkTypes.delegateAcceptanceDigest(domain(opts.chainId, opts.vault), hash);
+}
+
+function revokeMandateDigest(mandate, opts = {}) {
+  return sdkTypes.revokeMandateDigest(domain(opts.chainId, opts.vault), mandate);
+}
+
+/** 還原 SpendingMandate 的簽署者（應為 mandate.owner） */
+function recoverMandateOwnerSigner(mandate, signature, opts = {}) {
+  return ethers.recoverAddress(mandateHash(mandate, opts), normalizeSignature(signature));
+}
+
+/** 還原 DelegateAcceptance 的簽署者（應為 mandate.delegate） */
+function recoverDelegateAcceptanceSigner(hash, signature, opts = {}) {
+  return ethers.recoverAddress(delegateAcceptanceDigest(hash, opts), normalizeSignature(signature));
+}
+
+/** 還原 RevokeMandate 的簽署者（應為 mandate.owner） */
+function recoverRevokeMandateSigner(mandate, signature, opts = {}) {
+  return ethers.recoverAddress(revokeMandateDigest(mandate, opts), normalizeSignature(signature));
+}
+
+function buildSpendingMandateTypedData(mandate, opts = {}) {
+  return sdkTypes.buildSpendingMandateTypedData(domain(opts.chainId, opts.vault), mandate);
+}
+
+function buildDelegateAcceptanceTypedData(hash, opts = {}) {
+  return sdkTypes.buildDelegateAcceptanceTypedData(domain(opts.chainId, opts.vault), hash);
+}
+
+function buildRevokeMandateTypedData(mandate, opts = {}) {
+  return sdkTypes.buildRevokeMandateTypedData(domain(opts.chainId, opts.vault), mandate);
+}
+
 /** 大小寫不敏感的地址比對 */
 function addressEquals(a, b) {
   if (!a || !b) return false;
@@ -250,6 +296,9 @@ module.exports = {
   WITHDRAW_TYPES,
   WITHDRAW_REQUEST_TYPES,
   AUTH_QUERY_TYPES,
+  SPENDING_MANDATE_TYPES,
+  DELEGATE_ACCEPTANCE_TYPES,
+  REVOKE_MANDATE_TYPES,
   macaroonIdToBytes32,
   isBytes32,
   normalizeSignature,
@@ -263,6 +312,18 @@ module.exports = {
   recoverUsageReportSigner,
   recoverWithdrawRequestSigner,
   recoverAuthQuerySigner,
+  normalizeMandate: sdkTypes.normalizeMandate,
+  validateMandateFields: sdkTypes.validateMandateFields,
+  checkMandateTime: sdkTypes.checkMandateTime,
+  mandateHash,
+  delegateAcceptanceDigest,
+  revokeMandateDigest,
+  recoverMandateOwnerSigner,
+  recoverDelegateAcceptanceSigner,
+  recoverRevokeMandateSigner,
+  buildSpendingMandateTypedData,
+  buildDelegateAcceptanceTypedData,
+  buildRevokeMandateTypedData,
   addressEquals,
   buildLockAuthTypedData,
   toSettlementItem,

@@ -301,8 +301,7 @@ contract Solver is ISolver, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuard
     {
         total = _authorizedSolverSet.length();
         if (offset >= total) return (new address[](0), total);
-        uint256 end = offset + limit;
-        if (end > total) end = total;
+        uint256 end = limit > total - offset ? total : offset + limit; // 不溢位
         solvers = new address[](end - offset);
         for (uint256 i = offset; i < end; ++i) {
             solvers[i - offset] = _authorizedSolverSet.at(i);

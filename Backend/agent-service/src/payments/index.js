@@ -7,6 +7,7 @@ const { createCachedGatewayFetch, createGatewayReader } = require("./gateway");
 const { createAgentFactory } = require("./agentFactory");
 const { createPaymentsService } = require("./service");
 const { createNoopNotifier } = require("./notifier");
+const { createMandateManager } = require("./mandates");
 const { createMemoryRateLimiter } = require("../http/rateLimit");
 
 /**
@@ -52,22 +53,35 @@ function createPayments(deps) {
     deps.gatewayFetch ||
     createCachedGatewayFetch({ ttl: { meta: pc.gatewayMetaTtlMs, balance: pc.gatewayBalanceTtlMs } });
   const agentFactory = createAgentFactory({ config, payRepo, keyring, locks, gatewayFetch, providerFetch, rpc, now, prepareAgent: deps.prepareAgent });
-  const gatewayReader = createGatewayReader({ gatewayUrl: config.gatewayUrl, fetch: deps.gatewayReaderFetch || fetch });
-  const service = createPaymentsService({
+  const gatewayReader = createGatewayReader({ gatewayUrl: config.gatewayUrl, fetch: deps.gatewayReaderFetch || fetch, cacheTtlMs: pc.mandateCacheTtlMs, now: () => now().getTime() });
+  // 支出委託：管理（prepare、列表、退役、維護）與自主付款的資格檢查。停用會話的動作由服務提供（避免循環依賴，用閉包取用）
+  let service;
+  const mandates = createMandateManager({ config, payRepo, keyring, gatewayReader, now, log: deps.log, retireSessions: (hash, reason) => service.retireMandateSessions(hash, reason) });
+  service = createPaymentsService({
     config,
     payRepo,
     keyring,
     locks,
     agentFactory,
     gatewayReader,
+    mandates,
     familyStatus: (familyId) => repo.familyStatus(familyId, now()),
     notifier: deps.notifier || createNoopNotifier(),
     now,
     log: deps.log,
     limiters: deps.limiters || { quote: createMemoryRateLimiter({ windowMs: 60_000, max: pc.quoteRatePerMinute }) },
   });
+  /** OAuth 提供者用：每個 (擁有者, 客戶端) 是否可以自主付款（存在付款層的資料庫） */
+  const modes = {
+    set: (owner, clientId, enabled) => payRepo.setClientAutonomous(owner.toLowerCase(), clientId, !!enabled, now()),
+    listAutonomous: (owner) => payRepo.listAutonomousClients(owner.toLowerCase()),
+    clear: (owner, clientId) => payRepo.clearClientAutonomous(owner.toLowerCase(), clientId),
+  };
   return {
     service,
+    mandates,
+    modes,
+    gatewayReader,
     log: deps.log,
     gatewayFetch,
     agentFactory,

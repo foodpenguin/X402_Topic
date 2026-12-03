@@ -39,7 +39,7 @@ POST /v1/provider/report
 - 回應的 `evidence` 是完整的結算證據包（含 Gateway 的結算附署）。**請立刻保存到自己的儲存**。
   也可以用 `GET /v1/provider/{address}/evidence`（`AuthQuery` 簽名，`macaroonId = "*"`）整批匯出。
 - 一張憑證只能有一個金額。相同金額重送是冪等的。**不要對同一張憑證簽兩個不同金額**：
-  兩份簽名構成雙簽，任何人都可以憑此罰沒你 10% 的質押，並補償使用者被多收的部分。
+  兩份簽名構成雙簽，任何人都可以憑此罰沒你 10% 的質押，並補償使用者被多收的部分（先用你的 Vault 可用餘額；質押的部分須在你沒有進行中的爭議、且最後一筆結算已過爭議窗口後才支付，規格 §6.4）。
 
 Gateway 每小時把已回報的項目送上鏈；上鏈後收入進入你的 Vault 餘額（`GET /v1/provider/{address}/balance` 的 `withdrawableBalance`）。
 
@@ -137,7 +137,7 @@ Gateway 不可用時改用 `ExitManager.requestExit(amount)`，等待期滿後 `
 
 使用者可在結算上鏈後 72 小時內對該筆結算開爭議（金額不超過實付額，並由錢包繳保證金）。
 你必須在證據期（預設 2 天）內呼叫 `Dispute.submitEvidence(disputeId, evidenceHash)`，否則任何人可觸發全額退款。
-退款先由你的 Vault 餘額支付，不足由質押補足。你已回應而仲裁者 7 天內未裁決時，爭議以不退款結案。
+退款先由你的 Vault 可用餘額（扣除其他爭議的保留額）支付，不足由質押補足。你已回應而仲裁者 7 天內未裁決時，爭議以不退款結案。
 解除質押需等冷卻期滿、沒有進行中的爭議，且最後一筆結算已過爭議窗口。
 
 ## 7. 參考實作：付款中介層（`Backend/sdk/provider`）
@@ -180,5 +180,9 @@ provider.reporter.start();      // 憑證到期前自動回報用量；有設定
 - FileStore 的鎖：持有期間定期更新鎖檔的 mtime，只有崩潰的持有者留下的鎖會在 30 秒後過期並被清除；等待上限（預設 45 秒）大於過期時間。
 - 回應會先緩衝再送出（票根要簽完整的內容），不支援串流回應。
 - 中介層不檢查服務內容；4xx／5xx 的回應不計費。
+- **不必信任 Gateway 的兩項憑證檢查**：Exit 挑戰只保護結算期限（`expiresAt` + 寬限期 + 自行結算時段）不早於 Exit 的 `claimableAt` 的憑證（規格 §3），
+  而誠實的 Gateway 不會對有進行中 Exit 的帳戶簽發憑證，簽發的期限也不超過 `MAX_MACAROON_TTL`（3600 秒）。中介層因此預設離線拒絕 `expiresAt` 晚於 `now + 3600 + 300`（時鐘誤差）的憑證（`ttl_too_long`，
+  `maxCredentialTtlSeconds` 可調整或設為 `null` 關閉）；另可選填 `exitManager`（ExitManager 位址，與 `vault` 一樣由自己的設定提供），憑證首次出現時讀鏈，付款帳戶有進行中的 Exit 就拒絕
+  （`payer_exit_active`；讀不到鏈回 503）。不設定 `exitManager` 就不讀鏈。這兩項只是降低對 Gateway 誠實的依賴：檢查通過之後才發起的 Exit，仍靠憑證在 Exit 窗口內結算或被挑戰來保護。
 
 端對端加密（選用，規格 §16）：註冊時在 Registry 登記 X25519 公鑰，把私鑰交給 `e2eePrivateKey`。目前的 Registry 只在註冊時設定公鑰，更換需要重新註冊。

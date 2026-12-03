@@ -61,7 +61,7 @@ function createApp(deps) {
   // 白名單只需要 siwe 與儲存，不依賴付款層，所以只有身分層時也提供
   const allowlistStore = deps.allowlistStore || createMemoryAllowlistStore();
   // 付款層：撤銷授權家族時立刻停用它綁定的會話（AC-2）
-  const oauth = createOAuthProvider({ config, repo: payments ? payments.hookRepo(repo) : repo, now });
+  const oauth = createOAuthProvider({ config, repo: payments ? payments.hookRepo(repo) : repo, now, modes: payments ? payments.modes : null });
 
   const app = express();
   app.disable("x-powered-by");
@@ -72,7 +72,7 @@ function createApp(deps) {
   app.use(createOAuthRouter({ config, provider: oauth, limiters }));
   // 推播訂閱（Bearer、CORS 由它自己的 router 處理）；要掛在 /console 之前，否則會被主控台的 404 接走
   if (deps.push) app.use("/console/push", deps.push.router);
-  app.use("/console", createConsoleRouter({ config, siwe, oauth, limiters, payments: payments ? payments.service : null, allowlist: { store: allowlistStore, maxPerOwner: deps.allowlistMaxPerOwner, now } }));
+  app.use("/console", createConsoleRouter({ config, siwe, oauth, limiters, payments: payments ? payments.service : null, mandates: payments ? payments.mandates : null, allowlist: { store: allowlistStore, maxPerOwner: deps.allowlistMaxPerOwner, now } }));
   const tools = registerTools || (payments ? (server) => registerPaymentTools(server, { service: payments.service, config, log: payments.log }) : undefined);
   app.use(config.mcpPath, createMcpRouter({ config, verifier: oauth, registerTools: tools }));
 

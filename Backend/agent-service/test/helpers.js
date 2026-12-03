@@ -151,13 +151,13 @@ async function authorize(app, { clientId, redirectUri = CLAUDE_REDIRECT, challen
 }
 
 /** 完整授權流程：註冊 → authorize → 主控台同意 → 換 token。回傳各步驟的結果 */
-async function fullFlow(app, { consoleToken, redirectUri = CLAUDE_REDIRECT, resource, approve = true } = {}) {
+async function fullFlow(app, { consoleToken, redirectUri = CLAUDE_REDIRECT, resource, approve = true, autonomous } = {}) {
   const reg = await registerClient(app, { redirectUris: [redirectUri] });
   const clientId = reg.body.client_id;
   const { verifier, challenge } = pkcePair();
   const auth = await authorize(app, { clientId, redirectUri, challenge, resource });
   const requestId = new URL(auth.location).searchParams.get("request");
-  const consent = await postJson(`${app.base}/console/oauth/consent`, { request_id: requestId, approve }, authHeader(consoleToken));
+  const consent = await postJson(`${app.base}/console/oauth/consent`, { request_id: requestId, approve, ...(autonomous === undefined ? {} : { autonomous }) }, authHeader(consoleToken));
   const back = consent.body && consent.body.redirect_url ? new URL(consent.body.redirect_url) : null;
   const code = back && back.searchParams.get("code");
   return { clientId, verifier, challenge, auth, requestId, consent, back, code, redirectUri };

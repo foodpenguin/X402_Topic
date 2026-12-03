@@ -35,6 +35,10 @@ const LIMITS = {
   gasless_submit: { maxRequests: 10, windowSeconds: 60 }, // 每次受理會讀數次鏈上狀態，成立後由 Gateway 付 gas
   zap_read: { maxRequests: 60, windowSeconds: 60 },
   zap_quote: { maxRequests: 30, windowSeconds: 60 }, // 每次報價是數個 eth_call
+  // 支出委託（AGENT_MANDATE_PLAN）：公開查詢給主控台與代理服務輪詢；登記、撤銷與政策上傳寫入資料庫，登記與撤銷成立後由 Gateway 付 gas（驗簽後另以擁有者限流）
+  mandate_read: { maxRequests: 120, windowSeconds: 60 },
+  mandate_write: { maxRequests: 10, windowSeconds: 60 },
+  policy_write: { maxRequests: 20, windowSeconds: 60 },
 };
 const DEFAULT = { maxRequests: 30, windowSeconds: 60 };
 

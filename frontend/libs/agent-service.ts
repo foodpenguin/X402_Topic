@@ -1,5 +1,7 @@
 import { getAddress, isAddress } from 'viem'
 import { parseAllowlistEntries, parseAllowlistEntry, type AllowlistEntry, type AllowlistKind } from '@/libs/agent-allowlist'
+import type { PrepareMandateRequest, PreparedMandate, ServiceMandate, ServiceMandateStatus } from '@/libs/agent-mandates'
+import type { MandateFields } from '@/libs/mandate'
 import { t } from '@/libs/i18n'
 
 /**
@@ -112,6 +114,10 @@ export function describeAgentServiceError(error: unknown): string {
       return t("代理服務不接受這份登入訊息的格式。")
     case 'invalid_request':
       return t("輸入的內容格式不對。")
+    case 'invalid_mandate':
+      return t("委託的金額或時間不合法。")
+    case 'too_many_prepared':
+      return t("已經有 3 份還沒登記的委託，先登記或丟棄其中一份。")
     case 'allowlist_full':
       return t("白名單已滿（最多 200 筆），請先刪除不用的項目。")
     case 'misdirected_request':
@@ -510,6 +516,8 @@ export interface AgentClientInfo {
   lastAuthorizedAtMs: number
   activeAuthorizations: number
   status: ClientStatus
+  /** 允許這個客戶端自主付款（在支出委託額度內不用逐筆核准）；預設關閉 */
+  autonomous: boolean
 }
 
 export function parseClients(body: unknown): AgentClientInfo[] {
@@ -533,6 +541,7 @@ export function parseClients(body: unknown): AgentClientInfo[] {
       lastAuthorizedAtMs: isoMs(raw, 'lastAuthorizedAt', 'client'),
       activeAuthorizations: active,
       status,
+      autonomous: raw.autonomous === true,
     }
   })
 }
@@ -559,6 +568,12 @@ export interface AgentCredentialInfo {
   requestId: string | null
   keyDestroyedAtMs: number | null
   deactivatedAtMs: number | null
+  /** 由委派金鑰簽發（支出委託）；擁有者本人簽的憑證是 false */
+  delegated: boolean
+  /** 委託編號（委託簽發的憑證）；其他為 null */
+  mandateHash: string | null
+  /** 簽發這張憑證的金鑰地址（委託簽發的是委派金鑰）；沒有時為 null */
+  signer: string | null
 }
 
 function amountStr(rec: Record<string, unknown>, key: string): string {
@@ -573,6 +588,19 @@ function optIsoMs(rec: Record<string, unknown>, key: string): number | null {
   const ms = Date.parse(v)
   if (!Number.isFinite(ms)) throw invalid(`credential.${key}`)
   return ms
+}
+
+/** 0x 開頭的 32 位元組雜湊；沒有或 null 是 null，格式錯誤拋出 */
+function optHash(v: unknown, what: string): string | null {
+  if (v === undefined || v === null) return null
+  if (typeof v !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(v)) throw invalid(what)
+  return v.toLowerCase()
+}
+
+function optAddr(v: unknown, what: string): string | null {
+  if (v === undefined || v === null) return null
+  if (typeof v !== 'string' || !isAddress(v, { strict: false })) throw invalid(what)
+  return getAddress(v)
 }
 
 export function parseCredentials(body: unknown): AgentCredentialInfo[] {
@@ -598,6 +626,87 @@ export function parseCredentials(body: unknown): AgentCredentialInfo[] {
       requestId: optStr(raw, 'request_id', 'credential'),
       keyDestroyedAtMs: optIsoMs(raw, 'key_destroyed_at'),
       deactivatedAtMs: optIsoMs(raw, 'deactivated_at'),
+      delegated: raw.delegated === true,
+      // 欄位名稱兩種寫法都接受：既有欄位是 snake_case，委託的新欄位在契約中是 camelCase
+      mandateHash: optHash(raw.mandateHash ?? raw.mandate_hash, 'credential.mandateHash'),
+      signer: optAddr(raw.signer, 'credential.signer'),
+    }
+  })
+}
+
+// ── 支出委託（AGENT_MANDATE_PLAN_2026-12；契約見 libs/agent-mandates.ts）────────────────────────
+
+function unixField(rec: Record<string, unknown>, key: string, what: string): number {
+  const v = rec[key]
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw invalid(`${what}.${key}`)
+  return v
+}
+
+/** 委託欄位：金額是十進位字串、時間是 Unix 秒；格式不對就當成無效回應（內容的規則由 libs/mandate.ts 核對） */
+export function parseMandateFields(raw: unknown, what = 'mandate'): MandateFields {
+  if (!isObject(raw)) throw invalid(what)
+  const amount = (key: string): string => {
+    const v = raw[key]
+    if (typeof v !== 'string' || !/^(0|[1-9][0-9]{0,77})$/.test(v)) throw invalid(`${what}.${key}`)
+    return v
+  }
+  const addr = (key: string): string => {
+    const v = raw[key]
+    if (typeof v !== 'string' || !isAddress(v, { strict: false })) throw invalid(`${what}.${key}`)
+    return getAddress(v)
+  }
+  const salt = raw.salt
+  if (typeof salt !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(salt)) throw invalid(`${what}.salt`)
+  return {
+    owner: addr('owner'),
+    delegate: addr('delegate'),
+    maxPerLock: amount('maxPerLock'),
+    totalCap: amount('totalCap'),
+    validAfter: unixField(raw, 'validAfter', what),
+    expiresAt: unixField(raw, 'expiresAt', what),
+    registerBy: unixField(raw, 'registerBy', what),
+    salt: salt.toLowerCase(),
+  }
+}
+
+export function parsePreparedMandate(body: unknown): PreparedMandate {
+  if (!isObject(body)) throw invalid('prepare')
+  const hash = optHash(body.mandateHash, 'prepare.mandateHash')
+  if (hash === null) throw invalid('prepare.mandateHash')
+  const sig = body.delegateSignature
+  if (typeof sig !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(sig)) throw invalid('prepare.delegateSignature')
+  return { mandate: parseMandateFields(body.mandate, 'prepare.mandate'), mandateHash: hash, delegateSignature: sig }
+}
+
+export function parseServiceMandates(body: unknown): ServiceMandate[] {
+  if (!isObject(body) || !Array.isArray(body.mandates)) throw invalid('mandates')
+  return body.mandates.map((raw): ServiceMandate => {
+    if (!isObject(raw)) throw invalid('mandates[]')
+    const status = raw.status
+    if (status !== 'PREPARED' && status !== 'ACTIVE' && status !== 'RETIRED') throw invalid('mandates[].status')
+    const hash = optHash(raw.mandateHash, 'mandates[].mandateHash')
+    if (hash === null) throw invalid('mandates[].mandateHash')
+    const calls = raw.todayCalls
+    if (typeof calls !== 'number' || !Number.isSafeInteger(calls) || calls < 0) throw invalid('mandates[].todayCalls')
+    const delegateAddress = optAddr(raw.delegateAddress, 'mandates[].delegateAddress')
+    if (delegateAddress === null) throw invalid('mandates[].delegateAddress')
+    const optMs = (key: string): number | null => {
+      const v = optStr(raw, key, 'mandate')
+      if (v === null) return null
+      const ms = Date.parse(v)
+      if (!Number.isFinite(ms)) throw invalid(`mandates[].${key}`)
+      return ms
+    }
+    return {
+      mandateHash: hash,
+      delegateAddress,
+      mandate: parseMandateFields(raw.mandate, 'mandates[].mandate'),
+      status: status as ServiceMandateStatus,
+      retiredReason: optStr(raw, 'retiredReason', 'mandate'),
+      todayCalls: calls,
+      createdAtMs: isoMs(raw, 'createdAt', 'mandate'),
+      activatedAtMs: optMs('activatedAt'),
+      retiredAtMs: optMs('retiredAt'),
     }
   })
 }
@@ -695,10 +804,18 @@ export interface AgentServiceClient {
   /** 用指定的登入狀態撤銷伺服器端的權杖（不看 store；呼叫端通常已先清掉 store）。本機的相同權杖一併忘掉。 */
   revokeSession(session: AgentSession): Promise<void>
   getOAuthRequest(requestId: string): Promise<OAuthConsentRequest>
-  /** 同意或拒絕；回傳已核對過的 redirect 網址（尚未前往） */
-  consent(request: OAuthConsentRequest, approve: boolean): Promise<{ redirectUrl: string; approved: boolean }>
+  /** 同意或拒絕；回傳已核對過的 redirect 網址（尚未前往）。autonomous 只在同意時送出（預設關閉：每筆付款仍由擁有者核准） */
+  consent(request: OAuthConsentRequest, approve: boolean, options?: { autonomous?: boolean }): Promise<{ redirectUrl: string; approved: boolean }>
   listClients(): Promise<AgentClientInfo[]>
   revokeClient(clientId: string): Promise<void>
+  /** 開關這個客戶端的自主付款（`POST /console/clients/:id/autonomous`）；回傳伺服器確認後的值 */
+  setClientAutonomous(clientId: string, enabled: boolean): Promise<boolean>
+  /** 產生新的委派金鑰與候選委託（`POST /console/mandates/prepare`）；回傳的內容必須先通過 libs/mandate.ts 的 verifyPreparedMandate */
+  prepareMandate(request: PrepareMandateRequest): Promise<PreparedMandate>
+  /** 這個擁有者的委託（`GET /console/mandates`，最新的在前） */
+  listMandates(): Promise<ServiceMandate[]>
+  /** 永久銷毀委派金鑰並標為 RETIRED（`POST /console/mandates/:hash/retire`）；不會在鏈上撤銷，冪等 */
+  retireMandate(mandateHash: string): Promise<void>
   /** 白名單（`GET /console/allowlist`，最舊的在前）；格式不對的項目丟掉 */
   listAllowlist(): Promise<AllowlistEntry[]>
   /** 新增（201）；同樣的地址或主機已存在時只更新暱稱（200，created=false） */
@@ -816,10 +933,10 @@ export function createAgentServiceClient(opts: AgentServiceOptions): AgentServic
       return parseOAuthRequest(await request('GET', `/console/oauth/request/${encodeURIComponent(requestId)}`, { auth: true }))
     },
 
-    async consent(req, approve) {
+    async consent(req, approve, options = {}) {
       // 順序重要：consent 一呼叫請求就被消耗，所以先用 GET 取得的 redirect_uri 做白名單檢查，不通過就不送出
       const vetted = vetConsentRedirect(req.redirectUri)
-      const body = await request('POST', '/console/oauth/consent', { auth: true, body: { request_id: req.requestId, approve } })
+      const body = await request('POST', '/console/oauth/consent', { auth: true, body: { request_id: req.requestId, approve, ...(approve && options.autonomous === true ? { autonomous: true } : {}) } })
       if (!isObject(body)) throw invalid('consent')
       // 同意後再核對回傳的網址與事先檢查過的 redirect_uri 一致；伺服器回報的結果也必須與使用者按的一致
       const redirectUrl = checkConsentRedirect(body.redirect_url, vetted)
@@ -834,6 +951,36 @@ export function createAgentServiceClient(opts: AgentServiceOptions): AgentServic
     async revokeClient(clientId) {
       if (!SERVICE_ID_RE.test(clientId)) throw new AgentServiceError('http', { status: 404, code: 'not_found' })
       await request('POST', `/console/clients/${encodeURIComponent(clientId)}/revoke`, { auth: true, body: {} })
+    },
+
+    async setClientAutonomous(clientId, enabled) {
+      if (!SERVICE_ID_RE.test(clientId)) throw new AgentServiceError('http', { status: 404, code: 'not_found' })
+      const body = await request('POST', `/console/clients/${encodeURIComponent(clientId)}/autonomous`, { auth: true, body: { enabled } })
+      if (!isObject(body) || typeof body.autonomous !== 'boolean') throw invalid('autonomous')
+      return body.autonomous
+    },
+
+    async prepareMandate(req) {
+      const body = await request('POST', '/console/mandates/prepare', {
+        auth: true,
+        body: {
+          maxPerLock: req.maxPerLock.toString(),
+          totalCap: req.totalCap.toString(),
+          validAfter: req.validAfter,
+          expiresAt: req.expiresAt,
+          registerBy: req.registerBy,
+        },
+      })
+      return parsePreparedMandate(body)
+    },
+
+    async listMandates() {
+      return parseServiceMandates(await request('GET', '/console/mandates', { auth: true }))
+    },
+
+    async retireMandate(mandateHash) {
+      if (!/^0x[0-9a-fA-F]{64}$/.test(mandateHash)) throw new AgentServiceError('http', { status: 404, code: 'not_found' })
+      await request('POST', `/console/mandates/${mandateHash.toLowerCase()}/retire`, { auth: true, body: {} })
     },
 
     async listAllowlist() {

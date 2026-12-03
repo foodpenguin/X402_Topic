@@ -4,7 +4,7 @@
 // 可整批啟動，也可依 WORKERS 環境變數選擇性啟動：
 //   WORKERS=outbox,expiry node src/workers
 //
-// outbox、expiry、reclaim、reconciliation 可多行程並行（PG 列鎖與唯一 opKey 保護）。
+// outbox、expiry、reclaim、reconciliation、mandateReconciler 可多行程並行（PG 列鎖與唯一 opKey 保護）。
 // settlement、exitChallenger 與 cctpRelayer 共用送出者金鑰：同一把金鑰只應由一個行程使用
 // （多行程不會造成重複扣款，但會互搶 nonce 而降低效率）。
 // solverBot 使用 SOLVER_KEY（參考 Solver 自己的流動性）；未設定時不墊付，入金走標準路徑。
@@ -26,6 +26,7 @@ const outboxWorker = require("./outboxWorker");
 const settlementPoster = require("./settlementPoster");
 const expiryCron = require("./expiryCron");
 const reconciliation = require("./reconciliation");
+const mandateReconciler = require("./mandateReconciler");
 const reclaimCron = require("./reclaimCron");
 const exitChallenger = require("./exitChallenger");
 const cctpWatcher = require("./cctpWatcher");
@@ -41,6 +42,8 @@ const ALL = {
   settlement: settlementPoster,
   expiry: expiryCron,
   reconciliation,
+  // 支出委託的已用額度對帳（AGENT_MANDATE_PLAN 第 5.1 節）：只讀鏈、只動委託列，可多行程並行
+  mandateReconciler,
   reclaim: reclaimCron,
   exitChallenger,
   // 跨鏈入金（規格 v3 §12）；未設定 CROSSCHAIN_MANIFEST 時不啟動
@@ -63,7 +66,7 @@ async function start() {
   await gasless.verifyDeployment();
 
   const defaults = Object.keys(ALL).filter(
-    (n) => (config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n)) && (config.gasless.enabled || config.x402.exact.enabled || n !== "gaslessRelayer")
+    (n) => (config.crosschain.enabled || !CROSSCHAIN_WORKERS.includes(n)) && (config.gasless.enabled || config.x402.exact.enabled || config.mandate.relay.enabled || n !== "gaslessRelayer")
   );
   const selected = (process.env.WORKERS || defaults.join(","))
     .split(",")
@@ -74,7 +77,10 @@ async function start() {
   if (unknown.length > 0) throw new Error(`未知的 worker: ${unknown.join(", ")}`);
   const disabled = selected.filter((n) => CROSSCHAIN_WORKERS.includes(n) && !config.crosschain.enabled);
   if (disabled.length > 0) throw new Error(`跨鏈未啟用（CROSSCHAIN_MANIFEST），無法啟動: ${disabled.join(", ")}`);
-  if (selected.includes("gaslessRelayer") && !config.gasless.enabled) throw new Error("Gasless 未啟用（GASLESS_ENABLED=true），無法啟動 gaslessRelayer");
+  // gaslessRelayer 也處理 exact 的代送與委託的登記／撤銷代送（AGENT_MANDATE_PLAN 第 5.5 節）：三者都沒開才拒絕啟動
+  if (selected.includes("gaslessRelayer") && !config.gasless.enabled && !config.x402.exact.enabled && !config.mandate.relay.enabled) {
+    throw new Error("Gasless、exact 與委託代送都未啟用（GASLESS_ENABLED、X402_EXACT_ENABLED、MANDATE_RELAY_ENABLED），無法啟動 gaslessRelayer");
+  }
 
   for (const name of selected) {
     // 不等待第一輪完成：某個 worker 的第一輪較久不應延後其他 worker 啟動。

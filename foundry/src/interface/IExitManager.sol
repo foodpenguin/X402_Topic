@@ -76,6 +76,11 @@ interface IExitManager {
     event ExitFinalized(address indexed account, uint256 indexed exitId, uint256 payout);
     event ExitCancelled(address indexed account, uint256 indexed exitId);
     event ChallengePeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
+    /// @notice 委派金鑰簽的挑戰被略過（沒有保留、沒有標記為已挑戰、整批不 revert）。
+    ///         why：1 委託已撤銷而且憑證超出撤銷界線、3 委託額度已用完（2 為已停用的額度上限略過，不再發出）
+    event MandateChallengeSkipped(
+        address indexed account, uint256 indexed exitId, bytes32 indexed macaroonId, bytes32 mandateHash, uint8 why
+    );
 
     // ==========================================
     // Write Functions
@@ -98,6 +103,9 @@ interface IExitManager {
      *        3. 該圈存的結算期限（expiresAt + SETTLEMENT_GRACE + SELF_SETTLE_WINDOW）不早於 exit.claimableAt：
      *           領取當下債務仍可能未結算者才需要保留。結算期限較早者到領取時必然已扣款或已消滅，不可用來挑戰
      *        4. 同一 macaroonId 於同一筆 exit 只計一次（冪等）；已在鏈上結算者略過
+     *      委派金鑰簽的憑證（支出委託）：改以 Vault.delegatedChallengeView 做靜態檢查（擁有者、maxPerLock、期限範圍；
+     *      不符即 revert），通過後與本人簽的憑證一樣保留全額 maxCap；額度已用完、委託已撤銷且超出撤銷界線者
+     *      略過、不 revert、不標記為已挑戰，並發出 MandateChallengeSkipped。
      *      保留的是 maxCap（而非實際用量），計入仍有效的挑戰總和（outstanding），在領取時自當下的餘額扣除；
      *      不另外扣減申報額。留在 Vault 的部分之後可再出金或 Exit 取回。
      * @param account 被挑戰的帳戶

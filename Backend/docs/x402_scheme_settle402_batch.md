@@ -46,6 +46,7 @@
 | `extra.pricePerCall` | 單次價格（與 `amount` 相同） |
 | `extra.suggestedCommitment` | 建議的圈存額（單次價格 × 建議的呼叫次數） |
 | `extra.session` | `{ required }`：是否要求會話協議（規格 §15） |
+| `extra.delegatedSigners` | 選用，`true` 表示這個供應商接受**委派簽名**的憑證（支出委託，見 G 節）。沒有宣告就是不接受：代理不會對它使用委託憑證 |
 | `extra.e2ee` | 選用的端對端加密公鑰（僅供參考；以 Registry 登記的為準） |
 | `extra.gateway` | 簽發憑證的 Gateway 位址 |
 
@@ -73,14 +74,16 @@ EIP-712 domain：`{ name: "X402", version: "1", chainId, verifyingContract: Vaul
 2. `authorization.chainId` 與 `provider` 是自己；`accepted.payTo == authorization.provider`。
 3. `0 < accepted.amount ≤ maxCap`；`accepted.asset`（若提供）是 USDC；`accepted.extra.vault`（若提供）是自己信任的 Vault。
 4. `expiresAt > now`；`maxCap ≥` 這次請求的價格。
-5. 還原 `signature` 必須是 `authorization.user`；還原 `gatewayAttestation` 得到附署者，讀鏈確認 `Vault.isValidAttestationSigner(附署者)`，
+5. 還原 `signature` 必須是 `authorization.user`（**預設**；供應商宣告 `delegatedSigners` 之後，也可以是已登記的委派金鑰，見 G 節）；還原 `gatewayAttestation` 得到附署者，讀鏈確認 `Vault.isValidAttestationSigner(附署者)`，
    且 `Vault.isSettled(macaroonId) == false`。
+
+驗證結果的 `payer` 一律是 `authorization.user`（被扣款的帳戶），另有 `signer`（還原出的簽名者；擁有者本人簽時與 `payer` 相同）與 `delegated`。
 
 ### D. Facilitator 端點（Gateway）
 
 - `GET /x402/supported`：`kinds` 含 `{ x402Version: 2, scheme: "settle402-batch", network, extra: { vault, asset, commitmentModel } }`；
   `signers[network]` 含 Gateway 的附署者地址。
-- `POST /x402/verify`：只讀。以請求中的 `paymentRequirements` 為準；已簽發的憑證另回 `extra.commitmentId`。
+- `POST /x402/verify`：只讀。以請求中的 `paymentRequirements` 為準；已簽發的憑證另回 `extra.commitmentId`。委派簽名的憑證另驗委託與撤銷；回傳的 `payer` 是 `authorization.user`，另加 `signer` 欄位（G 節）。
 - `POST /x402/settle`：對尚未簽發的 `LockAuthorization` 圈存並附署（冪等）；回應 `{ success, transaction: "", network, payer, extensions: { commitmentId, lockedAmount, gatewayAttestation, paymentPayload, settleDeadline } }`。
 
 ### E. 與官方 `batch-settlement` 的差異
@@ -93,3 +96,23 @@ EIP-712 domain：`{ name: "X402", version: "1", chainId, verifyingContract: Vaul
 - 資源伺服器：`Backend/sdk/provider`（Express 相容中介層；同時可宣告 `exact`）
 - 客戶端：`Backend/sdk/agent`
 - Facilitator：`Backend/src/api/routes/index.js` 的 `/x402/*`、`Backend/src/core/credential.js`
+
+### G. 委派簽名（支出委託）與驗證規則的變更
+
+擁有者可以簽一份 `SpendingMandate`，授權一把已在 Vault 登記的**委派金鑰**在上限內代簽 `LockAuthorization`（`user` 仍是擁有者；規則見[協議規格 v3](Protocol_Spec_v3.md) §5.1）。
+Vault 在鏈上強制單張上限、總額、期限與撤銷。這讓 C 節第 5 步的「簽名者必須是 `user`」有了例外，**是破壞性變更**：
+
+- 供應商要接受委託憑證，在 402 的 `extra` 宣告 `delegatedSigners: true`（`createProvider({ delegatedSigners: true })`）。沒宣告的供應商不需要任何改動：沒有更新的驗證者會把委派簽名的憑證判為 `invalid_user_signature`（安全的失敗方向）。
+- **驗證規則（宣告之後）**：簽名者不是 `user` 時，必須再讀鏈確認：
+  1. `Vault.getDelegateMandate(簽名者)` 不為 0（簽名者是已登記的委派金鑰；否則是 `invalid_user_signature`，與沒有委託時相同）；
+  2. 依與合約相同的順序檢查：委託的 `owner == user`（`mandate_owner_mismatch`，11）、`maxCap ≤ maxPerLock`（`mandate_cap_per_lock`，12）、
+     `expiresAt > validAfter` 且 `expiresAt ≤ 委託到期 + MAX_MACAROON_TTL`（`mandate_time_bound`，16）、已撤銷時 `expiresAt ≤ revokedAt + MAX_MACAROON_TTL + REVOKE_GRACE`（`mandate_revoked_bound`，14）、
+     剩餘額度 `totalCap − mandateSpent > 0`（`mandate_total_exceeded`，15）；`validAfter` 尚未到（13）是暫時性的，驗證時可以接受。
+  3. **不可以只放寬「簽名者 ≠ user」**：還原簽名永遠得出某個地址，任何人隨便簽的憑證都會通過。
+  參考實作：`sdk/common/credential.js` 的 `verifyPaymentPayload(payment, { …, delegation: "allow" })`（預設 `"reject"`）與 `checkOnChain`；`scripts/provider-verify.js --allow-delegated`。
+- **這只是輔助判斷，不是保證**：額度可能在驗證之後被其他憑證用完，委託也可能在驗證之後才被撤銷。真正的保證是 Gateway 的附署（簽發前檢查委託、額度占用與撤銷）。
+  結算失敗時（原因碼 11～16，其中只有 13 可重送）損失依 D22 由供應商承擔。
+- **會話協議**：`SessionKey` 的簽名者必須等於憑證的簽名者（`verifySessionKey` 以 `expect.signer` 驗證）。委派金鑰不能替擁有者本人簽的憑證綁定會話。
+- **結算證據**：供應商側的證據包與 `SettlementItem` 格式不變；Gateway 停機時，供應商仍可自行結算委託憑證（Vault 從鏈上狀態解析委託）。
+- **付款人身分**：`/x402/verify` 與 SDK 回傳的 `payer` 一律是 `authorization.user`，另有 `signer`。把 `payer` 當成「簽名者」的第三方實作要改。
+- 一份委託只由一個 Gateway 帳本簽發。

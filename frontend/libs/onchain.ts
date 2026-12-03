@@ -168,6 +168,7 @@ const REVERT_MESSAGES: Record<string, string> = lazy(() => ({
   Registry__CooldownNotFinished: t("冷卻期尚未結束"),
   Registry__HasActiveDisputes: t("仍有進行中的爭議"),
   Registry__DisputeWindowOpen: t("最後一筆結算的爭議窗口尚未結束"),
+  Registry__PendingCompensation: t("還有尚未領取的雙簽補償，領取後才能取回質押"),
   Registry__InvalidPubKeyLength: t("公鑰長度必須是 32 bytes"),
   Dispute__NotSettled: t("這張憑證尚未在鏈上結算"),
   Dispute__NotSettlementUser: t("只有付款的使用者可以開啟爭議"),

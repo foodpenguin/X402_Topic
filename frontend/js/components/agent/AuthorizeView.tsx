@@ -50,6 +50,8 @@ export default function AuthorizeView() {
   const [deciding, setDeciding] = useState<'approve' | 'deny' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<{ approved: boolean; url: string } | null>(null)
+  // 允許自主付款（預設關閉）：只送出給「同意」；每個授權請求都重新選，不沿用上一個請求的選擇
+  const [autonomous, setAutonomous] = useState(false)
 
   // 換了一個授權請求（?request= 變了）：上一個請求的決定中／已決定／錯誤狀態不能帶到新請求上。
   // requestRef 讓「上一個請求還在進行中的 consent」回來時，不會把結果寫到新請求的畫面
@@ -59,6 +61,7 @@ export default function AuthorizeView() {
     setDeciding(null)
     setError(null)
     setDone(null)
+    setAutonomous(false)
   }, [requestId])
 
   const decide = async (approve: boolean) => {
@@ -72,7 +75,7 @@ export default function AuthorizeView() {
     setDeciding(approve ? 'approve' : 'deny')
     setError(null)
     try {
-      const out = await client.consent(req.data, approve)
+      const out = await client.consent(req.data, approve, { autonomous })
       if (requestRef.current !== decidingFor) return
       setDone({ approved: out.approved, url: out.redirectUrl })
       // client.consent 先用 GET 取得的 redirect_uri 做白名單檢查（通過才送出 consent），同意後再核對回傳的網址與它一致；
@@ -169,7 +172,15 @@ export default function AuthorizeView() {
                     <Row label={t("請求有效到")}>{formatDateTime(new Date(data.expiresAtMs)) ?? '—'}</Row>
                   </dl>
 
-                  <p className="text-sm text-text-secondary">{t("同意後它能提出付款請求；每筆付款仍由你用錢包簽名。")}</p>
+                  <p className="text-sm text-text-secondary">{autonomous ? t("同意後它能在支出委託的額度內自行付款，其餘付款仍由你用錢包簽名。") : t("同意後它能提出付款請求；每筆付款仍由你用錢包簽名。")}</p>
+
+                  <label className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" className="mt-0.5" checked={autonomous} disabled={deciding !== null || done !== null} onChange={(event) => setAutonomous(event.target.checked)} />
+                    <span>
+                      {t("允許自主付款")}
+                      <span className="block text-xs text-text-muted">{t("在支出委託的額度內，不用逐筆核准。預設關閉。")}</span>
+                    </span>
+                  </label>
 
                   {error && (
                     <Notice tone="error" title={t("沒有完成")}>

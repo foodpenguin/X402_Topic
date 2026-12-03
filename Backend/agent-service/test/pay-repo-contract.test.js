@@ -1,5 +1,5 @@
 // test/pay-repo-contract.test.js
-// 付款層 repository 契約：記憶體實作一定執行；Prisma 實作需要真的 PostgreSQL（已套用 0001 與 0002 migration），
+// 付款層 repository 契約：記憶體實作一定執行；Prisma 實作需要真的 PostgreSQL（已套用全部 migration，含 0005_mandates），
 // 設定 AGENT_TEST_DATABASE_URL 才會執行，沒有設定就跳過（單元測試不連任何資料庫）。
 // 注意：Prisma 版會對該資料庫寫入測試資料（隨機 id，不清空資料表），請指向專用的測試資料庫。
 
@@ -86,6 +86,19 @@ test("Prisma 實作的每個查詢都通過 Prisma client 的參數驗證（連�
     listInFlight: [],
     appendEvidence: ["0xm", { kind: "event", event: "x" }, d],
     getEvidence: ["0xm"],
+    deactivateMandateSessions: ["0xmandate", "why", d],
+    insertDelegateKey: [{ mandateHash: "0xmandate", ownerAddress: "0xo", delegateAddress: "0xd", mandate: { owner: "0xo" }, delegateSignature: "0xsig", registerBy: d, expiresAt: d, keyCipher: Buffer.from("k"), createdAt: d }, { now: d, maxPrepared: 3 }],
+    getDelegateKey: ["0xmandate"],
+    listDelegateKeys: [{ ownerAddress: "0xo", statuses: ["ACTIVE"], limit: 5 }],
+    activateDelegateKey: ["0xmandate", d],
+    retireDelegateKey: ["0xmandate", "why", d],
+    setClientAutonomous: ["0xo", "c", true, d],
+    getClientAutonomous: ["0xo", "c"],
+    listAutonomousClients: ["0xo"],
+    clearClientAutonomous: ["0xo", "c"],
+    bumpMandateCalls: ["0xmandate", "2026-12-03", 5],
+    releaseMandateCalls: ["0xmandate", "2026-12-03"],
+    getMandateCalls: ["0xmandate", "2026-12-03"],
   };
   const memoryKeys = Object.keys(createMemoryPayRepo()).filter((k) => !["kind", "close"].includes(k));
   assert.deepEqual(Object.keys(calls).sort(), memoryKeys.sort(), "這張表要涵蓋 repository 的每個方法");

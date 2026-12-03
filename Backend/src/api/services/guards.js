@@ -7,6 +7,9 @@ const { config } = require("../../core/config");
 const { ApiError } = require("../../core/errors");
 const { stateId, indexerHealth } = require("../../indexer/status");
 
+// 對帳（Indexer 的委託對帳／還原備份偵測）為「委託額度帳本落後鏈上」建立的 ReconciliationHold 種類
+const MANDATE_HOLD_KIND = "MANDATE_LEDGER_BEHIND";
+
 /**
  * 帳戶可否進行新的資金操作：
  *   - 可用餘額為負（鏈上事實與鏈下帳不符，待對帳）→ 停止
@@ -24,8 +27,10 @@ async function assertAccountOperable(tx, address, account) {
   if (gaps.length > 0) throw new ApiError("SYNC_DEGRADED");
   // 對帳發現帳本高於鏈上（或無法讀取鏈上餘額，帳戶為 '*'）且尚未解除（FIX_PLAN BP-1）：
   // 這時簽發的圈存附署可能對應鏈上不存在的資金，風險落在供應商身上
+  // MANDATE_LEDGER_BEHIND（委託的已用額度帳本落後鏈上；AGENT_MANDATE_PLAN 第 5.1、8 節）只停止「委派金鑰簽的」簽發，
+  // 擁有者自己簽的憑證與出金不受影響：由 assertMandateOperable 檢查（issuanceService 的委託路徑），這裡排除
   const hold = await tx.reconciliationHold.findFirst({
-    where: { chainId: config.chain.chainId, clearedAt: null, account: { in: [address, "*"] } },
+    where: { chainId: config.chain.chainId, clearedAt: null, account: { in: [address, "*"] }, kind: { not: MANDATE_HOLD_KIND } },
     select: { kind: true, account: true },
   });
   if (hold) throw new ApiError("RECONCILIATION_HOLD", undefined, { reason: hold.kind, scope: hold.account === "*" ? "all" : "account" });
@@ -84,10 +89,26 @@ async function assertProviderExposure(tx, provider, newCap) {
   }
 }
 
+/**
+ * 委託路徑的額外前置檢查（呼叫端已鎖住委託列）：
+ *   - 委託列的 pausedReason 不為空（Indexer 對帳發現已用額度與鏈上不符）→ mandate_paused；
+ *   - 該擁有者（或全部，account = '*'）有未解除的 MANDATE_LEDGER_BEHIND hold → mandate_paused。
+ * 兩者都只停止委派金鑰簽的簽發（擁有者自己簽的憑證照常）。
+ */
+async function assertMandateOperable(tx, mandate) {
+  const { mandateError } = require("./mandateErrors");
+  if (mandate.pausedReason) throw mandateError("MANDATE_PAUSED", undefined, { reason: mandate.pausedReason });
+  const hold = await tx.reconciliationHold.findFirst({
+    where: { chainId: config.chain.chainId, clearedAt: null, kind: MANDATE_HOLD_KIND, account: { in: [mandate.ownerAddress, "*"] } },
+    select: { kind: true, account: true },
+  });
+  if (hold) throw mandateError("MANDATE_PAUSED", undefined, { reason: hold.kind, scope: hold.account === "*" ? "all" : "account" });
+}
+
 /** Prisma 唯一鍵衝突 → 指定的業務錯誤（其他錯誤原樣拋出） */
 function rethrowUnique(e, key) {
   if (e && e.code === "P2002") throw new ApiError(key);
   throw e;
 }
 
-module.exports = { assertIndexerLive, assertAccountOperable, assertNoActiveExit, assertProviderExposure, rethrowUnique };
+module.exports = { assertIndexerLive, assertAccountOperable, assertNoActiveExit, assertProviderExposure, assertMandateOperable, rethrowUnique, MANDATE_HOLD_KIND };

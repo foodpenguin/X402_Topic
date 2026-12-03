@@ -39,7 +39,12 @@ const chain = require("../chain");
 const abis = require("../chain/abis");
 const { makeLoop, withSender, log } = require("./loop");
 
-const R = { ALREADY_SETTLED: 1, DEADLINE_PASSED: 8, INVALID_SETTLEMENT_ATTESTATION: 9, INSUFFICIENT_BALANCE: 10 };
+// 11～16 是委派金鑰簽的憑證（支出委託）的原因碼：11、12、14、15、16 永久，13 暫時（sdk/common/mandate.js）
+const mandate = require("../../sdk/common/mandate");
+const mandates = require("../indexer/mandates");
+const R = { ALREADY_SETTLED: 1, DEADLINE_PASSED: 8, INVALID_SETTLEMENT_ATTESTATION: 9, INSUFFICIENT_BALANCE: 10, ...mandate.MANDATE_REASONS };
+/** 永久的委託原因：重送也不會成功，排除出批次、不重試，由 expiryCron 到期時依 D22 沖銷（plan 5.6） */
+const PERMANENT_MANDATE_REASONS = [11, 12, 14, 15, 16];
 
 // 交易的重送、加價、放棄與「被取代」的判定：與供應商 SDK、Gasless 代送共用（規格 v3 §17）
 const txpool = require("../../sdk/common/txpool");
@@ -205,6 +210,14 @@ async function finishMined(prisma, stx, r) {
       if (applied.has(t.macaroonIdHash)) continue; // 已入帳：等 Indexer 依事件標為 POSTED
       const reason = rejected.get(t.macaroonIdHash) ?? null;
       if (reason === R.ALREADY_SETTLED) continue; // 他人已代送：同樣等 Indexer
+      // 委託憑證被合約以永久原因拒絕：之後的選批會排除它（selectCandidates），這裡是唯一一次告警
+      if (t.mandateHash && mandate.isPermanentMandateReason(reason)) {
+        log("alert", "settlement", "delegated settlement rejected on-chain for a permanent mandate reason; it will not be retried", {
+          macaroonId: t.macaroonId,
+          mandateHash: t.mandateHash,
+          reason: abis.SETTLEMENT_REJECT_REASON[reason],
+        });
+      }
       // 未入帳（整筆 revert 或逐筆被拒）：回到佇列，下一輪重新檢查
       await tx.macaroonTicket.updateMany({
         where: { macaroonId: t.macaroonId, onChainStatus: "SENDING" },
@@ -322,6 +335,8 @@ async function selectCandidates(prisma, { limit, exclude, urgentOnly, only = nul
      FROM "MacaroonTicket" t
      WHERE t."status" = 'SETTLED' AND t."onChainStatus" = 'QUEUED' AND t."chainId" = $1
        AND COALESCE(t."actualAmount", 0) > 0
+       -- COALESCE：lastRejectReason 為 NULL 時 NULL = ANY(...) 是 NULL，NOT NULL 仍是 NULL，整列會被誤排除
+       AND NOT (t."mandateHash" IS NOT NULL AND COALESCE(t."lastRejectReason", 0) = ANY($6::int[]))
        AND NOT (t."macaroonId" = ANY($2::text[]))
        AND ($3::boolean = false OR EXISTS (
              SELECT 1 FROM "ExitRequest" e
@@ -333,7 +348,8 @@ async function selectCandidates(prisma, { limit, exclude, urgentOnly, only = nul
     exclude,
     urgentOnly,
     limit,
-    only
+    only,
+    PERMANENT_MANDATE_REASONS
   );
 }
 
@@ -352,10 +368,26 @@ async function precheck(prisma, tickets, vault, nowSec) {
     else if (nowSec > Math.floor(t.settleDeadline.getTime() / 1000)) reason = R.DEADLINE_PASSED;
     else {
       try {
-        const [applied] = await vault.postSettlement.staticCall([toItem(t)]);
+        const item = toItem(t);
+        const [applied] = await vault.postSettlement.staticCall([item]);
         if (applied !== 1n) {
-          const avail = await chain.getVaultBalance(t.userAddress);
-          reason = avail !== null && BigInt(avail) < t.actualAmount ? R.INSUFFICIENT_BALANCE : 0; // 0 = 模擬被拒、原因未能判定
+          // 委託憑證：先以鏈上委託狀態歸類（與合約相同的順序）。歸類不出（委託這一層沒有問題、或鏈上讀不到）才走下面的一般判斷
+          let classified = 0;
+          if (t.mandateHash) classified = (await mandates.classifyRejection(vault, t, item, t.actualAmount, nowSec)) || 0;
+          if (classified !== 0) reason = classified;
+          else {
+            const avail = await chain.getVaultBalance(t.userAddress);
+            reason = avail !== null && BigInt(avail) < t.actualAmount ? R.INSUFFICIENT_BALANCE : 0; // 0 = 模擬被拒、原因未能判定
+          }
+          // 競態：staticCall 只回傳筆數。上面 getSettlement 之後、模擬之前若有人代送了這張憑證，模擬的拒絕其實是 ALREADY_SETTLED，
+          // 而它的結算已拉高委託的 spent，歸類會誤寫成永久的 15（之後被排除出批次，也不挑戰）。歸類「之後」再讀一次：
+          // 已結算是單向的，此時仍未結算代表歸類讀到的狀態不含這張憑證。讀不到就不寫任何原因，留待下一輪
+          const again = await chain.getSettlement(t.macaroonIdHash);
+          if (again === null) {
+            skipped.push({ t, reason: "CHAIN_UNKNOWN" });
+            continue;
+          }
+          if (again.settled) reason = R.ALREADY_SETTLED;
         }
       } catch (e) {
         skipped.push({ t, reason: "CHAIN_UNKNOWN", error: e.shortMessage || e.message });
@@ -370,9 +402,13 @@ async function precheck(prisma, tickets, vault, nowSec) {
           where: { macaroonId: t.macaroonId, onChainStatus: "QUEUED" },
           data: { lastRejectReason: reason },
         });
-        log(reason === R.INSUFFICIENT_BALANCE ? "info" : "alert", "settlement", "item would be rejected; held back", {
+        // 暫時的原因（餘額不足、13 尚未生效）每輪重試到 settleDeadline，info 等級；其餘告警。
+        // 永久的委託原因寫入 lastRejectReason 後就被排除出批次，所以同一張憑證只會在這裡告警一次
+        const transient = reason === R.INSUFFICIENT_BALANCE || reason === R.MANDATE_NOT_YET_VALID;
+        log(transient ? "info" : "alert", "settlement", "item would be rejected; held back", {
           macaroonId: t.macaroonId,
           reason: abis.SETTLEMENT_REJECT_REASON[reason] || "UNKNOWN",
+          ...(t.mandateHash ? { mandateHash: t.mandateHash, permanent: mandate.isPermanentMandateReason(reason) } : {}),
         });
       }
     }
@@ -571,4 +607,4 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
 
 const loop = makeLoop("settlement", () => config.settlement.intervalMs, () => runOnce());
 
-module.exports = { ...loop, runOnce, reconcileOutstanding, reconcileTx, sweepStuck, toItem };
+module.exports = { ...loop, runOnce, reconcileOutstanding, reconcileTx, sweepStuck, toItem, precheck, selectCandidates, PERMANENT_MANDATE_REASONS };

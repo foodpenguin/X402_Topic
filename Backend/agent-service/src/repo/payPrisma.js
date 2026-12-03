@@ -16,7 +16,7 @@ const { UniqueViolation, ACTIVE_STATUSES, TERMINAL_STATUSES } = require("./payEr
 const lower = (s) => String(s).toLowerCase();
 
 /** Prisma 7 把 Bytes 欄位讀成 Uint8Array；上層（與記憶體實作）一律用 Buffer */
-const BYTES_FIELDS = ["wrapped", "sessionKeyCipher", "requestCipher", "resultCipher", "blobCipher"];
+const BYTES_FIELDS = ["wrapped", "sessionKeyCipher", "requestCipher", "resultCipher", "blobCipher", "keyCipher"];
 function fix(row) {
   if (!row) return row;
   for (const f of BYTES_FIELDS) if (row[f] && !Buffer.isBuffer(row[f])) row[f] = Buffer.from(row[f].buffer, row[f].byteOffset, row[f].byteLength);
@@ -165,6 +165,10 @@ function createPrismaPayRepo({ prisma, databaseUrl } = {}) {
               blobCipher: row.blobCipher ?? null,
               createdAt: row.now,
               updatedAt: row.now,
+              // 委託模式：只在建立時寫入
+              delegated: !!row.delegated,
+              signerAddress: row.signerAddress ? lower(row.signerAddress) : null,
+              mandateHash: row.mandateHash ? lower(row.mandateHash) : null,
             },
           });
           return { created: true, keyDestroyed: false };
@@ -203,6 +207,14 @@ function createPrismaPayRepo({ prisma, databaseUrl } = {}) {
     async deactivateFamilySessions(familyId, reason, now) {
       return db.$transaction(async (tx) => {
         const rows = await tx.agentSession.findMany({ where: { familyId, deactivatedAt: null }, select: { macaroonId: true } });
+        const ids = rows.map((r) => r.macaroonId);
+        if (ids.length) await tx.agentSession.updateMany({ where: { macaroonId: { in: ids }, deactivatedAt: null }, data: { deactivatedAt: now, deactivatedReason: reason, updatedAt: now } });
+        return ids;
+      });
+    },
+    async deactivateMandateSessions(mandateHash, reason, now) {
+      return db.$transaction(async (tx) => {
+        const rows = await tx.agentSession.findMany({ where: { mandateHash: lower(mandateHash), deactivatedAt: null }, select: { macaroonId: true } });
         const ids = rows.map((r) => r.macaroonId);
         if (ids.length) await tx.agentSession.updateMany({ where: { macaroonId: { in: ids }, deactivatedAt: null }, data: { deactivatedAt: now, deactivatedReason: reason, updatedAt: now } });
         return ids;
@@ -280,6 +292,107 @@ function createPrismaPayRepo({ prisma, databaseUrl } = {}) {
     async getEvidence(id) {
       const rows = await db.agentEvidence.findMany({ where: { macaroonId: lower(id) }, orderBy: { id: "asc" } });
       return rows.map((r) => r.body);
+    },
+
+    // ---- 委派金鑰（支出委託）----
+    async insertDelegateKey(rec, { now, maxPrepared }) {
+      const owner = lower(rec.ownerAddress);
+      try {
+        return await db.$transaction(
+          async (tx) => {
+            // 同一個擁有者的 prepare 序列化：計數與寫入之間不會被另一個 prepare 插隊
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`x402agent:mandate:${owner}`}, 0))`;
+            const preparing = await tx.delegateKey.count({ where: { ownerAddress: owner, status: "PREPARED", registerBy: { gt: now } } });
+            if (preparing >= maxPrepared) return { ok: false, reason: "too_many_prepared" };
+            const row = await tx.delegateKey.create({
+              data: {
+                mandateHash: lower(rec.mandateHash),
+                ownerAddress: owner,
+                delegateAddress: lower(rec.delegateAddress),
+                mandate: rec.mandate,
+                delegateSignature: rec.delegateSignature,
+                registerBy: rec.registerBy,
+                expiresAt: rec.expiresAt,
+                keyCipher: rec.keyCipher,
+                status: "PREPARED",
+                createdAt: rec.createdAt,
+              },
+            });
+            return { ok: true, row: fix(row) };
+          },
+          { timeout: 10_000, maxWait: 10_000 },
+        );
+      } catch (e) {
+        throw mapUnique(e);
+      }
+    },
+    async getDelegateKey(mandateHash) {
+      return fix(await db.delegateKey.findUnique({ where: { mandateHash: lower(mandateHash) } }));
+    },
+    async listDelegateKeys({ ownerAddress, statuses, limit = 50 } = {}) {
+      const where = {};
+      if (ownerAddress) where.ownerAddress = lower(ownerAddress);
+      if (statuses) where.status = { in: statuses };
+      return fixAll(await db.delegateKey.findMany({ where, orderBy: [{ createdAt: "desc" }, { mandateHash: "asc" }], take: limit }));
+    },
+    async activateDelegateKey(mandateHash, now) {
+      const r = await db.delegateKey.updateMany({ where: { mandateHash: lower(mandateHash), status: "PREPARED" }, data: { status: "ACTIVE", activatedAt: now } });
+      return r.count === 1;
+    },
+    async retireDelegateKey(mandateHash, reason, now) {
+      // 狀態、原因、時間與清除密文在同一個 UPDATE：退役後私鑰不可能再被解開；已退役的不動（保留第一次的原因）
+      const r = await db.delegateKey.updateMany({
+        where: { mandateHash: lower(mandateHash), status: { not: "RETIRED" } },
+        data: { status: "RETIRED", retiredReason: reason, retiredAt: now, keyCipher: null },
+      });
+      return r.count === 1;
+    },
+
+    // ---- 客戶端的自主付款旗標 ----
+    async setClientAutonomous(ownerAddress, clientId, autonomous, now) {
+      const ownerAddr = lower(ownerAddress);
+      await db.ownerClientMode.upsert({
+        where: { ownerAddress_clientId: { ownerAddress: ownerAddr, clientId } },
+        create: { ownerAddress: ownerAddr, clientId, autonomous: !!autonomous, updatedAt: now },
+        update: { autonomous: !!autonomous, updatedAt: now },
+      });
+    },
+    async getClientAutonomous(ownerAddress, clientId) {
+      const m = await db.ownerClientMode.findUnique({ where: { ownerAddress_clientId: { ownerAddress: lower(ownerAddress), clientId } } });
+      return !!(m && m.autonomous);
+    },
+    async listAutonomousClients(ownerAddress) {
+      const rows = await db.ownerClientMode.findMany({ where: { ownerAddress: lower(ownerAddress), autonomous: true }, select: { clientId: true } });
+      return rows.map((r) => r.clientId);
+    },
+    async clearClientAutonomous(ownerAddress, clientId) {
+      await db.ownerClientMode.deleteMany({ where: { ownerAddress: lower(ownerAddress), clientId } });
+    },
+
+    // ---- 每日呼叫計數 ----
+    async bumpMandateCalls(mandateHash, day, limit) {
+      // 單一陳述式：不存在就新增為 1，存在而小於上限才加一；沒有回傳列代表已達上限
+      const rows = await db.$queryRaw`
+        INSERT INTO "MandateDailyCalls" ("mandateHash", "day", "calls", "updatedAt")
+        VALUES (${lower(mandateHash)}, ${day}, 1, now())
+        ON CONFLICT ("mandateHash", "day") DO UPDATE SET "calls" = "MandateDailyCalls"."calls" + 1, "updatedAt" = now()
+        WHERE "MandateDailyCalls"."calls" < ${limit}
+        RETURNING "calls"`;
+      if (rows.length) return { ok: true, calls: Number(rows[0].calls) };
+      return { ok: false, calls: await this.getMandateCalls(mandateHash, day) };
+    },
+    async releaseMandateCalls(mandateHash, day) {
+      // 單一陳述式：計數大於 0 才減一；沒有回傳列代表沒有可退的（不建立列、不成負數）
+      const rows = await db.$queryRaw`
+        UPDATE "MandateDailyCalls" SET "calls" = "calls" - 1, "updatedAt" = now()
+        WHERE "mandateHash" = ${lower(mandateHash)} AND "day" = ${day} AND "calls" > 0
+        RETURNING "calls"`;
+      if (rows.length) return { ok: true, calls: Number(rows[0].calls) };
+      return { ok: false, calls: await this.getMandateCalls(mandateHash, day) };
+    },
+    async getMandateCalls(mandateHash, day) {
+      const r = await db.mandateDailyCalls.findUnique({ where: { mandateHash_day: { mandateHash: lower(mandateHash), day } } });
+      return r ? r.calls : 0;
     },
 
     async close() {

@@ -6,6 +6,9 @@
 //   BURN      SourceRouter.burnWithAuthorization       同上，扣手續費後在來源鏈燒毀（之後的流程同一般跨鏈入金）
 //   WITHDRAW  Vault.userWithdrawFor／providerWithdrawFor  既有的 WithdrawProof 加上帳戶對出金請求的簽名；款項只付給帳戶本人
 //   EXACT     USDC.transferWithAuthorization              x402 exact（D23）：付款人簽名的轉帳，款項直接轉給 payTo，不經過 Vault
+//   MANDATE_REGISTER／MANDATE_REVOKE  Vault.registerMandate／revokeMandateFor   支出委託的登記與撤銷（AGENT_MANDATE_PLAN 第 5.5 節）：
+//             擁有者（登記時另加委派金鑰）簽名的內容送上鏈，代送者只付 gas；沒有資金效果，也不能更改簽名涵蓋的欄位。
+//             「是否已使用」= 委託已登記（登記）／已有撤銷時間（撤銷）；兩者在合約都是冪等的，多送的交易最多 revert，不會重複生效。
 //
 // 每筆請求的處理一律先讀鏈上的「是否已使用」（與同一輪讀到的區塊高度一致地讀取）：
 //   DEPOSIT／BURN：USDC.authorizationState(from, nonce)；WITHDRAW：Vault.isNonceUsed(account, nonce)
@@ -108,6 +111,7 @@ const confirm = (prisma, r, d) =>
 
 /** 這筆請求在鏈上的「是否已使用」：true／false／null（未知） */
 function consumed(r, blockTag) {
+  if (gasless.isMandateKind(r.kind)) return gasless.mandateConsumed(r, blockTag);
   if (r.kind === KIND.WITHDRAW) return chain.isNonceUsed(r.account, Number(r.authNonce), blockTag);
   return gasless.authorizationState(r, r.account, r.authNonce, blockTag);
 }
@@ -119,7 +123,7 @@ function consumed(r, blockTag) {
 async function rejected(prisma, r, reason, { mined = false } = {}) {
   const used = await consumed(r);
   if (used === null) return "unknown";
-  if (used) return r.kind === KIND.WITHDRAW ? resolveWithdrawUsed(prisma, r) : resolveConsumed(prisma, r);
+  if (used) return r.kind === KIND.WITHDRAW || gasless.isMandateKind(r.kind) ? resolveWithdrawUsed(prisma, r) : resolveConsumed(prisma, r);
   const attempts = r.attempts + 1;
   const data = { attempts, lastError: `not accepted on-chain: ${reason}`.slice(0, 400), ...CLEAR_TX, txRev: { increment: 1 } };
   // 交易已上鏈（執行失敗）：Gateway 付了 gas。記下來，之後結案時不退免費名額（審查 R-4）
@@ -391,6 +395,53 @@ async function processTransfer(prisma, r, parked) {
   });
 }
 
+// ── 支出委託的登記與撤銷 ────────────────────
+
+/** 委託代送：以 RelayRequest.params 還原 Vault 的 SpendingMandate 參數 */
+function mandateArg(p) {
+  const m = p.mandate;
+  return { owner: m.owner, delegate: m.delegate, maxPerLock: BigInt(m.maxPerLock), totalCap: BigInt(m.totalCap), validAfter: BigInt(m.validAfter), expiresAt: BigInt(m.expiresAt), registerBy: BigInt(m.registerBy), salt: m.salt };
+}
+
+async function processMandate(prisma, r, parked) {
+  const t = gasless.target(r);
+  const head = await gasless.latestBlock(r);
+  if (!head) return "unknown";
+  const used = await consumed(r, head.number);
+  if (used === null) return "unknown";
+  if (used) return resolveWithdrawUsed(prisma, r); // 與出金相同：已生效，依收據或標為外部送出
+
+  const relayer = gasless.getRelayer(r);
+  let sent = await settleSent(prisma, r, t.provider, relayer.address, head);
+  if (sent === "replaced") {
+    r = (await prisma.relayRequest.findUnique({ where: { id: r.id } })) || r;
+    sent = null;
+  }
+  if (sent) return sent;
+  if (BigInt(head.timestamp) >= r.validBefore) {
+    await finish(prisma, r, "EXPIRED", { lastError: r.kind === KIND.MANDATE_REGISTER ? "registerBy passed before the mandate could be registered" : "request expired before it could be relayed" });
+    return "expired";
+  }
+  if (shouldWait(r)) return "skipped";
+  if (parked[laneOf(r)]) {
+    await touch(prisma, r, { lastError: "gas price is above the configured limit; waiting" });
+    return "skipped";
+  }
+
+  const vault = chain.getVault(relayer);
+  const p = r.params;
+  return queueOf(r)(async () => {
+    const fresh = await prisma.relayRequest.findUnique({ where: { id: r.id } });
+    if (!fresh || fresh.status !== "QUEUED") return "skipped";
+    if ((await consumed(r)) !== false) return "unknown";
+    return send(prisma, fresh, relayer, () =>
+      r.kind === KIND.MANDATE_REGISTER
+        ? vault.registerMandate.populateTransaction(mandateArg(p), p.ownerSignature, p.delegateSignature)
+        : vault.revokeMandateFor.populateTransaction(mandateArg(p), p.ownerSignature)
+    );
+  });
+}
+
 // ── 出金 ────────────────────────────────────
 
 /** 出金 nonce 已在鏈上使用：帳本由 Indexer 依事件銷帳；這裡只記錄代送的結果 */
@@ -490,6 +541,12 @@ async function verifyFinality(prisma) {
   const finals = {};
   for (const r of rows) {
     if (r.blockNumber === null || !r.txHash) {
+      // 由別人送出、沒有交易可核對的委託登記／撤銷：鏈上狀態仍成立就視為已 finalized（兩者都不會被撤回，重組之外沒有回復路徑）
+      if (gasless.isMandateKind(r.kind) && (await consumed(r)) === true) {
+        await prisma.relayRequest.updateMany({ where: { id: r.id, status: "CONFIRMED" }, data: { finalized: true } });
+        out.finalized++;
+        continue;
+      }
       // 由別人送出、沒有交易可核對的出金：以 Indexer 的銷帳為準
       if (r.kind === KIND.WITHDRAW) {
         const w = await prisma.withdrawal.findUnique({ where: { id: r.withdrawalId } });
@@ -546,7 +603,7 @@ async function verifyFinality(prisma) {
 }
 
 async function runOnce() {
-  if (!config.gasless.enabled && !config.x402.exact.enabled) return { disabled: true };
+  if (!config.gasless.enabled && !config.x402.exact.enabled && !config.mandate.relay.enabled) return { disabled: true };
   const prisma = getPrisma();
   const out = { confirmed: 0, external: 0, pending: 0, unknown: 0, skipped: 0, rejected: 0, expired: 0, cancelled: 0, errors: 0, finalized: 0, reopened: 0 };
   try {
@@ -564,6 +621,9 @@ async function runOnce() {
     { key: KIND.DEPOSIT, where: { kind: KIND.DEPOSIT }, ref: KIND.DEPOSIT },
     // x402 exact（D23）：與入金同在目標鏈、共用代送者金鑰與佇列
     { key: KIND.EXACT, where: { kind: KIND.EXACT }, ref: KIND.EXACT },
+    // 支出委託的登記與撤銷：同在目標鏈、共用代送者金鑰與佇列
+    { key: KIND.MANDATE_REGISTER, where: { kind: KIND.MANDATE_REGISTER }, ref: KIND.MANDATE_REGISTER },
+    { key: KIND.MANDATE_REVOKE, where: { kind: KIND.MANDATE_REVOKE }, ref: KIND.MANDATE_REVOKE },
   ];
   // 代送燒毀：每條來源鏈一批（含設定已移除 Router 的舊請求所在的鏈，那些請求會被略過、不會被送出）
   const burnChains = await prisma.relayRequest.findMany({ where: { kind: KIND.BURN, status: { in: OPEN } }, distinct: ["chainId"], select: { chainId: true } });
@@ -580,7 +640,12 @@ async function runOnce() {
     for (const r of rows) {
       let result;
       try {
-        result = r.kind === KIND.WITHDRAW ? await processWithdraw(prisma, r, parked) : await processTransfer(prisma, r, parked);
+        result =
+          r.kind === KIND.WITHDRAW
+            ? await processWithdraw(prisma, r, parked)
+            : gasless.isMandateKind(r.kind)
+              ? await processMandate(prisma, r, parked)
+              : await processTransfer(prisma, r, parked);
       } catch (e) {
         result = "errors";
         log("error", "gasless-relayer", "request processing failed", { id: r.id, kind: r.kind, chainId: r.chainId, error: e.message });

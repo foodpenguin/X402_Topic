@@ -77,6 +77,30 @@ library X402Types {
         bytes settlementAttestation;
     }
 
+    /**
+     * @dev 支出委託 — 擁有者簽署，授權一把委派金鑰在上限內代簽 LockAuthorization（AGENT_MANDATE_PLAN §3）。
+     *      mandateHash 是完整的 EIP-712 digest（含 domain A），不同鏈或不同 Vault 不會撞名。
+     *      型別字串與欄位順序一經定案不得修改；日後加欄位用新型別（例如 SpendingMandateV2）與新 mapping。
+     * @param owner       擁有者（LockAuthorization.user 必須等於它）
+     * @param delegate    委派金鑰（登記時須另簽 DelegateAcceptance 證明持有權）
+     * @param maxPerLock  單張憑證 maxCap 上限（登記時須非 0 且不超過 uint96 最大值）
+     * @param totalCap    這份委託的毛額（含手續費）總額上限（登記時須非 0、不超過 uint96 最大值、不小於 maxPerLock）
+     * @param validAfter  委託生效時間（結算要求 block.timestamp 不早於它；登記時不限制過去）
+     * @param expiresAt   委託到期時間
+     * @param registerBy  登記截止時間（只參與雜湊與事件，不存）
+     * @param salt        區分同欄位的多份委託（只參與雜湊與事件，不存）
+     */
+    struct SpendingMandate {
+        address owner;
+        address delegate;
+        uint256 maxPerLock;
+        uint256 totalCap;
+        uint64 validAfter;
+        uint64 expiresAt;
+        uint64 registerBy;
+        bytes32 salt;
+    }
+
     // ==========================================
     // TypeHashes
     // ==========================================
@@ -96,6 +120,16 @@ library X402Types {
     /// @dev 帳戶對一筆出金的同意（鏈下向 Gateway 申請出金時簽的就是這個型別；代送出金時 Vault 也驗證它）
     bytes32 internal constant WITHDRAW_REQUEST_TYPEHASH = keccak256(
         "WithdrawRequest(address account,uint256 amount,uint256 timestamp)"
+    );
+
+    bytes32 internal constant SPENDING_MANDATE_TYPEHASH = keccak256(
+        "SpendingMandate(address owner,address delegate,uint256 maxPerLock,uint256 totalCap,uint64 validAfter,uint64 expiresAt,uint64 registerBy,bytes32 salt)"
+    );
+    /// @dev 委派金鑰的 proof of possession：對 mandateHash 簽名
+    bytes32 internal constant DELEGATE_ACCEPTANCE_TYPEHASH = keccak256("DelegateAcceptance(bytes32 mandateHash)");
+    /// @dev 巢狀結構：錢包會顯示委託內容（EIP-712 規定被參照的型別附在主型別之後）
+    bytes32 internal constant REVOKE_MANDATE_TYPEHASH = keccak256(
+        "RevokeMandate(SpendingMandate mandate)SpendingMandate(address owner,address delegate,uint256 maxPerLock,uint256 totalCap,uint64 validAfter,uint64 expiresAt,uint64 registerBy,bytes32 salt)"
     );
 
     bytes32 private constant EIP712_DOMAIN_TYPEHASH = keccak256(
@@ -171,6 +205,47 @@ library X402Types {
             "\x19\x01",
             domainSeparator(vault),
             keccak256(abi.encode(SETTLEMENT_ATTESTATION_TYPEHASH, macaroonId, actualAmount))
+        ));
+    }
+
+    // ==========================================
+    // 支出委託
+    // ==========================================
+
+    function hashSpendingMandate(SpendingMandate calldata m) internal pure returns (bytes32) {
+        return keccak256(abi.encode(
+            SPENDING_MANDATE_TYPEHASH,
+            m.owner,
+            m.delegate,
+            m.maxPerLock,
+            m.totalCap,
+            m.validAfter,
+            m.expiresAt,
+            m.registerBy,
+            m.salt
+        ));
+    }
+
+    /// @dev mandateHash：SpendingMandate 的完整 EIP-712 digest（含 domain A）；也是擁有者簽名的 digest
+    function mandateDigest(SpendingMandate calldata m, address vault) internal view returns (bytes32) {
+        return keccak256(abi.encodePacked("\x19\x01", domainSeparator(vault), hashSpendingMandate(m)));
+    }
+
+    /// @dev DelegateAcceptance 的最終簽名 digest（委派金鑰簽）
+    function delegateAcceptanceDigest(bytes32 mandateHash, address vault) internal view returns (bytes32) {
+        return keccak256(abi.encodePacked(
+            "\x19\x01",
+            domainSeparator(vault),
+            keccak256(abi.encode(DELEGATE_ACCEPTANCE_TYPEHASH, mandateHash))
+        ));
+    }
+
+    /// @dev RevokeMandate 的最終簽名 digest（擁有者簽；巢狀的 SpendingMandate 以 struct hash 參與）
+    function revokeMandateDigest(SpendingMandate calldata m, address vault) internal view returns (bytes32) {
+        return keccak256(abi.encodePacked(
+            "\x19\x01",
+            domainSeparator(vault),
+            keccak256(abi.encode(REVOKE_MANDATE_TYPEHASH, hashSpendingMandate(m)))
         ));
     }
 }

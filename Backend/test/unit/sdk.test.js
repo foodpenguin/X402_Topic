@@ -136,7 +136,11 @@ test("會話協議：授權、Voucher 與票根的正常流程", async () => {
   const key = ethers.Wallet.createRandom();
   const grant = await session.signSessionKey(user, ctx, { macaroonId: MID, sessionKey: key.address, expiresAt: NOW + 600 });
   const g = session.verifySessionKey(ctx, grant, { payer: user.address, macaroonId: MID, now: NOW });
-  assert.deepEqual(g, { ok: true, sessionKey: key.address, expiresAt: NOW + 600 });
+  assert.deepEqual(g, { ok: true, sessionKey: key.address, expiresAt: NOW + 600, signer: user.address }); // signer：授權的簽名者（支出委託後與 payer 分開）
+  // expect.signer 優先於 expect.payer；兩者都沒有時拒絕，不放行
+  assert.equal(session.verifySessionKey(ctx, grant, { signer: user.address, macaroonId: MID, now: NOW }).ok, true);
+  assert.equal(session.verifySessionKey(ctx, grant, { signer: key.address, payer: user.address, macaroonId: MID, now: NOW }).reason, "session_not_signed_by_payer");
+  assert.equal(session.verifySessionKey(ctx, grant, { macaroonId: MID, now: NOW }).reason, "signer_required");
 
   const body = Buffer.from(JSON.stringify({ prompt: "a" }));
   const rh = session.requestHash("post", "/v1/images/generate?x=1", body);
@@ -290,9 +294,9 @@ async function startProvider(store, opts = {}, handler) {
 }
 
 /** 用戶端：一張憑證、一把會話金鑰，依序送出帶 Voucher 的請求 */
-async function client(macaroonSeed) {
+async function client(macaroonSeed, authOverrides = {}) {
   const id = ethers.id(macaroonSeed);
-  const payment = await makePayload({ macaroonId: id });
+  const payment = await makePayload({ macaroonId: id, ...authOverrides });
   const key = ethers.Wallet.createRandom();
   const grant = await session.signSessionKey(user, ctx, { macaroonId: id, sessionKey: key.address, expiresAt: NOW + 600 });
   let seq = 0n;
@@ -331,6 +335,109 @@ test("供應商：沒有持久的 store 就不啟動（記憶體 store 必須明
   assert.throws(() => createProvider(base), /durable session store is required/);
   assert.ok(createProvider({ ...base, allowMemoryStore: true }));
   assert.ok(createProvider({ ...base, store: new MemoryStore() }));
+});
+
+test("憑證驗證：maxTtlSeconds 離線拒絕期限過長的憑證（ttl_too_long），含時鐘誤差；省略時不檢查", async () => {
+  const base = { provider: provider.address, chainId: CHAIN_ID, vault: VAULT, asset: USDC, now: NOW };
+  const at = async (ttl) => makePayload({ expiresAt: String(NOW + ttl) });
+  const lim = { ...base, maxTtlSeconds: credential.MAX_MACAROON_TTL };
+  assert.equal(credential.MAX_MACAROON_TTL, 3600);
+  assert.equal(credential.verifyPaymentPayload(await at(3600), lim).ok, true, "exactly MAX_MACAROON_TTL");
+  // 容許 300 秒的時鐘誤差（供應商的時鐘比 Gateway 慢時，剛簽發的憑證仍通過）
+  assert.equal(credential.verifyPaymentPayload(await at(3600 + 300), lim).ok, true, "within the clock skew");
+  const over = credential.verifyPaymentPayload(await at(3600 + 301), lim);
+  assert.deepEqual([over.ok, over.reason], [false, "ttl_too_long"]);
+  assert.equal(credential.verifyPaymentPayload(await at(3600 + 301), { ...lim, clockSkewSeconds: 400 }).ok, true, "skew is configurable");
+  assert.equal(credential.verifyPaymentPayload(await at(3600 + 100), { ...lim, clockSkewSeconds: 0 }).reason, "ttl_too_long");
+  const days = credential.verifyPaymentPayload(await at(30 * 86400), lim);
+  assert.equal(days.reason, "ttl_too_long");
+  // 已過期仍先回報 expired；沒有設定 maxTtlSeconds（或為 null）時不檢查期限上限
+  assert.equal(credential.verifyPaymentPayload(await at(-1), lim).reason, "expired");
+  assert.equal(credential.verifyPaymentPayload(await at(30 * 86400), base).ok, true);
+  assert.equal(credential.verifyPaymentPayload(await at(30 * 86400), { ...base, maxTtlSeconds: null }).ok, true);
+});
+
+test("供應商：預設拒絕期限超過 MAX_MACAROON_TTL 的憑證（ttl_too_long）；maxCredentialTtlSeconds: null 可關閉", async () => {
+  const strict = await startProvider(new MemoryStore());
+  const off = await startProvider(new MemoryStore(), { maxCredentialTtlSeconds: null });
+  try {
+    const long = await client("ttl-long", { expiresAt: String(NOW + 3600 + 301) });
+    const r = await long.call(strict.url);
+    assert.deepEqual([r.status, r.error], [402, "ttl_too_long"]);
+    const ok = await client("ttl-ok", { expiresAt: String(NOW + 3600) });
+    assert.equal((await ok.call(strict.url)).status, 200);
+    const longOff = await client("ttl-long-off", { expiresAt: String(NOW + 3600 + 301) });
+    assert.equal((await longOff.call(off.url)).status, 200);
+  } finally {
+    await strict.close();
+    await off.close();
+  }
+});
+
+test("credential.checkExit：只有 ExitManager.getExit 的狀態為 ACTIVE 才拒絕（其他狀態與讀鏈失敗的處理）", async () => {
+  const EM = ethers.getAddress("0x" + "0".repeat(38) + "e5");
+  const iface = new ethers.Interface(credential.EXIT_MANAGER_ABI);
+  const seen = [];
+  const rpcFor = (status) => ({
+    // ethers.Contract 透過 provider.call 讀鏈：回傳 ABI 編碼的 ExitRequest
+    call: async (tx) => {
+      seen.push([tx.to, tx.data]);
+      return iface.encodeFunctionResult("getExit", [[7n, 1000000n, 1000000n, 1n, 2n, status]]);
+    },
+    resolveName: async (n) => n,
+    getNetwork: async () => ({ chainId: BigInt(CHAIN_ID), name: "test" }),
+  });
+  // 這裡不透過 ethers.Provider 的完整行為；用 Contract 的 runner 介面（call）即可
+  const check = (status) => credential.checkExit(rpcFor(status), EM, user.address);
+  for (const [status, name] of [[0, "NONE"], [2, "FINALIZED"], [3, "CANCELLED"]]) {
+    assert.deepEqual(await check(status), { ok: true }, name);
+  }
+  assert.deepEqual(await check(1), { ok: false, reason: "payer_exit_active" });
+  assert.equal(seen[0][0], EM);
+  assert.equal(seen[0][1], iface.encodeFunctionData("getExit", [user.address]), "reads getExit(payer)");
+  await assert.rejects(credential.checkExit({ call: async () => { throw new Error("rpc down"); }, resolveName: async (n) => n }, EM, user.address), /rpc down/);
+});
+
+test("供應商：設定 exitManager 時，付款帳戶有進行中的 Exit 就拒絕（payer_exit_active）；沒設定就不讀鏈；讀不到鏈回 503", async () => {
+  const EM = ethers.getAddress("0x" + "0".repeat(38) + "e5");
+  const calls = [];
+  let mode = "none"; // none | active | down
+  const checkExit = async (rpc, em, account) => {
+    calls.push([em, account]);
+    if (mode === "down") throw new Error("rpc down");
+    return mode === "active" ? { ok: false, reason: "payer_exit_active" } : { ok: true };
+  };
+  const withEm = await startProvider(new MemoryStore(), { exitManager: EM, checkExit });
+  const without = await startProvider(new MemoryStore(), { checkExit });
+  try {
+    // 沒有 exitManager：不讀鏈（opt-in），即使替身會回 active
+    mode = "active";
+    assert.equal((await (await client("exit-optout")).call(without.url)).status, 200);
+    assert.equal(calls.length, 0);
+
+    // 有 Exit 進行中：拒絕，且檢查的是 auth.user（payer）
+    const a = await client("exit-active");
+    const ra = await a.call(withEm.url);
+    assert.deepEqual([ra.status, ra.error], [402, "payer_exit_active"]);
+    assert.deepEqual(calls, [[EM, user.address]]);
+
+    // 沒有 Exit：通過；已有的會話之後不再重讀（只在憑證首次出現時檢查）
+    mode = "none";
+    const b = await client("exit-none");
+    assert.equal((await b.call(withEm.url)).status, 200);
+    mode = "active";
+    assert.equal((await b.call(withEm.url)).status, 200, "an existing session is not re-checked");
+    assert.equal(calls.length, 2);
+
+    // 讀鏈失敗：不接單
+    mode = "down";
+    const c = await client("exit-down");
+    const rc = await c.call(withEm.url);
+    assert.deepEqual([rc.status, rc.error], [503, "chain_unavailable"]);
+  } finally {
+    await withEm.close();
+    await without.close();
+  }
 });
 
 test("供應商：兩個行程共用同一個 store 時，同一張憑證只會有一份已簽的用量回報", async () => {

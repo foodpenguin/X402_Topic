@@ -479,8 +479,10 @@ openDispute(macaroonId, reason, disputedAmount, evidenceHash) → disputeId
 │                                NO_REFUND（狀態 REJECTED）保證金歸供應商，其餘退使用者
 └── resolveByTimeout(disputeId) 供應商已提交證據且 now > evidenceDeadline + ARBITRATION_PERIOD（7 天）；任何人可呼叫；不退款、保證金退使用者（D1）
 
-賠付來源: 供應商 Vault 餘額 → Registry 質押（compensate）→ 記為 unpaid（不 revert）
+賠付來源: 供應商 Vault 可用餘額（扣除其他爭議的保留額；結案先釋放本筆保留額）→ Registry 質押（compensate）→ 記為 unpaid（不 revert）（規格 §6.3）
 雙簽: slashEquivocation(reportA, sigA, reportB, sigB)、claimEquivocationCompensation(macaroonId)（規格 §6.4）
+      補償的質押部分須「無進行中爭議且最後一筆結算已過 72 小時」才支付（與 Registry.completeUnstake 相同），餘額部分立即支付；爭議結案時同一筆交易也會支付已證明的補償；
+      罰沒以「質押 − 尚未付清的應補」計算。質押是所有使用者共用的賠付池，爭議退款動用質押沒有同類條件（殘餘風險，規格 §6.3）
 
 Admin: setEvidencePeriod（1～7 天）
 Views: getDispute、getMacaroonDispute、getProviderActiveDisputeCount、getEvidencePeriod、getDisputeWindow、getArbitrationPeriod、computeBond、
@@ -613,13 +615,22 @@ SourceRouter（來源鏈）:
 | 40052 | 400 | EIP-3009 授權尚未生效或期限太近，無法代送；出金請求時間戳過於未來 |
 | 40053 | 402 | 錢包的 USDC 少於授權金額 |
 | 40054 | 400 | 找不到換成 USDC 的路徑（Zap 報價，規格 §14） |
+| 40057 | 400 | 支出委託的欄位或時間不合法（回應帶 `reason`，例如 `delegate_is_owner`、`register_by_passed`、`duration_too_long`；AGENT_MANDATE_PLAN_2026-12） |
+| 40058 | 400 | 委派簽的憑證超出委託的單張上限、時間界線，或委託已到期（回應帶 `reason`：`cap_per_lock`、`time_bound`、`mandate_expired`） |
+| 40059 | 400 | 代理政策文件不合法（回應帶 `path`、`reason`） |
+| 40060 | 400 | 代理政策的 `issuedAt` 超前太多 |
 | 40100 | 401 | 未授權（缺少或無效的認證） |
 | 40300 | 403 | 禁止 |
+| 40306 | 403 | 委託的剩餘額度不足以支付這張憑證的上限（回應帶 `remaining`，可能為負） |
+| 40307 | 403 | 委託沒有上傳政策，拒絕自主簽發 |
+| 40308 | 403 | 供應商不在委託政策的允許清單內 |
 | 40401 | 404 | 憑證不存在 |
 | 40402 | 404 | 供應商不存在 |
 | 40403 | — | 已移除（原為使用者不存在） |
 | 40404 | 404 | 跨鏈入金不存在 |
 | 40405 | 404 | 代送請求不存在 |
+| 40406 | 404 | 找不到這份支出委託 |
+| 40407 | 404 | 這份委託還沒有上傳政策 |
 | 40901 | 409 | 憑證已結算（重放被拒） |
 | 40902 | 409 | Nonce 已使用（出金時鏈上 nonce 領先帳本，需人工檢查） |
 | 40903 | — | 已移除（原為爭議已存在） |
@@ -629,14 +640,21 @@ SourceRouter（來源鏈）:
 | 40907 | 409 | 此憑證已回報過不同金額（回應帶 `acceptedAmount`） |
 | 40908 | 409 | 憑證屬於舊部署，不能在此處理 |
 | 40909 | 409 | 對帳發現帳本高於鏈上餘額（或無法讀取鏈上餘額），暫停該帳戶（或全部）的簽發與出金，待對帳一致後自動解除（FIX_PLAN BP-1） |
+| 40910 | 409 | 委託已撤銷（回應帶 `revokedAt`） |
+| 40911 | 409 | 委託暫停自主簽發：已用額度與鏈上不一致待對帳（`pausedReason` 或 `MANDATE_LEDGER_BEHIND` 對帳暫停；回應帶 `reason`） |
+| 40912 | 409 | 委託尚未生效（`validAfter` 未到） |
+| 40913 | 409 | 這把委派金鑰已登記過其他委託 |
+| 40914 | 409 | 政策版本必須是現行版本加 1（回應帶 `expected`） |
 | 42901 | 429 | 請求頻率超限 |
 | 42902 | 429 | 此帳戶的代送額度已用完（排隊上限，或每日免費代送出金次數） |
+| 42903 | 429 | 委託政策的每小時簽發上限已達（回應帶 `scope`：`mandate` 或 `provider`） |
 | 50000 | 500 | 內部錯誤 |
 | 50001 | 500 | Redis 連線失敗（限流不可用時寫入暫停） |
 | 50002 | 500 | 簽名服務不可用（保留：金鑰未設定時丟出一般錯誤，結果為 50000） |
 | 50003 | 501 | 功能停用（例如未啟用的 Gasless 出金） |
 | 50301 | 503 | 鏈上狀態暫時不可用，資金操作暫停 |
 | 50302 | 503 | Indexer 有缺口或停滯，資金操作暫停 |
+| 50304 | 503 | 讀不到委託在鏈上的撤銷狀態，暫停自主簽發 |
 
 ---
 
@@ -1673,9 +1691,10 @@ Functions:
 ├── challenge(account, LockAuthorization[] auths, userSigs[], gatewaySigs[])
 │     任何人可呼叫；只適用於「結算期限不早於 claimableAt」的圈存（領取當下債務仍可能未結算）；
 │     逐筆驗使用者簽名與有效附署（Vault.isValidAttestationSigner）；已在鏈上結算者略過；以 (exitId, macaroonId) 冪等；
-│     記錄每筆的 cap 與結算期限（ExitChallengeRecorded），累加到 outstanding；**不**直接扣減申報額
+│     記錄每筆的 cap 與結算期限（ExitChallengeRecorded），累加到 outstanding；**不**直接扣減申報額；
+│     委派金鑰簽的憑證（支出委託）也保留全額 maxCap；委託已撤銷且超出撤銷界線、或額度已用完者略過（MandateChallengeSkipped，之後仍可用本人簽名挑戰）（規格 §3）
 ├── releaseChallenges(account, macaroonIds[]) → released
-│     任何人可呼叫；已結算（債務已扣款）或已過結算期限（債務消滅）的挑戰自 outstanding 移除（ChallengeReleased）；仍可能結算者略過；每次最多 500 筆
+│     任何人可呼叫；已結算（債務已扣款）或已過結算期限（債務消滅）的挑戰自 outstanding 移除（ChallengeReleased）；委派挑戰另在「委託已撤銷且超出撤銷界線」時可提早釋放（額度用完不釋放）；仍可能結算者略過；每次最多 500 筆
 ├── cancelExit()                          [本人]
 ├── finalizeExit()
 │     now >= claimableAt；payout = min(amount, free)，free = 可用餘額 > outstanding ? 可用餘額 − outstanding : 0（飽和減法）；payout = 0 時 revert；
@@ -1990,6 +2009,7 @@ Gateway 在線:
 | Gateway 附署可拒簽新憑證 | 無須許可的例外 | 使用者取不到新憑證時只能入金後 Exit 或提領；供應商註冊不受影響 |
 | 供應商承擔無法上鏈的損失（D22） | 設計取捨 | 已回報但過了結算期限仍無法上鏈者，鏈下收入被沖銷 |
 | 爭議保留額不阻擋已附署圈存的結算 | 殘餘風險 | 規格 §6.3；由質押與曝險上限界定 |
+| 質押是所有使用者共用的賠付池：供應商可用分身對自己的假結算開爭議並保持沉默，由 `autoResolve` 動用質押（審計 20261203 第 6 項） | 已接受的殘餘風險 | 規格 §6.3；界線是 Gateway 的鏈下曝險上限（D6），不是鏈上保證；僅經 Foundry 單元測試驗證 |
 | 測試網合約版本 | 部署事實 | 2026-11-18 重新部署（區塊 60264519），已含 2026-10-27 的修正；Exit 挑戰釋放與雙簽補償尚未在測試網驗證（[§0.5](#05-部署與信任假設)） |
 | F11 無 `__gap` | 低 | 主網原地升級前須通過 storage layout 檢查（D21） |
 | 合約外部審計 | 待辦 | 本報告為內部審計，主網前應委外專業審計 |

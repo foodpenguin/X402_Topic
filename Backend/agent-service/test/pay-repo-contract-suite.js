@@ -1,7 +1,7 @@
 // test/pay-repo-contract-suite.js
 // 付款層 repository 的契約測試：記憶體實作與 Prisma 實作必須通過同一組。
 // 重點：compare-and-set 在並行下只有一個贏家、限額與去重的原子性、金鑰銷毀後不得被寫回、BigInt／Buffer／毫秒時間的往返、證據只增。
-// 每個案例都用隨機的 id／位址，不假設資料表是空的，也不清空資料表。Prisma 版需要已套用 0001 與 0002 migration 的資料庫。
+// 每個案例都用隨機的 id／位址，不假設資料表是空的，也不清空資料表。Prisma 版需要已套用全部 migration（含 0005_mandates）的資料庫。
 
 "use strict";
 
@@ -357,6 +357,160 @@ function defineRepoContract(label, makeRepo) {
     assert.equal(ev[0].at, 1000);
     assert.equal((await repo.getEvidence(b)).length, 1);
     assert.deepEqual(await repo.getEvidence(hash32()), []);
+  });
+  // ── 支出委託（migration 0005_mandates）──
+
+  const keyRec = (o = {}) => ({
+    mandateHash: hash32(),
+    ownerAddress: addr(),
+    delegateAddress: addr(),
+    mandate: { owner: "0xOwner", delegate: "0xDelegate", maxPerLock: "1000000", totalCap: "5000000", validAfter: 0, expiresAt: 2_000_000_000, registerBy: 1_900_000_000, salt: hash32() },
+    delegateSignature: "0x" + "ab".repeat(65),
+    registerBy: at(3600_000),
+    expiresAt: at(86_400_000),
+    keyCipher: Buffer.from("key-" + uid()),
+    createdAt: T0,
+    ...o,
+  });
+
+  t("委派金鑰：建立（PREPARED）、Json／Buffer／時間往返、重複的 mandateHash 或 delegateAddress 是 UniqueViolation", async (repo) => {
+    const rec = keyRec();
+    const r = await repo.insertDelegateKey(rec, { now: T0, maxPrepared: 3 });
+    assert.equal(r.ok, true);
+    const g = await repo.getDelegateKey(rec.mandateHash);
+    assert.deepEqual([g.status, g.retiredReason, g.activatedAt, g.retiredAt], ["PREPARED", null, null, null]);
+    assert.deepEqual(g.mandate, rec.mandate);
+    assert.ok(Buffer.isBuffer(g.keyCipher) && g.keyCipher.equals(rec.keyCipher));
+    assert.equal(g.registerBy.getTime(), at(3600_000).getTime());
+    assert.equal(g.createdAt.getTime(), T0.getTime());
+    assert.equal(await repo.getDelegateKey(hash32()), null);
+    await assert.rejects(repo.insertDelegateKey({ ...keyRec({ ownerAddress: rec.ownerAddress }), mandateHash: rec.mandateHash }, { now: T0, maxPrepared: 3 }), UniqueViolation);
+    await assert.rejects(repo.insertDelegateKey(keyRec({ delegateAddress: rec.delegateAddress }), { now: T0, maxPrepared: 3 }), UniqueViolation);
+  });
+
+  t("委派金鑰：每個擁有者最多 maxPrepared 份「尚未登記且還沒過 registerBy」的 PREPARED；啟用、退役、過了 registerBy 的不佔名額；並行也不超過", async (repo) => {
+    const owner = addr();
+    const mk = (o) => keyRec({ ownerAddress: owner, ...o });
+    const a = mk();
+    const b = mk();
+    const c = mk();
+    for (const k of [a, b, c]) assert.equal((await repo.insertDelegateKey(k, { now: T0, maxPrepared: 3 })).ok, true);
+    const over = await repo.insertDelegateKey(mk(), { now: T0, maxPrepared: 3 });
+    assert.deepEqual([over.ok, over.reason], [false, "too_many_prepared"]);
+    assert.equal(await repo.activateDelegateKey(a.mandateHash, at(1)), true, "PREPARED → ACTIVE");
+    assert.equal(await repo.activateDelegateKey(a.mandateHash, at(2)), false, "只轉換一次");
+    assert.equal((await repo.insertDelegateKey(mk(), { now: T0, maxPrepared: 3 })).ok, true, "已啟用的不佔 PREPARED 名額");
+    // 過了 registerBy 的 PREPARED 不佔名額
+    assert.equal((await repo.insertDelegateKey(mk(), { now: at(3600_001), maxPrepared: 3 })).ok, true);
+    // 並行：同一個擁有者同時 prepare，PREPARED 總數不超過上限
+    const owner2 = addr();
+    const rs = await Promise.all(Array.from({ length: 6 }, () => repo.insertDelegateKey(keyRec({ ownerAddress: owner2 }), { now: T0, maxPrepared: 3 })));
+    assert.equal(rs.filter((x) => x.ok).length, 3);
+    assert.equal((await repo.listDelegateKeys({ ownerAddress: owner2, statuses: ["PREPARED"] })).length, 3);
+  });
+
+  t("委派金鑰：退役同一個更新清掉密文、保留第一次的原因、冪等；列表新的在前、可依擁有者與狀態過濾", async (repo) => {
+    const owner = addr();
+    const k1 = keyRec({ ownerAddress: owner, createdAt: at(1) });
+    const k2 = keyRec({ ownerAddress: owner, createdAt: at(2) });
+    await repo.insertDelegateKey(k1, { now: T0, maxPrepared: 9 });
+    await repo.insertDelegateKey(k2, { now: T0, maxPrepared: 9 });
+    await repo.activateDelegateKey(k1.mandateHash, at(3));
+    assert.deepEqual((await repo.listDelegateKeys({ ownerAddress: owner })).map((r) => r.mandateHash), [k2.mandateHash, k1.mandateHash], "新的在前");
+    assert.deepEqual((await repo.listDelegateKeys({ ownerAddress: owner, statuses: ["ACTIVE"] })).map((r) => r.mandateHash), [k1.mandateHash]);
+    assert.equal(await repo.retireDelegateKey(k1.mandateHash, "revoked", at(4)), true);
+    const g = await repo.getDelegateKey(k1.mandateHash);
+    assert.deepEqual([g.status, g.retiredReason, g.keyCipher, g.retiredAt.getTime()], ["RETIRED", "revoked", null, at(4).getTime()]);
+    assert.equal(await repo.retireDelegateKey(k1.mandateHash, "expired", at(5)), false, "已退役的不動");
+    assert.equal((await repo.getDelegateKey(k1.mandateHash)).retiredReason, "revoked", "保留第一次的原因");
+    assert.equal(await repo.activateDelegateKey(k1.mandateHash, at(6)), false, "退役後不能再啟用");
+    assert.equal(await repo.retireDelegateKey(hash32(), "x", at(7)), false);
+    // PREPARED 也能直接退役（丟棄草稿）
+    assert.equal(await repo.retireDelegateKey(k2.mandateHash, "owner_retired", at(8)), true);
+    assert.equal((await repo.getDelegateKey(k2.mandateHash)).keyCipher, null);
+  });
+
+  t("客戶端的自主旗標：預設 false、設定、覆蓋、清除；只列這個擁有者開啟的", async (repo) => {
+    const owner = addr();
+    const c1 = "client-" + uid();
+    const c2 = "client-" + uid();
+    assert.equal(await repo.getClientAutonomous(owner, c1), false);
+    await repo.setClientAutonomous(owner, c1, true, T0);
+    await repo.setClientAutonomous(owner, c2, false, T0);
+    assert.equal(await repo.getClientAutonomous(owner, c1), true);
+    assert.equal(await repo.getClientAutonomous(owner.toUpperCase().replace("0X", "0x"), c1), true, "位址大小寫不影響");
+    assert.equal(await repo.getClientAutonomous(addr(), c1), false, "別的擁有者不受影響");
+    assert.deepEqual(await repo.listAutonomousClients(owner), [c1]);
+    await repo.setClientAutonomous(owner, c1, false, at(1));
+    assert.deepEqual(await repo.listAutonomousClients(owner), []);
+    await repo.setClientAutonomous(owner, c1, true, at(2));
+    await repo.clearClientAutonomous(owner, c1);
+    assert.equal(await repo.getClientAutonomous(owner, c1), false);
+  });
+
+  t("每日呼叫計數：小於上限才加一（原子）、各日各委託分開；並行不超過上限", async (repo) => {
+    const h = hash32();
+    assert.equal(await repo.getMandateCalls(h, "2026-12-03"), 0);
+    assert.deepEqual(await repo.bumpMandateCalls(h, "2026-12-03", 2), { ok: true, calls: 1 });
+    assert.deepEqual(await repo.bumpMandateCalls(h, "2026-12-03", 2), { ok: true, calls: 2 });
+    assert.deepEqual(await repo.bumpMandateCalls(h, "2026-12-03", 2), { ok: false, calls: 2 }, "已達上限：不增加");
+    assert.equal(await repo.getMandateCalls(h, "2026-12-03"), 2);
+    assert.deepEqual(await repo.bumpMandateCalls(h, "2026-12-04", 2), { ok: true, calls: 1 }, "隔天重新計");
+    assert.equal(await repo.getMandateCalls(hash32(), "2026-12-03"), 0, "別的委託不受影響");
+    const h2 = hash32();
+    const rs = await Promise.all(Array.from({ length: 10 }, () => repo.bumpMandateCalls(h2, "2026-12-03", 4)));
+    assert.equal(rs.filter((r) => r.ok).length, 4, "並行也不超過上限");
+    assert.equal(await repo.getMandateCalls(h2, "2026-12-03"), 4);
+  });
+
+  t("每日呼叫計數退還：只在計數大於 0 時減一（不成負數、不掩蓋差異）、各日各委託分開；退還後名額可再被用；並行的加減不越過上限", async (repo) => {
+    const h = hash32();
+    assert.deepEqual(await repo.releaseMandateCalls(h, "2026-12-03"), { ok: false, calls: 0 }, "沒有計數可退：不建立列、不變負");
+    assert.equal(await repo.getMandateCalls(h, "2026-12-03"), 0);
+    await repo.bumpMandateCalls(h, "2026-12-03", 2);
+    await repo.bumpMandateCalls(h, "2026-12-03", 2);
+    assert.deepEqual(await repo.bumpMandateCalls(h, "2026-12-03", 2), { ok: false, calls: 2 });
+    assert.deepEqual(await repo.releaseMandateCalls(h, "2026-12-04"), { ok: false, calls: 0 }, "別的日子沒有計數");
+    assert.deepEqual(await repo.releaseMandateCalls(h, "2026-12-03"), { ok: true, calls: 1 });
+    assert.deepEqual(await repo.bumpMandateCalls(h, "2026-12-03", 2), { ok: true, calls: 2 }, "退還的名額可再用");
+    assert.deepEqual(await repo.releaseMandateCalls(h, "2026-12-03"), { ok: true, calls: 1 });
+    assert.deepEqual(await repo.releaseMandateCalls(h, "2026-12-03"), { ok: true, calls: 0 });
+    assert.deepEqual(await repo.releaseMandateCalls(h, "2026-12-03"), { ok: false, calls: 0 }, "已是 0：不再減");
+    assert.equal(await repo.getMandateCalls(h, "2026-12-03"), 0);
+    assert.equal(await repo.getMandateCalls(hash32(), "2026-12-03"), 0);
+    // 並行：先加滿 4，再同時加 6 次與退 2 次：結果一定在 [2, 4]，而且 ok 的加次數 − ok 的退次數 + 4 = 最終計數
+    const h2 = hash32();
+    for (let i = 0; i < 4; i++) await repo.bumpMandateCalls(h2, "2026-12-03", 4);
+    const ops = [...Array.from({ length: 6 }, () => repo.bumpMandateCalls(h2, "2026-12-03", 4).then((r) => ["b", r])), ...Array.from({ length: 2 }, () => repo.releaseMandateCalls(h2, "2026-12-03").then((r) => ["r", r]))];
+    const res = await Promise.all(ops);
+    const net = res.filter(([k, r]) => k === "b" && r.ok).length - res.filter(([k, r]) => k === "r" && r.ok).length;
+    const final = await repo.getMandateCalls(h2, "2026-12-03");
+    assert.equal(final, 4 + net);
+    assert.ok(final >= 2 && final <= 4, `並行後的計數 ${final}`);
+  });
+
+  t("委託會話：建立時寫入 delegated／signerAddress／mandateHash（更新既有列時忽略）；deactivateMandateSessions 只動這份委託的、只回傳新停用的", async (repo) => {
+    const mh = hash32();
+    const del = addr();
+    const a = sessRow({ delegated: true, signerAddress: del.toUpperCase().replace("0X", "0x"), mandateHash: mh });
+    const b = sessRow({ delegated: true, signerAddress: del, mandateHash: mh });
+    const other = sessRow({ delegated: true, signerAddress: addr(), mandateHash: hash32() });
+    const plain = sessRow();
+    for (const r of [a, b, other, plain]) await repo.upsertSession(r);
+    const ga = await repo.getSession(a.macaroonId);
+    assert.deepEqual([ga.delegated, ga.signerAddress, ga.mandateHash], [true, del, mh]);
+    const gp = await repo.getSession(plain.macaroonId);
+    assert.deepEqual([gp.delegated, gp.signerAddress, gp.mandateHash], [false, null, null], "擁有者本人簽的憑證不是委託會話");
+    await repo.upsertSession({ ...a, delegated: false, mandateHash: null, signerAddress: null, now: at(1) });
+    assert.equal((await repo.getSession(a.macaroonId)).delegated, true, "更新既有列不改委託標記");
+    await repo.deactivateSession(b.macaroonId, "earlier", at(2));
+    const ids = await repo.deactivateMandateSessions(mh, "mandate_revoked", at(3));
+    assert.deepEqual(ids, [a.macaroonId], "已停用的不重複回傳");
+    assert.equal((await repo.getSession(a.macaroonId)).deactivatedReason, "mandate_revoked");
+    assert.equal((await repo.getSession(b.macaroonId)).deactivatedReason, "earlier", "保留第一次的原因");
+    assert.equal((await repo.getSession(other.macaroonId)).deactivatedAt, null);
+    assert.equal((await repo.getSession(plain.macaroonId)).deactivatedAt, null);
+    assert.deepEqual(await repo.deactivateMandateSessions(mh, "again", at(4)), []);
   });
 }
 

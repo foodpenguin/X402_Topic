@@ -112,21 +112,63 @@ function createCachedGatewayFetch(o = {}) {
 }
 
 /**
- * Gateway 的特定讀取（不經快取）。目前只有一個：某張憑證是否已被取消（規劃 §3.1：裝置鎖定逾時後，
- * 先確認前一張 prepare 的憑證已是 CANCELLED，才能讓別的裝置重新 prepare，不留下沒人管的孤兒憑證）。
+ * Gateway 的特定讀取。
+ *   - findTicketStatus：某張憑證是否已被取消（規劃 §3.1：裝置鎖定逾時後，先確認前一張 prepare 的憑證已是 CANCELLED，
+ *     才能讓別的裝置重新 prepare，不留下沒人管的孤兒憑證）。不經快取。
+ *   - getMandates／getMandate／getPolicy：支出委託與政策（AGENT_MANDATE_PLAN §5.3、§6）。公開讀取（D18）。
+ *     短快取（cacheTtlMs，上限 30 秒；預設 5 秒）：自主付款每次呼叫都要讀，不能每次都打 Gateway（單一來源桶，所有租戶共用）。
+ *     只快取 200；錯誤與 404 都不快取（一次失敗不能讓之後的呼叫都被擋住或放行）；同一個網址同時多個請求只送一次。
+ *     fresh: true 略過快取讀（維護工作與證據用）。
  */
-function createGatewayReader({ gatewayUrl, fetch: f = fetch, timeoutMs = 10_000, maxPages = 5, pageSize = 100 }) {
+function createGatewayReader({ gatewayUrl, fetch: f = fetch, timeoutMs = 10_000, maxPages = 5, pageSize = 100, cacheTtlMs = 5_000, now = Date.now }) {
   const base = gatewayUrl.replace(/\/$/, "");
+  const ttl = Math.min(Math.max(0, Number(cacheTtlMs) || 0), 30_000);
+  /** @type {Map<string, { at: number, value: any }>} */
+  const cache = new Map();
+  /** @type {Map<string, Promise<any>>} */
+  const flights = new Map();
 
+  /** 取回 JSON；非 2xx 拋 gateway_error（status 與 Gateway 回應的 error 欄位在 e.status、e.gatewayError） */
   async function getJson(path) {
     const res = await f(`${base}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) {
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* 非 JSON */
+      }
       const e = new Error(`gateway GET ${path.split("?")[0]} → ${res.status}`);
       e.code = "gateway_error";
       e.status = res.status;
+      e.gatewayError = body && typeof body.error === "string" ? body.error : null;
       throw e;
     }
     return res.json();
+  }
+
+  /** 快取讀：404 回 null（不快取），其他錯誤照拋（不快取）。 */
+  async function cachedGet(path, { fresh = false } = {}) {
+    const hit = cache.get(path);
+    if (!fresh && hit && now() - hit.at < ttl) return hit.value;
+    let flight = flights.get(path);
+    if (!flight || fresh) {
+      const p = (async () => {
+        try {
+          const value = await getJson(path);
+          if (ttl > 0) cache.set(path, { at: now(), value });
+          return value;
+        } catch (e) {
+          if (e && e.status === 404) return null;
+          throw e;
+        }
+      })().finally(() => {
+        if (flights.get(path) === p) flights.delete(path);
+      });
+      flights.set(path, p);
+      flight = p;
+    }
+    return flight;
   }
 
   return {
@@ -146,6 +188,27 @@ function createGatewayReader({ gatewayUrl, fetch: f = fetch, timeoutMs = 10_000,
         }
       }
       return null;
+    },
+
+    /** GET /mandates?owner=：MandateView 陣列（新的在前，含尚未登記就被撤銷的雜湊） */
+    async getMandates(owner, o) {
+      const r = await cachedGet(`/mandates?owner=${encodeURIComponent(owner)}`, o);
+      return (r && Array.isArray(r.mandates) && r.mandates) || [];
+    },
+
+    /** GET /mandates/{hash}：MandateDetail（含兩份簽名與登記區塊）；Gateway 還沒有這份委託（404）回 null */
+    async getMandate(hash, o) {
+      return cachedGet(`/mandates/${String(hash).toLowerCase()}`, o);
+    },
+
+    /** GET /policies/{hash}：現行政策（PolicyView：policy、signature、policyHash…）；沒有政策（404）回 null */
+    async getPolicy(hash, o) {
+      return cachedGet(`/policies/${String(hash).toLowerCase()}`, o);
+    },
+
+    /** 清除快取（測試與維運） */
+    clearCache() {
+      cache.clear();
     },
   };
 }

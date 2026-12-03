@@ -47,6 +47,29 @@ export const VAULT_ABI = [
     outputs: [],
   },
   { type: 'function', name: 'getUSDCAddress', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  // 支出委託：擁有者自己撤銷（Gateway 或代理服務不可用時的退路；撤銷與是否登記無關，已撤銷時重送不會改變 revokedAt）
+  {
+    type: 'function',
+    name: 'revokeMandate',
+    stateMutability: 'nonpayable',
+    inputs: [
+      {
+        name: 'm',
+        type: 'tuple',
+        components: [
+          address('owner'),
+          address('delegate'),
+          uint('maxPerLock'),
+          uint('totalCap'),
+          { name: 'validAfter', type: 'uint64' },
+          { name: 'expiresAt', type: 'uint64' },
+          { name: 'registerBy', type: 'uint64' },
+          { name: 'salt', type: 'bytes32' },
+        ],
+      },
+    ],
+    outputs: [],
+  },
   { type: 'function', name: 'getUserBalance', stateMutability: 'view', inputs: [address('user')], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'getAvailableBalance', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'getReservedAmount', stateMutability: 'view', inputs: [address('account')], outputs: [{ type: 'uint256' }] },
@@ -521,6 +544,7 @@ export const CONTRACT_ERRORS = parseAbi([
   'error Registry__CooldownNotFinished(uint256 cooldownEnd)',
   'error Registry__CooldownNotStarted()',
   'error Registry__DisputeWindowOpen(uint256 unlockAt)',
+  'error Registry__PendingCompensation(uint256 count)',
   'error Registry__HasActiveDisputes(uint256 count)',
   'error Registry__InCooldown()',
   'error Registry__InvalidBps()',

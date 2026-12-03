@@ -451,11 +451,6 @@ h1 {
     @apply bg-ink-soft text-cream;
   }
 
-  /* ── 品牌圖示預留位置（正式圖示完成後由 BrandIcon 取代） ─────────────────── */
-  .brand-icon-slot {
-    @apply rounded-lg border-2 border-dashed border-text-muted bg-surface-muted;
-  }
-
   /* ── 資料表格 ──────────────────────────────────────────────────────────── */
   .table-wrap {
     @apply overflow-x-auto;

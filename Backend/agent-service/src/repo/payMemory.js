@@ -31,6 +31,9 @@ function createMemoryPayRepo() {
   const inflight = new Map();
   const evidence = [];
   let evidenceSeq = 0n;
+  const delegateKeys = new Map(); // mandateHash（小寫）→ 列
+  const clientModes = new Map(); // `${owner}|${clientId}` → { ownerAddress, clientId, autonomous, updatedAt }
+  const dailyCalls = new Map(); // `${mandateHash}|${day}` → calls
 
   const cur = (familyId, provider) => `${familyId}|${lower(provider)}`;
 
@@ -182,6 +185,10 @@ function createMemoryPayRepo() {
         keyDestroyedAt: null,
         createdAt: row.now,
         updatedAt: row.now,
+        // 委託模式：只在建立時寫入（更新既有列時忽略）
+        delegated: !!row.delegated,
+        signerAddress: row.signerAddress ? lower(row.signerAddress) : null,
+        mandateHash: row.mandateHash ? lower(row.mandateHash) : null,
       });
       if (uuid) uuidIndex.set(uuid, id);
       return { created: true, keyDestroyed: false };
@@ -222,6 +229,19 @@ function createMemoryPayRepo() {
       const out = [];
       for (const s of sessions.values()) {
         if (s.familyId === familyId && !s.deactivatedAt) {
+          s.deactivatedAt = now;
+          s.deactivatedReason = reason;
+          s.updatedAt = now;
+          out.push(s.macaroonId);
+        }
+      }
+      return out;
+    },
+    /** 停用某份委託尚未停用的全部會話（委託撤銷、到期、退役），回傳這次新停用的 macaroonId */
+    async deactivateMandateSessions(mandateHash, reason, now) {
+      const out = [];
+      for (const s of sessions.values()) {
+        if (s.mandateHash === lower(mandateHash) && !s.deactivatedAt) {
           s.deactivatedAt = now;
           s.deactivatedReason = reason;
           s.updatedAt = now;
@@ -300,6 +320,104 @@ function createMemoryPayRepo() {
     /** 依寫入順序；回傳的是整份紀錄（body） */
     async getEvidence(id) {
       return evidence.filter((e) => e.macaroonId === lower(id)).map((e) => JSON.parse(JSON.stringify(e.body)));
+    },
+
+    // ---- 委派金鑰（支出委託）----
+    /**
+     * 原子地檢查「同一擁有者尚在登記期限內的 PREPARED 不超過 maxPrepared」後建立（status PREPARED）。
+     * 回傳 { ok: true, row } 或 { ok: false, reason: "too_many_prepared" }；mandateHash 或 delegateAddress 已存在拋 UniqueViolation
+     */
+    async insertDelegateKey(rec, { now, maxPrepared }) {
+      const hash = lower(rec.mandateHash);
+      const owner = lower(rec.ownerAddress);
+      const delegate = lower(rec.delegateAddress);
+      if (delegateKeys.has(hash)) throw new UniqueViolation("mandateHash");
+      for (const r of delegateKeys.values()) if (r.delegateAddress === delegate) throw new UniqueViolation("delegateAddress");
+      const preparing = [...delegateKeys.values()].filter((r) => r.ownerAddress === owner && r.status === "PREPARED" && r.registerBy > now).length;
+      if (preparing >= maxPrepared) return { ok: false, reason: "too_many_prepared" };
+      const row = {
+        mandateHash: hash,
+        ownerAddress: owner,
+        delegateAddress: delegate,
+        mandate: clone(rec.mandate),
+        delegateSignature: rec.delegateSignature,
+        registerBy: clone(rec.registerBy),
+        expiresAt: clone(rec.expiresAt),
+        keyCipher: Buffer.from(rec.keyCipher),
+        status: "PREPARED",
+        retiredReason: null,
+        createdAt: rec.createdAt,
+        activatedAt: null,
+        retiredAt: null,
+      };
+      delegateKeys.set(hash, row);
+      return { ok: true, row: clone(row) };
+    },
+    async getDelegateKey(mandateHash) {
+      return clone(delegateKeys.get(lower(mandateHash)) || null);
+    },
+    /** 新的在前；statuses 省略就是全部 */
+    async listDelegateKeys({ ownerAddress, statuses, limit = 50 } = {}) {
+      let list = [...delegateKeys.values()];
+      if (ownerAddress) list = list.filter((r) => r.ownerAddress === lower(ownerAddress));
+      if (statuses) list = list.filter((r) => statuses.includes(r.status));
+      list.sort((a, b) => b.createdAt - a.createdAt || (a.mandateHash < b.mandateHash ? -1 : 1));
+      return list.slice(0, limit).map(clone);
+    },
+    /** PREPARED → ACTIVE（compare-and-set）。回傳這次是否轉換 */
+    async activateDelegateKey(mandateHash, now) {
+      const r = delegateKeys.get(lower(mandateHash));
+      if (!r || r.status !== "PREPARED") return false;
+      r.status = "ACTIVE";
+      r.activatedAt = now;
+      return true;
+    },
+    /** 退役：狀態、原因、時間與清除密文在同一次更新。已退役的不動（保留第一次的原因）。回傳這次是否新退役 */
+    async retireDelegateKey(mandateHash, reason, now) {
+      const r = delegateKeys.get(lower(mandateHash));
+      if (!r || r.status === "RETIRED") return false;
+      r.status = "RETIRED";
+      r.retiredReason = reason;
+      r.retiredAt = now;
+      r.keyCipher = null;
+      return true;
+    },
+
+    // ---- 客戶端的自主付款旗標 ----
+    async setClientAutonomous(ownerAddress, clientId, autonomous, now) {
+      clientModes.set(`${lower(ownerAddress)}|${clientId}`, { ownerAddress: lower(ownerAddress), clientId, autonomous: !!autonomous, updatedAt: now });
+    },
+    async getClientAutonomous(ownerAddress, clientId) {
+      const m = clientModes.get(`${lower(ownerAddress)}|${clientId}`);
+      return !!(m && m.autonomous);
+    },
+    /** 這個擁有者設為自主的客戶端 id 清單 */
+    async listAutonomousClients(ownerAddress) {
+      return [...clientModes.values()].filter((m) => m.ownerAddress === lower(ownerAddress) && m.autonomous).map((m) => m.clientId);
+    },
+    async clearClientAutonomous(ownerAddress, clientId) {
+      clientModes.delete(`${lower(ownerAddress)}|${clientId}`);
+    },
+
+    // ---- 每日呼叫計數 ----
+    /** 這一天的次數小於 limit 才加一。回傳 { ok, calls }（ok 為 false 時 calls 是目前的次數，沒有增加） */
+    async bumpMandateCalls(mandateHash, day, limit) {
+      const k = `${lower(mandateHash)}|${day}`;
+      const cur = dailyCalls.get(k) || 0;
+      if (cur >= limit) return { ok: false, calls: cur };
+      dailyCalls.set(k, cur + 1);
+      return { ok: true, calls: cur + 1 };
+    },
+    /** 退還一次先前 bumpMandateCalls 保留的名額：計數大於 0 才減一（不會成負數、不建立列）。回傳 { ok, calls }（ok 為 false 時沒有可退的） */
+    async releaseMandateCalls(mandateHash, day) {
+      const k = `${lower(mandateHash)}|${day}`;
+      const cur = dailyCalls.get(k) || 0;
+      if (cur <= 0) return { ok: false, calls: cur };
+      dailyCalls.set(k, cur - 1);
+      return { ok: true, calls: cur - 1 };
+    },
+    async getMandateCalls(mandateHash, day) {
+      return dailyCalls.get(`${lower(mandateHash)}|${day}`) || 0;
     },
 
     async close() {},

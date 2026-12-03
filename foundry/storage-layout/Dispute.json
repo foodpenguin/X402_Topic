@@ -70,5 +70,17 @@
     "offset": 0,
     "label": "_disputeRefunded",
     "type": "mapping(bytes32 => uint256)"
+  },
+  {
+    "slot": "12",
+    "offset": 0,
+    "label": "_stakeCompDeferred",
+    "type": "mapping(bytes32 => bool)"
+  },
+  {
+    "slot": "13",
+    "offset": 0,
+    "label": "_deferredStakeCompCount",
+    "type": "mapping(address => uint256)"
   }
 ]

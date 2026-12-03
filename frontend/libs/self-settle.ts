@@ -318,6 +318,19 @@ export function rejectReasonText(code: number): string {
       return t("Gateway 結算附署無效")
     case 10:
       return t("付款人的餘額不足")
+    // 委派簽名（支出委託）的原因（規格 v3 §5；13 是暫時性，區塊時間追上就成立，其餘重送也不會成功）
+    case 11:
+      return t("委託的擁有者不是付款人")
+    case 12:
+      return t("超過委託的單張上限")
+    case 13:
+      return t("委託還沒生效（可在期限前重送）")
+    case 14:
+      return t("委託已撤銷，這張憑證超出撤銷界線")
+    case 15:
+      return t("委託的剩餘額度不夠")
+    case 16:
+      return t("憑證期限在委託期間之外")
     default:
       return t("原因未知（代碼 {0}）", code)
   }

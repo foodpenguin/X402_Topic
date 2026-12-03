@@ -41,6 +41,8 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     error Registry__InvalidBps();                // bps > 10000
     error Registry__HasActiveDisputes(uint256 count);
     error Registry__DisputeWindowOpen(uint256 unlockAt);
+    /// @dev 還有延後中的雙簽質押補償：先由任何人呼叫 Dispute.claimEquivocationCompensation（審計 20261203 第 1 項）
+    error Registry__PendingCompensation(uint256 count);
     error Registry__NotConfigured();             // vault 或 dispute 尚未設定
 
     // ── Constants ──────────────────────────────
@@ -178,6 +180,8 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
         IDispute dispute = IDispute(_disputeContract);
         uint256 activeDisputes = dispute.getProviderActiveDisputeCount(msg.sender);
         if (activeDisputes != 0) revert Registry__HasActiveDisputes(activeDisputes);
+        uint256 pending = dispute.getDeferredStakeCompensationCount(msg.sender);
+        if (pending != 0) revert Registry__PendingCompensation(pending);
 
         uint256 lastSettledAt = _vault.getLastSettledAt(msg.sender);
         if (lastSettledAt != 0) {
@@ -292,8 +296,7 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
             return (new address[](0), total);
         }
 
-        uint256 end = offset + limit;
-        if (end > total) end = total;
+        uint256 end = limit > total - offset ? total : offset + limit; // 不溢位
         uint256 count = end - offset;
 
         providers = new address[](count);

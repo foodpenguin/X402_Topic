@@ -12,6 +12,13 @@
 // 鏈上狀態未知（RPC 錯誤、不支援 safe）時本輪不做 2、3 —— 未知不等於未結算。
 //
 // 規則 2 不在寬限期一到就釋放：供應商在 settleDeadline 前都可能合法自行送鏈（D14）。
+//
+// 支出委託（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.6 節）：
+//   - 委派金鑰簽的憑證被合約以永久原因（11、12、14、15、16）拒絕時，settlementPoster 已不再重試；到期時走規則 3 的 D22 沖銷，
+//     稽核紀錄與告警標明原因（lastRejectReason）。
+//   - 第 4 種轉移（只對委託憑證）：供應商回報 0 的憑證是 SETTLED、onChainStatus = NONE，規則 2、3 都不處理它，
+//     但它在 settleDeadline 之前一直占用委託額度（供應商仍可能自行送出另一個金額，D14）。過了 settleDeadline（以 finality 區塊時間判斷）
+//     而且鏈上查無紀錄，才寫入 mandateReleasedAt 釋放占用；有紀錄就留給 Indexer；RPC 讀取失敗的那一輪不釋放。
 
 "use strict";
 
@@ -20,6 +27,7 @@ const clock = require("../core/clock");
 const { getPrisma, audit } = require("../core/db");
 const ledger = require("../core/ledger");
 const chain = require("../chain");
+const abis = require("../chain/abis");
 const { makeLoop, log } = require("./loop");
 
 const TX_OPTS = { timeout: 15000, maxWait: 5000 };
@@ -39,7 +47,7 @@ async function scanByDeadline(prisma, where, fn) {
       where: after
         ? { AND: [where, { OR: [{ settleDeadline: { gt: after.settleDeadline } }, { settleDeadline: after.settleDeadline, macaroonId: { gt: after.macaroonId } }] }] }
         : where,
-      select: { macaroonId: true, macaroonIdHash: true, settleDeadline: true },
+      select: { macaroonId: true, macaroonIdHash: true, settleDeadline: true, mandateHash: true, lastRejectReason: true },
       orderBy: [{ settleDeadline: "asc" }, { macaroonId: "asc" }],
       take: config.workers.scanBatchSize,
     });
@@ -115,15 +123,44 @@ async function voidUnposted(prisma, macaroonId) {
       actorRole: "system",
       targetId: macaroonId,
       targetType: "MacaroonTicket",
-      details: { amount: x, provider: t.providerAddress, lastRejectReason: t.lastRejectReason, rule: "D22" },
+      details: {
+        amount: x,
+        provider: t.providerAddress,
+        lastRejectReason: t.lastRejectReason,
+        rejectReason: abis.SETTLEMENT_REJECT_REASON[t.lastRejectReason] || null,
+        ...(t.mandateHash ? { mandateHash: t.mandateHash } : {}),
+        rule: "D22",
+      },
     });
     return "voided";
   }, TX_OPTS);
 }
 
+/**
+ * 零回報的委託憑證釋放額度占用（plan 5.1）：寫入 mandateReleasedAt。
+ * 在同一個交易內鎖列、重新檢查條件：期間已有鏈上結算（Indexer 把它轉成 POSTED）或已被釋放時不動。
+ * @returns {Promise<'released'|'skipped'>}
+ */
+async function releaseMandateZeroReport(prisma, macaroonId) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe(`SELECT 1 FROM "MacaroonTicket" WHERE "macaroonId" = $1 FOR UPDATE`, macaroonId);
+    const t = await tx.macaroonTicket.findUnique({ where: { macaroonId } });
+    if (!t || !t.mandateHash || t.mandateReleasedAt !== null || t.status !== "SETTLED" || t.onChainStatus !== "NONE") return "skipped";
+    await tx.macaroonTicket.update({ where: { macaroonId }, data: { mandateReleasedAt: new Date(clock.nowMs()) } });
+    await audit(tx, {
+      action: "MANDATE_QUOTA_RELEASED",
+      actorRole: "system",
+      targetId: macaroonId,
+      targetType: "MacaroonTicket",
+      details: { mandateHash: t.mandateHash, maxCap: t.maxCapAmount, reason: "zero_report_past_settle_deadline" },
+    });
+    return "released";
+  }, TX_OPTS);
+}
+
 async function runOnce() {
   const prisma = getPrisma();
-  const out = { cancelled: 0, expired: 0, voided: 0, pendingOnChain: 0, chainUnknown: false };
+  const out = { cancelled: 0, expired: 0, voided: 0, mandateReleased: 0, pendingOnChain: 0, chainUnknown: false };
 
   out.cancelled = await cancelStalePrepared(prisma);
 
@@ -164,16 +201,39 @@ async function runOnce() {
       }
       if ((await voidUnposted(prisma, t.macaroonId)) === "voided") {
         out.voided++;
-        log("alert", "expiry", "settlement voided (never posted before deadline)", { macaroonId: t.macaroonId });
+        log("alert", "expiry", "settlement voided (never posted before deadline)", {
+          macaroonId: t.macaroonId,
+          rejectReason: abis.SETTLEMENT_REJECT_REASON[t.lastRejectReason] || null,
+          ...(t.mandateHash ? { mandateHash: t.mandateHash } : {}),
+        });
       }
       return true;
     }
   );
 
-  if (out.cancelled || out.expired || out.voided) log("info", "expiry", "round complete", out);
+  // 零回報的委託憑證：過了 settleDeadline（finality 區塊時間）而且鏈上查無紀錄，釋放額度占用
+  await scanByDeadline(
+    prisma,
+    { status: "SETTLED", onChainStatus: "NONE", mandateHash: { not: null }, mandateReleasedAt: null, chainId: config.chain.chainId, settleDeadline: { lt: cutoff } },
+    async (t) => {
+      const rec = await chain.getSettlement(t.macaroonIdHash, fin.number);
+      if (rec === null) {
+        out.chainUnknown = true;
+        return false; // RPC 讀取失敗：這一輪不釋放（未知不等於沒有紀錄）
+      }
+      if (rec.settled) {
+        out.pendingOnChain++; // 供應商另外自行送了鏈：由 Indexer 入帳，占用隨 POSTED 結案
+        return true;
+      }
+      if ((await releaseMandateZeroReport(prisma, t.macaroonId)) === "released") out.mandateReleased++;
+      return true;
+    }
+  );
+
+  if (out.cancelled || out.expired || out.voided || out.mandateReleased) log("info", "expiry", "round complete", out);
   return out;
 }
 
 const loop = makeLoop("expiry", () => config.workers.expiryCronMs, runOnce);
 
-module.exports = { ...loop, runOnce, expireLocked, voidUnposted };
+module.exports = { ...loop, runOnce, expireLocked, voidUnposted, releaseMandateZeroReport };

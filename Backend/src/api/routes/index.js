@@ -34,6 +34,9 @@ const gaslessService = require("../../gasless/service");
 const zapService = require("../../zap/service");
 const gasless = require("../../gasless");
 const x402Exact = require("../../x402/exact");
+const mandateService = require("../services/mandateService");
+const policyService = require("../services/policyService");
+const mandateChain = require("../services/mandateChain");
 
 const mw = require("../middlewares");
 const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
@@ -755,6 +758,67 @@ router.get(
 );
 
 // ============================================================
+// 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12）
+//   委託的鏈上狀態以 Vault 為準；GET 讀 Indexer 的鏡像（公開，D18：資料本來就在鏈上事件裡，不以簽名隱藏）。
+//   register／revoke 把擁有者簽名的內容交給代送者送上鏈（沒有 Vault 角色，只付 gas）；進度用 GET /gasless/requests/{relayId} 查。
+//   政策由主控台直接上傳擁有者的簽名（不經代理服務）。簽發時的執行見 services/issuanceService.js。
+// ============================================================
+
+router.get(
+  "/mandates",
+  rateLimit("mandate_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await mandateService.listByOwner(req.query.owner));
+  })
+);
+
+router.post(
+  "/mandates/register",
+  rateLimit("mandate_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const out = await mandateService.register({ mandate: b.mandate, ownerSignature: b.ownerSignature, delegateSignature: b.delegateSignature, requestId: req.id });
+    res.status(out.relayId ? 202 : 200).json(out); // 鏈上已登記時沒有代送：200
+  })
+);
+
+router.post(
+  "/mandates/revoke",
+  rateLimit("mandate_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    const out = await mandateService.revoke({ mandate: b.mandate, ownerSignature: b.ownerSignature, requestId: req.id });
+    res.status(out.relayId ? 202 : 200).json(out); // 鏈上已撤銷時沒有代送：200
+  })
+);
+
+router.get(
+  "/mandates/:mandateHash",
+  rateLimit("mandate_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await mandateService.getOne(req.params.mandateHash));
+  })
+);
+
+router.post(
+  "/policies",
+  rateLimit("policy_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    const b = req.body || {};
+    if (b.policy === undefined || b.signature === undefined) throw new ApiError("BAD_REQUEST", "policy and signature are required");
+    res.status(201).json(await policyService.upload({ policy: b.policy, signature: b.signature, requestId: req.id }));
+  })
+);
+
+router.get(
+  "/policies/:mandateHash",
+  rateLimit("mandate_read", byIp),
+  asyncRoute(async (req, res) => {
+    res.json(await policyService.get(req.params.mandateHash, req.query.version));
+  })
+);
+
+// ============================================================
 // x402 Facilitator（D23）
 //   settle402-batch  本專案的 scheme（舊名 batch-settlement 在過渡期仍接受）：Vault 帳戶加鏈下圈存，
 //                    settle 是圈存並附署，不廣播交易；價值在之後的批次結算上鏈時移轉。
@@ -814,7 +878,17 @@ async function _x402Verify(paymentPayload, requirements) {
   } catch {
     return invalid("malformed_payload");
   }
-  if (payer !== auth.user) return invalid("invalid_signature");
+  // 簽名者不是 auth.user：只有「已附署」的委託憑證可能是委派金鑰簽的（委託憑證只經 /auth/macaroon 簽發，settle 不接受未附署者）。
+  // 這時 payer 是付款人 auth.user，簽名者另外回報在 signer；委託與撤銷狀態在下面的附署分支驗證
+  let delegation = null;
+  let signerAddress = null;
+  if (payer !== auth.user) {
+    if (!p.gatewayAttestation) return invalid("invalid_signature");
+    delegation = await issuance.findDelegation(getPrisma(), payer, auth.user);
+    if (!delegation) return invalid("invalid_signature");
+    signerAddress = payer;
+    payer = auth.user;
+  }
   if (Number(auth.chainId) !== config.chain.chainId) return invalid("unsupported_network", payer);
   if (auth.provider !== ethers.getAddress(requirements.payTo)) return invalid("recipient_mismatch", payer);
   if (auth.maxCap < BigInt(requirements.amount)) return invalid("insufficient_amount", payer);
@@ -847,6 +921,18 @@ async function _x402Verify(paymentPayload, requirements) {
     }
     if (!ticket || settlement.isLegacy(ticket) || ticket.status !== "LOCKED" || ticket.userLockSignature !== eip712.normalizeSignature(p.signature)) {
       return invalid("credential_not_active", payer);
+    }
+    if (delegation) {
+      // 委託憑證：帳本中的簽發紀錄必須記著同一份委託與簽名者；委託未撤銷（鏡像與鏈上 latest 都要看）、憑證期限在委託的時間界線內
+      const m = delegation.mandate;
+      if (ticket.mandateHash !== m.mandateHash || ticket.signerAddress !== signerAddress) return invalid("credential_not_active", payer);
+      if (m.revokedAt !== null) return invalid("mandate_revoked", payer);
+      const at = await mandateChain.getRevokedAtLatest(m.mandateHash, { timeoutMs: config.chain.statusReadTimeoutMs });
+      if (at === null) return invalid("chain_unavailable", payer);
+      if (at !== 0n) return invalid("mandate_revoked", payer);
+      const exp = Number(auth.expiresAt);
+      if (!(exp > Number(m.validAfter) && exp <= Number(m.expiresAt) + chain.getParams().maxMacaroonTtl)) return invalid("mandate_invalid", payer);
+      return { isValid: true, payer, signer: signerAddress, delegated: true, extra: { commitmentId: ticket.macaroonId, mandateHash: m.mandateHash } };
     }
     // x402 v2 的 VerifyResponse 只有 isValid／invalidReason／payer／extensions／extra：本 scheme 的附加資訊放在 extra
     return { isValid: true, payer, extra: { commitmentId: ticket.macaroonId } };

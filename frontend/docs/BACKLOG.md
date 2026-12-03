@@ -57,7 +57,7 @@
 | 編號 | 項目 | 目前狀態 | 決定後要改的地方 |
 |---|---|---|---|
 | FE-DES-01 | 整體視覺風格 | 已定案並實作：街機帳本 v2.2 × 焙火（2026-11-03，見 STYLE_DESIGN.md）；主控台各頁版面（計分板、票券明細、收據流水、關卡地圖）已照設計稿調整（2026-11-04） | 色彩在 `css/globals.css` 的 `--c-*`；字體在 `tailwind.config.ts` |
-| FE-DES-02 | 品牌圖示 | 虛線方框預留位置 | `js/components/brand/BrandIcon.tsx` |
+| FE-DES-02 | 品牌圖示 | 已換成官方圖示（`public/brand/logo.svg`） | `js/components/brand/BrandIcon.tsx` |
 | FE-DES-03 | 中文副標 | 已採用「AI 微支付結算協定」，可結案 | `lang/zh-TW.ts` 的 `brand.tagline` |
 | FE-DES-05 | 本機鏈的顯示名稱 | 使用者決定維持「Anvil」，可結案 | `libs/chains.ts` |
 | FE-DES-04 | 主控台的預設首頁 | 已完成：「進入主控台」先到 `/console` 選身分（2026-11-03）。營運管理入口待後端提供錢包簽名的管理者驗證 | `index_html/console-entry/page.tsx` |

@@ -86,6 +86,13 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     /// @dev macaroonId → 爭議實際退還使用者的金額（供應商餘額＋質押）；雙簽補償扣除這個金額，總額不超過結算額
     mapping(bytes32 => uint256) private _disputeRefunded;
 
+    // ── 審計 20261203 第 1 項附加（只附加在既有變數之後）──
+    /// @dev macaroonId → 雙簽補償的質押部分正在延後（_stakeCompensationOpen 尚未成立）
+    mapping(bytes32 => bool) private _stakeCompDeferred;
+    /// @dev provider → 延後中的筆數。Registry.completeUnstake 要求為 0：延後的補償開放領取的條件與解除質押相同，
+    ///      不擋的話供應商可以在同一個區塊搶先取回質押
+    mapping(address => uint256) private _deferredStakeCompCount;
+
     // ── Initializer ────────────────────────────
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -263,6 +270,8 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         _vault.releaseDisputeAmount(provider, d.disputedAmount);
         _payRefund(d, refundAmount);
         _disputeRefunded[d.macaroonId] += d.paidFromBalance + d.paidFromStake;
+        // 已證明的雙簽補償在結案時一併支付（審計 20261203 第 5 項）：否則同一筆交易接著解除質押時，延後的補償會落空
+        _tryCompensate(d.macaroonId, provider);
 
         // 罰沒截到「補償之後」的質押上限（FIX_PLAN C-6）：退款可能已動用質押，原本的上限會讓整筆裁決 revert。
         // 實際罰沒額寫入紀錄與事件；仲裁者可先以 previewResolution 查看
@@ -303,10 +312,12 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     /// @dev 金額相同（僅 reportedAt 不同）是合法重試，不構成衝突。
     ///      罰沒與補償分開：
     ///        - 記下已證明的較低金額（所有出示過的雙簽中最小者），之後的補償依此計算。
-    ///        - 罰沒每個（憑證、簽署者）只做一次；已罰過不再 revert。簽署者未註冊（或已解質押）時略過罰沒，仍記下較低金額。
+    ///        - 罰沒每個（憑證、簽署者）只做一次（實際罰沒額為 0 時不算）；已罰過不再 revert。簽署者未註冊（或已解質押）時略過罰沒，仍記下較低金額。
     ///        - 憑證已上鏈且沒有進行中的爭議時，順便補償使用者（不 revert：尚未上鏈、爭議進行中或應補為 0 時略過，之後以
-    ///          claimEquivocationCompensation 領取）。舉證不會因為爭議進行中而失敗，罰沒也不會等爭議結案。
-    ///        - 先補償、再罰沒（與 _close 相同）：罰沒以補償後的質押計算，受害的使用者優先於國庫。
+    ///          claimEquivocationCompensation 領取；這筆憑證的爭議結案時也會一併支付）。舉證不會因為爭議進行中而失敗，
+    ///          罰沒也不會等爭議結案。
+    ///        - 補償先用供應商的可用餘額；質押的部分要等到與解除質押相同的條件才支付（見 _stakeCompensationOpen）。
+    ///        - 先補償、再罰沒（與 _close 相同）：罰沒以「補償後、再扣掉尚未付清的應補」的質押計算，受害的使用者優先於國庫。
     ///          （憑證尚未上鏈時無從補償，罰沒當下完成；之後的補償由餘額與剩下的質押支付。）
     function slashEquivocation(
         X402Types.UsageReport calldata reportA,
@@ -336,8 +347,9 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         uint256 compensation = _tryCompensate(macaroonId, provider);
         uint256 slashAmount;
         if (!_equivocationPunished[key] && _registry.isRegistered(provider)) {
-            _equivocationPunished[key] = true;
-            slashAmount = _slashForEquivocation(macaroonId, provider, keccak256(abi.encode(sigA, sigB)));
+            slashAmount = _slashForEquivocation(macaroonId, provider, keccak256(abi.encode(sigA, sigB)), _owedTo(macaroonId, provider));
+            // 實際罰到才標記：尚未付清的應補大於等於質押時罰沒為 0，受害者領取後再次舉證仍可罰沒（審計 20261203 第 13 項）
+            if (slashAmount != 0) _equivocationPunished[key] = true;
         }
 
         emit EquivocationSlashed(macaroonId, provider, slashAmount, compensation, msg.sender);
@@ -346,7 +358,8 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     /// @notice 領取雙簽補償（任何人可呼叫；款項付給該筆結算的使用者）
     /// @dev 需要：憑證已上鏈結算、結算的供應商就是已證明雙簽的簽署者、沒有進行中的爭議（結案後再領）。
     ///      應補 = 結算額 − 已證明的較低金額 − 爭議已退還 − 已補償（下限 0）；
-    ///      供應商 Vault 餘額 → 質押（已註冊才有）→ 不足的部分之後可再領。
+    ///      供應商 Vault 可用餘額（扣除其他爭議的保留額）→ 質押（已註冊、且符合 _stakeCompensationOpen）→ 不足的部分之後可再領。
+    ///      這次付不出任何金額時回傳 0，不 revert。
     /// @return paid 這次付給使用者的金額
     function claimEquivocationCompensation(bytes32 macaroonId) external nonReentrant returns (uint256 paid) {
         IVault.SettlementRecord memory rec = _vault.getSettlement(macaroonId);
@@ -370,7 +383,7 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         return _owed(macaroonId, rec);
     }
 
-    /// @dev slashEquivocation 內的補償：任何條件不符都略過，不 revert
+    /// @dev slashEquivocation 與 _close 內的補償：任何條件不符都略過，不 revert
     function _tryCompensate(bytes32 macaroonId, address signer) private returns (uint256) {
         IVault.SettlementRecord memory rec = _vault.getSettlement(macaroonId);
         if (rec.postedAt == 0 || rec.provider != signer) return 0;
@@ -379,29 +392,87 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         return _compensate(macaroonId, rec);
     }
 
+    /// @dev 簽署者 signer 對這筆憑證尚未付清的應補（憑證未上鏈或結算的供應商不是 signer 時為 0）
+    function _owedTo(bytes32 macaroonId, address signer) private view returns (uint256) {
+        IVault.SettlementRecord memory rec = _vault.getSettlement(macaroonId);
+        if (rec.postedAt == 0 || rec.provider != signer) return 0;
+        return _owed(macaroonId, rec);
+    }
+
     function _owed(bytes32 macaroonId, IVault.SettlementRecord memory rec) private view returns (uint256) {
+        return _owedAfter(macaroonId, rec, 0);
+    }
+
+    /// @dev 應補；extraRefunded 是尚未記入 _disputeRefunded 的爭議退款（previewResolution 用）
+    function _owedAfter(bytes32 macaroonId, IVault.SettlementRecord memory rec, uint256 extraRefunded)
+        private
+        view
+        returns (uint256)
+    {
         ProvenAmount storage proven = _provenLower[keccak256(abi.encode(macaroonId, rec.provider))];
         if (!proven.set) return 0;
-        uint256 deducted = proven.amount + _disputeRefunded[macaroonId] + _compensated[macaroonId];
-        return uint256(rec.amount) > deducted ? uint256(rec.amount) - deducted : 0;
+        // 先比較再相加（審計 20261203 第 10 項）：供應商可自簽天文數字的回報，相加會溢位。
+        // _close 結案時也會計算應補，溢位會讓爭議無法結案
+        uint256 settled = uint256(rec.amount);
+        if (proven.amount >= settled) return 0;
+        uint256 deducted = proven.amount + _disputeRefunded[macaroonId] + _compensated[macaroonId] + extraRefunded;
+        return settled > deducted ? settled - deducted : 0;
     }
 
     function _compensate(bytes32 macaroonId, IVault.SettlementRecord memory rec) private returns (uint256 paid) {
         uint256 owed = _owed(macaroonId, rec);
-        if (owed == 0) return 0;
+        if (owed == 0) {
+            _setStakeCompDeferred(macaroonId, rec.provider, false); // 例如爭議結案已全額退款
+            return 0;
+        }
         paid = _vault.executeDisputeRefund(macaroonId, rec.user, rec.provider, owed);
-        if (paid < owed) paid += _registry.compensate(rec.provider, rec.user, owed - paid, macaroonId);
+        if (paid < owed) {
+            if (_stakeCompensationOpen(rec.provider)) {
+                paid += _registry.compensate(rec.provider, rec.user, owed - paid, macaroonId);
+                _setStakeCompDeferred(macaroonId, rec.provider, false); // 質押已盡力支付（不足的部分之後只能由餘額支付）
+            } else {
+                _setStakeCompDeferred(macaroonId, rec.provider, true);
+            }
+        } else {
+            _setStakeCompDeferred(macaroonId, rec.provider, false);
+        }
         if (paid == 0) return 0;
         _compensated[macaroonId] += paid;
         emit EquivocationCompensated(macaroonId, rec.provider, rec.user, paid);
     }
 
-    /// @dev 罰沒質押的 10%，不超過 Registry 上限
-    function _slashForEquivocation(bytes32 macaroonId, address provider, bytes32 evidenceHash)
+    /// @dev 標記或清除「質押補償延後中」，維護每個供應商的筆數
+    function _setStakeCompDeferred(bytes32 macaroonId, address provider, bool deferred) private {
+        if (_stakeCompDeferred[macaroonId] == deferred) return;
+        _stakeCompDeferred[macaroonId] = deferred;
+        if (deferred) {
+            _deferredStakeCompCount[provider] += 1;
+            emit StakeCompensationDeferred(macaroonId, provider);
+        } else {
+            _deferredStakeCompCount[provider] -= 1;
+        }
+    }
+
+    /// @dev 雙簽補償可動用質押的條件，與 Registry.completeUnstake 相同：沒有進行中的爭議，且供應商最後一筆結算的
+    ///      爭議窗口已過（審計 20261203 第 1 項）。質押是所有使用者爭議的共同兜底，不能讓供應商用分身做假結算再自報雙簽，
+    ///      在其他使用者還能開爭議時把質押轉走。代價：真正的受害者要等到條件成立才拿到質押支付的部分（餘額部分立即支付）。
+    function _stakeCompensationOpen(address provider) private view returns (bool) {
+        return _stakeCompensationOpenWith(provider, _activeDisputeCount[provider]);
+    }
+
+    function _stakeCompensationOpenWith(address provider, uint256 activeDisputes) private view returns (bool) {
+        if (activeDisputes != 0) return false;
+        uint256 lastSettledAt = _vault.getLastSettledAt(provider);
+        return lastSettledAt == 0 || block.timestamp > lastSettledAt + DISPUTE_WINDOW;
+    }
+
+    /// @dev 罰沒質押的 10%，不超過 Registry 上限。尚未付清的應補 owedLeft 先自質押扣除再計算，受害者優先於國庫
+    function _slashForEquivocation(bytes32 macaroonId, address provider, bytes32 evidenceHash, uint256 owedLeft)
         private
         returns (uint256 slashAmount)
     {
         uint256 stake = _registry.getProvider(provider).stakeAmount;
+        stake = stake > owedLeft ? stake - owedLeft : 0;
         slashAmount = (stake * EQUIVOCATION_SLASH_BPS) / BPS_DENOMINATOR;
         uint256 maxSlash = (stake * _registry.getMaxSlashPercentage()) / BPS_DENOMINATOR;
         if (slashAmount > maxSlash) slashAmount = maxSlash;
@@ -432,6 +503,14 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
 
     function getProviderActiveDisputeCount(address provider) external view returns (uint256) {
         return _activeDisputeCount[provider];
+    }
+
+    function getDeferredStakeCompensationCount(address provider) external view returns (uint256) {
+        return _deferredStakeCompCount[provider];
+    }
+
+    function isStakeCompensationDeferred(bytes32 macaroonId) external view returns (bool) {
+        return _stakeCompDeferred[macaroonId];
     }
 
     function getEvidencePeriod() external view returns (uint256) {
@@ -477,7 +556,12 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     {
         DisputeInfo storage d = _disputes[disputeId];
         if (d.openedAt == 0) revert Dispute__DisputeNotFound(disputeId);
+        // 與 Vault.executeDisputeRefund 一致：結案先釋放這筆的保留額，再從扣除其他爭議保留額後的可用餘額支付
         uint256 balance = _vault.getUserBalance(d.provider);
+        uint256 otherReserved = d.status == DisputeStatus.EVIDENCE_PERIOD
+            ? _vault.getReservedAmount(d.provider) - d.disputedAmount
+            : _vault.getReservedAmount(d.provider);
+        balance = balance > otherReserved ? balance - otherReserved : 0;
         paidFromBalance = refundAmount < balance ? refundAmount : balance;
         bool registered = _registry.isRegistered(d.provider);
         uint256 stake = registered ? _registry.getProvider(d.provider).stakeAmount : 0;
@@ -485,9 +569,30 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
         paidFromStake = rest < stake ? rest : stake;
         unpaid = rest - paidFromStake;
         if (registered && slashAmount != 0) {
-            uint256 maxSlash = ((stake - paidFromStake) * _registry.getMaxSlashPercentage()) / BPS_DENOMINATOR;
+            // 與 _close 相同：罰沒之前先支付這筆憑證已證明的雙簽補償（可能動用質押）
+            uint256 stakeLeft = stake - paidFromStake;
+            stakeLeft -= _previewCloseCompensationFromStake(d, paidFromBalance + paidFromStake, balance - paidFromBalance, stakeLeft);
+            uint256 maxSlash = (stakeLeft * _registry.getMaxSlashPercentage()) / BPS_DENOMINATOR;
             slashApplied = slashAmount < maxSlash ? slashAmount : maxSlash;
         }
+    }
+
+    /// @dev previewResolution 用：結案時 _tryCompensate 會從質押支付的雙簽補償（先用剩下的可用餘額）
+    function _previewCloseCompensationFromStake(
+        DisputeInfo storage d,
+        uint256 refundPaid,
+        uint256 balanceLeft,
+        uint256 stakeLeft
+    ) private view returns (uint256) {
+        IVault.SettlementRecord memory rec = _vault.getSettlement(d.macaroonId);
+        if (rec.postedAt == 0 || rec.provider != d.provider) return 0;
+        uint256 owed = _owedAfter(d.macaroonId, rec, refundPaid);
+        if (owed <= balanceLeft) return 0;
+        uint256 active = _activeDisputeCount[d.provider];
+        if (d.status == DisputeStatus.EVIDENCE_PERIOD) active -= 1; // 結案時已扣掉這一筆
+        if (!_stakeCompensationOpenWith(d.provider, active)) return 0;
+        owed -= balanceLeft;
+        return owed < stakeLeft ? owed : stakeLeft;
     }
 
     function getVault() external view returns (address) {

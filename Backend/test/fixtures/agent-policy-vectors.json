@@ -1,0 +1,715 @@
+{
+  "_comment": "代理政策（AgentPolicy）的固定測試向量（AGENT_MANDATE_PLAN_2026-12 第 5.3 節）。由 test/fixtures/gen-agent-policy-vectors.js 產生，請勿手改。policyHash = keccak256(UTF-8(JCS(normalized)))；digest 是 AgentPolicy 的 EIP-712 digest。測試金鑰是公開的測試值（0x01 重複 32 次），沒有任何價值，不得用於任何真實資產。",
+  "version": 1,
+  "testKey": {
+    "privateKey": "0x0101010101010101010101010101010101010101010101010101010101010101",
+    "address": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+    "note": "公開測試值，僅供產生向量；絕不可存放資產"
+  },
+  "domainParams": {
+    "chainId": 11155111,
+    "vault": "0x00000000000000000000000000000000000000A1"
+  },
+  "domain": {
+    "name": "Settle402 Agent",
+    "version": "1",
+    "chainId": 11155111,
+    "verifyingContract": "0x00000000000000000000000000000000000000A1"
+  },
+  "typeString": "AgentPolicy(address owner,bytes32 mandateHash,uint64 version,uint64 issuedAt,address[] allowedProviders,uint32 maxIssuedPerHour,uint32 maxIssuedPerProviderPerHour,bytes32 policyHash)",
+  "typeHash": "0xb4804c36f97d096373d7b34787b963317f014af63a44a9a6eb52848d7d3a31ef",
+  "types": {
+    "AgentPolicy": [
+      {
+        "name": "owner",
+        "type": "address"
+      },
+      {
+        "name": "mandateHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "version",
+        "type": "uint64"
+      },
+      {
+        "name": "issuedAt",
+        "type": "uint64"
+      },
+      {
+        "name": "allowedProviders",
+        "type": "address[]"
+      },
+      {
+        "name": "maxIssuedPerHour",
+        "type": "uint32"
+      },
+      {
+        "name": "maxIssuedPerProviderPerHour",
+        "type": "uint32"
+      },
+      {
+        "name": "policyHash",
+        "type": "bytes32"
+      }
+    ]
+  },
+  "defaults": {
+    "allowedProviders": [],
+    "maxIssuedPerHour": 20,
+    "maxIssuedPerProviderPerHour": 5,
+    "agent": {
+      "maxPricePerCall": "1000000",
+      "exactHosts": [],
+      "maxCallsPerDay": 100,
+      "threshold": {
+        "maxCapPerCredential": "5000000"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "minimal-defaults",
+      "note": "只給必填欄位：allowedProviders 預設為空（= 不允許任何供應商），其餘取預設值",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815F1EB2EBD49DBDF457A0868DEDDDB1FEB3E946D3BA551DDB395930C8BEAC1",
+        "version": 1,
+        "issuedAt": 1700000000
+      },
+      "normalized": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "allowedProviders": [],
+        "maxIssuedPerHour": 20,
+        "maxIssuedPerProviderPerHour": 5,
+        "agent": {
+          "maxPricePerCall": "1000000",
+          "exactHosts": [],
+          "maxCallsPerDay": 100,
+          "threshold": {
+            "maxCapPerCredential": "5000000"
+          }
+        }
+      },
+      "jcs": "{\"agent\":{\"exactHosts\":[],\"maxCallsPerDay\":100,\"maxPricePerCall\":\"1000000\",\"threshold\":{\"maxCapPerCredential\":\"5000000\"}},\"allowedProviders\":[],\"issuedAt\":1700000000,\"mandateHash\":\"0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1\",\"maxIssuedPerHour\":20,\"maxIssuedPerProviderPerHour\":5,\"owner\":\"0x00000000000000000000000000000000000000b2\",\"version\":1}",
+      "policyHash": "0x89fcee37e6c8757d32cd80686a110c22e20f962ec34ff4ace097a6dc478f44c0",
+      "typedData": {
+        "domain": {
+          "name": "Settle402 Agent",
+          "version": "1",
+          "chainId": 11155111,
+          "verifyingContract": "0x00000000000000000000000000000000000000A1"
+        },
+        "types": {
+          "AgentPolicy": [
+            {
+              "name": "owner",
+              "type": "address"
+            },
+            {
+              "name": "mandateHash",
+              "type": "bytes32"
+            },
+            {
+              "name": "version",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "allowedProviders",
+              "type": "address[]"
+            },
+            {
+              "name": "maxIssuedPerHour",
+              "type": "uint32"
+            },
+            {
+              "name": "maxIssuedPerProviderPerHour",
+              "type": "uint32"
+            },
+            {
+              "name": "policyHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "AgentPolicy",
+        "message": {
+          "owner": "0x00000000000000000000000000000000000000b2",
+          "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+          "version": "1",
+          "issuedAt": "1700000000",
+          "allowedProviders": [],
+          "maxIssuedPerHour": 20,
+          "maxIssuedPerProviderPerHour": 5,
+          "policyHash": "0x89fcee37e6c8757d32cd80686a110c22e20f962ec34ff4ace097a6dc478f44c0"
+        }
+      },
+      "domainSeparator": "0xa726475fa5959007c6ecc2741d0a3dc3d31cb80367c0b8a38bfc86e1b7dac0f7",
+      "allowedProvidersHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+      "structHash": "0x6132189e23510456b19674e588234581520de5539fd358ad47687b80b861189c",
+      "digest": "0x5a827ffe5f08a5a169146f5ad93d2ec96995ddc800ddb7d3b6f5f31ee9eb8878",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0x4ff0b4c63e7e7d79c79802487ef2243d7614c4164ee29fc57700e285ec9738263f0c4fbf34e9d5930b98e05df060d8df167c43ea88476fe67e7a7dcfa9940d921c"
+    },
+    {
+      "name": "full-unsorted-deduped",
+      "note": "供應商亂序、含重複與大小寫不同的同一位址；exactHosts 未排序且有重複；所有欄位明列",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 2,
+        "issuedAt": 1700000600,
+        "allowedProviders": [
+          "0x00000000000000000000000000000000000000D4",
+          "0x00000000000000000000000000000000000000c3",
+          "0xabcdef0123456789abcdef0123456789abcdef01",
+          "0x00000000000000000000000000000000000000C3",
+          "0x00000000000000000000000000000000000001F0",
+          "0x00000000000000000000000000000000000000D4"
+        ],
+        "maxIssuedPerHour": 40,
+        "maxIssuedPerProviderPerHour": 8,
+        "agent": {
+          "maxPricePerCall": "250000",
+          "exactHosts": [
+            "api.example.com",
+            "alpha.example.org:8443",
+            "api.example.com"
+          ],
+          "maxCallsPerDay": 500,
+          "threshold": {
+            "maxCapPerCredential": "2000000"
+          }
+        }
+      },
+      "normalized": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 2,
+        "issuedAt": 1700000600,
+        "allowedProviders": [
+          "0x00000000000000000000000000000000000000C3",
+          "0x00000000000000000000000000000000000000D4",
+          "0x00000000000000000000000000000000000001F0",
+          "0xabCDeF0123456789AbcdEf0123456789aBCDEF01"
+        ],
+        "maxIssuedPerHour": 40,
+        "maxIssuedPerProviderPerHour": 8,
+        "agent": {
+          "maxPricePerCall": "250000",
+          "exactHosts": [
+            "alpha.example.org:8443",
+            "api.example.com"
+          ],
+          "maxCallsPerDay": 500,
+          "threshold": {
+            "maxCapPerCredential": "2000000"
+          }
+        }
+      },
+      "jcs": "{\"agent\":{\"exactHosts\":[\"alpha.example.org:8443\",\"api.example.com\"],\"maxCallsPerDay\":500,\"maxPricePerCall\":\"250000\",\"threshold\":{\"maxCapPerCredential\":\"2000000\"}},\"allowedProviders\":[\"0x00000000000000000000000000000000000000C3\",\"0x00000000000000000000000000000000000000D4\",\"0x00000000000000000000000000000000000001F0\",\"0xabCDeF0123456789AbcdEf0123456789aBCDEF01\"],\"issuedAt\":1700000600,\"mandateHash\":\"0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1\",\"maxIssuedPerHour\":40,\"maxIssuedPerProviderPerHour\":8,\"owner\":\"0x00000000000000000000000000000000000000b2\",\"version\":2}",
+      "policyHash": "0x3d4e98d9edf46563e0d2c5f847fda5f77ac40b2eb476360f91c6c3314411340b",
+      "typedData": {
+        "domain": {
+          "name": "Settle402 Agent",
+          "version": "1",
+          "chainId": 11155111,
+          "verifyingContract": "0x00000000000000000000000000000000000000A1"
+        },
+        "types": {
+          "AgentPolicy": [
+            {
+              "name": "owner",
+              "type": "address"
+            },
+            {
+              "name": "mandateHash",
+              "type": "bytes32"
+            },
+            {
+              "name": "version",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "allowedProviders",
+              "type": "address[]"
+            },
+            {
+              "name": "maxIssuedPerHour",
+              "type": "uint32"
+            },
+            {
+              "name": "maxIssuedPerProviderPerHour",
+              "type": "uint32"
+            },
+            {
+              "name": "policyHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "AgentPolicy",
+        "message": {
+          "owner": "0x00000000000000000000000000000000000000b2",
+          "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+          "version": "2",
+          "issuedAt": "1700000600",
+          "allowedProviders": [
+            "0x00000000000000000000000000000000000000C3",
+            "0x00000000000000000000000000000000000000D4",
+            "0x00000000000000000000000000000000000001F0",
+            "0xabCDeF0123456789AbcdEf0123456789aBCDEF01"
+          ],
+          "maxIssuedPerHour": 40,
+          "maxIssuedPerProviderPerHour": 8,
+          "policyHash": "0x3d4e98d9edf46563e0d2c5f847fda5f77ac40b2eb476360f91c6c3314411340b"
+        }
+      },
+      "domainSeparator": "0xa726475fa5959007c6ecc2741d0a3dc3d31cb80367c0b8a38bfc86e1b7dac0f7",
+      "allowedProvidersHash": "0xfb1b0a288fb190061af0dcfad98e9b20c82d3cdfd1e31d1bf7b616e51d11efc5",
+      "structHash": "0x5ca4ab6ef1d96a1119971cd65a42f270d77088bb68cd50542307894d1f56a87a",
+      "digest": "0xbd6fd74c1ac86b728f5f80bca1ec26e8592ed14d9ddaabd28f55487aac01c9da",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0x8f1e49c92efb2ffbf94a217d9f0a7e3f2db5b85a544dedd96b61bbd345c11a91482a2091fdfd0f594d6e97b0ca746c93f5241dbc54f0be65eff45ec324c249621c"
+    },
+    {
+      "name": "emergency-stop",
+      "note": "緊急停用：允許清單明列為空、簽發上限為 0、agent 區塊省略（取預設值）；版本 3 = 現行版本 2 加 1",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 3,
+        "issuedAt": 1700001200,
+        "allowedProviders": [],
+        "maxIssuedPerHour": 0,
+        "maxIssuedPerProviderPerHour": 0
+      },
+      "normalized": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 3,
+        "issuedAt": 1700001200,
+        "allowedProviders": [],
+        "maxIssuedPerHour": 0,
+        "maxIssuedPerProviderPerHour": 0,
+        "agent": {
+          "maxPricePerCall": "1000000",
+          "exactHosts": [],
+          "maxCallsPerDay": 100,
+          "threshold": {
+            "maxCapPerCredential": "5000000"
+          }
+        }
+      },
+      "jcs": "{\"agent\":{\"exactHosts\":[],\"maxCallsPerDay\":100,\"maxPricePerCall\":\"1000000\",\"threshold\":{\"maxCapPerCredential\":\"5000000\"}},\"allowedProviders\":[],\"issuedAt\":1700001200,\"mandateHash\":\"0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1\",\"maxIssuedPerHour\":0,\"maxIssuedPerProviderPerHour\":0,\"owner\":\"0x00000000000000000000000000000000000000b2\",\"version\":3}",
+      "policyHash": "0x314e9c107a1250a0915eec1edf1595c32b14ec4abf601e15e4f2826066da8a0e",
+      "typedData": {
+        "domain": {
+          "name": "Settle402 Agent",
+          "version": "1",
+          "chainId": 11155111,
+          "verifyingContract": "0x00000000000000000000000000000000000000A1"
+        },
+        "types": {
+          "AgentPolicy": [
+            {
+              "name": "owner",
+              "type": "address"
+            },
+            {
+              "name": "mandateHash",
+              "type": "bytes32"
+            },
+            {
+              "name": "version",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "allowedProviders",
+              "type": "address[]"
+            },
+            {
+              "name": "maxIssuedPerHour",
+              "type": "uint32"
+            },
+            {
+              "name": "maxIssuedPerProviderPerHour",
+              "type": "uint32"
+            },
+            {
+              "name": "policyHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "AgentPolicy",
+        "message": {
+          "owner": "0x00000000000000000000000000000000000000b2",
+          "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+          "version": "3",
+          "issuedAt": "1700001200",
+          "allowedProviders": [],
+          "maxIssuedPerHour": 0,
+          "maxIssuedPerProviderPerHour": 0,
+          "policyHash": "0x314e9c107a1250a0915eec1edf1595c32b14ec4abf601e15e4f2826066da8a0e"
+        }
+      },
+      "domainSeparator": "0xa726475fa5959007c6ecc2741d0a3dc3d31cb80367c0b8a38bfc86e1b7dac0f7",
+      "allowedProvidersHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+      "structHash": "0x215478f1554632d93f1ef5ed78031c88a12bc3650ebf53bde7194066a4fc26e0",
+      "digest": "0x90fe3d3c1463635d69e05179da3ed1fea66d282aa3bd5cfc8d702fec63ec828b",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0xb9ef0fe572ef86a607307a04ef8b49b592dfc22051de7d1a7802a5ea68e12ded7fe1f76db816ec7af4683228cd1fb41364bc0cda037a4c72338f618aa7e42af21b"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-top-level-field",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "policyHash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "path": "policyHash",
+      "code": "unknown_field"
+    },
+    {
+      "name": "unknown-agent-field",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "maxPriceperCall": "1"
+        }
+      },
+      "path": "agent.maxPriceperCall",
+      "code": "unknown_field"
+    },
+    {
+      "name": "missing-version",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "issuedAt": 1700000000
+      },
+      "path": "version",
+      "code": "missing_field"
+    },
+    {
+      "name": "version-zero",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 0,
+        "issuedAt": 1700000000
+      },
+      "path": "version",
+      "code": "out_of_range"
+    },
+    {
+      "name": "version-string",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": "1",
+        "issuedAt": 1700000000
+      },
+      "path": "version",
+      "code": "invalid_integer"
+    },
+    {
+      "name": "version-fraction",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1.5,
+        "issuedAt": 1700000000
+      },
+      "path": "version",
+      "code": "invalid_integer"
+    },
+    {
+      "name": "owner-bad-checksum",
+      "input": {
+        "owner": "0xAbCDeF0123456789AbcdEf0123456789aBCDEF01",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000
+      },
+      "path": "owner",
+      "code": "invalid_address"
+    },
+    {
+      "name": "owner-zero-address",
+      "input": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000
+      },
+      "path": "owner",
+      "code": "zero_address"
+    },
+    {
+      "name": "mandate-hash-short",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x1234",
+        "version": 1,
+        "issuedAt": 1700000000
+      },
+      "path": "mandateHash",
+      "code": "invalid_bytes32"
+    },
+    {
+      "name": "provider-not-address",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "allowedProviders": [
+          "0x00000000000000000000000000000000000000C3",
+          "not-an-address"
+        ]
+      },
+      "path": "allowedProviders[1]",
+      "code": "invalid_address"
+    },
+    {
+      "name": "provider-zero-address",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "allowedProviders": [
+          "0x0000000000000000000000000000000000000000"
+        ]
+      },
+      "path": "allowedProviders[0]",
+      "code": "zero_address"
+    },
+    {
+      "name": "providers-not-array",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "allowedProviders": "0x00000000000000000000000000000000000000C3"
+      },
+      "path": "allowedProviders",
+      "code": "invalid_type"
+    },
+    {
+      "name": "rate-negative",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "maxIssuedPerHour": -1
+      },
+      "path": "maxIssuedPerHour",
+      "code": "out_of_range"
+    },
+    {
+      "name": "rate-above-uint32",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "maxIssuedPerProviderPerHour": 4294967296
+      },
+      "path": "maxIssuedPerProviderPerHour",
+      "code": "out_of_range"
+    },
+    {
+      "name": "amount-number",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "maxPricePerCall": 1000000
+        }
+      },
+      "path": "agent.maxPricePerCall",
+      "code": "invalid_amount"
+    },
+    {
+      "name": "amount-decimal",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "maxPricePerCall": "1.5"
+        }
+      },
+      "path": "agent.maxPricePerCall",
+      "code": "invalid_amount"
+    },
+    {
+      "name": "amount-leading-zero",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "maxPricePerCall": "01"
+        }
+      },
+      "path": "agent.maxPricePerCall",
+      "code": "invalid_amount"
+    },
+    {
+      "name": "amount-zero",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "threshold": {
+            "maxCapPerCredential": "0"
+          }
+        }
+      },
+      "path": "agent.threshold.maxCapPerCredential",
+      "code": "invalid_amount"
+    },
+    {
+      "name": "amount-above-uint96",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "maxPricePerCall": "79228162514264337593543950336"
+        }
+      },
+      "path": "agent.maxPricePerCall",
+      "code": "invalid_amount"
+    },
+    {
+      "name": "calls-zero",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "maxCallsPerDay": 0
+        }
+      },
+      "path": "agent.maxCallsPerDay",
+      "code": "out_of_range"
+    },
+    {
+      "name": "host-with-scheme",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "exactHosts": [
+            "https://api.example.com"
+          ]
+        }
+      },
+      "path": "agent.exactHosts[0]",
+      "code": "invalid_host"
+    },
+    {
+      "name": "host-uppercase",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "exactHosts": [
+            "API.example.com"
+          ]
+        }
+      },
+      "path": "agent.exactHosts[0]",
+      "code": "invalid_host"
+    },
+    {
+      "name": "host-default-port",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "exactHosts": [
+            "api.example.com:443"
+          ]
+        }
+      },
+      "path": "agent.exactHosts[0]",
+      "code": "invalid_host"
+    },
+    {
+      "name": "host-with-path",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "exactHosts": [
+            "api.example.com/v1"
+          ]
+        }
+      },
+      "path": "agent.exactHosts[0]",
+      "code": "invalid_host"
+    },
+    {
+      "name": "host-wildcard",
+      "input": {
+        "owner": "0x00000000000000000000000000000000000000b2",
+        "mandateHash": "0x6815f1eb2ebd49dbdf457a0868dedddb1feb3e946d3ba551ddb395930c8beac1",
+        "version": 1,
+        "issuedAt": 1700000000,
+        "agent": {
+          "exactHosts": [
+            "*.example.com"
+          ]
+        }
+      },
+      "path": "agent.exactHosts[0]",
+      "code": "invalid_host"
+    }
+  ]
+}

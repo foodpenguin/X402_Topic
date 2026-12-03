@@ -2,13 +2,14 @@
 import { t } from '@/libs/i18n'
 
 /**
- * Claude 代理設定頁（規劃第 7 節）：登入代理服務（SIWE）、連接器網址、白名單、已連線的客戶端與撤銷、推播通知。
+ * Claude 代理設定頁（規劃第 7 節）：登入代理服務（SIWE）、連接器網址、白名單、支出委託（自主付款額度）、已連線的客戶端與撤銷、推播通知。
  * 付款核准與憑證證據在待簽付款頁（/approvals）。
  */
 import AgentLoginCard, { AgentDisabledNotice } from '@/js/components/agent/AgentLoginCard'
 import AllowlistCard from '@/js/components/agent/AllowlistCard'
 import ClientsCard from '@/js/components/agent/ClientsCard'
 import ConnectorCard from '@/js/components/agent/ConnectorCard'
+import MandateCard from '@/js/components/agent/MandateCard'
 import PushCard from '@/js/components/agent/PushCard'
 import PageHeader from '@/js/components/PageHeader'
 import { useAgentService } from '@/libs/hooks/useAgentService'
@@ -28,6 +29,7 @@ export default function AgentServiceView() {
             <AgentLoginCard svc={svc} />
             <ConnectorCard baseUrl={svc.baseUrl} />
             {signedIn && svc.client && svc.session && <AllowlistCard client={svc.client} ownerKey={svc.session.address} />}
+            {signedIn && svc.client && svc.session && <MandateCard svc={svc} />}
             {signedIn && svc.client && svc.session && <ClientsCard client={svc.client} ownerKey={svc.session.address} />}
             <PushCard svc={svc} />
           </>

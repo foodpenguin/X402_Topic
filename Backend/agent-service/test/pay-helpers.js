@@ -77,15 +77,22 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
     locked: new Set(), // Gateway 已 LOCKED 的憑證 UUID
     registry: new Map(), // 供應商位址 → { endpointUrl, stakeAmount, isActive }
     handler: null, // 測試可以換掉供應商的處理函式
+    delegatedSigners: false, // 供應商是否宣告接受委派簽名（支出委託；mandate-helpers.js 的測試會開啟）
+    gwRoutes: null, // 測試可以接管假 Gateway 的額外路由：async (req, res, url, body) => 已處理就回 true（mandate-helpers.js）
   };
 
   // ---- 供應商 ----
   const makeProv = () =>
-    createProvider({ wallet: providerWallet, chainId: CHAIN_ID, vault: VAULT, usdc: USDC, rpc: null, price: () => state.price, allowMemoryStore: true, checkOnChain: async () => ({ ok: true }) });
+    createProvider({ wallet: providerWallet, chainId: CHAIN_ID, vault: VAULT, usdc: USDC, rpc: null, price: () => state.price, allowMemoryStore: true, checkOnChain: async () => ({ ok: true }), delegatedSigners: state.delegatedSigners });
   let prov = makeProv();
   const provServer = http.createServer((req, res) => {
     // 記下每個到達供應商的請求；帶付款標頭的標 PAID（有憑證與 Voucher 的付費呼叫），否則是 PROBE（402 探測）
     state.providerHits.push(`${req.method} ${req.url} ${req.headers[t.HEADERS.PAYMENT_SIGNATURE.toLowerCase()] ? "PAID" : "PROBE"}`);
+    if (state.forceReject && req.headers[t.HEADERS.PAYMENT_SIGNATURE.toLowerCase()]) {
+      // 測試用：有付款標頭的請求一律回 402（例如 invalid_user_signature：供應商不接受委派簽名）
+      res.writeHead(402, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: state.forceReject }));
+    }
     if (state.dropReceipt) {
       // 測試用：供應商計了費、回了 200，但回應沒有票根（SDK 會拋 INVALID_RECEIPT）
       const orig = res.setHeader.bind(res);
@@ -103,11 +110,22 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
   state.registry.set(providerWallet.address, { endpointUrl: `${provBase}/api`, stakeAmount: 5000000n, isActive: true });
 
   // ---- 假 Gateway ----
-  const gwServer = http.createServer((req, res) => {
+  const gwServer = http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://x");
     state.gwHits.push(`${req.method} ${u.pathname}${u.search}`);
     res.setHeader("content-type", "application/json");
     let m;
+    if (state.gwRoutes) {
+      let raw = "";
+      for await (const c of req) raw += c;
+      let body = {};
+      try {
+        body = raw ? JSON.parse(raw) : {};
+      } catch {
+        /* 非 JSON */
+      }
+      if (await state.gwRoutes(req, res, u, body)) return;
+    }
     if (u.pathname === "/v1/meta") return res.end(JSON.stringify({ chainId: CHAIN_ID }));
     if ((m = /^\/v1\/user\/(0x[0-9a-fA-F]{40})\/balance$/.exec(u.pathname))) return res.end(JSON.stringify({ address: m[1], ...state.balance }));
     if ((m = /^\/v1\/user\/(0x[0-9a-fA-F]{40})\/macaroons$/.exec(u.pathname))) {
@@ -180,12 +198,17 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
     resetProvider: () => {
       prov = makeProv();
     },
+    /** 供應商是否宣告接受委派簽名（會重建供應商：先前的會話狀態消失） */
+    setDelegatedSigners: (on) => {
+      state.delegatedSigners = !!on;
+      prov = makeProv();
+    },
     closeProviderSession: (macaroonId) => prov.close(macaroonId),
 
     /** 擁有者登入主控台、Claude 完成 OAuth：回傳 { login, access, clientId, familyId } */
-    async connect(wallet = owner, login) {
+    async connect(wallet = owner, login, opts = {}) {
       const l = login || (await siweLogin(app, wallet));
-      const tk = await obtainTokens(app, { login: l });
+      const tk = await obtainTokens(app, { login: l, ...opts });
       const fam = await repo.getAccessTokenByHash(require("../src/util/crypto").sha256Hex(tk.access));
       return { login: l, access: tk.access, refresh: tk.refresh, clientId: tk.clientId, familyId: fam.familyId, wallet };
     },

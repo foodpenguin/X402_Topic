@@ -1,4 +1,4 @@
-import { evidenceBundleHash, jcs, pickEvidenceBundle, verifyEvidenceBundleHash } from '@/libs/agent-evidence-hash'
+import { AGENT_EVIDENCE_VERSION, AGENT_EVIDENCE_VERSION_V2, evidenceBundleHash, jcs, pickEvidenceBundle, verifyEvidenceBundleHash } from '@/libs/agent-evidence-hash'
 import type { AgentCredentialInfo } from '@/libs/agent-service'
 
 /**
@@ -22,7 +22,9 @@ import type { AgentCredentialInfo } from '@/libs/agent-service'
  *   - 證據不含任何私鑰；仍然屬於敏感資料（含供應商、金額與簽名），匯出的檔案請妥善保管。
  */
 
-export const EVIDENCE_VERSION = 'settle402-agent-evidence-v1'
+export const EVIDENCE_VERSION = AGENT_EVIDENCE_VERSION
+/** 委託模式的證據包（v2，規格 §15.2）：本機同樣保存與匯出，與 v1 並存 */
+export const EVIDENCE_VERSION_V2 = AGENT_EVIDENCE_VERSION_V2
 export const EVIDENCE_EXPORT_VERSION = 'settle402-agent-evidence-export-v1'
 
 // ── 型別 ────────────────────────────────────────────────────────────────────
@@ -108,6 +110,8 @@ export function evidenceEntryCount(evidence: EvidenceJson): number {
   }
   if (evidence.credential !== null && evidence.credential !== undefined) n++
   if (evidence.sessionKeyGrant !== null && evidence.sessionKeyGrant !== undefined) n++
+  // v2：委託（兩份簽名與登記交易）也是證據的一部分
+  if (evidence.mandate !== null && evidence.mandate !== undefined) n++
   return n
 }
 
@@ -119,7 +123,7 @@ const sameId = (a: unknown, b: string): boolean => typeof a === 'string' && a.to
  */
 export function checkEvidence(raw: unknown, macaroonId: string): EvidenceJson {
   if (!isObject(raw)) throw new EvidenceFormatError('evidence is not an object')
-  if (raw.version !== EVIDENCE_VERSION) throw new EvidenceFormatError(`unsupported evidence version: ${String(raw.version).slice(0, 40)}`)
+  if (raw.version !== EVIDENCE_VERSION && raw.version !== EVIDENCE_VERSION_V2) throw new EvidenceFormatError(`unsupported evidence version: ${String(raw.version).slice(0, 40)}`)
   if (!sameId(raw.macaroonId, macaroonId) && !sameId(raw.macaroonIdHash, macaroonId)) throw new EvidenceFormatError('evidence macaroonId mismatch')
   return raw
 }
@@ -130,9 +134,9 @@ export function checkEvidence(raw: unknown, macaroonId: string): EvidenceJson {
  */
 export type MergeOutcome = 'created' | 'updated' | 'unchanged' | 'regressed' | 'conflict'
 
-const SINGLE_FIELDS = ['chainId', 'macaroonId', 'macaroonIdHash', 'owner', 'provider', 'maxCap', 'price', 'expiresAt', 'credential', 'sessionKey', 'sessionKeyGrant'] as const
+const SINGLE_FIELDS = ['chainId', 'macaroonId', 'macaroonIdHash', 'owner', 'provider', 'maxCap', 'price', 'expiresAt', 'credential', 'sessionKey', 'sessionKeyGrant', 'mandate', 'signer'] as const
 /** 地址與編號大小寫不拘 */
-const CASE_INSENSITIVE = new Set<string>(['macaroonId', 'macaroonIdHash', 'owner', 'provider'])
+const CASE_INSENSITIVE = new Set<string>(['macaroonId', 'macaroonIdHash', 'owner', 'provider', 'signer'])
 const MAX_CONFLICTS = 100
 
 function canon(v: unknown): string {
@@ -438,6 +442,8 @@ export interface EvidenceRow {
   integrity: 'verified' | 'unverified' | null
   /** 本機保存的內容含有代理服務最新一版沒有的條目 */
   mergedLocally: boolean
+  /** 由委派金鑰簽發（支出委託）；證據是 v2 */
+  delegated: boolean
 }
 
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
@@ -473,6 +479,7 @@ export function buildEvidenceRows(credentials: AgentCredentialInfo[] | null, rec
       conflicts: r?.conflicts?.length ?? 0,
       integrity: r?.integrity ?? null,
       mergedLocally: r?.mergedLocally === true,
+      delegated: c.delegated || r?.evidence.version === EVIDENCE_VERSION_V2,
     })
   }
   for (const r of records) {
@@ -492,6 +499,7 @@ export function buildEvidenceRows(credentials: AgentCredentialInfo[] | null, rec
       conflicts: r.conflicts?.length ?? 0,
       integrity: r.integrity ?? null,
       mergedLocally: r.mergedLocally === true,
+      delegated: e.version === EVIDENCE_VERSION_V2,
     })
   }
   return rows

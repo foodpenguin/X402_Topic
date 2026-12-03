@@ -322,6 +322,13 @@ model MacaroonTicket {
   lastRejectReason     Int?                               // 最近一次鏈上／模擬拒絕原因碼（規格 v3 §5）
   conflict             Boolean  @default(false)           // 鏈上金額與鏈下回報不同（雙簽）
 
+  // ── 支出委託（AGENT_MANDATE_PLAN_2026-12 第 5.1 節）──
+  // 委派金鑰簽的憑證：mandateHash 為登記的委託（小寫 bytes32），signerAddress 為還原出的委派金鑰（EIP-55）。
+  // 擁有者本人簽的憑證兩欄皆為 NULL。mandateReleasedAt：回報 0、鏈上查無紀錄、已過 settleDeadline 時寫入，額度占用隨之釋放。
+  mandateHash          String?  @db.VarChar(66)
+  signerAddress        String?  @db.VarChar(42)
+  mandateReleasedAt    DateTime? @db.Timestamptz(3)
+
   // ── v2.0 結算入帳歸屬 ─────────────────────────────────────────────
   // Settlement Poster 以 `WHERE status='SETTLED' AND settlementBatchId IS NULL` 組批。
   // NULL = 已鏈下結算但尚未上鏈入帳（供應商此部分收入尚不可提領）。
@@ -349,6 +356,7 @@ model MacaroonTicket {
   @@index([settlementBatchId])
   @@index([onChainStatus, settledAt])
   @@index([status, settleDeadline])
+  @@index([mandateHash, status])
 }
 
 // ============================================================================
@@ -1016,7 +1024,7 @@ enum RelayStatus {
 /// 以（鏈、種類、帳戶、授權 nonce）唯一：同一份簽名重送只會有一列。
 model RelayRequest {
   id            String      @id @default(uuid()) @db.Uuid
-  kind          String                              // DEPOSIT｜BURN｜WITHDRAW｜EXACT（x402 exact，D23）
+  kind          String                              // DEPOSIT｜BURN｜WITHDRAW｜EXACT（x402 exact，D23）｜MANDATE_REGISTER｜MANDATE_REVOKE（支出委託的登記與撤銷代送，migration 0012）
   chainId       Int                                 // 交易送出的鏈
   account       String      @db.VarChar(42)         // 付款人（EIP-3009 的 from）或出金帳戶
   beneficiary   String?     @db.VarChar(42)         // Vault 的入帳對象（DEPOSIT、BURN）；EXACT 為收款方 payTo
@@ -1060,7 +1068,7 @@ model RelayRequest {
 /// 免費代送的全體每日名額（FIX_PLAN B-9）：以 INSERT … ON CONFLICT DO UPDATE … WHERE used < 上限 原子遞增
 model RelayBudget {
   chainId   Int
-  kind      String                                  // WITHDRAW｜EXACT（x402 exact 的每日筆數預算，D23）
+  kind      String                                  // WITHDRAW｜EXACT（x402 exact 的每日筆數預算，D23）｜MANDATE_REGISTER｜MANDATE_REVOKE
   day       DateTime @db.Date                       // UTC 日期
   used      Int      @default(0)
   updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
@@ -1088,4 +1096,58 @@ model ReconciliationRun {
   chainId   Int
   lastRunAt DateTime @db.Timestamptz(3)
   result    Json
+}
+
+// ── 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12 第 5.1、5.3 節；migration 0012）──
+// 鏈上狀態以 Vault 為準（D8）：本表是 Indexer 的鏡像。金額欄位用 Decimal(30,0)：鏈上允許到 uint96（約 7.9e28），超出 BIGINT。
+// 尚未登記就被撤銷的雜湊只有 mandateHash、ownerAddress、revokedAt（registered = false，其餘欄位 NULL）。
+model SpendingMandate {
+  mandateHash       String    @id @db.VarChar(66)          // 完整 EIP-712 digest（小寫），鏈上的委託 id
+  chainId           Int
+  ownerAddress      String    @db.VarChar(42)              // EIP-55
+  delegateAddress   String?   @unique @db.VarChar(42)      // EIP-55；一把委派金鑰只能登記一次
+  maxPerLock        Decimal?  @db.Decimal(30, 0)
+  totalCap          Decimal?  @db.Decimal(30, 0)
+  validAfter        BigInt?   @db.BigInt                   // Unix 秒
+  expiresAt         BigInt?   @db.BigInt
+  registerBy        BigInt?   @db.BigInt
+  salt              String?   @db.VarChar(66)
+  ownerSignature    String?                                // 由登記交易的 calldata 解出（證據包 v2）
+  delegateSignature String?
+  registered        Boolean   @default(false)
+  registerTxHash    String?   @db.VarChar(66)
+  registerBlock     BigInt?   @db.BigInt
+  revokedAt         BigInt?   @db.BigInt                   // 鏈上 revokedAt（Unix 秒）；NULL 表示未撤銷
+  revokeTxHash      String?   @db.VarChar(66)
+  revokeBlock       BigInt?   @db.BigInt
+  used              Decimal   @default(0) @db.Decimal(30, 0) // 鏡像鏈上 mandateSpent，只由 DelegatedSettlementApplied.spentAfter 取最大值更新
+  pausedReason      String?                                // 對帳不符時暫停簽發的原因；NULL 表示正常
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  policies          AgentPolicy[]
+
+  @@index([ownerAddress])
+  @@index([chainId, ownerAddress])
+}
+
+// 擁有者簽名的代理政策（第 5.3 節）。現行政策 = 同一份委託 version 最大的一列；version 必須等於現行版本加 1。
+model AgentPolicy {
+  id                          String   @id @default(uuid()) @db.Uuid
+  mandateHash                 String   @db.VarChar(66)
+  ownerAddress                String   @db.VarChar(42)    // EIP-55
+  version                     BigInt   @db.BigInt
+  issuedAt                    BigInt   @db.BigInt         // 只作稽核與顯示
+  allowedProviders            Json                        // EIP-55 地址陣列（已排序去重）；空陣列 = 緊急停用
+  maxIssuedPerHour            Int
+  maxIssuedPerProviderPerHour Int
+  policyHash                  String   @db.VarChar(66)
+  document                    Json                        // 正規化後的政策文件（sdk/common/agentPolicy.js normalizePolicy）
+  signature                   String                      // 擁有者對 AgentPolicy typed data 的簽名
+  createdAt                   DateTime @default(now()) @db.Timestamptz(3)
+
+  mandate                     SpendingMandate @relation(fields: [mandateHash], references: [mandateHash])
+
+  @@unique([mandateHash, version])
+  @@index([ownerAddress])
 }

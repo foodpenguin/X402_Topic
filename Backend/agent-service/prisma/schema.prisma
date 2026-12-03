@@ -259,11 +259,17 @@ model AgentSession {
   keyDestroyedAt    DateTime? @db.Timestamptz(3)
   createdAt         DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime  @default(now()) @db.Timestamptz(3)
+  // 委託模式（migration 0005_mandates）：委派金鑰簽的憑證。delegated 的會話由 mandateHash 對應的委託支付，signerAddress 是委派金鑰地址（小寫）。
+  // 只在建立時寫入，之後不變；舊的資料列一律是 false／null（擁有者本人簽的憑證）
+  delegated         Boolean   @default(false)
+  signerAddress     String?
+  mandateHash       String?
 
   @@index([familyId, providerAddress])
   @@index([ownerAddress, createdAt])
   @@index([familyId])
   @@index([keyDestroyedAt, expiresAt])
+  @@index([mandateHash])
 }
 
 // 「這個家族對這個供應商目前使用哪一張憑證」的索引（SDK store 的 getCurrent／setCurrent）
@@ -325,4 +331,52 @@ model AllowlistEntry {
 
   @@unique([ownerAddress, kind, value])
   @@index([ownerAddress, createdAt])
+}
+
+// ===========================================================================
+// 支出委託（migration 0005_mandates；AGENT_MANDATE_PLAN_2026-12 §6）
+// ===========================================================================
+
+// 委派金鑰：每份委託一把，永不重用。私鑰以擁有者的資料金鑰信封加密（purpose "delegatekey"，AAD 綁定 mandateHash）。
+// 狀態：PREPARED（已產生、擁有者還沒登記）→ ACTIVE（Gateway 看到已登記）→ RETIRED（撤銷、到期、沒在期限內登記、擁有者主動丟棄）。
+// RETIRED 與清除密文在同一個 UPDATE（keyCipher 設成 NULL）：退役後私鑰不可能再被解開。列保留（證據與列表用）。
+// mandate 是 SpendingMandate 的欄位（位址 EIP-55、金額十進位字串、時間為 Unix 秒）；registerBy／expiresAt 另存成時間欄位供查詢。
+model DelegateKey {
+  mandateHash       String    @id // 小寫 0x…（domain A 的 EIP-712 digest）
+  ownerAddress      String // 小寫
+  delegateAddress   String    @unique // 小寫；一把金鑰只對應一份委託
+  mandate           Json
+  delegateSignature String // DelegateAcceptance 簽名
+  registerBy        DateTime  @db.Timestamptz(3)
+  expiresAt         DateTime  @db.Timestamptz(3)
+  keyCipher         Bytes? // 委派金鑰的私鑰（加密）；退役時設成 NULL
+  status            String // PREPARED | ACTIVE | RETIRED
+  retiredReason     String? // owner_retired | revoked | expired | not_registered
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  activatedAt       DateTime? @db.Timestamptz(3)
+  retiredAt         DateTime? @db.Timestamptz(3)
+
+  @@index([ownerAddress, createdAt])
+  @@index([status, registerBy])
+}
+
+// 每個 (擁有者, OAuth 客戶端) 是否可以自主付款（預設 false）。只有 autonomous 的客戶端能觸發委託付款；其他客戶端維持規劃（一）的每張確認。
+// 撤銷客戶端時刪除。沒有外鍵（同付款層的其他資料表）。
+model OwnerClientMode {
+  ownerAddress String
+  clientId     String
+  autonomous   Boolean  @default(false)
+  updatedAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([ownerAddress, clientId])
+}
+
+// 每份委託每個 UTC 日的付費呼叫次數（持久化，重啟不歸零）。每次呼叫送出前以「小於上限才加一」的單一陳述式保留名額（沒有送出的路徑以「大於 0 才減一」退還）
+model MandateDailyCalls {
+  mandateHash String
+  day         String // UTC 日期 YYYY-MM-DD
+  calls       Int      @default(0)
+  updatedAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([mandateHash, day])
 }

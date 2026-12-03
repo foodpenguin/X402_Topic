@@ -18,6 +18,11 @@ export const metadata: Metadata = {
   // iOS 的「加入主畫面」不讀 manifest 的圖示，要靠 apple-touch-icon（180x180）與 apple-mobile-web-app-* 標籤；
   // iOS 16.4 以上只有從主畫面開啟的 Web App 才能收推播（見 libs/push.ts）。
   icons: {
+    // 瀏覽器分頁：新版瀏覽器用 SVG，Safari 與舊版退回 favicon.ico
+    icon: [
+      { url: '/favicon.ico', sizes: '48x48' },
+      { url: '/brand/logo.svg', type: 'image/svg+xml', sizes: 'any' },
+    ],
     apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   appleWebApp: {

@@ -5,6 +5,7 @@ import { t } from '@/libs/i18n'
  * 已連線的客戶端（規劃 6.2「客戶端的顯示」）：代理服務的 DCR 每次重新連線都會註冊新的客戶端，
  * 客戶端自報的名稱不可信（任何人都可以取名為「Claude」），所以主要依「redirect 的主機」與「建立時間」辨識；
  * 名稱只當附註，並明確標示不可信。撤銷會停用這個擁有者在該客戶端的全部權杖，需要確認。
+ * 「自主付款」開關（預設關閉）：只有開著的客戶端，才能在支出委託的額度內不經逐筆核准付款；撤銷客戶端會一併清掉這個開關。
  */
 import { useState } from 'react'
 import { Plug } from 'lucide-react'
@@ -42,6 +43,24 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
   const [target, setTarget] = useState<AgentClientInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 切換自主付款：進行中的客戶端編號與失敗說明
+  const [toggling, setToggling] = useState<string | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+
+  const setAutonomous = async (c: AgentClientInfo, enabled: boolean) => {
+    if (toggling) return
+    setToggling(c.id)
+    setToggleError(null)
+    try {
+      await client.setClientAutonomous(c.id, enabled)
+    } catch (e) {
+      setToggleError(describeAgentServiceError(e))
+    } finally {
+      setToggling(null)
+      // 成功或失敗都以伺服器上的為準
+      clients.reload()
+    }
+  }
 
   const revoke = async () => {
     if (!target || busy) return
@@ -84,6 +103,11 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
         {clients.status === 'ready' && clients.data.length === 0 && (
           <EmptyState icon={<Plug size={18} />} title={t("還沒有連線的客戶端")} />
         )}
+        {toggleError && (
+          <Notice tone="error">
+            <p>{toggleError}</p>
+          </Notice>
+        )}
         {clients.data && clients.data.length > 0 && (
           <ul className="divide-y divide-line">
             {clients.data.map((c) => (
@@ -107,9 +131,23 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
                   )}
                 </div>
                 {c.status !== 'revoked' && (
-                  <button type="button" className="btn-secondary btn-sm" onClick={() => { setError(null); setTarget(c) }}>
-                    {t("撤銷")}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {c.status === 'active' && (
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={c.autonomous}
+                          disabled={toggling !== null}
+                          onChange={(event) => void setAutonomous(c, event.target.checked)}
+                          aria-busy={toggling === c.id ? 'true' : undefined}
+                        />
+                        {t("自主付款")}
+                      </label>
+                    )}
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => { setError(null); setTarget(c) }}>
+                      {t("撤銷")}
+                    </button>
+                  </div>
                 )}
               </li>
             ))}

@@ -1,0 +1,1058 @@
+{
+  "description": "Settle402 代理證據包 v2（委託模式）的 RFC 8785（JCS）序列化與雜湊向量。bundleHash = keccak256(UTF-8(JCS(證據包 v2)))；證據包 v2 = v1 的十六個欄位加 mandate 與 signer。規格見 Backend/docs/Protocol_Spec_v3.md §15.2。由 Backend/agent-service/test/fixtures/gen-agent-evidence-v2-vectors.js 產生；沒有任何金鑰（簽名由固定的測試金鑰簽出，簽名者列在 signers）。",
+  "version": "settle402-agent-evidence-v2",
+  "hashedFields": [
+    "version",
+    "chainId",
+    "macaroonId",
+    "macaroonIdHash",
+    "owner",
+    "provider",
+    "maxCap",
+    "price",
+    "expiresAt",
+    "credential",
+    "sessionKey",
+    "sessionKeyGrant",
+    "vouchers",
+    "receipts",
+    "invalidReceipts",
+    "events",
+    "mandate",
+    "signer"
+  ],
+  "domain": {
+    "name": "X402",
+    "version": "1",
+    "chainId": 84532,
+    "verifyingContract": "0x00000000000000000000000000000000000000A1"
+  },
+  "mandateHash": "0xb589146f9ce97b137b935aef7b12a29321b23f49b4f85f4e6ed669779430e9e4",
+  "signers": {
+    "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+    "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+    "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+    "gateway": "0x6658B308b613a13dE6A0A97aA353B9084461840F",
+    "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530"
+  },
+  "bundles": [
+    {
+      "name": "完整的 v2 證據包（含不參與雜湊的欄位）",
+      "response": {
+        "version": "settle402-agent-evidence-v2",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000000",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": "0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb",
+          "registerBlock": 1234
+        },
+        "signer": "0xda1c905d42d6692b10015e8bbc5f3466a45c4477",
+        "bundleHash": "0x73d1457e771171b60c0fb598747133725e6893cce33d92eaf4691845524233a0"
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"mandate\":{\"delegate\":\"0xdA1C905d42d6692B10015e8bbC5F3466A45C4477\",\"delegateSignature\":\"0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c\",\"expiresAt\":1767830400,\"maxPerLock\":\"1000000\",\"owner\":\"0x569cAc055126145349240f40B84755e2859790B1\",\"ownerSignature\":\"0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c\",\"registerBlock\":1234,\"registerBy\":1767229200,\"registerTxHash\":\"0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb\",\"salt\":\"0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e\",\"totalCap\":\"5000000\",\"validAfter\":1767225600},\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"signer\":\"0xda1c905d42d6692b10015e8bbc5f3466a45c4477\",\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x73d1457e771171b60c0fb598747133725e6893cce33d92eaf4691845524233a0"
+    },
+    {
+      "name": "欄位順序顛倒、不參與雜湊的欄位全部拿掉：雜湊相同",
+      "response": {
+        "signer": "0xda1c905d42d6692b10015e8bbc5f3466a45c4477",
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000000",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": "0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb",
+          "registerBlock": 1234
+        },
+        "events": [],
+        "invalidReceipts": [],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "price": "50000",
+        "maxCap": "500000",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "chainId": 84532,
+        "version": "settle402-agent-evidence-v2"
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"mandate\":{\"delegate\":\"0xdA1C905d42d6692B10015e8bbC5F3466A45C4477\",\"delegateSignature\":\"0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c\",\"expiresAt\":1767830400,\"maxPerLock\":\"1000000\",\"owner\":\"0x569cAc055126145349240f40B84755e2859790B1\",\"ownerSignature\":\"0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c\",\"registerBlock\":1234,\"registerBy\":1767229200,\"registerTxHash\":\"0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb\",\"salt\":\"0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e\",\"totalCap\":\"5000000\",\"validAfter\":1767225600},\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"signer\":\"0xda1c905d42d6692b10015e8bbc5f3466a45c4477\",\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x73d1457e771171b60c0fb598747133725e6893cce33d92eaf4691845524233a0"
+    },
+    {
+      "name": "mandate 的 registerTxHash 與 registerBlock 是 null（與有值不同）",
+      "response": {
+        "version": "settle402-agent-evidence-v2",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000000",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": null,
+          "registerBlock": null
+        },
+        "signer": "0xda1c905d42d6692b10015e8bbc5f3466a45c4477"
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"mandate\":{\"delegate\":\"0xdA1C905d42d6692B10015e8bbC5F3466A45C4477\",\"delegateSignature\":\"0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c\",\"expiresAt\":1767830400,\"maxPerLock\":\"1000000\",\"owner\":\"0x569cAc055126145349240f40B84755e2859790B1\",\"ownerSignature\":\"0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c\",\"registerBlock\":null,\"registerBy\":1767229200,\"registerTxHash\":null,\"salt\":\"0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e\",\"totalCap\":\"5000000\",\"validAfter\":1767225600},\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"signer\":\"0xda1c905d42d6692b10015e8bbc5f3466a45c4477\",\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x4258c5e26d9fb2943a2890879fee99656cf3249c3854c0c2b5b4b02d235269ea"
+    },
+    {
+      "name": "缺少 signer 欄位（與 null 不同，也與有值不同）",
+      "response": {
+        "version": "settle402-agent-evidence-v2",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000000",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": "0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb",
+          "registerBlock": 1234
+        }
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"mandate\":{\"delegate\":\"0xdA1C905d42d6692B10015e8bbC5F3466A45C4477\",\"delegateSignature\":\"0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c\",\"expiresAt\":1767830400,\"maxPerLock\":\"1000000\",\"owner\":\"0x569cAc055126145349240f40B84755e2859790B1\",\"ownerSignature\":\"0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c\",\"registerBlock\":1234,\"registerBy\":1767229200,\"registerTxHash\":\"0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb\",\"salt\":\"0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e\",\"totalCap\":\"5000000\",\"validAfter\":1767225600},\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0xd55707f9b9fd1b843f6e90694166f3e5aa7bf5a4174b64afb01cc09fa3d5aed6"
+    },
+    {
+      "name": "signer 是 null",
+      "response": {
+        "version": "settle402-agent-evidence-v2",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000000",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": "0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb",
+          "registerBlock": 1234
+        },
+        "signer": null
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"mandate\":{\"delegate\":\"0xdA1C905d42d6692B10015e8bbC5F3466A45C4477\",\"delegateSignature\":\"0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c\",\"expiresAt\":1767830400,\"maxPerLock\":\"1000000\",\"owner\":\"0x569cAc055126145349240f40B84755e2859790B1\",\"ownerSignature\":\"0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c\",\"registerBlock\":1234,\"registerBy\":1767229200,\"registerTxHash\":\"0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb\",\"salt\":\"0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e\",\"totalCap\":\"5000000\",\"validAfter\":1767225600},\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"signer\":null,\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x40689c6f212e3aaf10ba18a48e718ccbefbee4b54bc65aa76311f8a6153e3129"
+    },
+    {
+      "name": "缺少 mandate 欄位（與 null 不同）",
+      "response": {
+        "version": "settle402-agent-evidence-v2",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "signer": "0xda1c905d42d6692b10015e8bbc5f3466a45c4477"
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"signer\":\"0xda1c905d42d6692b10015e8bbc5f3466a45c4477\",\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x70a205e9e7d267fd94a5424b8737d635525f761c54ceceb3f745b4eefd6120dd"
+    },
+    {
+      "name": "改動 mandate.totalCap：雜湊不同",
+      "response": {
+        "version": "settle402-agent-evidence-v2",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000001",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": "0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb",
+          "registerBlock": 1234
+        },
+        "signer": "0xda1c905d42d6692b10015e8bbc5f3466a45c4477"
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"mandate\":{\"delegate\":\"0xdA1C905d42d6692B10015e8bbC5F3466A45C4477\",\"delegateSignature\":\"0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c\",\"expiresAt\":1767830400,\"maxPerLock\":\"1000000\",\"owner\":\"0x569cAc055126145349240f40B84755e2859790B1\",\"ownerSignature\":\"0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c\",\"registerBlock\":1234,\"registerBy\":1767229200,\"registerTxHash\":\"0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb\",\"salt\":\"0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e\",\"totalCap\":\"5000001\",\"validAfter\":1767225600},\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"signer\":\"0xda1c905d42d6692b10015e8bbc5f3466a45c4477\",\"version\":\"settle402-agent-evidence-v2\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x60b0218eecede20be5a8bc55b3fd8fa5e69d22484110e1837e4959753a6a9a14"
+    },
+    {
+      "name": "version 是 v1 的文件：mandate 與 signer 不參與雜湊（v1 的十六個欄位）",
+      "response": {
+        "version": "settle402-agent-evidence-v1",
+        "generatedAt": "2026-01-01T00:10:00.000Z",
+        "note": "不參與雜湊",
+        "chainId": 84532,
+        "macaroonId": "5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21",
+        "macaroonIdHash": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+        "owner": "0x569cac055126145349240f40b84755e2859790b1",
+        "provider": "0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4",
+        "requestId": null,
+        "strict": false,
+        "state": "active",
+        "maxCap": "500000",
+        "price": "50000",
+        "expiresAt": "2026-01-01T00:20:00.000Z",
+        "calls": 2,
+        "cumulative": "100000",
+        "keyDestroyedAt": null,
+        "credential": {
+          "x402Version": 2,
+          "accepted": {
+            "scheme": "settle402-batch",
+            "network": "eip155:84532",
+            "asset": "0x00000000000000000000000000000000000000D4",
+            "payTo": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+            "amount": "50000",
+            "extra": {
+              "vault": "0x00000000000000000000000000000000000000A1",
+              "pricePerCall": "50000",
+              "delegatedSigners": true
+            }
+          },
+          "payload": {
+            "authorization": {
+              "user": "0x569cAc055126145349240f40B84755e2859790B1",
+              "provider": "0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4",
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "maxCap": "500000",
+              "chainId": "84532",
+              "expiresAt": "1767226800",
+              "nonce": "7"
+            },
+            "signature": "0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c",
+            "gatewayAttestation": "0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b"
+          }
+        },
+        "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+        "sessionKeyGrant": {
+          "grant": {
+            "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+            "sessionKey": "0x797Bb94Aaf44695F8410a19b777441d672b16530",
+            "expiresAt": "1767226800"
+          },
+          "signature": "0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c"
+        },
+        "vouchers": [
+          {
+            "seq": "1",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767225900000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "1",
+                "cumulativeAmount": "50000",
+                "requestHash": "0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879"
+              },
+              "signature": "0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b"
+            }
+          },
+          {
+            "seq": "2",
+            "method": "POST",
+            "path": "/v1/work",
+            "at": 1767226000000,
+            "voucher": {
+              "voucher": {
+                "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+                "seq": "2",
+                "cumulativeAmount": "100000",
+                "requestHash": "0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0"
+              },
+              "signature": "0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b"
+            }
+          }
+        ],
+        "receipts": [
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "1",
+              "cumulativeAmount": "50000",
+              "responseHash": "0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95"
+            },
+            "signature": "0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b"
+          },
+          {
+            "receipt": {
+              "macaroonId": "0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274",
+              "seq": "2",
+              "cumulativeAmount": "100000",
+              "responseHash": "0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e"
+            },
+            "signature": "0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c"
+          }
+        ],
+        "invalidReceipts": [],
+        "events": [],
+        "mandate": {
+          "owner": "0x569cAc055126145349240f40B84755e2859790B1",
+          "delegate": "0xdA1C905d42d6692B10015e8bbC5F3466A45C4477",
+          "maxPerLock": "1000000",
+          "totalCap": "5000000",
+          "validAfter": 1767225600,
+          "expiresAt": 1767830400,
+          "registerBy": 1767229200,
+          "salt": "0x28b21f9c514c92b8cb32ffa4465ff8d0cd9f44e520cc1684ac32fbba39b5582e",
+          "ownerSignature": "0x894f1f75c5c555523079eef5442e9ece51428b974d55d52db72f16f5294d60952e5542810fa584412b0764148541d27f3bfc367caa8669534f89b7c63ed7c7801c",
+          "delegateSignature": "0x6c69cd80b86a3a4688a5fd3216ce229252b4acfbf926088dedb7a44bf1f20bad3c377d6fc0affd0a69c2ea59df32e3dbf586917063c9146992efa6794b10e2831c",
+          "registerTxHash": "0x77a24602d3a336328976c09b544fa34b994cb6f9a12302f3b3456b46b63bebfb",
+          "registerBlock": 1234
+        },
+        "signer": "0xda1c905d42d6692b10015e8bbc5f3466a45c4477"
+      },
+      "canonical": "{\"chainId\":84532,\"credential\":{\"accepted\":{\"amount\":\"50000\",\"asset\":\"0x00000000000000000000000000000000000000D4\",\"extra\":{\"delegatedSigners\":true,\"pricePerCall\":\"50000\",\"vault\":\"0x00000000000000000000000000000000000000A1\"},\"network\":\"eip155:84532\",\"payTo\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"scheme\":\"settle402-batch\"},\"payload\":{\"authorization\":{\"chainId\":\"84532\",\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"nonce\":\"7\",\"provider\":\"0x9C94C2e889B65AFe8cb879f73f59F59db2C3fFF4\",\"user\":\"0x569cAc055126145349240f40B84755e2859790B1\"},\"gatewayAttestation\":\"0x67f03382c90b22c690012d460e023d291f8b8025aaabcb2841d49ffb9b1f028e1c3f14273f3c42242d5587e60e53238e474472c20c998682c19f3d60e7ce61b11b\",\"signature\":\"0x68b9e8f31812cc92d29210bb3e75ab5769083ba906cf9f75621a55a174cf30a422b741a9db921fbfa656c1ced8f74cfd2e5249e4049484e043d1aa5eb8220fe51c\"},\"x402Version\":2},\"events\":[],\"expiresAt\":\"2026-01-01T00:20:00.000Z\",\"invalidReceipts\":[],\"macaroonId\":\"5d1b8f3e-6a24-4f0d-9d4a-3b0f6c7a9e21\",\"macaroonIdHash\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"maxCap\":\"500000\",\"owner\":\"0x569cac055126145349240f40b84755e2859790b1\",\"price\":\"50000\",\"provider\":\"0x9c94c2e889b65afe8cb879f73f59f59db2c3fff4\",\"receipts\":[{\"receipt\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0x341a205ad2aac967350eec0d9a2396ced268d004ba63879925b3c580350ffb95\",\"seq\":\"1\"},\"signature\":\"0x83af604534eed422a831453a029440c306838e61a72b1559f71ec488c880ba4b34841cadd44dcbaf41828aa5eb723117682eccebdf0c04be393fee3ead7112f81b\"},{\"receipt\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"responseHash\":\"0xed81dadf65c39b912f33b980182a2c5125423e25274e3924d101d665201ad36e\",\"seq\":\"2\"},\"signature\":\"0xf74154fe65ac8773685f6050ab533716598c2376de8dad531dc7110b0eaf31321fafc4c123bfac982440466ce1c3ee7c3dc4ddbb54beee15910932eac32ffea01c\"}],\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\",\"sessionKeyGrant\":{\"grant\":{\"expiresAt\":\"1767226800\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"sessionKey\":\"0x797Bb94Aaf44695F8410a19b777441d672b16530\"},\"signature\":\"0xa89d5afddec8d30c2e134e98c28802004d40392807ac9a5849c0634fee4df14839fa762017fb4f344350c250b12a8efb7dd03a62e4060510e08683b0958551171c\"},\"version\":\"settle402-agent-evidence-v1\",\"vouchers\":[{\"at\":1767225900000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"1\",\"voucher\":{\"signature\":\"0x7e82205219249efc611fc1082db48ecc239b2cc5ac5dfafa5def7c1b3b86f5d86b568ec38c49e36338787452c9eed05f3e31ff75755aba233feb553d9a24cee41b\",\"voucher\":{\"cumulativeAmount\":\"50000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0x480664cf74f5d06e3d6df63684a7560e36a6ca2961d67bb8e1058813134d7879\",\"seq\":\"1\"}}},{\"at\":1767226000000,\"method\":\"POST\",\"path\":\"/v1/work\",\"seq\":\"2\",\"voucher\":{\"signature\":\"0x1a16cb3a8833213b95f84847d54234c7b4d408b14dbaea7d1744d303482c37900e35f6abf3ab3c4747aaa3ef9e9fd9831fa519b1a71dc8f79563f619459aaf961b\",\"voucher\":{\"cumulativeAmount\":\"100000\",\"macaroonId\":\"0x90133ce5c0376d1a342edec67e4e1bffbeda7600fd139e42f571895cd84de274\",\"requestHash\":\"0xfdf6fbf9f5798d3579302ae0aa95fd09e2cb4ca888d45e8fbf598617845cb3b0\",\"seq\":\"2\"}}}]}",
+      "bundleHash": "0x06d82996253728c0ebd1b10c0254925589909d667f20fa0f31fe6c34ef3418f2"
+    }
+  ]
+}

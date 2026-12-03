@@ -62,6 +62,11 @@ export const queryKeys = {
   crossChainDeposits: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'crosschain-deposits'] as const,
 
+  /** 支出委託：擁有者的委託清單（帳戶資料）、單份委託的現行政策（公開資料）、擁有者錢包的 ETH 餘額（鏈上讀取） */
+  ownerMandates: (scope: DeploymentScope, address: string) => [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'mandates'] as const,
+  mandatePolicy: (scope: DeploymentScope, mandateHash: string, version: number) =>
+    [ROOT, 'public', ...scopeParts(scope), 'mandate-policy', mandateHash.toLowerCase(), version] as const,
+
   /** 資金操作與爭議 */
   userExits: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-exits'] as const,

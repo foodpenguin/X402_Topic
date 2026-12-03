@@ -198,6 +198,34 @@ const config = {
     reportGraceSeconds: int("REPORT_GRACE_SECONDS", 900), // 規格 v3 §2
     // D6: 供應商曝險上限 = 質押 × 倍數（Gateway 風控，不是鏈上保證）
     providerExposureMultiplier: int("PROVIDER_EXPOSURE_MULTIPLIER", 10),
+    // 委派金鑰簽的憑證（支出委託；AGENT_MANDATE_PLAN 第 10 節第 2 點）：預設 TTL 沿用 defaultTtlSeconds（600 秒），上限 900 秒。
+    // 自主路徑沒有人工簽名的延遲，較短的 TTL 只降低「簽了沒用到」的圈存與額度占用（對雙重入侵幾乎沒有效果，見該節）。
+    delegatedMaxTtlSeconds: int("MACAROON_DELEGATED_MAX_TTL", 900),
+  },
+
+  // 支出委託與代理政策（AGENT_MANDATE_PLAN_2026-12）
+  mandate: {
+    // 回報 0 的憑證占用額度的比例（openZeroReport / totalCap）超過這個值時，簽發當下發告警（同一份委託依告警節流）。暫定 50%
+    zeroReportAlertRatio: Number(optional("MANDATE_ZERO_REPORT_ALERT_RATIO", "0.5")),
+    // 登記與撤銷的代送（Gateway 付 gas，手續費 0；比照 D23 exact）：每個 UTC 日各自的全體筆數預算、授權的最短剩餘有效時間
+    relay: {
+      enabled: optional("MANDATE_RELAY_ENABLED", process.env.GASLESS_RELAYER_KEY || process.env.SETTLEMENT_POSTER_KEY ? "true" : "false") === "true",
+      dailyTxBudget: int("MANDATE_RELAY_DAILY_TX_BUDGET", 500),
+      minValiditySeconds: int("MANDATE_RELAY_MIN_VALIDITY_SECONDS", 60),
+    },
+  },
+
+  // 代理服務（agent-service）從同一台主機的 loopback 呼叫 Gateway，所有租戶落在同一個 `ip:127.0.0.1` 桶（AGENT_MANDATE_PLAN 第 10 節第 6 點）。
+  // loopbackIpFactor：只有「來源是 loopback 而且沒有 proxy 標頭」的請求，IP 桶的上限乘上這個倍數，其餘來源完全不變。
+  // 預設 1（關閉）：判斷依賴「前面的反向代理一定會加上 X-Forwarded-For／Forwarded／CF-Connecting-IP」，
+  // 沒有加這些標頭的代理（例如 nginx 只寫 proxy_pass、SSH 或 TCP 轉送）會讓所有外部請求都被當成本機。
+  // 只在確認前面只有 Cloudflare Tunnel（或其他一定帶這些標頭的代理）時才設定（建議 20）。開啟後：
+  // 所以不給任何外部來源特權（與「無須許可」不衝突）：TRUST_PROXY=loopback 時外部請求的 req.ip 是真實的用戶端 IP；
+  // 經 Cloudflare Tunnel 轉進來的請求一定帶 X-Forwarded-For／CF-Connecting-IP，即使 req.ip 是 127.0.0.1 也不套用倍數。
+  // 真正限制濫用的是驗簽後以簽名者（每份委託一把委派金鑰）為鍵的桶與 Gateway 政策的每小時簽發張數，不是 IP 桶。
+  // 代理服務若搬到別台主機，要改用服務之間的認證，不能改成信任某個來源 IP。
+  agent: {
+    loopbackIpFactor: int("AGENT_LOOPBACK_IP_FACTOR", 1),
   },
 
   settlement: {
@@ -266,6 +294,8 @@ const config = {
     // 到期與回收掃描每頁的列數（以游標往後掃，見 expiryCron／reclaimCron）
     scanBatchSize: int("WORKER_SCAN_BATCH_SIZE", 200),
     reconciliationMs: int("RECONCILIATION_MS", 10 * 60 * 1000),
+    // 委託已用額度與鏈上 mandateSpent 的對帳（mandateReconciler；AGENT_MANDATE_PLAN 第 5.1 節）
+    mandateReconcilerMs: int("MANDATE_RECONCILER_MS", 5 * 60 * 1000),
     exitChallengerMs: int("EXIT_CHALLENGER_MS", 30 * 1000),
     // 行程啟動後多久跑各個 worker 的第一輪（之後依各自的間隔）。不等滿一個間隔：每小時的結算在重啟後要先處理累積的項目
     firstRunDelayMs: int("WORKER_FIRST_RUN_DELAY_MS", 5000),
@@ -490,6 +520,16 @@ function validate(role) {
     if (x.minAmount <= 0n || x.maxAmount < x.minAmount) throw new Error("X402_EXACT_MIN_AMOUNT 必須大於 0，且不大於 X402_EXACT_MAX_AMOUNT");
     if (x.maxAmount > 9223372036854775807n) throw new Error("X402_EXACT_MAX_AMOUNT 超出資料庫可表示的範圍");
     if (!(x.dailyTxBudget >= 1) || !(x.settleWaitMs >= 0) || !(x.minValiditySeconds >= 0)) throw new Error("X402_EXACT_* 的數值設定錯誤");
+  }
+  if (!(config.macaroon.delegatedMaxTtlSeconds >= config.macaroon.minTtlSeconds) || config.macaroon.delegatedMaxTtlSeconds > config.macaroon.maxTtlSeconds) {
+    throw new Error("MACAROON_DELEGATED_MAX_TTL 必須介於最短 TTL 與 MACAROON_MAX_TTL 之間");
+  }
+  if (!(config.mandate.zeroReportAlertRatio >= 0) || !(config.agent.loopbackIpFactor >= 1)) {
+    throw new Error("MANDATE_ZERO_REPORT_ALERT_RATIO 必須為非負數，AGENT_LOOPBACK_IP_FACTOR 至少為 1");
+  }
+  if (config.mandate.relay.enabled) {
+    if (!config.signer.senderKey && !config.gasless.relayerKey) throw new Error("MANDATE_RELAY_ENABLED 需要 GASLESS_RELAYER_KEY 或 SETTLEMENT_POSTER_KEY（代送者付 gas）");
+    if (!(config.mandate.relay.dailyTxBudget >= 1) || !(config.mandate.relay.minValiditySeconds >= 0)) throw new Error("MANDATE_RELAY_* 的數值設定錯誤");
   }
   if (config.zap.feeTiers.some((f) => !Number.isInteger(f) || f <= 0 || f >= 1000000)) throw new Error("ZAP_FEE_TIERS 格式錯誤");
 

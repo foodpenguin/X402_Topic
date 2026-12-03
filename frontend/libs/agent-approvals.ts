@@ -484,6 +484,10 @@ export function describeApprovalCode(code: string, details?: Record<string, unkn
       return t("找不到這個請求的會話金鑰，請求失敗。")
     case 'temporarily_unavailable':
       return t("暫時無法完成，請求仍保留，可以重試。")
+    case 'mandate_evidence_unavailable':
+      return t("暫時取不到這張委託憑證的委託資料，請稍後再試。")
+    case 'mandate_evidence_mismatch':
+      return t("Gateway 回傳的委託與這張憑證綁定的不同，證據沒有輸出。")
     case 'requirements_changed':
       return t("核准後付款條件改變，請確認新條件再簽名。")
     case 'authorization_mismatch':

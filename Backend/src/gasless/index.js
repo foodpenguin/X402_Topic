@@ -26,7 +26,12 @@ const { makeReadiness, SourceMismatch } = require("../crosschain/readiness");
 
 // EXACT：x402 標準 `exact` scheme 的代送（D23）。使用者簽 USDC 的 TransferWithAuthorization，款項直接轉給 payTo，
 // 不經過 Router 或 Vault；與入金同在目標鏈、共用代送者金鑰。驗證與受理見 src/x402/exact.js
-const KIND = { DEPOSIT: "DEPOSIT", BURN: "BURN", WITHDRAW: "WITHDRAW", EXACT: "EXACT" };
+// MANDATE_REGISTER／MANDATE_REVOKE：支出委託的登記與撤銷代送（AGENT_MANDATE_PLAN 第 5.5 節）。擁有者（登記時另有委派金鑰）簽的是 Vault 的
+// EIP-712 型別；代送者送出 Vault.registerMandate／revokeMandateFor 並付 gas，沒有任何 Vault 角色，也不能更改簽名涵蓋的欄位。手續費為 0。
+// authNonce 欄位放 mandateHash（與帳戶合起來唯一：同一份委託只有一列）。
+const KIND = { DEPOSIT: "DEPOSIT", BURN: "BURN", WITHDRAW: "WITHDRAW", EXACT: "EXACT", MANDATE_REGISTER: "MANDATE_REGISTER", MANDATE_REVOKE: "MANDATE_REVOKE" };
+const MANDATE_KINDS = [KIND.MANDATE_REGISTER, KIND.MANDATE_REVOKE];
+const isMandateKind = (kind) => MANDATE_KINDS.includes(kind);
 const coder = ethers.AbiCoder.defaultAbiCoder();
 
 // 與合約相同的常數（DepositRouter.DEPOSIT_TAG、SourceRouter.BURN_TAG）；一致性在啟動時以鏈上的 view 核對
@@ -89,6 +94,7 @@ function enabled(kind) {
   if (kind === KIND.BURN) return config.gasless.burn;
   if (kind === KIND.WITHDRAW) return config.gasless.withdraw;
   if (kind === KIND.EXACT) return config.x402.exact.enabled;
+  if (isMandateKind(kind)) return config.mandate.relay.enabled;
   return config.gasless.enabled;
 }
 
@@ -261,6 +267,20 @@ async function findAuthorizationUsed(r, toBlock) {
 }
 
 // ── 鏈上讀取（未知為 null）──────────────────
+
+/**
+ * 委託代送的請求在鏈上是否已生效：登記 = 委託已登記；撤銷 = 已有撤銷時間。true／false／null（未知）。
+ * blockTag：與同一輪讀到的區塊高度一致地讀取（同 authorizationState）。
+ */
+function mandateConsumed(r, blockTag) {
+  const vault = chain.getVault();
+  if (!vault) return Promise.resolve(null);
+  const opts = blockTag !== undefined ? { blockTag } : {};
+  return _read("mandateConsumed", async () => {
+    if (r.kind === KIND.MANDATE_REGISTER) return (await vault.getMandate(r.authNonce, opts)).owner !== ethers.ZeroAddress;
+    return BigInt(await vault.getMandateRevokedAt(r.authNonce, opts)) !== 0n;
+  });
+}
 
 /**
  * EIP-3009 授權是否已被使用或取消：true／false／null。
@@ -475,6 +495,22 @@ async function verifyDeployment() {
     out.withdrawRelay = true;
   }
 
+  // 支出委託的代送：Vault 必須是含 registerMandate／revokeMandateFor 的版本（較早的部署沒有，且委託不能登記）
+  if (config.mandate.relay.enabled) {
+    const provider = chain.getProvider();
+    const vault = config.chain.contracts.vault;
+    const slot = await provider.getStorage(vault, IMPLEMENTATION_SLOT);
+    const impl = BigInt(slot) === 0n ? vault : ethers.getAddress(ethers.dataSlice(slot, 12));
+    const code = (await provider.getCode(impl)).toLowerCase();
+    const iface = new ethers.Interface(abis.VAULT_ABI);
+    for (const fn of ["registerMandate", "revokeMandateFor"]) {
+      if (!code.includes(iface.getFunction(fn).selector.slice(2))) {
+        problems.push(`Vault 的實作 ${impl} 沒有 ${fn}（此部署早於支出委託；請重新部署或設定 MANDATE_RELAY_ENABLED=false）`);
+      }
+    }
+    out.mandateRelay = true;
+  }
+
   // x402 exact（D23）：部署鏈的 USDC 必須支援 EIP-3009，且 domain 可由 name／version／chainId 重建
   if (config.x402.exact.enabled) {
     if (!(await getUsdcDomain(KIND.EXACT))) problems.push(`x402 exact：無法取得 USDC ${config.chain.contracts.usdc} 的 EIP-712 domain（代幣不支援 EIP-3009，或 RPC 無法讀取）`);
@@ -487,6 +523,9 @@ async function verifyDeployment() {
 
 module.exports = {
   KIND,
+  MANDATE_KINDS,
+  isMandateKind,
+  mandateConsumed,
   RECEIVE_TYPES,
   TRANSFER_TYPES,
   recoverTransferAuthorizer,

@@ -71,6 +71,7 @@ export default function EvidenceButton({ view, ev }: { view: ApprovalView; ev: A
         <Download size={14} aria-hidden />
         {t("下載證據")}
       </button>
+      {row?.delegated && <span className="text-xs text-text-muted">{t("委託簽發（證據 v2）")}</span>}
       {note && <span className={`text-xs ${note.warn ? 'text-amber-800' : 'text-text-muted'}`}>{note.text}</span>}
     </div>
   )
