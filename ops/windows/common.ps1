@@ -24,7 +24,7 @@ $PgPort      = 25432
 $RedisPort   = 26379
 $PgService   = 'X402-Postgres'
 $RedisService = 'Memurai'
-$DbName      = 'x402_base_sepolia_60264519'
+$DbName      = 'x402_base_sepolia_66977712'
 $DbUser      = 'x402svc'
 
 $NodeExe     = (Get-Command node -ErrorAction Stop).Source

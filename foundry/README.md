@@ -155,14 +155,14 @@ manifest 的參數與角色寫入的是腳本讀回的鏈上值，不是輸入�
 
 | 項目 | 值 |
 |---|---|
-| 核心部署區塊 | 60264519 |
-| Vault（代理） | `0x831B232fd3f854Df82911b45BA5C001816bEf71C` |
-| Registry／Dispute／ExitManager（代理） | `0x5cB043E6d1E5042DB4b701b5c00f88673cA8C8e8`／`0x59E2eb5C3D89e457Cfd5b7aEa44F312c542432e6`／`0xf4945e440a0b2FF34CC0D45f0cF205c238D2E6eE` |
+| 核心部署區塊 | 66977712 |
+| Vault（代理） | `0xfdb03B9c5daCd88d07954d33e210043C35072111` |
+| Registry／Dispute／ExitManager（代理） | `0x9F20ad9DbD16198Ec33C75565Bf0781c2481C40a`／`0x9B33696BC936D0412b62811e40BA0Db65F388F2d`／`0xffcCE0FAc39D82a33aF73651df0Dff44F692Fd3B` |
 | USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
-| Solver（代理），部署區塊 | `0x1a567862cee3DEbE98b9c291258af1b5bF1348ab`，60264823 |
-| DepositRouter，部署區塊 | `0xA991cB8c8Fb84534f352144dA0e68C2c088831F7`，60265047 |
-| SourceRouter（Ethereum Sepolia 11155111，區塊 12159027） | `0xe226fd1Da75Cd5fEf2a555f58511F6995BcBd37A` |
-| SourceRouter（Arbitrum Sepolia 421614，區塊 330305883） | `0x4B03cE5BcD1A399aBef09b29D50D6A201337E3CA` |
+| Solver（代理），部署區塊 | `0xdEaDC4898F9385dEeD43A25bbE3A7C3Aa305D957`，66977879 |
+| DepositRouter，部署區塊 | `0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E`，66978130 |
+| SourceRouter（Ethereum Sepolia 11155111，區塊 12264270） | `0xF6f32cB633016C903B9F480BdF369cB2ad944A42` |
+| SourceRouter（Arbitrum Sepolia 421614，區塊 334747775） | `0x4CEAeF2e338aD28472C20688e669197FAe4c7286` |
 | 部署參數 | `minStake` 10 USDC、`evidencePeriod` 1 天、`challengePeriod` 12 小時、`maxSlashBps` 5000、`settlementFeeBps` 0；Solver 費率 10／20 bps |
 
 ### 治理信任假設
