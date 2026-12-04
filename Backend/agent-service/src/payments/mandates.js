@@ -450,6 +450,53 @@ function createMandateManager(deps) {
     return out;
   }
 
+  /**
+   * payment_settings 用：這個擁有者 ACTIVE 委託的限額、已用與剩餘、到期，加上現行的代理政策摘要（唯讀）。
+   * 委託的數字來自 Gateway 的 Indexer 鏡像（短快取）；政策照自主付款的做法由本服務驗擁有者簽名與 policyHash，
+   * 驗不過的只回原因，不回內容。Gateway 讀不到委託就拋出；單一政策讀不到只影響那一份的 policy 欄位。
+   */
+  async function settingsFor(ownerAddress) {
+    const owner = lower(ownerAddress);
+    const keys = await payRepo.listDelegateKeys({ ownerAddress: owner, statuses: ["ACTIVE"], limit: 20 });
+    if (!keys.length) return [];
+    const views = new Map((await gw.getMandates(ethers.getAddress(owner))).map((v) => [lower(v.mandateHash), v]));
+    const day = utcDay(now());
+    const nowS = nowSec();
+    const amount = (x) => (x === null || x === undefined ? null : String(x));
+    const out = [];
+    for (const k of keys) {
+      const v = views.get(k.mandateHash);
+      const m = k.mandate;
+      const p = await loadPolicy(k.mandateHash, k.ownerAddress);
+      out.push({
+        mandate: shortHash(k.mandateHash),
+        state: mandateStateReason(v, nowS) || "usable", // usable 或 mandate_revoked、mandate_paused、mandate_expired…
+        max_per_credential: amount(v && v.maxPerLock !== null && v.maxPerLock !== undefined ? v.maxPerLock : m.maxPerLock),
+        total_cap: amount(v && v.totalCap !== null && v.totalCap !== undefined ? v.totalCap : m.totalCap),
+        used: amount(v && v.used),
+        open: amount(v && v.open),
+        remaining: amount(v && v.remaining),
+        valid_after: new Date(Number(m.validAfter) * 1000).toISOString(),
+        expires_at: new Date(Number(m.expiresAt) * 1000).toISOString(),
+        today_calls: await payRepo.getMandateCalls(k.mandateHash, day),
+        policy: p.ok
+          ? {
+              verified: true,
+              version: p.policy.version,
+              allowed_providers: p.policy.allowedProviders.slice(0, 50),
+              allowed_providers_count: p.policy.allowedProviders.length,
+              max_price_per_call: p.policy.agent.maxPricePerCall,
+              max_cap_per_credential: p.policy.agent.threshold.maxCapPerCredential,
+              max_calls_per_day: p.policy.agent.maxCallsPerDay,
+              max_issued_per_hour: p.policy.maxIssuedPerHour,
+              max_issued_per_provider_per_hour: p.policy.maxIssuedPerProviderPerHour,
+            }
+          : { verified: false, unavailable_reason: p.reason },
+      });
+    }
+    return out;
+  }
+
   return {
     prepare,
     list,
@@ -462,6 +509,7 @@ function createMandateManager(deps) {
     reuseGate,
     reserveCall,
     summaryFor,
+    settingsFor,
     /** 測試與內部：沒有狀態的輔助 */
     _validatePrepare: validatePrepare,
     _utcDay: utcDay,

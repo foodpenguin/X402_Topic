@@ -43,6 +43,7 @@ function hookRevocations(repo, onRevoked, log = console.error) {
  *   config: object, repo: object, payRepo: object, keyring: object, locks: object,
  *   gatewayFetch?: Function, providerFetch: Function, rpc?: any, notifier?: object,
  *   now?: () => Date, log?: Function, prepareAgent?: Function,
+ *   readUsdcBalance?: (agent, owner) => Promise<bigint>,  測試注入：讀擁有者錢包的 USDC 餘額（預設以 agent.rpc 讀鏈上 balanceOf）
  * }} deps
  */
 function createPayments(deps) {
@@ -53,7 +54,7 @@ function createPayments(deps) {
     deps.gatewayFetch ||
     createCachedGatewayFetch({ ttl: { meta: pc.gatewayMetaTtlMs, balance: pc.gatewayBalanceTtlMs } });
   const agentFactory = createAgentFactory({ config, payRepo, keyring, locks, gatewayFetch, providerFetch, rpc, now, prepareAgent: deps.prepareAgent });
-  const gatewayReader = createGatewayReader({ gatewayUrl: config.gatewayUrl, fetch: deps.gatewayReaderFetch || fetch, cacheTtlMs: pc.mandateCacheTtlMs, now: () => now().getTime() });
+  const gatewayReader = createGatewayReader({ gatewayUrl: config.gatewayUrl, fetch: deps.gatewayReaderFetch || fetch, cacheTtlMs: pc.mandateCacheTtlMs, providerCacheTtlMs: pc.providerCacheTtlMs, now: () => now().getTime() });
   // 支出委託：管理（prepare、列表、退役、維護）與自主付款的資格檢查。停用會話的動作由服務提供（避免循環依賴，用閉包取用）
   let service;
   const mandates = createMandateManager({ config, payRepo, keyring, gatewayReader, now, log: deps.log, retireSessions: (hash, reason) => service.retireMandateSessions(hash, reason) });
@@ -69,7 +70,15 @@ function createPayments(deps) {
     notifier: deps.notifier || createNoopNotifier(),
     now,
     log: deps.log,
-    limiters: deps.limiters || { quote: createMemoryRateLimiter({ windowMs: 60_000, max: pc.quoteRatePerMinute }) },
+    // 供應商清單與資料的讀取：providers 是每個家族每分鐘的次數；providersGlobal 是全服務加總、只計快取未命中的次數
+    // （Gateway 的限流桶是所有租戶共用的，搜尋字串又由代理決定，所以不能無限制，也不能讓一個家族用光所有人的額度）
+    limiters: deps.limiters || {
+      quote: createMemoryRateLimiter({ windowMs: 60_000, max: pc.quoteRatePerMinute }),
+      providers: createMemoryRateLimiter({ windowMs: 60_000, max: pc.quoteRatePerMinute }),
+      providersGlobal: createMemoryRateLimiter({ windowMs: 60_000, max: pc.providerGatewayRatePerMinute }),
+    },
+    identity: repo,
+    readUsdcBalance: deps.readUsdcBalance,
   });
   /** OAuth 提供者用：每個 (擁有者, 客戶端) 是否可以自主付款（存在付款層的資料庫） */
   const modes = {

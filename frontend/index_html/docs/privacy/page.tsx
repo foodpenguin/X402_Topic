@@ -49,7 +49,7 @@ export default function PrivacyPage() {
               [<Code key="h">/disputes</Code>, t("爭議清單與明細：理由、金額、證據雜湊與結案結果")],
               [<Code key="i">/user/{'{address}'}/crosschain/deposits</Code>, t("跨鏈入金：來源鏈的地址與交易、金額與進度")],
               [<Code key="j">/user/{'{address}'}/gasless/requests</Code>, t("代送請求：免 gas 入金、跨鏈燒毀與代送出金")],
-              [<Code key="k">/providers</Code>, t("已註冊供應商的端點網址、公鑰、質押與 OpenAPI 網址")],
+              [<Code key="k">/providers</Code>, t("已註冊供應商的端點網址、公鑰、質押與 OpenAPI 網址，以及供應商自己填寫並簽名的商家資料（名稱、說明、參考單價、官網）")],
             ]}
           />
           <p className="text-sm text-text-muted">{t("營運管理用的端點（指標與死信清單）需要管理者金鑰，不在此列。")}</p>
@@ -100,6 +100,7 @@ export default function PrivacyPage() {
               [t("介面語言、淺色／深色模式、側欄收合、上次選的身分"), t("下次開啟時沿用")],
               [t("這次使用的錢包來源"), t("同一個分頁裡換頁時沿用；關閉分頁就會清除")],
               [t("尚未送出的出金憑證"), t("離開頁面後仍能自行送出。清除後期限一過，Gateway 會在鏈上確認未使用後收回帳本")],
+              [t("已簽名但還沒送到 Gateway 的商家資料"), t("送出失敗時不必重簽，按「重新送出」即可；7 天後過期")],
               [t("跨鏈入金與代送的交易雜湊、請求編號"), t("重新整理後接續追蹤；關閉分頁就會清除")],
               [t("上次匯出證據的時間與筆數"), t("提醒供應商多久沒有備份")],
             ]}

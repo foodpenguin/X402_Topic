@@ -1151,3 +1151,23 @@ model AgentPolicy {
   @@unique([mandateHash, version])
   @@index([ownerAddress])
 }
+
+// 供應商商家資料（協議規格 §6.5）。供應商以 domain A 簽名 ProviderProfile，Gateway 只保存與回傳，不能改寫。
+// 每個版本一列；現行資料 = 同一 (chainId, address) 下 version 最大的一列，新版本必須恰為現行版本加 1。
+// 不設外鍵到 Provider：Indexer 鏡像要等 safe 區塊，可能落後；註冊與否由提交當下檢查（鏡像或鏈上 Registry）。
+model ProviderProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  chainId     Int
+  address     String   @db.VarChar(42)    // EIP-55，供應商位址（也是簽名者）
+  version     BigInt   @db.BigInt
+  name        String                      // 簽名的原字串，不改寫
+  description String
+  refPrice    BigInt   @db.BigInt         // 參考單價（USDC 6 位小數；只供參考，不具約束）
+  priceNote   String   @default("")
+  website     String   @default("")
+  issuedAt    BigInt   @db.BigInt         // 只作稽核與顯示，不參與排序
+  signature   String                      // 供應商對 ProviderProfile typed data 的簽名（65 bytes，low-s）
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([chainId, address, version])
+}

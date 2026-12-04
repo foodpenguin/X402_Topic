@@ -24,7 +24,7 @@ USDC 微支付的資金託管在鏈上 Vault，Gateway 負責鏈下帳本、憑�
 | `src/gasless` | Gasless 代送（入金、跨鏈燒毀、出金）的受理與鏈上存取 |
 | `src/x402` | x402 標準 `exact` scheme 的 facilitator |
 | `src/zap` | 原子化 Zap 的唯讀設定與報價 |
-| `prisma/` | `schema.prisma`、`migrations/`、`seed.js`；`legacy/` 是舊版 schema 的存檔 |
+| `prisma/` | `schema.prisma`、`migrations/`、`seed.js`（v3 沒有種子資料，執行只印出說明） |
 | `scripts/` | 營運與驗證腳本（第 8 節）；`scripts/testnet/` 是測試網部署與資金腳本 |
 | `sdk/` | 供應商與代理端的參考實作（第 7 節） |
 | `examples/` | 示範程式：`provider-server.js`、`agent-demo.js`、`logging-proxy.js` |
@@ -34,7 +34,7 @@ USDC 微支付的資金託管在鏈上 Vault，Gateway 負責鏈下帳本、憑�
 | `test/` | 單元測試、整合測試、測試網驗收腳本（第 8 節） |
 | `docker-compose.test.yml` | 整合測試用的 PostgreSQL 與 Redis |
 
-`sdk/` 與 `examples/` 只依賴 `ethers` 與 Node 內建模組，不引用 `src/`（`agent-service` 另有自己的相依）。
+`sdk/` 只依賴 `ethers` 與 Node 內建模組，`examples/` 另用 `express`（`provider-server.js`）；兩者都不引用 `src/`（`agent-service` 另有自己的相依）。
 Gateway 反過來引用 `sdk/common` 的共用規則（交易重送狀態機、錯誤訊息遮蔽、委託原因碼、政策格式）。
 
 ## 2. 行程與背景 workers
@@ -58,10 +58,10 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 | `mandateReconciler` | 5 分鐘（`MANDATE_RECONCILER_MS`） | 核對支出委託已用額度（`SpendingMandate.used`）與鏈上 `mandateSpent`，不符則暫停該委託的簽發並告警；偵測到帳本落後鏈時為擁有者開 hold |
 | `reclaim` | 60 秒（`RECLAIM_CRON_MS`） | 回收逾期未使用的出金 proof；只在 finality 區塊時間已過 deadline 且鏈上確認 nonce 未使用時才退回可用餘額 |
 | `exitChallenger` | 30 秒（`EXIT_CHALLENGER_MS`） | 帳戶發起 Exit 後，把尚未上鏈的債務反映到鏈上：已回報的憑證立即結算，期限不早於可領取時間的憑證以使用者簽名的授權挑戰 |
-| `cctpWatcher` | 4 秒 | 跨鏈：掃描每條來源鏈 `TokenMessengerV2` 的 `DepositForBurn`，把指向本部署 Solver 的燒毀寫入 `CrossChainDeposit`（每條來源鏈各一個迴圈與游標），不動帳本 |
-| `solverBot` | 3 秒 | 跨鏈：參考 Solver，對已達確認數的燒毀以自己的流動性墊付（`SOLVER_KEY`；未設定時不墊付） |
-| `cctpRelayer` | 5 秒 | 跨鏈：向 Circle 取得證明並送出 `Solver.settle`；無須許可，送出者沒有特權；核對墊付與 settle 的最終性 |
-| `gaslessRelayer` | 3 秒 | 代送者：Gasless 入金、跨鏈燒毀、出金，x402 `exact` 的 `transferWithAuthorization`，以及支出委託的登記與撤銷；先簽名保存再廣播，只重播同一筆已簽交易 |
+| `cctpWatcher` | 4 秒（`CROSSCHAIN_WATCHER_POLL_MS`） | 跨鏈：掃描每條來源鏈 `TokenMessengerV2` 的 `DepositForBurn`，把指向本部署 Solver 的燒毀寫入 `CrossChainDeposit`（每條來源鏈各一個迴圈與游標），不動帳本 |
+| `solverBot` | 3 秒（`CROSSCHAIN_BOT_POLL_MS`） | 跨鏈：參考 Solver，對已達確認數的燒毀以自己的流動性墊付（`SOLVER_KEY`；未設定時不墊付） |
+| `cctpRelayer` | 5 秒（`CROSSCHAIN_RELAYER_POLL_MS`） | 跨鏈：向 Circle 取得證明並送出 `Solver.settle`；無須許可，送出者沒有特權；核對墊付與 settle 的最終性 |
+| `gaslessRelayer` | 3 秒（`GASLESS_POLL_MS`） | 代送者：Gasless 入金、跨鏈燒毀、出金，x402 `exact` 的 `transferWithAuthorization`，以及支出委託的登記與撤銷；先簽名保存再廣播，只重播同一筆已簽交易 |
 
 預設啟動的集合（`WORKERS` 未設定時）：跨鏈三個 worker 只在設定了 `CROSSCHAIN_MANIFEST` 時啟動；`gaslessRelayer` 只在
 `GASLESS_ENABLED`、`X402_EXACT_ENABLED`、`MANDATE_RELAY_ENABLED` 任一為真時啟動（`MANDATE_RELAY_ENABLED` 在設定了 `GASLESS_RELAYER_KEY` 或 `SETTLEMENT_POSTER_KEY` 時預設為真）。
@@ -113,6 +113,7 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 | `RelayRequest`、`RelayBudget` | 代送請求（Gasless、x402 `exact`、委託登記與撤銷；以鏈、種類、帳戶、授權 nonce 唯一）與免費代送的每日全體預算 |
 | `ReconciliationHold`、`ReconciliationRun` | 對帳發現的資金差異（停止受影響帳戶的簽發與出金）與最近一次對帳結果 |
 | `SpendingMandate`、`AgentPolicy` | 支出委託的鏈上鏡像（`used` 鏡像鏈上 `mandateSpent`）與擁有者簽名的代理政策（版本必須恰為現行版本加 1） |
+| `ProviderProfile` | 供應商簽名的商家資料（名稱、說明、參考單價、網站；版本必須恰為現行版本加 1，每個版本一列）。不是鏈上資料，Gateway 只保存與回傳簽名者送來的原字串 |
 | `AuditLog` | 稽核紀錄 |
 | `Solver`、`SettlementBatch`、`IndexerCursor`、`SolverIntent`、`TreasuryLedger`、`BalanceSnapshot`、`DisputeEvidence` | 舊版資料表或欄位。目前程式只有 `scripts/migrate-v3.js` 讀取其中一部分（`DisputeEvidence` 仍由 Indexer 寫入），保留以免遺棄既有部署的歷史資料 |
 
@@ -141,7 +142,7 @@ Lua 腳本（`src/redis/luaScripts.js`）：
 限流（`src/redis/rateLimiter.js`，`src/api/middlewares`）：
 
 - 每路由每 60 秒一個上限（`LIMITS`，未列出者 30）。帶地址的請求同時計入地址桶與 IP 桶（IP 桶上限為路由上限乘 5）。
-- 擁有者自己要用的寫入端點（`auth_prepare`、`auth_macaroon`、`user_withdraw`、`provider_withdraw`、`gasless_submit`、`mandate_write`、`policy_write`）在驗簽之前只計 IP 桶，因為請求中的地址只是宣稱；驗簽之後另以 `verified:{簽名者}` 的桶限流（`assertVerified`）。`exact` 的 settle 以驗證後的付款人限流。
+- 擁有者自己要用的寫入端點（`auth_prepare`、`auth_macaroon`、`user_withdraw`、`provider_withdraw`、`gasless_submit`、`mandate_write`、`policy_write`）在驗簽之前只計 IP 桶，因為請求中的地址只是宣稱；驗簽之後另以 `verified:{簽名者}` 的桶限流（`assertVerified`；`auth_prepare` 本身不驗簽，只計 IP 桶）。`exact` 的 settle 以驗證後的付款人限流。
 - 上限可用 `RATE_LIMIT_MULTIPLIER` 整體調整；`AGENT_LOOPBACK_IP_FACTOR` 只對「來源是 loopback 且沒有 `X-Forwarded-For`、`Forwarded`、`CF-Connecting-IP`」的請求放寬 IP 桶（預設 1，即關閉）。
 - Redis 不可用時：GET 放行；寫入端點回 `REDIS_UNAVAILABLE`（HTTP 500、code 50001），不在沒有濫用防護的情況下簽發。
 
@@ -163,10 +164,10 @@ Lua 腳本（`src/redis/luaScripts.js`）：
 | Indexer | `INDEXER_FINALITY`、`INDEXER_POLL_MS`、`INDEXER_MAX_RANGE`、`INDEXER_START_BLOCK`、`INDEXER_REORG_WINDOW`、`INDEXER_LAG_TOLERANCE`、`INDEXER_STALE_MS` | `INDEXER_FINALITY` 為 `safe`（預設）、`finalized`、`latest`；`NODE_ENV=production` 拒絕 `latest` |
 | Workers | `WORKERS`、`WORKER_FIRST_RUN_DELAY_MS`、`WORKER_SCAN_BATCH_SIZE`、各 worker 的 `*_MS` | 選擇性啟動與間隔，見第 2 節 |
 | 營運 | `ADMIN_API_KEY`、`SIGNATURE_WINDOW_SECONDS`、`ALERT_WEBHOOK_URL`、`ALERT_THROTTLE_SECONDS` | `ADMIN_API_KEY` 未設定時 `/v1/admin/*` 一律不可用；簽名時間戳容許誤差，代送出金另有較小的未來時間上限；告警 webhook 必須是 https（本機可用 http），同一類事件節流 |
-| 跨鏈入金 | `CROSSCHAIN_MANIFEST`、`CROSSCHAIN_SOURCES`、`CROSSCHAIN_SOURCE_<chainId>_*`、`CCTP_ATTESTATION_API`、`CROSSCHAIN_RELAY_MIN_AMOUNT`、`SOLVER_*` | 設定 manifest 即啟用跨鏈，未設定時 `/crosschain/*` 回報未啟用。來源鏈有多條（新格式）與單一（舊格式）兩種寫法，不可混用。每條來源鏈需 RPC、USDC、掃描起點（worker 必填）、確認數；其 CCTP domain 須已在 Solver 合約登記。來源鏈 RPC 啟動時讀不到不擋啟動，該來源鏈暫不可用並定期重試核對 |
+| 跨鏈入金 | `CROSSCHAIN_MANIFEST`、`CROSSCHAIN_SOURCES`、`CROSSCHAIN_SOURCE_<chainId>_*`、`CCTP_ATTESTATION_API`、`CROSSCHAIN_RELAY_MIN_AMOUNT`、`SOLVER_*` | 設定 manifest 即啟用跨鏈，未設定時 `/crosschain/*` 回報未啟用。來源鏈有多條（新格式）與單一（舊格式）兩種寫法，不可混用。每條來源鏈必填 RPC 與 USDC，worker 另必填掃描起點，確認數預設 2；其 CCTP domain 須已在 Solver 合約登記。來源鏈 RPC 啟動時讀不到不擋啟動，該來源鏈暫不可用並定期重試核對 |
 | Gasless 與 Zap | `DEPOSIT_ROUTER_MANIFEST`、`GASLESS_*`、`ZAP_*`、來源鏈的 `*_ROUTER_MANIFEST` | 設定 Router manifest 即提供 Zap 的設定與報價；代送另需 `GASLESS_ENABLED=true`。`GASLESS_RELAYER_KEY` 未設定時與結算共用 `SETTLEMENT_POSTER_KEY`（同一個 nonce 序列，會互相等待） |
 | x402 `exact` | `X402_EXACT_ENABLED`、`X402_EXACT_MIN_AMOUNT`、`X402_EXACT_MAX_AMOUNT`、`X402_EXACT_DAILY_TX_BUDGET`、`X402_EXACT_MIN_VALIDITY_SECONDS`、`X402_EXACT_SETTLE_WAIT_MS` | 預設關閉；Gateway 不收手續費，以金額上下限、限流與每日筆數預算限制濫用 |
-| 支出委託 | `MANDATE_RELAY_ENABLED`、`MANDATE_RELAY_DAILY_TX_BUDGET`、`MANDATE_RELAY_MIN_VALIDITY_SECONDS`、`MANDATE_ZERO_REPORT_ALERT_RATIO`、`MANDATE_RECONCILER_MS` | 委託登記與撤銷的代送預算與對帳間隔；這組變數在 `config.js` 有定義，`.env.example` 沒有列出 |
+| 支出委託 | `MANDATE_RELAY_ENABLED`、`MANDATE_RELAY_DAILY_TX_BUDGET`、`MANDATE_RELAY_MIN_VALIDITY_SECONDS`、`MANDATE_ZERO_REPORT_ALERT_RATIO`、`MANDATE_RECONCILER_MS` | 委託登記與撤銷的代送預算與對帳間隔；這組變數以註解列在 `.env.example` |
 
 ## 5. API
 
@@ -181,7 +182,7 @@ BigInt 一律以十進位字串回傳。錯誤碼表在 `src/core/errors.js`（�
 | 用量回報 | `POST /provider/report`、`POST /provider/report/batch` | 供應商簽 `UsageReport` 回報；同一張憑證只接受一個金額，不同金額的衝突簽名保存為證據；回應含完整結算證據包 |
 | 結算證據 | `GET /macaroons/{id}/evidence`、`GET /provider/{address}/evidence` | 需 `X-Auth-Account`、`X-Auth-Timestamp`、`X-Auth-Signature`（`AuthQuery` 簽名）。後者整批匯出，支援游標分頁與 `onChainStatus` 多值篩選 |
 | 使用者 | `GET /user/{address}/balance｜macaroons｜transactions｜exit`、`POST /user/{address}/withdraw` | 餘額（先讀 Redis，未命中讀 PostgreSQL 並回填）、憑證、鏈上活動、Exit 狀態；出金（簽 `WithdrawRequest`，回傳 `WithdrawProof`，`relay: true` 時由 Gateway 免費代送） |
-| 供應商 | `GET /providers`、`GET /providers/{address}`、`GET /provider/{address}/balance｜macaroons`、`POST /provider/{address}/withdraw` | 供應商發現（來自 Indexer 鏡像）、餘額（含 `withdrawableBalance`）、憑證、出金 |
+| 供應商 | `GET /providers`、`GET /providers/{address}`、`GET /providers/{address}/profile`、`POST /providers/{address}/profile`、`GET /provider/{address}/balance｜macaroons`、`POST /provider/{address}/withdraw` | 供應商發現（來自 Indexer 鏡像；每列帶供應商簽名的商家資料 `profile`，`q` 依名稱搜尋）、現行商家資料與簽名（`GET …/profile`，不依賴鏡像，沒有資料回 `profile: null`）、提交商家資料（供應商簽 `ProviderProfile`，規格 §6.5）、餘額（含 `withdrawableBalance`）、憑證、出金 |
 | 結算與爭議 | `GET /settlements/{id}`、`GET /settlement/txs`、`GET /disputes`、`GET /disputes/{id}` | 公開讀取；開爭議與提交證據由使用者與供應商直接呼叫合約，沒有對應的寫入 API |
 | 支出委託 | `GET /mandates`、`GET /mandates/{mandateHash}`、`POST /mandates/register｜revoke`、`POST /policies`、`GET /policies/{mandateHash}` | 委託鏡像查詢；登記與撤銷把擁有者簽名的內容交給代送者上鏈（進度以 `GET /gasless/requests/{id}` 查）；代理政策上傳與讀回 |
 | x402 facilitator | `GET /x402/supported`、`POST /x402/verify`、`POST /x402/settle` | 見第 6 節 |
@@ -340,6 +341,7 @@ Gateway 以圈存、Exit 挑戰與曝險上限降低這個情況，但不是鏈�
 | `e2ee.js` | 最小端對端加密示範：X25519、HKDF-SHA256、AES-256-GCM（協議規格 §16；不屬於核心支付協議，合約與 Gateway 不依賴） |
 | `txpool.js`、`txrunner.js` | 在途交易的重送、加價、放棄規則（純函式狀態機）與一輪執行 |
 | `mandate.js`、`agentPolicy.js`、`jcs.js` | 支出委託的原因碼歸類、代理政策的格式與簽名、RFC 8785 序列化 |
+| `providerProfile.js` | 供應商商家資料（`ProviderProfile`，協議規格 §6.5）：欄位驗證 `validateProviderProfile`、EIP-712 型別、`providerProfileDigest`、`verifyProviderProfile` |
 | `redact.js` | 錯誤訊息中的網址遮蔽（RPC 網址可能帶金鑰） |
 
 ## 8. 開發與測試

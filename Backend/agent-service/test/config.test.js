@@ -120,3 +120,20 @@ test("付款層：不合理的值直接拋錯", () => {
   assert.equal(c.payments.allowHttpProviders, true);
   assert.equal(c.payments.approvalWaitSeconds, 60);
 });
+
+test("付款層：供應商資料與錢包 USDC 的快取時間（預設 60 秒與 15 秒；上限 5 分鐘與 2 分鐘；0 表示不快取；不合理的值拋錯）", () => {
+  const p = loadConfig(payEnv()).payments;
+  assert.equal(p.providerCacheTtlMs, 60_000);
+  assert.equal(p.walletUsdcTtlMs, 15_000);
+  const z = loadConfig(payEnv({ PROVIDER_CACHE_TTL_MS: "0", WALLET_USDC_TTL_MS: "0" })).payments;
+  assert.deepEqual([z.providerCacheTtlMs, z.walletUsdcTtlMs], [0, 0]);
+  assert.throws(() => loadConfig(payEnv({ PROVIDER_CACHE_TTL_MS: "300001" })), /PROVIDER_CACHE_TTL_MS/);
+  assert.throws(() => loadConfig(payEnv({ WALLET_USDC_TTL_MS: "120001" })), /WALLET_USDC_TTL_MS/);
+  assert.throws(() => loadConfig(payEnv({ WALLET_USDC_TTL_MS: "-1" })), /WALLET_USDC_TTL_MS/);
+});
+
+test("付款層：供應商讀取的全服務上限（PROVIDER_GATEWAY_RATE_PER_MINUTE，預設 20，低於 Gateway 的 30；1–600，不合理的值拋錯）", () => {
+  assert.equal(loadConfig(payEnv()).payments.providerGatewayRatePerMinute, 20);
+  assert.equal(loadConfig(payEnv({ PROVIDER_GATEWAY_RATE_PER_MINUTE: "5" })).payments.providerGatewayRatePerMinute, 5);
+  for (const bad of ["0", "601", "-1", "abc"]) assert.throws(() => loadConfig(payEnv({ PROVIDER_GATEWAY_RATE_PER_MINUTE: bad })), /PROVIDER_GATEWAY_RATE_PER_MINUTE/);
+});

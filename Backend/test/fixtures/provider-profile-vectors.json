@@ -1,0 +1,137 @@
+{
+  "_comment": "供應商商家資料（ProviderProfile）的 EIP-712 固定測試向量。由 test/fixtures/gen-provider-profile-vectors.js 產生，請勿手改。測試金鑰是公開的測試值（0x01 重複 32 次），沒有任何價值，不得用於任何真實資產。",
+  "version": 1,
+  "testKey": {
+    "privateKey": "0x0101010101010101010101010101010101010101010101010101010101010101",
+    "address": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+    "note": "公開測試值，僅供產生向量；絕不可存放資產"
+  },
+  "vectors": {
+    "chinese": {
+      "primaryType": "ProviderProfile",
+      "domain": {
+        "name": "X402",
+        "version": "1",
+        "chainId": 84532,
+        "verifyingContract": "0x00000000000000000000000000000000000000A1"
+      },
+      "types": {
+        "ProviderProfile": [
+          {
+            "name": "provider",
+            "type": "address"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "description",
+            "type": "string"
+          },
+          {
+            "name": "refPrice",
+            "type": "uint256"
+          },
+          {
+            "name": "priceNote",
+            "type": "string"
+          },
+          {
+            "name": "website",
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "type": "uint256"
+          },
+          {
+            "name": "issuedAt",
+            "type": "uint256"
+          }
+        ]
+      },
+      "typeString": "ProviderProfile(address provider,string name,string description,uint256 refPrice,string priceNote,string website,uint256 version,uint256 issuedAt)",
+      "typeHash": "0xe3c1d4ff9dac2a0935e0b7c5d370ecaed2970f34f0d6c2e749ee66875cf0519d",
+      "message": {
+        "provider": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+        "name": "晨星 AI 翻譯",
+        "description": "提供繁體中文、English 與日本語的即時翻譯 API。\n支援長文件與術語表 🚀",
+        "refPrice": "2500",
+        "priceNote": "每次呼叫約 0.0025 USDC；長文件按字數加價\n實際收費以 402 回應為準",
+        "website": "https://example.com/翻譯?lang=zh-TW",
+        "version": "1",
+        "issuedAt": "1780000000"
+      },
+      "domainSeparator": "0xa16f59ce8498043d380f6415c12bb33681da4c943bace1aa542b25a6958e539a",
+      "structHash": "0x9add077a9cd05a1e010c68ba3bc34f4eff02231845662a61d07cb4491b013225",
+      "digest": "0x600c8ca25b56dd14daac2cb47dd13aae06c6f1e8db4aea6111bdb9d3e6e1e259",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0xd94d1ebc518838a5d0cc4004aa56681ff5173cefb3b8b0e2e61bcbeddd5b0fdf25c91c0612fc4c9bb419e70739dfd595eba6c95ece6db59cc4a89f8dba5200541c",
+      "note": "含中文、非 BMP 字元（emoji）、換行與 URL 內的中文；數字欄位是十進位字串"
+    },
+    "emptyOptional": {
+      "primaryType": "ProviderProfile",
+      "domain": {
+        "name": "X402",
+        "version": "1",
+        "chainId": 84532,
+        "verifyingContract": "0x00000000000000000000000000000000000000A1"
+      },
+      "types": {
+        "ProviderProfile": [
+          {
+            "name": "provider",
+            "type": "address"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "description",
+            "type": "string"
+          },
+          {
+            "name": "refPrice",
+            "type": "uint256"
+          },
+          {
+            "name": "priceNote",
+            "type": "string"
+          },
+          {
+            "name": "website",
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "type": "uint256"
+          },
+          {
+            "name": "issuedAt",
+            "type": "uint256"
+          }
+        ]
+      },
+      "typeString": "ProviderProfile(address provider,string name,string description,uint256 refPrice,string priceNote,string website,uint256 version,uint256 issuedAt)",
+      "typeHash": "0xe3c1d4ff9dac2a0935e0b7c5d370ecaed2970f34f0d6c2e749ee66875cf0519d",
+      "message": {
+        "provider": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+        "name": "Minimal Provider",
+        "description": "A provider that leaves the optional fields empty.",
+        "refPrice": "1000000000000",
+        "priceNote": "",
+        "website": "",
+        "version": "2",
+        "issuedAt": "1780003600"
+      },
+      "domainSeparator": "0xa16f59ce8498043d380f6415c12bb33681da4c943bace1aa542b25a6958e539a",
+      "structHash": "0x1036d2a16eff22af287f8ea2d8bb768dce2a82851d55d7efc2bd7e1b148379e0",
+      "digest": "0x092c4e211e7e338a4f822f3591dfe1b461c2b09161d223e434d2ba2b4e197719",
+      "signer": "0x1a642f0E3c3aF545E7AcBD38b07251B3990914F1",
+      "signature": "0x2fdb93e4ccb5684144a02a7b386f3b332b9a029e82d08256a883cb5c5ea26600477dd3d25196da6fd802e47ca817c92ab8c0e45b8b144a90e865f0c3b40381091b",
+      "note": "priceNote、website 為空字串；refPrice 為上限值"
+    }
+  }
+}

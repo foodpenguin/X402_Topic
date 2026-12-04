@@ -16,6 +16,7 @@ import type {
   ChainTx,
   ChainTxList,
   IndexerStatus,
+  MerchantProfile,
   Ticket,
   TicketList,
   Meta,
@@ -23,6 +24,7 @@ import type {
   Pagination,
   ProviderBalance,
   ProviderList,
+  ProviderMerchantProfile,
   ProviderProfile,
   ProviderSummary,
   UserBalance,
@@ -341,6 +343,48 @@ export function parseChainTxList(body: unknown, requestId: string | null = null)
 
 const ENDPOINT_MAX_LENGTH = 2048
 
+/**
+ * 商家資料：沒有（null、缺漏）或格式不符都回 null，畫面顯示「資料未填」。
+ * 這是供應商自填的選用資料，不是核心欄位：一筆壞資料不能讓整份供應商清單失效。
+ * 文字只檢查型別，不修改內容；內容規則由 Gateway 在收件時驗證，顯示端一律當成純文字。
+ */
+export function parseMerchantProfile(value: unknown): MerchantProfile | null {
+  if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const rec = value as Rec
+  const { name, description, refPrice, version, issuedAt } = rec
+  if (typeof name !== 'string' || name === '') return null
+  if (typeof description !== 'string' || description === '') return null
+  if (!isAmountString(refPrice) || refPrice.startsWith('-')) return null
+  if (!isCount(version) || version < 1) return null
+  if (!isCount(issuedAt)) return null
+  const priceNote = rec.priceNote === undefined || rec.priceNote === null ? '' : rec.priceNote
+  const website = rec.website === undefined || rec.website === null ? '' : rec.website
+  if (typeof priceNote !== 'string' || typeof website !== 'string') return null
+  return {
+    name,
+    description,
+    refPrice,
+    priceNote,
+    website,
+    version,
+    issuedAt,
+    signature: typeof rec.signature === 'string' && /^0x([0-9a-fA-F]{128}|[0-9a-fA-F]{130})$/.test(rec.signature) ? rec.signature : null,
+  }
+}
+
+/**
+ * `GET /providers/{address}/profile`：`profile` 為 null 或缺漏代表沒有資料；有值卻不合格式就是無效回應。
+ * 這裡不能像清單那樣把壞資料當成「沒有」：簽名版本是現行版本加 1，把有資料誤判成沒有會簽出必定被拒絕的版本。
+ */
+export function parseProviderMerchantProfile(body: unknown, requestId: string | null = null): ProviderMerchantProfile {
+  const rec = asRecord(body, 'profile', requestId)
+  if (!isAddress(rec.address)) invalid('address', requestId)
+  if (rec.profile === undefined || rec.profile === null) return { address: rec.address as string, profile: null }
+  const profile = parseMerchantProfile(rec.profile)
+  if (profile === null) invalid('profile', requestId)
+  return { address: rec.address as string, profile }
+}
+
 function parseProviderSummary(value: unknown, requestId: string | null): ProviderSummary {
   const rec = asRecord(value, 'provider', requestId)
   if (!isAddress(rec.address)) invalid('provider.address', requestId)
@@ -362,6 +406,7 @@ function parseProviderSummary(value: unknown, requestId: string | null): Provide
     tags,
     supportedChains,
     cooldownEnd: optCount(rec, 'cooldownEnd', requestId),
+    profile: parseMerchantProfile(rec.profile),
   }
 }
 

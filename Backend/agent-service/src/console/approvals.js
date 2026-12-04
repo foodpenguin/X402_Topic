@@ -2,7 +2,9 @@
 // 主控台的待簽請求 API。全部是 Bearer 驗證（由 createConsoleRouter 的 requireSession 提供），
 // 擁有者必須相符：別人的請求一律回 404（不洩漏存在與否）。
 //
-//   GET  /console/approvals?scope=open|all           列出待簽請求
+//   GET  /console/approvals?scope=open|all&limit=&before=&macaroonId=   列出待簽請求（一頁）：{ requests, nextCursor }
+//        limit 1–100（預設 50）；before 是上一頁回傳的 nextCursor（依建立時間與 id 由新到舊）；macaroonId（UUID 或 bytes32 雜湊）只列綁定過那張憑證的請求；
+//        沒有 nextCursor 的舊呼叫者照舊讀 requests（沒帶新參數時的行為不變）
 //   GET  /console/approvals/:id                      讀取一個請求（唯讀，不鎖定）
 //   POST /console/approvals/:id/lock                 鎖定給這個裝置 { deviceId }（DEVICE_LOCKED）
 //   POST /console/approvals/:id/reprobe              重新探測價格 { deviceId }
@@ -59,9 +61,26 @@ function createApprovalsRouter({ service, requireSession, limiter }) {
   const owner = (req) => req.console.ownerAddress;
   const body = (req) => (req.body && typeof req.body === "object" ? req.body : {});
 
+  // 查詢字串只接受單一的字串值（?limit=1&limit=2 這種陣列或物件一律 400，不當成預設值悄悄放行）
+  const queryString = (req, name) => {
+    const v = req.query[name];
+    if (v === undefined) return undefined;
+    if (typeof v !== "string") throw new InputError(`${name} must be a single value`);
+    return v;
+  };
+
   router.get(
     "/",
-    wrap(async (req) => ({ requests: await service.listApprovals(owner(req), { scope: req.query.scope === "all" ? "all" : "open" }) })),
+    wrap(async (req) => {
+      const rawLimit = queryString(req, "limit");
+      if (rawLimit !== undefined && !/^[0-9]{1,4}$/.test(rawLimit)) throw new InputError("limit must be an integer between 1 and 100");
+      return service.listApprovalsPage(owner(req), {
+        scope: req.query.scope === "all" ? "all" : "open",
+        limit: rawLimit === undefined ? undefined : Number(rawLimit),
+        before: queryString(req, "before"),
+        macaroonId: queryString(req, "macaroonId"),
+      });
+    }),
   );
 
   router.get(

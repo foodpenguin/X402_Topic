@@ -28,6 +28,8 @@ export interface ApiErrorInit {
   reason?: string | null
   /** 40914：伺服器要求的政策版本（現行版本加 1） */
   expected?: number | null
+  /** 商家資料格式不合規時出錯的欄位（例如 name、website）；只接受固定格式的短字串 */
+  path?: string | null
 }
 
 /**
@@ -135,6 +137,7 @@ export class ApiError extends Error {
   detail: ApiErrorDetail | null
   reason: string | null
   expected: number | null
+  path: string | null
 
   constructor(init: ApiErrorInit) {
     super(init.message ?? defaultMessage(init))
@@ -148,6 +151,7 @@ export class ApiError extends Error {
     this.detail = init.detail ?? null
     this.reason = init.reason ?? null
     this.expected = init.expected ?? null
+    this.path = init.path ?? null
   }
 }
 
@@ -201,6 +205,7 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
   let detail: ApiErrorDetail | null = null
   let reason: string | null = null
   let expected: number | null = null
+  let path: string | null = null
 
   if (body !== null && typeof body === 'object') {
     const record = body as Record<string, unknown>
@@ -208,6 +213,7 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
     if (typeof record.message === 'string') serverMessage = truncate(record.message, 200)
     if (typeof record.requestId === 'string' && record.requestId !== '') requestId = truncate(record.requestId, 100)
     if (typeof record.reason === 'string' && /^[a-z0-9_]{1,64}$/.test(record.reason)) reason = record.reason
+    if (typeof record.path === 'string' && /^[A-Za-z0-9_.[\]]{1,64}$/.test(record.path)) path = record.path
     if (typeof record.expected === 'number' && Number.isSafeInteger(record.expected) && record.expected > 0) expected = record.expected
     if (record.reason !== undefined || record.scope !== undefined) {
       detail = {
@@ -223,7 +229,7 @@ export function buildHttpError(status: number, body: unknown, headers: HeaderRea
 
   const retryAfterSec = status === 429 ? parseRetryAfter(headers.get('Retry-After')) : null
 
-  return new ApiError({ kind: 'http', status, code, requestId, retryAfterSec, serverMessage, detail, reason, expected })
+  return new ApiError({ kind: 'http', status, code, requestId, retryAfterSec, serverMessage, detail, reason, expected, path })
 }
 
 export function isNotFound(error: unknown): boolean {

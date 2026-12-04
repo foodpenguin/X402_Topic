@@ -345,6 +345,49 @@ export function parseApprovalList(body: unknown, fetchedAtMs: number = Date.now(
   return body.requests.map((r) => parseApprovalView(r, fetchedAtMs))
 }
 
+/** 一頁請求：nextCursor 是下一頁的 before（沒有更多時是 null） */
+export interface ApprovalPage {
+  views: ApprovalView[]
+  nextCursor: string | null
+}
+
+export interface ApprovalPageQuery {
+  scope: 'open' | 'all'
+  /** 1～100（伺服器預設 50） */
+  limit?: number
+  /** 上一頁的 nextCursor */
+  before?: string | null
+  /** 只列綁定過這張憑證（UUID）的請求 */
+  macaroonId?: string
+}
+
+/** 游標是伺服器給的不透明字串；只接受 base64url 字元，避免被拿來夾帶其他查詢參數 */
+const CURSOR_RE = /^[A-Za-z0-9_-]{1,200}$/
+
+export function parseApprovalPage(body: unknown, fetchedAtMs: number = Date.now()): ApprovalPage {
+  const views = parseApprovalList(body, fetchedAtMs)
+  const raw = isObject(body) ? body.nextCursor : null
+  return { views, nextCursor: typeof raw === 'string' && CURSOR_RE.test(raw) ? raw : null }
+}
+
+/** 一頁請求的查詢字串；不合法的參數直接拋錯，不送出 */
+export function approvalPageQuery(q: ApprovalPageQuery): string {
+  const params = new URLSearchParams({ scope: q.scope === 'all' ? 'all' : 'open' })
+  if (q.limit !== undefined) {
+    if (!Number.isSafeInteger(q.limit) || q.limit < 1 || q.limit > 100) throw new Error('limit invalid')
+    params.set('limit', String(q.limit))
+  }
+  if (q.before) {
+    if (!CURSOR_RE.test(q.before)) throw new Error('cursor invalid')
+    params.set('before', q.before)
+  }
+  if (q.macaroonId !== undefined) {
+    if (!UUID_RE.test(q.macaroonId)) throw new Error('macaroonId invalid')
+    params.set('macaroonId', q.macaroonId)
+  }
+  return params.toString()
+}
+
 function parseSingle(body: unknown, fetchedAtMs: number): ApprovalView {
   if (!isObject(body)) throw invalid('response')
   return parseApprovalView(body.request, fetchedAtMs)
@@ -504,6 +547,14 @@ export function describeApprovalCode(code: string, details?: Record<string, unkn
       return t("供應商的質押低於下限。")
     case 'PROVIDER_ENDPOINT_INVALID':
       return t("供應商登記的端點不是有效的網址。")
+    case 'PROVIDER_NOT_FOUND':
+      return t("Gateway 沒有這個供應商的註冊紀錄。")
+    case 'GATEWAY_UNAVAILABLE':
+      return t("暫時無法連上 Gateway，請稍後再試。")
+    case 'GATEWAY_RATE_LIMITED':
+      return t("Gateway 暫時限制讀取，請約一分鐘後再試。")
+    case 'GATEWAY_ERROR':
+      return t("Gateway 回應異常，請稍後再試。")
     case 'rate_limited':
     case 'too_many_requests':
       return hasDetail(details, 'retry_after_seconds')
@@ -567,6 +618,8 @@ export function isTransientApprovalError(error: unknown): boolean {
 /** 流程（libs/agent-approval-flow.ts）需要的代理服務介面；測試以假的實作取代 */
 export interface ApprovalsApi {
   list(scope?: 'open' | 'all'): Promise<ApprovalView[]>
+  /** 分頁或依憑證查詢（支付憑證頁用） */
+  page(query: ApprovalPageQuery): Promise<ApprovalPage>
   get(id: string, deviceId?: string): Promise<ApprovalView>
   lock(id: string, deviceId: string): Promise<ApprovalView>
   reprobe(id: string, deviceId: string): Promise<{ view: ApprovalView; probe: ReprobeInfo }>
@@ -663,6 +716,11 @@ export function createApprovalsClient(opts: ApprovalsClientOptions): ApprovalsAp
     async list(scope = 'open') {
       const at = now()
       return parseApprovalList(await request('GET', `/console/approvals?scope=${scope === 'all' ? 'all' : 'open'}`), at)
+    },
+    async page(query) {
+      const qs = approvalPageQuery(query)
+      const at = now()
+      return parseApprovalPage(await request('GET', `/console/approvals?${qs}`), at)
     },
     async get(id, deviceId) {
       const query = deviceId === undefined ? '' : `?deviceId=${encodeURIComponent(device(deviceId))}`

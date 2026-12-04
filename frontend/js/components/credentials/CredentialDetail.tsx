@@ -8,6 +8,7 @@ import { t, tn } from '@/libs/i18n'
 import { useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Download, Scale } from 'lucide-react'
+import CredentialAgentSection from '@/js/components/credentials/CredentialAgentSection'
 import { Field, PHASE_TEXT, when, type CredentialRole } from '@/js/components/credentials/shared'
 import { AddressText, CopyButton, StatusBadge, TxHashLink, Usdc } from '@/js/components/ui/primitives'
 import { fetchMacaroonEvidence } from '@/libs/api/funds'
@@ -16,6 +17,7 @@ import { credentialPhase, onChainStatusInfo, ticketStatusInfo, type TimeWindowPa
 import type { EnvironmentState } from '@/libs/environment'
 import { dateFromIso, dateFromUnixSeconds, formatDateTime, formatUsdc } from '@/libs/format'
 import { saveJsonFile, useAuthQuery } from '@/libs/hooks/useAuthQuery'
+import type { CredentialAgent } from '@/libs/hooks/useCredentialAgent'
 import { useSettlement } from '@/libs/hooks/useGatewayQueries'
 import { flowErrorMessage } from '@/libs/onchain'
 import { isDisputeOpen } from '@/libs/protocol'
@@ -60,6 +62,7 @@ export default function CredentialDetail({
   explorer,
   env,
   canSign,
+  agent = null,
 }: {
   ticket: Ticket
   role: CredentialRole
@@ -69,6 +72,8 @@ export default function CredentialDetail({
   env: EnvironmentState
   /** 目前連線的錢包就是這張憑證的當事人（不是唯讀檢視） */
   canSign: boolean
+  /** 代理服務有啟用時才有值（沒有設定 NEXT_PUBLIC_AGENT_SERVICE_URL 就是 null，不顯示付款請求區塊） */
+  agent?: CredentialAgent | null
 }) {
   const scope = env.status === 'ready' ? env.scope : null
   const status = ticketStatusInfo(ticket.status)
@@ -254,6 +259,9 @@ export default function CredentialDetail({
           {evidenceState.error && <p className="mt-2 text-xs text-red-700">{evidenceState.error}</p>}
         </section>
       )}
+
+      {/* Claude 代理的付款請求：只有付款人自己（使用者方向、錢包就是當事人）才有 */}
+      {agent && role === 'user' && canSign && !ticket.legacy && <CredentialAgentSection macaroonId={ticket.macaroonId} agent={agent} />}
 
       <section aria-label={t("識別碼")} className="border-t-2 border-dashed border-line pt-4">
         <dl className="grid grid-cols-1 gap-3">

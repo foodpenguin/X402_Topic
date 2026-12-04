@@ -12,6 +12,7 @@ import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 import LanguageSwitcher from '@/js/components/LanguageSwitcher'
 import ThemeToggle from '@/js/components/ThemeToggle'
+import { useConsoleHome } from '@/libs/hooks/useConsoleHome'
 import { useStuck } from '@/libs/hooks/useStuck'
 
 function isActive(pathname: string, href: string): boolean {
@@ -60,6 +61,10 @@ export default function Navbar() {
   const progress = useReadingProgress(isDocs)
 
   const toggle = useRef<HTMLButtonElement>(null)
+
+  // 錢包已連線且選過身分時，「主控台」直接連到該身分的首頁；否則連到選身分頁
+  const { home } = useConsoleHome()
+  const consoleHref = home.kind === 'go' ? home.href : '/console'
 
   // 換頁後收起行動版選單
   useEffect(() => setOpen(false), [pathname])
@@ -133,7 +138,7 @@ export default function Navbar() {
           </span>
           <ThemeToggle />
           <span className="mx-1 hidden h-5 w-px bg-line-strong md:block" aria-hidden />
-          <Link href="/console" className="btn-primary btn-sm hidden h-9 sm:inline-flex">
+          <Link href={consoleHref} className="btn-primary btn-sm hidden h-9 sm:inline-flex">
             <span className="min-[1100px]:hidden">{t("主控台")}</span>
             <span className="hidden min-[1100px]:inline">{t("進入主控台")}</span>
             <ArrowRight size={14} aria-hidden />
@@ -177,7 +182,7 @@ export default function Navbar() {
               )
             })}
             <li className="px-2 pt-2 sm:hidden">
-              <Link href="/console" className="btn-primary btn-sm w-full">
+              <Link href={consoleHref} className="btn-primary btn-sm w-full">
                 {t("進入主控台")}</Link>
             </li>
             <li className="px-2 pt-3 lg:hidden">

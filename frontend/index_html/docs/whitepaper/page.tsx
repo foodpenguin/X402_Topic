@@ -61,6 +61,7 @@ export default function WhitepaperPage() {
               [<Code key="c">SettlementAttestation</Code>, 'Gateway', t("階段一上鏈所需的結算附署")],
               [<Code key="d">WithdrawRequest</Code>, t("帳戶本人"), t("申請出金；代送出金時也作為本人同意")],
               [<Code key="e">WithdrawProof</Code>, t("Gateway 出金金鑰"), t("Vault 驗證後放款，每個帳戶的 nonce 只能用一次")],
+              [<Code key="f">ProviderProfile</Code>, t("供應商本人"), t("商家資料（名稱、說明、參考單價、官網）；只存在 Gateway，合約不驗證，內容未經審核")],
             ]}
           />
         </DocSection>

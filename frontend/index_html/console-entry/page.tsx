@@ -3,15 +3,22 @@
 /**
  * 主控台入口（選擇身分）：先選使用者或供應商，再連接錢包，最後進入對應的主控台首頁。
  * 身分只是偏好（libs/role.ts），不是權限控管；營運管理在後端提供管理者驗證前不開放。
+ *
+ * 錢包已連線而且之前選過身分時，直接導向該身分的首頁（規則在 libs/console-nav.ts），不再停在這一頁；
+ * 主控台裡的「切換身分」連到 /console?switch=1，這時不自動導向，讓使用者重新選。
  */
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import AddressAvatar from '@/js/components/ui/AddressAvatar'
+import { t } from '@/libs/i18n'
 import { entryText as text } from '@/lang/entry'
 import { shortAddress } from '@/libs/format'
 import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
-import { readRole, roleHome, writeRole, type ConsoleRole } from '@/libs/role'
+import { startHref } from '@/libs/console-nav'
+import { useConsoleHome } from '@/libs/hooks/useConsoleHome'
+import { writeRole, type ConsoleRole } from '@/libs/role'
 
 type CardKey = ConsoleRole | 'ops'
 
@@ -23,13 +30,23 @@ const CARDS: { key: CardKey; icon: string; iconClass: string; dotClass: string }
 
 export default function ConsoleEntryPage() {
   const wallet = useActiveWallet()
-  const [role, setRole] = useState<ConsoleRole | null>(null)
+  const router = useRouter()
+  const { home, role, roleLoaded, walletLoading, provider } = useConsoleHome()
   const [connectOpen, setConnectOpen] = useState(false)
+  // ?switch=1：從主控台回來切換身分，不自動導向。null＝還沒讀過網址（伺服器端繪製與第一次繪製）
+  const [switchMode, setSwitchMode] = useState<boolean | null>(null)
+  // 使用者在這一頁自己選了身分：之後不再自動導向，由他按「進入主控台」
+  const [picked, setPicked] = useState(false)
 
-  useEffect(() => setRole(readRole()), [])
+  useEffect(() => setSwitchMode(new URLSearchParams(window.location.search).get('switch') === '1'), [])
+
+  const autoRedirect = switchMode === false && !picked
+  useEffect(() => {
+    if (autoRedirect && home.kind === 'go') router.replace(home.href)
+  }, [autoRedirect, home, router])
 
   const pick = (next: ConsoleRole) => {
-    setRole(next)
+    setPicked(true)
     writeRole(next)
   }
 
@@ -41,6 +58,19 @@ export default function ConsoleEntryPage() {
   if (unavailable) note = text.connect.unavailable
   else if (role && connected) note = role === 'provider' ? text.connect.providerHint : text.connect.ready
   else if (role) note = role === 'provider' ? text.connect.providerHint : text.connect.userHint
+
+  // 判斷中（還沒讀到身分偏好與網址，或要自動導向但錢包、供應商判斷還沒完成）：先顯示載入，不閃出選身分頁，也不先導到可能錯的頁面
+  const deciding = !roleLoaded || switchMode === null || (autoRedirect && role !== null && (walletLoading || home.kind !== 'choose'))
+  if (deciding) {
+    return (
+      <div className="halftone">
+        <div className="page py-14 md:py-16" aria-busy="true">
+          <div className="skeleton h-40 w-full max-w-3xl" />
+          <span className="sr-only">{t("正在進入主控台…")}</span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="halftone">
@@ -131,7 +161,7 @@ export default function ConsoleEntryPage() {
           <span className="hidden h-10 w-0.5 bg-line md:block" aria-hidden />
 
           {ready && role ? (
-            <Link href={roleHome[role]} className="btn-primary btn-lg">
+            <Link href={startHref(role, provider)} className="btn-primary btn-lg">
               {text.start}
               <ArrowRight size={16} aria-hidden />
             </Link>

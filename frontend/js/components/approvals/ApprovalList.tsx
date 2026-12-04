@@ -2,24 +2,26 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 代簽付款清單：Claude 提出、等你用錢包簽名核准的請求。只讀：打開清單不鎖定任何請求，點進去（/approvals?id=）才處理。
- * 頁面在前景時每 15 秒更新一次。已結束的 settle402 請求有「下載證據」。
+ * 代簽付款清單：只列進行中（Claude 提出、等你用錢包簽名核准）的請求。只讀：打開清單不鎖定任何請求，點進去（/approvals?id=）才處理。
+ * 頁面在前景時每 15 秒更新一次，並把件數交給側欄的徽章（libs/approval-count.ts）。
+ * 一次取 100 件；還有更多時顯示「載入更多」，件數只是下限（徽章 100+）。
+ * 已結束的請求不在這裡：被拒絕、過期或沒有憑證的在「支付憑證」頁的「其他付款請求」，有憑證的在該憑證的明細；
+ * 單筆網址 /approvals?id= 對任何狀態都能開。
  */
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import AllowlistBadge from '@/js/components/approvals/AllowlistBadge'
-import EvidenceButton from '@/js/components/approvals/EvidenceButton'
 import { ChevronRight, Inbox } from 'lucide-react'
 import Notice from '@/js/components/status/Notice'
 import { EmptyState, StatusBadge, Usdc } from '@/js/components/ui/primitives'
 import { matchAllowlist, type AllowlistEntry } from '@/libs/agent-allowlist'
-import { hasEvidenceBundle, type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
+import { type ApprovalView, type ApprovalsApi } from '@/libs/agent-approvals'
 import { secondsRemaining, statusLabel } from '@/libs/agent-approval-flow'
+import { approvalCountStore } from '@/libs/approval-count'
 import type { Tone } from '@/libs/credentials'
 import { formatDateTime } from '@/libs/format'
-import { useEvidenceCatchUp, type AgentEvidenceState } from '@/libs/hooks/useAgentEvidence'
 import { useAllowlistEntries } from '@/libs/hooks/useAgentAllowlist'
-import { useAgentLoad } from '@/libs/hooks/useAgentService'
+import { useOpenApprovals } from '@/libs/hooks/useOpenApprovals'
 import { useNowSec } from '@/libs/hooks/useNow'
 
 const REFRESH_MS = 15_000
@@ -62,10 +64,9 @@ export function formatCountdown(seconds: number): string {
  * 清單上的白名單徽章只是提示：exact 以收款地址或目標主機比對；settle402 只以供應商地址比對
  * （清單沒有讀鏈，代理服務轉述的端點不可信）。是否免確認以處理畫面讀鏈後的結果為準。
  */
-function Row({ view, nowSec, evidence, allowlist }: { view: ApprovalView; nowSec: number; evidence: AgentEvidenceState; allowlist: readonly AllowlistEntry[] }) {
+function Row({ view, nowSec, allowlist }: { view: ApprovalView; nowSec: number; allowlist: readonly AllowlistEntry[] }) {
   const allowlisted = matchAllowlist(allowlist, view.kind === 'exact' ? { address: view.payTo, endpointUrl: view.endpointUrl } : { address: view.provider })
   const left = secondsRemaining(view, nowSec * 1000)
-  const open = view.status !== 'DONE' && view.status !== 'FAILED' && view.status !== 'UNKNOWN' && view.status !== 'EXPIRED' && view.status !== 'REJECTED'
   return (
     <li>
       <Link
@@ -97,59 +98,48 @@ function Row({ view, nowSec, evidence, allowlist }: { view: ApprovalView; nowSec
           </p>
           <p className="text-xs text-text-muted">
             {t("提出時間 {0}", formatDateTime(new Date(view.createdAtMs)) ?? '—')}
-            {open && (
-              <>
-                {' · '}
-                <span className={left <= 60 ? 'font-semibold text-red-700' : ''}>{left > 0 ? t("{0} 後到期", formatCountdown(left)) : t("已到期")}</span>
-              </>
-            )}
+            {' · '}
+            <span className={left <= 60 ? 'font-semibold text-red-700' : ''}>{left > 0 ? t("{0} 後到期", formatCountdown(left)) : t("已到期")}</span>
           </p>
         </div>
         <ChevronRight size={18} className="mt-1 shrink-0 text-text-muted" aria-hidden />
       </Link>
-      {hasEvidenceBundle(view) && (
-        <div className="px-5 pb-4">
-          <EvidenceButton view={view} ev={evidence} />
-        </div>
-      )}
     </li>
   )
 }
 
-export default function ApprovalList({ api, ownerKey, evidence }: { api: ApprovalsApi; ownerKey: string; evidence: AgentEvidenceState }) {
-  const [scope, setScope] = useState<'open' | 'all'>('open')
-  const list = useAgentLoad<ApprovalView[]>(() => api.list(scope), `approvals:${ownerKey}:${scope}`)
+export default function ApprovalList({ api, ownerKey }: { api: ApprovalsApi; ownerKey: string }) {
+  const list = useOpenApprovals(api, ownerKey)
   const nowSec = useNowSec(1_000)
-  const { reload } = list
+  const { reload, refresh, open } = list
   const allowlist = useAllowlistEntries(ownerKey)
 
-  // 頁面在前景時定期更新（新的請求出現、別的裝置處理完）
+  // 頁面在前景時定期更新（新的請求出現、別的裝置處理完）；已載入更多頁面時不自動更新，避免漏掉請求
   useEffect(() => {
     const timer = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') reload()
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') refresh()
     }, REFRESH_MS)
     return () => clearInterval(timer)
-  }, [reload])
+  }, [refresh])
 
-  const rows = list.data ?? []
-  // 已結束、但本機還沒有證據的請求：補同步一次
-  useEvidenceCatchUp(evidence, rows.filter(hasEvidenceBundle).map((r) => r.macaroonId as string))
+  const rows = list.rows
+  // 側欄徽章的件數：每次載入成功就更新（到期的請求伺服器已不列入）；還有更多時是下限
+  const openCount = open?.count ?? null
+  const openAtLeast = open?.atLeast ?? false
+  useEffect(() => {
+    if (openCount !== null) approvalCountStore.set(ownerKey, { count: openCount, atLeast: openAtLeast }, Date.now())
+  }, [openCount, openAtLeast, ownerKey])
 
   return (
     <section className="card" aria-labelledby="approvals-list">
       <div className="card-header">
         <h2 id="approvals-list" className="card-title">
-          {scope === 'open' ? t("等你處理的請求") : t("所有請求")}
+          {t("等你處理的請求")}
         </h2>
-        <div className="flex items-center gap-2">
-          <div className="segmented" role="group" aria-label={t("清單範圍")}>
-            <button type="button" aria-pressed={scope === 'open'} onClick={() => setScope('open')}>
-              {t("進行中")}
-            </button>
-            <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
-              {t("全部")}
-            </button>
-          </div>
+        <div className="flex items-center gap-3">
+          <Link href="/credentials?role=exact" className="link text-xs">
+            {t("已結束且沒有憑證的請求在支付憑證")}
+          </Link>
           <button type="button" className="btn-ghost btn-sm" onClick={reload} disabled={list.status === 'loading'}>
             {t("重新整理")}
           </button>
@@ -169,16 +159,24 @@ export default function ApprovalList({ api, ownerKey, evidence }: { api: Approva
         </div>
       )}
       {list.status === 'ready' && rows.length === 0 && (
-        <EmptyState icon={<Inbox size={18} />} title={scope === 'open' ? t("目前沒有等你處理的請求") : t("還沒有任何請求")}>
+        <EmptyState icon={<Inbox size={18} />} title={t("目前沒有等你處理的請求")}>
           {t("Claude 發出的請求會出現在這裡。")}
         </EmptyState>
       )}
       {rows.length > 0 && (
         <ul className="divide-y-2 divide-dashed divide-line">
           {rows.map((view) => (
-            <Row key={view.id} view={view} nowSec={nowSec} evidence={evidence} allowlist={allowlist} />
+            <Row key={view.id} view={view} nowSec={nowSec} allowlist={allowlist} />
           ))}
         </ul>
+      )}
+      {list.status === 'ready' && list.hasMore && (
+        <div className="card-body flex flex-wrap items-center gap-3 border-t-2 border-dashed border-line">
+          <button type="button" className="btn-secondary btn-sm" onClick={list.loadMore} disabled={list.loadingMore}>
+            {list.loadingMore ? t("載入中") : t("載入更多")}
+          </button>
+          {list.moreError && <span className="text-xs text-red-700">{list.moreError}</span>}
+        </div>
       )}
     </section>
   )

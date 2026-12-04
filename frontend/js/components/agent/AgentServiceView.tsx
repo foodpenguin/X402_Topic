@@ -20,7 +20,7 @@ export default function AgentServiceView() {
 
   return (
     <>
-      <PageHeader title={t("Claude 代理")} description={t("Claude 提出付款請求，由你用錢包簽名核准。")} />
+      <PageHeader title={t("Claude 代理")} description={t("Claude 提出付款請求，由你用錢包簽名核准。")} help="/docs/whitepaper#agent" />
       <div className="page space-y-6">
         {!svc.enabled || !svc.baseUrl ? (
           <AgentDisabledNotice />

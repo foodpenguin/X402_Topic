@@ -36,6 +36,7 @@ const gasless = require("../../gasless");
 const x402Exact = require("../../x402/exact");
 const mandateService = require("../services/mandateService");
 const policyService = require("../services/policyService");
+const providerProfileService = require("../services/providerProfileService");
 const mandateChain = require("../services/mandateChain");
 
 const mw = require("../middlewares");
@@ -124,7 +125,8 @@ function _serializeTicket(t) {
   };
 }
 
-function _serializeProvider(p) {
+/** profileRow：現行商家資料（ProviderProfile 列），沒有為 null／省略；profileStatus 以有無資料判定 */
+function _serializeProvider(p, profileRow, opts) {
   return {
     address: p.address,
     endpointUrl: p.endpointUrl,
@@ -135,6 +137,8 @@ function _serializeProvider(p) {
     tags: p.tags,
     supportedChains: p.supportedChains,
     cooldownEnd: _unix(p.cooldownEnd),
+    profile: providerProfileService.serialize(profileRow, opts),
+    profileStatus: profileRow ? "complete" : "missing",
   };
 }
 
@@ -524,20 +528,17 @@ router.get(
   rateLimit("providers_list", byIp),
   asyncRoute(async (req, res) => {
     const { page, pageSize, skip, take } = _pagination(req, 24);
-    const where = { isActive: true, chainId: config.chain.chainId };
-    const prisma = getPrisma();
-    const [rows, total] = await Promise.all([
-      prisma.provider.findMany({ where, orderBy: [{ stakeAmount: "desc" }, { address: "asc" }], skip, take }),
-      prisma.provider.count({ where }),
-    ]);
-    res.json({ data: rows.map(_serializeProvider), pagination: _pageMeta(page, pageSize, total) });
+    const q = providerProfileService.parseQuery(req.query.q);
+    // 有商家資料者在前，其餘維持質押由大到小、位址；q 依商家名稱搜尋
+    const { rows, profiles, total } = await providerProfileService.listPage({ q, skip, take });
+    res.json({ data: rows.map((p) => _serializeProvider(p, profiles.get(p.address))), pagination: _pageMeta(page, pageSize, total) });
   })
 );
 
 router.get(
   "/providers/:address",
   validateAddressParam,
-  rateLimit("provider_detail"),
+  rateLimit("provider_detail", byIp),
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
     const addr = req.params.address;
@@ -549,13 +550,43 @@ router.get(
       // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期
       prisma.dispute.count({ where: { providerAddress: addr, status: "EVIDENCE_PERIOD" } }),
     ]);
+    // 詳細頁的 profile 附上供應商的簽名，讓第三方可以自行驗證（Gateway 不能竄改內容）
+    const profileRow = await providerProfileService.currentProfile(prisma, addr);
     res.json({
-      ..._serializeProvider(p),
+      ..._serializeProvider(p, profileRow, { includeSignature: true }),
       registeredAt: _unix(p.registeredAt),
       totalEarned: account.totalEarned.toString(),
       activeDisputeCount,
       openapiSpec: null,
     });
+  })
+);
+
+/**
+ * 供應商現行的商家資料（含簽名），不依賴 Indexer 鏡像：
+ * 商家資料在提交時已讀鏈確認並存進資料庫，而 GET /providers/:address 要等鏡像到 safe 區塊（可能落後 20 分鐘以上）才有。
+ * 沒有資料（或位址不是供應商）時回 profile: null，不回 404；公開讀取。
+ */
+router.get(
+  "/providers/:address/profile",
+  validateAddressParam,
+  rateLimit("provider_detail", byIp),
+  asyncRoute(async (req, res) => {
+    const address = req.params.address;
+    res.json({ address, profile: await providerProfileService.getCurrent(address) });
+  })
+);
+
+/**
+ * 供應商提交商家資料（簽名者必須是該供應商；欄位規則見 sdk/common/providerProfile.js）。
+ * 驗簽前只以來源 IP 限流（請求裡的位址只是宣稱），驗簽後由服務層另以簽名者本人限流。
+ */
+router.post(
+  "/providers/:address/profile",
+  validateAddressParam,
+  rateLimit("provider_profile_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    res.status(201).json(await providerProfileService.submit({ address: req.params.address, body: req.body, requestId: req.id }));
   })
 );
 

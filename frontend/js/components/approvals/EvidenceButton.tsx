@@ -14,7 +14,10 @@ import type { AgentEvidenceState } from '@/libs/hooks/useAgentEvidence'
 
 type Pending = 'idle' | 'waiting' | 'missing'
 
-export default function EvidenceButton({ view, ev }: { view: ApprovalView; ev: AgentEvidenceState }) {
+/** 只需要判斷有沒有證據包的欄位；支付憑證頁在沒有登入、只有本機證據時，也用同一個按鈕 */
+export type EvidenceTarget = Pick<ApprovalView, 'kind' | 'status' | 'macaroonId'>
+
+export default function EvidenceButton({ view, ev }: { view: EvidenceTarget; ev: AgentEvidenceState }) {
   const id = view.macaroonId
   const row = id ? ev.rows.find((r) => r.macaroonId === id) : undefined
   const stored = row?.stored === true

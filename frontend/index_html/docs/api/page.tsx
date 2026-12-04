@@ -47,8 +47,10 @@ const GROUPS: { id: string; title: string; note?: string; endpoints: Endpoint[] 
     id: 'provider',
     title: t("供應商"),
     endpoints: [
-      { method: 'GET', path: '/providers', desc: t("已質押註冊的供應商（依質押額排序）") },
-      { method: 'GET', path: '/providers/{address}', desc: t("單一供應商；未註冊回 404（40402）") },
+      { method: 'GET', path: '/providers', desc: t("已質押註冊的供應商，含商家資料；有商家資料者在前，其餘依質押額排序。q 依商家名稱搜尋（最多 60 字）") },
+      { method: 'GET', path: '/providers/{address}', desc: t("單一供應商，含商家資料與供應商的簽名；未註冊回 404（40402）") },
+      { method: 'GET', path: '/providers/{address}/profile', desc: t("現行商家資料與簽名；沒有資料時 profile 為 null，不是 404；不依賴 Indexer 鏡像") },
+      { method: 'POST', path: '/providers/{address}/profile', desc: t("提交商家資料（名稱、說明、參考單價、官網）；版本必須是現行版本加 1，不合會回 409（40914）"), auth: t("ProviderProfile 簽名（供應商本人）") },
       { method: 'GET', path: '/provider/{address}/balance', desc: t("累計收益、待上鏈、可提領與爭議保留") },
       { method: 'GET', path: '/provider/{address}/macaroons', desc: t("供應商收到的憑證") },
       { method: 'GET', path: '/provider/{address}/evidence', desc: t("整批匯出自己的結算證據"), auth: t("AuthQuery 簽名") },

@@ -264,11 +264,12 @@ test('checkSessionKeyGrant：別張憑證、晚於憑證期限、過期、地址
 
 // ── 簽名型別白名單 ────────────────────────────────────────────────────────────
 
-test('白名單：清單內容固定（代理付款三種、既有頁面用到的型別，加上支出委託的三種）', () => {
+test('白名單：清單內容固定（代理付款三種、既有頁面用到的型別，加上支出委託的三種與供應商商家資料）', () => {
   assert.deepEqual([...ALLOWED_PRIMARY_TYPES].sort(), [
     'AgentPolicy',
     'AuthQuery',
     'LockAuthorization',
+    'ProviderProfile',
     'ReceiveWithAuthorization',
     'RevokeMandate',
     'SessionKey',

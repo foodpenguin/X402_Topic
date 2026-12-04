@@ -95,6 +95,9 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
   },
 ]))
 
+/** 不是供應商時，側欄的供應商群組只留這一項（連到註冊與質押頁）。 */
+export const becomeProviderNav: ConsoleNavItem = lazy(() => ({ href: '/provider-dashboard/settings', label: t("成為供應商"), icon: 'settings' as const }))
+
 export const footerLinks: Record<string, { label: string; href: string }[]> = lazy(() => ({
   主控台: [
     { label: t("帳戶總覽"), href: '/dashboard' },

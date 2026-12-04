@@ -9,6 +9,9 @@ import { t } from '@/libs/i18n'
  *
  * 外層只負責導覽與全域工具（網路狀態、錢包）；各頁的標題與操作在內容區的 PageHeader。
  * 唯讀檢視（?address=）在主控台內換頁時保留，避免切到別頁就變回錢包的資料。
+ *
+ * 側欄的「供應商」群組只給供應商：依 Gateway 的鏡像判斷目前錢包是不是供應商（libs/hooks/useProviderIdentity.ts）；
+ * 不是供應商只留一個「成為供應商」；還不知道或查詢失敗時先不顯示。這只決定導覽，供應商頁面仍可用網址進入。
  */
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
@@ -29,6 +32,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
+  Repeat,
   Scale,
   Server,
   X,
@@ -39,9 +43,14 @@ import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 import LanguageSwitcher from '@/js/components/LanguageSwitcher'
 import { isAddressLike } from '@/libs/format'
+import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
+import { useApprovalCount } from '@/libs/hooks/useApprovalCount'
+import { useConsoleRole } from '@/libs/hooks/useConsoleRole'
+import { useProviderIdentity } from '@/libs/hooks/useProviderIdentity'
 import { useStuck } from '@/libs/hooks/useStuck'
-import { readRole } from '@/libs/role'
-import { consoleNav, project, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
+import { countBadgeText, type OpenCount } from '@/libs/approval-count'
+import { visibleNavGroups } from '@/libs/console-nav'
+import { becomeProviderNav, consoleNav, project, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
 
 const ICONS: Record<ConsoleIcon, LucideIcon> = {
   overview: LayoutDashboard,
@@ -94,10 +103,15 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   const watch = params?.get('address')?.trim() ?? ''
   const suffix = isAddressLike(watch) ? `?address=${watch}` : ''
   const active = activeNavItem(pathname)
-  // 入口頁選了「供應商」時，供應商選單排在最前面（只是排序偏好）
-  const [providerFirst, setProviderFirst] = useState(false)
-  useEffect(() => setProviderFirst(readRole() === 'provider'), [])
-  const groups = providerFirst ? [...consoleNav.slice(-1), ...consoleNav.slice(0, -1)] : consoleNav
+  // 供應商群組只給供應商；入口頁選了「供應商」時排在最前面（只是排序偏好）
+  const { role } = useConsoleRole()
+  const { lookup } = useProviderIdentity()
+  // 確定沒有錢包（未登入、無法登入、登入了但沒有錢包）時不是「還不知道」：顯示「成為供應商」入口
+  const wallet = useActiveWallet()
+  const noWallet = wallet.status === 'disconnected' || wallet.status === 'unavailable' || wallet.status === 'no-wallet'
+  const groups = visibleNavGroups(consoleNav, becomeProviderNav, noWallet ? 'none' : lookup, role)
+  // 待簽付款的進行中件數：只有已登入代理服務時才有值
+  const approvalCount = useApprovalCount()
 
   return (
     <nav aria-label={t("主控台")} className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
@@ -125,6 +139,9 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
                   >
                     <Icon size={20} className={`shrink-0 ${isActive ? 'text-ink' : 'text-text-muted group-hover:text-ink'}`} aria-hidden />
                     {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+                    {item.href === '/approvals' && approvalCount !== null && approvalCount.count > 0 && (
+                      <ApprovalBadge count={approvalCount} collapsed={collapsed} />
+                    )}
                   </Link>
                 </li>
               )
@@ -136,10 +153,32 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   )
 }
 
+/** 待簽付款旁的件數：展開時靠右的小徽章；收合時是圖示角落的小圓點加數字，並以螢幕閱讀器文字說明 */
+function ApprovalBadge({ count, collapsed }: { count: OpenCount; collapsed: boolean }) {
+  const text = countBadgeText(count)
+  const label = count.atLeast ? t("至少 {0} 件待處理", count.count) : t("{0} 件待處理", count.count)
+  return (
+    <span
+      className={`inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-ink px-1.5 text-2xs font-bold leading-5 text-surface ${
+        collapsed ? 'absolute -right-0.5 -top-0.5 min-w-[1rem] px-1 leading-4' : 'ml-auto'
+      }`}
+      title={label}
+    >
+      <span aria-hidden>{text}</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
 function SidebarFooter({ collapsed }: { collapsed: boolean }) {
   if (collapsed) return null
   return (
-    <div className="border-t-2 border-dashed border-line px-5 py-4">
+    <div className="space-y-3 border-t-2 border-dashed border-line px-5 py-4">
+      {/* 回到入口頁重新選身分；switch=1 讓入口頁不自動導回來 */}
+      <Link href="/console?switch=1" className="flex items-center gap-1.5 text-2xs text-text-muted hover:text-ink">
+        <Repeat size={12} aria-hidden />
+        {t("切換身分")}
+      </Link>
       <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.primary}>
         {t("研究計畫原型 · 測試網")}<span className="mt-0.5 block line-clamp-2 text-text-muted">{project.primary}</span>
       </Link>

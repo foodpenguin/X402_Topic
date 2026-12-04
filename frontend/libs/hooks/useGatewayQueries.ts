@@ -39,7 +39,8 @@ import {
   type SettlementView,
   type ZapConfig,
 } from '@/libs/api/funds'
-import type { ChainTxList, ProviderBalance, ProviderList, ProviderProfile, TicketList, UserBalance } from '@/libs/api/types'
+import { fetchProviderMerchantProfile } from '@/libs/api/provider-profile'
+import type { ChainTxList, ProviderBalance, ProviderList, ProviderMerchantProfile, ProviderProfile, TicketList, UserBalance } from '@/libs/api/types'
 import { toDataView, type DataView } from '@/libs/data-view'
 import { DISABLED_KEY, queryKeys, type DeploymentScope } from '@/libs/query-keys'
 import { POLL_INTERVAL_MS, STALE_TIME_MS, pollIntervalMs, retryDelayMs, shouldRetry } from '@/libs/query-policy'
@@ -102,10 +103,11 @@ export function useUserMacaroonCount(scope: DeploymentScope | null, address: str
 
 export const PROVIDER_PAGE_SIZE = 24
 
-export function useProviders(scope: DeploymentScope | null): GatewayQuery<ProviderList> {
+/** q：依商家名稱搜尋（呼叫端已 debounce 並以 normalizeSearchQuery 整理）；空字串為不搜尋 */
+export function useProviders(scope: DeploymentScope | null, q: string = ''): GatewayQuery<ProviderList> {
   return useGatewayQuery({
-    queryKey: scope ? queryKeys.providers(scope, 1, PROVIDER_PAGE_SIZE) : null,
-    fetcher: (signal) => fetchProviders(1, PROVIDER_PAGE_SIZE, { signal }),
+    queryKey: scope ? queryKeys.providers(scope, 1, PROVIDER_PAGE_SIZE, q) : null,
+    fetcher: (signal) => fetchProviders(1, PROVIDER_PAGE_SIZE, { signal }, q),
     intervalMs: POLL_INTERVAL_MS.providers,
   })
 }
@@ -115,6 +117,18 @@ export function useProviderProfile(scope: DeploymentScope | null, address: strin
   return useGatewayQuery({
     queryKey: scope && address ? queryKeys.providerProfile(scope, address) : null,
     fetcher: (signal) => fetchProviderProfile(address as string, { signal }),
+    intervalMs: POLL_INTERVAL_MS.providerProfile,
+  })
+}
+
+/**
+ * 供應商現行的商家資料（供應商自己的設定頁用）。沒有資料時 `profile` 為 null，不是錯誤；
+ * 不依賴 Indexer 鏡像，剛註冊、鏡像還沒同步時也查得到。
+ */
+export function useMerchantProfile(scope: DeploymentScope | null, address: string | null): GatewayQuery<ProviderMerchantProfile> {
+  return useGatewayQuery({
+    queryKey: scope && address ? queryKeys.merchantProfile(scope, address) : null,
+    fetcher: (signal) => fetchProviderMerchantProfile(address as string, { signal }),
     intervalMs: POLL_INTERVAL_MS.providerProfile,
   })
 }

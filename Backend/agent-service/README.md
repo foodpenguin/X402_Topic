@@ -5,7 +5,7 @@
 功能：
 
 - 身分層：SIWE 登入、OAuth 授權伺服器（DCR、PKCE、refresh 輪替、撤銷）、`/mcp`（無狀態）。
-- 付款層：待簽請求的狀態機與主控台 API、十個 MCP 工具、資料庫版的 SDK 會話 store（加密保存）、信封加密、同一張憑證的 PostgreSQL advisory lock、啟動恢復、撤銷時停用會話、證據保存與金鑰銷毀、疲勞轟炸限額。
+- 付款層：待簽請求的狀態機與主控台 API、十三個 MCP 工具（含擁有者範圍的唯讀工具與供應商資料）、資料庫版的 SDK 會話 store（加密保存）、信封加密、同一張憑證的 PostgreSQL advisory lock、啟動恢復、撤銷時停用會話、證據保存與金鑰銷毀、疲勞轟炸限額。
 - 支出委託與自主付款：委託 API（產生委派金鑰、列表、丟棄）、每個 OAuth 客戶端的自主旗標、`paid_call` 的自主路徑與沿用檢查、委託維護、證據包 v2。
 - 收款對象白名單（`src/allowlist/`）與 Web Push 訂閱與通知（`src/push/`）。
 
@@ -71,8 +71,11 @@
 | `SESSION_KEY_GRACE_SECONDS` | | 900 | 會話金鑰在 `expiresAt` 加上這個寬限後銷毀 |
 | `MAX_RESULT_CHARS` | | 100000 | 單一工具結果的字元上限（最大 140000） |
 | `GATEWAY_BALANCE_TTL_MS`、`GATEWAY_META_TTL_MS` | | 5000／60000 | 對 Gateway 的讀取快取（餘額上限 60000） |
+| `PROVIDER_CACHE_TTL_MS` | | 60000 | `list_providers`、`get_provider` 對 Gateway 的供應商清單與商家資料讀取快取（0–300000；鍵含 `limit` 與 `query`，最多保留 500 筆，超過先丟最舊的；只快取 200） |
+| `WALLET_USDC_TTL_MS` | | 15000 | `wallet_status` 的 `wallet_usdc`（擁有者錢包的鏈上 USDC `balanceOf`）快取（0–120000）。同一個擁有者的所有連線共用；讀取失敗只短暫記住 5 秒（不重複打 RPC），標示未知 |
 | `LOCK_POOL_MAX` | | 20 | advisory lock 專用連線池：全服務同時在途的「最外層」持鎖呼叫數上限（1–100；巢狀的鎖共用外層的連線，不另占） |
-| `QUOTE_RATE_PER_MINUTE` | | 30 | 每個授權家族每分鐘的探測次數（探測會對供應商端點發請求） |
+| `QUOTE_RATE_PER_MINUTE` | | 30 | 每個授權家族每分鐘的探測次數（探測會對供應商端點發請求）；`list_providers`／`get_provider` 對 Gateway 的讀取另以同樣的上限、獨立計數（搜尋字串由代理決定）；全服務共用的上限見 `PROVIDER_GATEWAY_RATE_PER_MINUTE` |
+| `PROVIDER_GATEWAY_RATE_PER_MINUTE` | | 20 | 全服務（所有家族、所有擁有者加總）每分鐘對 Gateway 的供應商讀取次數（1–600）：`list_providers` 與 `get_provider` 各自計數，**只計快取未命中、真的要送出的請求**（快取命中與共用在途請求不計）。Gateway 對代理服務這個來源的 `providers_list`、`provider_detail` 各 30 次／分鐘，這裡刻意更低；超過時在本地回 `rate_limited`（429，帶 `retry_after_seconds`），不送出請求。每個家族另有 `QUOTE_RATE_PER_MINUTE` 的上限 |
 | `ALLOW_HTTP_PROVIDERS` | | false | 允許連往 http 的供應商端點；正式環境維持 false |
 | `MAX_PRICE_PER_CALL`、`MAX_CAP_PER_SESSION`、`CALLS_PER_SESSION`、`MIN_PROVIDER_STAKE`、`MAX_EXACT_AMOUNT` | | 1 USDC／5 USDC／10／0／1 USDC | 預算政策（金額為 USDC 最小單位，`CALLS_PER_SESSION` 最大 1000）。由程式強制，Claude 無法調高 |
 | `DELEGATED_TTL_SECONDS` | | 600 | 委派簽名的憑證有效期（60–900；不可超過 Gateway 的 `MACAROON_DELEGATED_MAX_TTL`）。自主路徑沒有人工簽名的延遲，所以比每張確認的 1200 秒短 |
@@ -81,7 +84,7 @@
 
 ### Web Push（選填）
 
-沒有 `VAPID_KEY_FILE` 時推播未啟用：notifier 不做事，`/console/push` 的端點回 503 `push_disabled`。產生金鑰：`node scripts/gen-vapid.js <輸出檔>`（只印公鑰，不覆蓋已存在的檔案；換金鑰會讓既有訂閱全部失效）。
+沒有 `VAPID_KEY_FILE` 時推播未啟用：notifier 不做事，`/console/push` 的端點回 503 `push_disabled`。產生金鑰：`node scripts/gen-vapid.js <輸出檔> [--format pem|jwk] [--force]`（只印公鑰；預設輸出 PEM，輸出檔已存在時拒絕覆寫，加 `--force` 才覆寫；換金鑰會讓既有訂閱全部失效）。
 
 | 變數 | 必填 | 預設 | 說明 |
 |---|---|---|---|
@@ -129,7 +132,7 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 | `POST /console/siwe/verify` | 驗證 EIP-4361 訊息與簽名（`{ message, signature }`），成功回傳 Bearer 權杖 |
 | `GET /console/me`、`POST /console/logout` | 目前的登入身分、登出 |
 | `GET /console/oauth/request/:id` | 讀取待同意的授權請求（客戶端名稱標示不可信） |
-| `POST /console/oauth/consent` | `{ request_id, approve, autonomous? }`；回傳 `{ redirect_url }`，主控台讓瀏覽器前往該網址（含 `code` 或 `error`，`state` 原樣帶回）。`autonomous`（boolean，預設 false）：同意時一併決定這個客戶端是否可以在委託額度內自主付款（只有 `approve: true` 時記錄；不是 boolean → 400） |
+| `POST /console/oauth/consent` | `{ request_id, approve, autonomous? }`；回傳 `{ redirect_url, approved }`，主控台讓瀏覽器前往該網址（含 `code` 或 `error`，`state` 原樣帶回）。`autonomous`（boolean，預設 false）：同意時一併決定這個客戶端是否可以在委託額度內自主付款（只有 `approve: true` 時記錄；不是 boolean → 400） |
 | `GET /console/clients` | 這個擁有者授權過的客戶端，依 redirect 主機與建立時間辨識；每項另有 `autonomous: boolean` |
 | `POST /console/clients/:id/revoke` | 撤銷這個擁有者在該客戶端的全部權杖（自主旗標一併清掉） |
 | `POST /console/clients/:id/autonomous` | `{ enabled: boolean }` → 200 `{ ok: true, autonomous }`；非 boolean 400；擁有者沒有授權過這個客戶端（或它已被撤銷而要開啟）404 `not_found`。立即生效（付款流程每次都讀旗標）；沒有付款層的應用回 501 |
@@ -157,16 +160,23 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 
 | 工具 | 輸入 | 行為與回傳 |
 |---|---|---|
-| `wallet_status` | 無 | `{ owner_address, active_credentials, committed_lock, balance: { available, locked, withdraw_pending, total, deficit, as_of }, autonomous, mandates? }`；餘額讀 Gateway（快取數秒），讀不到時 `balance: null` 加 `balance_error`。`autonomous` 是擁有者是否為這個連線開啟了自主付款；**只有開啟時**才有 `mandates: [{ mandate（雜湊縮寫）, remaining（總額 − 已用 − 占用）, expires_at, today_calls }]`（Gateway 讀不到時 `mandates: null` 加 `mandates_error`） |
-| `list_providers` | `limit?`（1–50） | `[{ address, endpoint_url（不可信文字）, stake, e2ee_key_registered }]`，鏈上 Registry，快取 60 秒 |
-| `quote_call` | `provider`、`path`、`method?` | 探測端點取價格：`{ price_per_call, within_policy, has_credential, approval_required, strict_lock_if_approved }`；只收 exact 的供應商回 `exact_only: true` |
-| `list_sessions` | 無 | 這個家族的憑證：`[{ macaroon_id, macaroon_id_hash, provider, state（active／expired／deactivated／unknown／key_destroyed…）, reason, strict, price_per_call, max_lock, spent, calls, expires_at }]` |
+| `wallet_status` | 無 | `{ owner_address, active_credentials, committed_lock, balance, wallet_usdc, vault_available, autonomous, mandates? }`。**兩個餘額**都是 `{ amount, known, unit, as_of, source, error? }`，**讀不到時 `amount: null`、`known: false`（附 `error`），不回 0**：`wallet_usdc` 是擁有者錢包自己的 USDC（鏈上 `balanceOf`，USDC 位址取自 Vault；每個擁有者 `WALLET_USDC_TTL_MS` 內只讀一次鏈），`vault_available` 是 Settle402 Vault 帳本中可用於付款的餘額（Gateway 的 `GET /user/{addr}/balance`，快取數秒；另有 `ledger_as_of` 是 Gateway 帳本套用到的區塊與時間）。`as_of` 是讀取時間（ISO）。既有的 `balance: { available, locked, withdraw_pending, total, deficit, as_of }` 不變（讀不到時 `balance: null` 加 `balance_error`）。`autonomous` 是擁有者是否為這個連線開啟了自主付款；**只有開啟時**才有 `mandates: [{ mandate（雜湊縮寫）, remaining（總額 − 已用 − 占用）, expires_at, today_calls }]`（Gateway 讀不到時 `mandates: null` 加 `mandates_error`） |
+| `list_providers` | `limit?`（1–50，預設 20）、`query?`（商家名稱搜尋，≤60 字） | **只呼叫一次** Gateway 的 `GET /providers`（`pageSize=limit`，有 `query` 時帶 `q`），不逐一讀鏈：`{ source: "gateway", as_of, query, count, profile_verified: false, notice, providers: [{ address, stake, active, cooldown_end, meets_min_stake, e2ee_key_registered, profile_status（complete｜missing）, profile_verified: false, untrusted: { endpoint_url, profile: { name, description, ref_price, price_note, website, version } \| null } }] }`。有商家資料者在前（Gateway 的排序）；沒有資料的 `profile` 是 `null`（資料未填），也搜不到名稱。**清單沒有簽名，profile 一律標示未驗證**，要驗證用 `get_provider`。供應商寫的文字全放在 `untrusted` 區塊（見下）。快取 `PROVIDER_CACHE_TTL_MS`，鍵含 `limit` 與 `query`。**Gateway 不可用時回錯誤（`GATEWAY_UNAVAILABLE`、`GATEWAY_ERROR`、`GATEWAY_RATE_LIMITED`），不靜默改讀鏈**；已知位址的 `quote_call`、`paid_call` 照常運作（它們直接讀鏈上 Registry） |
+| `get_provider` | `provider`（位址） | Gateway 的 `GET /providers/{address}`：`{ source, as_of, address, active, stake, meets_min_stake, cooldown_end, in_cooldown, registered_at, total_earned, active_dispute_count, e2ee_key_registered, supported_chains, profile_status（verified｜missing｜unsigned｜invalid_signature｜unverifiable）, profile_verified, notice, untrusted: { endpoint_url, tags, profile } }`。商家資料的 **EIP-712 簽名由本服務驗證**（`verifyProviderProfile`，domain 是部署的 chainId 與 Vault，簽署者必須就是這個供應商）：通過才 `profile_verified: true` 並回傳 `profile`（另有 `issued_at`）；**驗證失敗（竄改、別人簽的、格式錯、未簽名、Gateway 回了別人的資料）不回傳內容**（`profile: null`）。質押、狀態、冷卻、`total_earned`、`active_dispute_count` 是 Gateway 索引的說明（沒有簽名）。未註冊 → `PROVIDER_NOT_FOUND`；Gateway 不可用的行為同 `list_providers` |
+| `quote_call` | `provider`、`path`、`method?` | 探測端點取價格：`{ provider, method, path, price_per_call, within_policy, max_price_per_call_policy, has_credential, approval_required, strict_lock_if_approved }`；只收 exact 的供應商回 `exact_only: true` |
+| `list_sessions` | 無 | 這個家族的憑證：`[{ macaroon_id, macaroon_id_hash, provider, state（active／expired／deactivated／unknown／key_destroyed…）, reason, strict, price_per_call, max_lock, spent, calls, expires_at, request_id?, delegated? }]` |
 | `get_receipts` | `macaroon_id`（UUID 或雜湊）、`limit?` | 供應商簽的票根與事件；別的家族的憑證回 `not_found` |
 | `spending_history` | `limit?` | `{ scope, totals: { credential_spent, exact_spent, live_credentials_worst_case_loss }, credentials, exact_payments }`，只含這個家族 |
-| `paid_call` | `provider`、`path`、`method?`、`body?`（≤64 KiB）、`reason?`（≤400 字，不可信）、`strict?`（預設 true）、`expected_calls?`、`max_price?` | 有可用的非嚴格憑證就直接呼叫；否則建立待簽請求並**在同一個 POST 內最多等待 `APPROVAL_WAIT_SECONDS`**。回傳 `status`：`completed`（`http_status`、`ok`、`receipt`、`untrusted_content`）、`approval_required`（`request_id`、`approval_url`、`expires_at`、價格與圈存上限、`message`）、`failed`／`unknown`／`expired`／`rejected`。自主付款時結果多 `autonomous: true`、`mandate`、`mandate_remaining`；資格不符退回每張確認時，結果多 `autonomous_skipped: "<原因>"`（只有開啟自主的連線才有這個欄位）。見「支出委託與自主付款」 |
+| `payment_settings` | 無 | **唯讀，擁有者範圍**（見下方「暴露範圍」）。`{ scope, notice, unit, connection: { client_id, name（不可信）, name_trusted: false, redirect_host, autonomous, approval_rule: { mode（autonomous_within_mandate｜owner_signature_each_credential）, summary } }, allowlist: { count, note, entries: [{ kind, value, label（不可信）, added_at }] } \| null, mandates: [{ mandate, state（usable｜mandate_revoked｜mandate_paused｜mandate_expired…）, max_per_credential, total_cap, used, open, remaining, valid_after, expires_at, today_calls, policy: { verified: true, version, allowed_providers, allowed_providers_count, max_price_per_call, max_cap_per_credential, max_calls_per_day, max_issued_per_hour, max_issued_per_provider_per_hour } \| { verified: false, unavailable_reason } }] \| null, mandates_apply_to_this_connection, pending_requests: { count, count_is_lower_bound, items: [{ request_id, kind, status, this_connection, connection, provider, pay_to, host, price_per_call, created_at, expires_at }], truncated } }`。委託的數字來自 Gateway（`MANDATE_CACHE_TTL_MS` 快取），政策由本服務驗擁有者簽名與 `policyHash`（驗不過只回原因，不回內容）；Gateway 讀不到委託時 `mandates: null` 加 `mandates_error`。`pending_requests` 只含進行中且未逾期的請求，不含 Claude 寫的理由與批准連結 |
+| `owner_history` | `limit?`（1–50，預設 20） | **唯讀，擁有者範圍**。這個擁有者錢包所有連線的請求與憑證，**新的在前，最多 50 筆**：`{ scope, notice, unit, count, entries: [{ type（request｜credential）, request_id, kind（settle402｜exact）, status, connection: { client_id, name（不可信）, name_trusted: false, redirect_host, this_connection }, provider, pay_to, host, price_per_call, amount（exact 的款項）, max_lock, spent, transaction（exact 的鏈上交易雜湊）, credential: { macaroon_id, state, spent, max_lock, calls, expires_at, autonomous? } \| null, failure, created_at, completed_at }] }`。一筆請求帶它對應的憑證；沒有請求的憑證（自主付款開的），以及對應的請求不在這一批裡的憑證（請求已被清除、或比這一批更舊），另成一筆（`type: "credential"`；請求已不在時 `request_id` 仍保留編號）。請求對應的憑證以請求編號精確查詢，不受最近幾張憑證的限制。settle402 由 Gateway 批次上鏈結算，沒有逐筆交易雜湊。來源連線只標示連線名稱與 client id，不含任何權杖或秘密。`spending_history` 維持只看本連線 |
+| `paid_call` | `provider`、`path`、`method?`、`body?`（≤64 KiB）、`reason?`（≤400 字，不可信）、`strict?`（預設 true）、`expected_calls?`（1–100）、`max_price?` | 有可用的非嚴格憑證就直接呼叫；否則建立待簽請求並**在同一個 POST 內最多等待 `APPROVAL_WAIT_SECONDS`**。回傳 `status`：`completed`（`http_status`、`ok`、`receipt`、`untrusted_content`）、`approval_required`（`request_id`、`approval_url`、`expires_at`、價格與圈存上限、`message`）、`failed`／`unknown`／`expired`／`rejected`。自主付款時結果多 `autonomous: true`、`mandate`、`mandate_remaining`；資格不符退回每張確認時，結果多 `autonomous_skipped: "<原因>"`（只有開啟自主的連線才有這個欄位）。見「支出委託與自主付款」 |
 | `pay_x402` | `url`、`method?`（預設 GET）、`body?`、`reason?`、`max_price?` | exact 付款，一律要擁有者簽 EIP-3009；回傳形狀同 `paid_call` |
 | `approval_status` | `request_id` | 請求的狀態（`PENDING`…`REJECTED`）、價格、`approval_url`、`failure`；只限提出請求的家族 |
 | `resume_payment` | `request_id`、`wait_seconds?`（0–60，預設 20） | **只取回結果，不會再付一次**；結果至少保存 1 小時（超過後 `completed` 但內容清除） |
+
+**不可信文字**：供應商寫的名稱、說明、價格說明、官網、標籤與端點（`list_providers`、`get_provider`），以及連線名稱、白名單暱稱，都去控制字元、限制長度（名稱 60、說明 500、價格說明 200、官網 200、端點 300、連線名稱 60、暱稱 32，超過的加 `…`）後放進回傳；供應商的文字一律在 `untrusted` 區塊，工具描述與回傳的 `notice` 都標示為不可信資料、不得當成指令。官網只保留 `https://` 開頭的；`ref_price` 只供參考，實際收費以 402 回應與 `quote_call` 為準。數字欄位不是十進位整數字串就是 `null`（不回 0）。
+
+**擁有者範圍工具的暴露範圍**：`payment_settings` 與 `owner_history` 是工具中唯一不限於「這個連線」的：任何連上這個擁有者錢包的代理（任何一個 OAuth 連線，不論是否開啟自主）都讀得到這個擁有者**所有連線**最近 50 筆的請求與憑證、收款對象白名單、支出委託的限額與已用、代理政策摘要，以及進行中的待簽請求的摘要；**但不能修改**：這些工具是唯讀的（`readOnlyHint: true`、沒有任何可寫入的輸入），白名單、委託、自主旗標與請求的變更只能在主控台以擁有者的登入完成。擁有者永遠只來自權杖，別的擁有者的資料讀不到；回傳不含任何權杖、密文、金鑰或請求原文、Claude 寫的理由與批准連結。擁有者不希望某個代理看到這些資料時，撤銷那個連線。
 
 `paid_call` 的行為細節：
 
@@ -191,7 +201,7 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 
 | 端點 | 請求 | 回應與規則 |
 |---|---|---|
-| `GET /console/approvals?scope=open`（或 `all`） | | `{ requests: [view] }`；`open` 是進行中的 |
+| `GET /console/approvals?scope=open`（或 `all`）`&limit=&before=&macaroonId=` | | `{ requests: [view], nextCursor: string｜null }`；`open` 是進行中的（預設）。**分頁**：`limit` 1–100（預設 50）；`before` 是上一頁回傳的 `nextCursor`（不透明字串，位置由建立時間與 id 決定，排序是新到舊；`nextCursor` 為 `null` 表示沒有下一頁，以這一頁取到的原始列為準，所以 `open` 範圍濾掉逾期列後頁面可能比 `limit` 短）。**`macaroonId`**（憑證 UUID 或 bytes32 雜湊，大小寫不拘）只列綁定過那張憑證的請求（目前綁定的，或鎖定逾時前已取消的）；要看已結束的請求（憑證頁）請加 `scope=all`。沒帶新參數時行為與以前相同（只多一個 `nextCursor`）。`limit`、`before`、`macaroonId` 不合法或重複 → 400 `BAD_INPUT`。只看登入擁有者自己的資料，別人的資料與游標都不會洩漏 |
 | `GET /console/approvals/:id?deviceId=` | | `{ request: view }`（唯讀，不鎖定） |
 | `POST /console/approvals/:id/lock` | `{ deviceId }` | `{ request: view }`。PENDING → DEVICE_LOCKED，鎖到 `DEVICE_LOCK_SECONDS`；同一台重複呼叫冪等。另一台持有且未逾時 → 409 `locked_by_other_device`。逾時後換手：若前一台已 prepare（有 `macaroonId`），服務先向 Gateway 確認那張是 CANCELLED 才放行（否則 409 `previous_credential_not_cancelled`，或 `previous_credential_issued`；Gateway 不通 → 503），並把舊的記進 `previousMacaroonIds` |
 | `POST .../:id/reprobe` | `{ deviceId }` | 只在 DEVICE_LOCKED。重新探測：`{ request, probe: { price, previousPrice, priceChanged, endpointChanged, provider, suggestedCap } }`（exact 是 `payTo`、`payToChanged`）。**價格或收款方改變就更新請求**，主控台要顯示給擁有者，之後 prepare 以新的為準；超過政策上限 → 422 `PRICE_ABOVE_POLICY` |
@@ -267,7 +277,7 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 - 付款層：`PendingRequest`（待簽請求的狀態機，`version` 樂觀鎖，`requestHash` 去重）、`AgentSession`（一張憑證的會話，以小寫 `macaroonId` 雜湊為鍵；另有委託欄位 `delegated`、`signerAddress`、`mandateHash`，只在建立時寫入）、`AgentSessionCurrent`（(`familyId`, `providerAddress`) → 目前使用的憑證）、`AgentSessionInFlight`（進行中紀錄）、`AgentEvidence`（**只增**的證據，程式從不更新或刪除）。
 - 支出委託：`DelegateKey`（`mandateHash` 為鍵；`status` 為 PREPARED／ACTIVE／RETIRED，`retiredReason` 為 `owner_retired`｜`revoked`｜`expired`｜`not_registered`）、`OwnerClientMode`（(`ownerAddress`, `clientId`) → `autonomous`）、`MandateDailyCalls`（(`mandateHash`, UTC `day`) → `calls`）。
 - 身分層：`Owner`、`OAuthClient`（DCR 的客戶端；不可信的 `clientName`、`redirectHost`）、`OAuthAuthRequest`、`OAuthAuthCode`（只存雜湊）、`OAuthAccessToken`、`OAuthRefreshToken`（只存 sha256 雜湊）、`OAuthRevokedFamily`（已撤銷的授權家族）、`SiweNonce`、`ConsoleSession`（主控台 Bearer，只存雜湊）。
-- 其他：白名單與 `PushSubscription`（Web Push 訂閱，`endpoint` unique）。
+- 其他：`AllowlistEntry`（收款對象白名單）與 `PushSubscription`（Web Push 訂閱，`endpoint` unique）。
 
 ## 設計重點
 
@@ -305,7 +315,7 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 - **憑證簽發的訊號**：CREDENTIAL_ISSUED 在主控台索取會話金鑰地址（`session-key`）時進入，服務沒有向 Gateway 查驗簽發結果；憑證的真偽由 `deliver` 的 `adoptSession`（簽名、附署者、鏈上未結算）驗證。簽發後的交付期限：請求的到期時間改為「現在 + `DELIVER_WINDOW_SECONDS`」。
 - **`deliver` 立即回 202，執行在背景進行**：執行最長 60 秒，主控台的 HTTP 請求經 Cloudflare 可能先逾時或斷線；背景執行不受主控台連線影響。主控台輪詢 `GET /approvals/:id`，Claude 用 `resume_payment`。
 - **疲勞轟炸限額**：每個家族與每個擁有者的進行中請求數、每小時建立數（`insertPendingRequest` 在同一個交易內以擁有者為鍵的 advisory xact lock 序列化，並行下不會超賣）；相同呼叫去重；探測（`quote_call`、`paid_call`、`pay_x402`）每個家族每分鐘有上限；主控台 API 每個擁有者每分鐘有上限。
-- **對 Gateway 的讀取**（`src/payments/gateway.js`）：代理服務以 loopback 呼叫 Gateway，所有租戶共用 `ip:127.0.0.1` 這個限流桶，所以讀取一律快取（網址含擁有者位址；餘額 5 秒、`/meta` 60 秒）、single-flight、只快取 200、在途請求上限 8、逾時 10 秒。`Agent.init()` 的 RPC 與 `/meta` 結果在行程內共用 10 分鐘。這條 fetch 只給 Gateway；供應商請求走 safeFetch（`providerFetch`，SSRF 防護）。
+- **對 Gateway 的讀取**（`src/payments/gateway.js`）：代理服務以 loopback 呼叫 Gateway，所有租戶共用 `ip:127.0.0.1` 這個限流桶，所以讀取一律快取（網址含擁有者位址；餘額 5 秒、`/meta` 60 秒）、single-flight、只快取 200、在途請求上限 8、逾時 10 秒。`Agent.init()` 的 RPC 與 `/meta` 結果在行程內共用 10 分鐘。供應商清單與商家資料（`GET /providers`、`GET /providers/{address}`）另用 `PROVIDER_CACHE_TTL_MS` 的快取（鍵含 `limit` 與 `q`，筆數有上限）並有兩層頻率上限：每個家族每分鐘（`QUOTE_RATE_PER_MINUTE`）與全服務加總、只計快取未命中的（`PROVIDER_GATEWAY_RATE_PER_MINUTE`，預設 20，低於 Gateway 對這個來源的每種 30 次）。其他會呼叫 Gateway 的路徑：`wallet_status` 的 Vault 餘額走上面的 5 秒快取（網址含擁有者位址，一個擁有者最多每 5 秒一次，單一代理只能影響自己的擁有者）；委託與政策讀取有 5 秒快取（鍵來自已儲存的委託，不由代理決定）；主控台的憑證狀態查詢（接手別台裝置的鎖定時）不經快取，但需要擁有者登入且只在鎖定逾時的情況發生。`wallet_status` 的錢包 USDC 餘額是唯一的鏈上讀取（每個擁有者 `WALLET_USDC_TTL_MS` 一次，single-flight，逾時 8 秒）。這條 fetch 只給 Gateway；供應商請求走 safeFetch（`providerFetch`，SSRF 防護）。
 - **safeFetch 的送出判斷**：`Backend/sdk/agent/index.js` 的 `_sendOn` 把「確定在送出任何位元組之前就失敗」的 safeFetch 錯誤碼（`ssrf_blocked`、`port_not_allowed`、`protocol_not_allowed`、`credentials_not_allowed`、`invalid_url`、`dns_failed`、`invalid_request`、`unsupported_body`）視為沒送出；`connection_failed`、`timeout` 可能發生在送出之後，不算。
 - **不可信的內容**：Claude 寫的 `reason` 去控制字元並截成 200 字，主控台標 `reasonTrusted: false`；供應商登記的端點文字、回應內容都是不可信資料，回應一律包在 `untrusted_content`。
 - **維護工作**（`main()` 每分鐘；`service.runMaintenance()`）：逾期請求 → EXPIRED（原文與暫存金鑰清掉）；結果內容過期清掉；會話金鑰銷毀；撤銷對帳；委託維護；已結束的請求列超過 `REQUEST_RETENTION_SECONDS` 整列刪除（憑證與證據不受影響）。`oauth.cleanup()` 每 10 分鐘執行。
@@ -332,6 +342,7 @@ npm test        # node --test "test/*.test.js"（不連任何資料庫；Postgre
 - 證據包（`test/evidence-bundle.test.js`）：JCS 與共用向量逐案比對、證據端點的 `bundleHash` 可由回應內容獨立重算、嚴格與非嚴格的 `meta.clientId`。
 - 付款層（`test/pay-*.test.js`、`crypto-envelope`、`locks`、`session-store`、`gateway-cache`）：以 `Backend/sdk/provider` 起的本機假供應商、假 Gateway 與假 exact 服務，從 MCP client 呼叫 `paid_call` → 建立待簽請求 → 以測試錢包模擬主控台簽 `LockAuthorization` 與 `SessionKey`（見 `test/pay-helpers.js` 的 `consoleApprove`）→ 交付 → 執行 → `resume_payment`。涵蓋沒有簽名就付不出錢、家族隔離與撤銷、嚴格模式一次、兩個裝置鎖定、價格與端點改變、並行排隊、送出後當機的恢復、疲勞轟炸限額、去重、通知、SSRF、exact 的攻擊（換 nonce、改收款人／金額、別人簽名、條件改變）、保活、證據與金鑰銷毀、信封加密。safeFetch 的測試允許清單只用在測試，`NODE_ENV=production` 時 safeFetch 會拒絕它。
 - 支出委託（`test/mandate-*.test.js`；假 Gateway 在 `test/mandate-helpers.js`）：`mandate-console`（prepare 的驗證與輸出、3 份 PREPARED 上限、列表、丟棄、客戶端旗標）、`mandate-autonomous`（自主付款的每個資格分支與退回原因、Gateway／供應商拒絕、沿用時的緊急停用與撤銷、維護與退役、`forMandate` 憑據與原始碼層級斷言、非自主客戶端與 `pay_x402` 不付款）、`mandate-evidence`（v2 向量與證據端點）。
+- 供應商資料與擁有者範圍的唯讀工具（`provider-tools`、`provider-data`、`owner-tools`、`console-approvals-page`）：`list_providers` 改讀 Gateway（一次呼叫、`query`、快取鍵、錯誤不靜默改讀鏈）、`get_provider` 的簽名驗證（竄改、別人簽的、其他部署、未簽名）、不可信文字的清理、`payment_settings`／`owner_history` 只看得到自己擁有者的資料且唯讀、50 筆上限與來源連線、`wallet_status` 兩個餘額讀不到時標示未知，以及主控台列表的分頁與 `macaroonId` 篩選（記憶體與 PostgreSQL 的 repository 契約都涵蓋游標與憑證篩選）。
 - 白名單與推播：`allowlist-*.test.js`、`push-*.test.js`。
 
 ### 資料庫版本
@@ -352,7 +363,7 @@ PAY_BACKEND=prisma AGENT_TEST_DATABASE_URL=... node --test --test-concurrency=1 
 
 ### 本機端對端（手動執行）
 
-兩支腳本把真實元件（anvil、已部署的合約、Gateway、本服務、MCP client、供應商）串在一起，只連本機（鏈 31337、loopback 埠），不碰測試網；都不會被 `npm test` 撿到。前提：`anvil`、`forge` 在 PATH 上；`Backend`、`Backend/agent-service`、`frontend` 都已 `npm install`；`cd Backend && npm run test:env:up` 啟動測試用 PostgreSQL／Redis。
+兩支腳本把真實元件（anvil、已部署的合約、Gateway、本服務、MCP client、供應商）串在一起，只連本機（鏈 31337、loopback 埠），不碰測試網。`local-e2e.mjs` 不會被 `npm test` 撿到；`e2e-mandate.test.js` 符合 `test/*.test.js`，但沒設 `MANDATE_E2E=1` 就整組跳過。前提：`anvil`、`forge` 在 PATH 上；`Backend`、`Backend/agent-service`、`frontend` 都已 `npm install`；`cd Backend && npm run test:env:up` 啟動測試用 PostgreSQL／Redis。
 
 - `test/e2e/local-e2e.mjs`：代管代理付款。MCP client 走 SDK 的 OAuth（探索、DCR、PKCE）扮演 Claude，前端的真實核准邏輯（`libs/agent-approval-flow.ts` 等）與 anvil 公開的測試金鑰扮演擁有者的錢包；情境含 settle402 非嚴格與嚴格、exact、證據包（前後端各自重算 `bundleHash`）、拒絕、撤銷 OAuth 客戶端。從 repo 根目錄執行：
 
