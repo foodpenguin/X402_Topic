@@ -2,13 +2,13 @@
   "chainId": 84532,
   "contracts": {
     "messageTransmitter": "0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275",
-    "solver": "0x1a567862cee3DEbE98b9c291258af1b5bF1348ab",
-    "solverImplementation": "0x680aeDE1CFc8fB71418d30461B0fd83c66FfBe40",
+    "solver": "0xdEaDC4898F9385dEeD43A25bbE3A7C3Aa305D957",
+    "solverImplementation": "0x4274455D3dAc79F2fF0962429C23C49bcE0f2BF1",
     "tokenMessenger": "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA",
     "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C"
+    "vault": "0xfdb03B9c5daCd88d07954d33e210043C35072111"
   },
-  "deployBlock": 60264823,
+  "deployBlock": 66977879,
   "deployer": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
   "localDomain": 6,
   "mockCctp": false,

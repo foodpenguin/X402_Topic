@@ -1,18 +1,18 @@
 {
-  "abiVersion": "0xba44bf82a967898f4a345e9bd8d6132b4e722b05cb4a01dc95692d540d6379a7",
+  "abiVersion": "0x47a4de6766507e00165254e1dbc4bdb94f59a8d3582a2e7a6aa0416880d4eadb",
   "chainId": 84532,
   "contracts": {
-    "dispute": "0x59E2eb5C3D89e457Cfd5b7aEa44F312c542432e6",
-    "disputeImplementation": "0x26F5Bc2364A4296F05d9EF12ed3f244AA54cf0AA",
-    "exitManager": "0xf4945e440a0b2FF34CC0D45f0cF205c238D2E6eE",
-    "exitManagerImplementation": "0xC4BAeB065d4a7cD286287Ff743bdaCD9f05ADFC0",
-    "registry": "0x5cB043E6d1E5042DB4b701b5c00f88673cA8C8e8",
-    "registryImplementation": "0xc972D854a9f793f13A58B74447BdAfb00bdd0ce9",
+    "dispute": "0x9B33696BC936D0412b62811e40BA0Db65F388F2d",
+    "disputeImplementation": "0xADfE3486A8C09B1Ee30069637b1043aF225dF497",
+    "exitManager": "0xffcCE0FAc39D82a33aF73651df0Dff44F692Fd3B",
+    "exitManagerImplementation": "0xA87339d8bF0D1C152E034E4E2B66f333bB38ce69",
+    "registry": "0x9F20ad9DbD16198Ec33C75565Bf0781c2481C40a",
+    "registryImplementation": "0x091F2dB0908D735BDD6d9Ad83BCe52589d93F43a",
     "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
-    "vaultImplementation": "0xa40C271789B178502C4DC4F3CE71FAA83eC7C1b3"
+    "vault": "0xfdb03B9c5daCd88d07954d33e210043C35072111",
+    "vaultImplementation": "0x362cA48305F1d31442e10a1343Baf001C91BbD0f"
   },
-  "deployBlock": 60264519,
+  "deployBlock": 66977712,
   "deployer": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
   "params": {
     "arbitrationPeriod": 604800,
@@ -31,8 +31,8 @@
     "attestationSigner": "0x5CC4180b4a3a8a41cEc5FA1D228589B44Ca96df3",
     "owner": "0x111cF245355BDe9633C530f701B6B64D71a22BCA",
     "roleCrossChain": "0x0000000000000000000000000000000000000000",
-    "roleDispute": "0x59E2eb5C3D89e457Cfd5b7aEa44F312c542432e6",
-    "roleExit": "0xf4945e440a0b2FF34CC0D45f0cF205c238D2E6eE",
+    "roleDispute": "0x9B33696BC936D0412b62811e40BA0Db65F388F2d",
+    "roleExit": "0xffcCE0FAc39D82a33aF73651df0Dff44F692Fd3B",
     "rolePaymentGateway": "0x0000000000000000000000000000000000000000",
     "withdrawSigner": "0x5a79cB498837265534996869C54E0fF2a02BE746"
   },
