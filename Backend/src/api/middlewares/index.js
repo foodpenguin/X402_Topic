@@ -133,6 +133,31 @@ function rateLimit(routeId, options = {}) {
   };
 }
 
+/**
+ * 驗簽之後以簽名者本人限流（放在 requireAuthQuery 之後，鍵為 req.authAccount）。
+ * 給讀取受保護資料的 GET 端點用：驗簽前的 rateLimit 只看來源 IP，第三方無法用路徑上的地址把本人的桶打滿；
+ * 鍵與服務層的 assertVerified 相同（verified:{address}）。Redis 不可用時與其他讀取端點一樣放行。
+ */
+function rateLimitSigner(routeId) {
+  return async (req, res, next) => {
+    if (!req.authAccount) return next(new ApiError("UNAUTHORIZED"));
+    let result;
+    try {
+      result = await redis.rateLimiter.checkLimit(routeId, `verified:${req.authAccount.toLowerCase()}`);
+    } catch (e) {
+      console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: redactUrls(e.message) }));
+      return next();
+    }
+    res.set("X-RateLimit-Limit", String(result.limit));
+    res.set("X-RateLimit-Remaining", String(result.remaining));
+    if (!result.allowed) {
+      res.set("Retry-After", String(result.retryAfter));
+      return next(new ApiError("RATE_LIMITED"));
+    }
+    next();
+  };
+}
+
 function _timingSafeEqual(a, b) {
   const ha = crypto.createHash("sha256").update(String(a)).digest();
   const hb = crypto.createHash("sha256").update(String(b)).digest();
@@ -200,6 +225,7 @@ module.exports = {
   cors,
   errorHandler,
   rateLimit,
+  rateLimitSigner,
   requireAdmin,
   validateAddressParam,
   requireAuthQuery,

@@ -40,16 +40,16 @@ const providerProfileService = require("../services/providerProfileService");
 const mandateChain = require("../services/mandateChain");
 
 const mw = require("../middlewares");
-const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
+const { asyncRoute, rateLimit, rateLimitSigner, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
 
 const router = express.Router();
 const byIp = { keyExtractor: () => null };
 // 擁有者自己要用的寫入端點：憑證簽發（/auth/macaroon/prepare、/auth/macaroon）、出金（/user|provider/:address/withdraw）
-// 與 Gasless 受理（/gasless/deposit、/gasless/burn）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
+// 與 Gasless 受理（/gasless/deposit、/gasless/burn），以及供應商的證據匯出（/provider/:address/evidence）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
 // 若以它為鍵，任何人都能打滿擁有者的桶讓本人被擋，所以只以來源 IP 限流。
 // IP 桶的上限維持修正前同一個 IP 的總量上限（單一地址上限 × IP_FACTOR）：換成只看 IP 並不放寬，
 // 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（服務層的 assertVerified：issuanceService.issue、
-// withdrawService.requestWithdraw、gasless/service 的 _submitTransfer），簽名無效的請求只算在 IP 桶。
+// withdrawService.requestWithdraw、gasless/service 的 _submitTransfer；證據匯出在路由上的 rateLimitSigner），簽名無效的請求只算在 IP 桶。
 const byIpAuth = { keyExtractor: () => null, ipFactor: redis.rateLimiter.IP_FACTOR };
 const TICKET_STATUSES = ["PREPARED", "LOCKED", "SETTLED", "EXPIRED", "DISPUTED", "CANCELLED", "VOID"];
 const ISSUED_STATUSES = ["LOCKED", "SETTLED", "EXPIRED", "VOID", "DISPUTED"];
@@ -350,8 +350,10 @@ function _decodeCursor(text) {
 router.get(
   "/provider/:address/evidence",
   validateAddressParam,
-  rateLimit("provider_evidence"),
+  // 驗簽前只以來源 IP 限流（路徑上的地址只是宣稱，若以它為鍵，任何人都能讓供應商下載不了證據），驗簽後以簽名者本人限流
+  rateLimit("provider_evidence", byIpAuth),
   requireAuthQuery(() => "*"),
+  rateLimitSigner("provider_evidence"),
   asyncRoute(async (req, res) => {
     if (req.authAccount !== req.params.address) throw new ApiError("FORBIDDEN");
     const { page, pageSize, skip, take } = _pagination(req, 50, 200);

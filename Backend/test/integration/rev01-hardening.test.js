@@ -132,6 +132,48 @@ test("限流：更換未經驗證的地址不能繞過（同一來源 IP 有總�
   }
 });
 
+test("證據匯出限流：以供應商地址送的無效請求不會擋住本人；驗簽後以簽名者本人計次", async () => {
+  const saved = env.config.server.rateLimitMultiplier;
+  const savedLoopback = env.config.agent.loopbackIpFactor;
+  env.config.server.rateLimitMultiplier = 1;
+  env.config.agent.loopbackIpFactor = 1;
+  await env.redis.getClient().flushdb();
+  try {
+    const { LIMITS, IP_FACTOR } = env.redis.rateLimiter;
+    const cap = LIMITS.provider_evidence.maxRequests;
+    const path = "/provider/" + env.address("provider") + "/evidence";
+    // 未簽名、簽錯人的請求超過單一地址的上限：只計 IP 桶（上限 × IP_FACTOR），不會讓供應商的桶滿
+    const junk = [];
+    for (let i = 0; i < cap + 5; i += 13) {
+      junk.push(
+        ...(await Promise.all(
+          Array.from({ length: Math.min(13, cap + 5 - i) }, async (_, k) =>
+            (i + k) % 2 ? env.api("GET", path) : env.api("GET", path, undefined, await env.authHeaders("other", "*"))
+          )
+        ))
+      );
+    }
+    assert.equal(junk.length, cap + 5);
+    assert.ok(junk.every((r) => r.status === 401 || r.status === 403), j(junk.map((r) => r.status)));
+    assert.ok(cap + 5 < cap * IP_FACTOR);
+
+    // 供應商本人照常下載；本人另有以簽名者為鍵的上限
+    const headers = await env.authHeaders("provider", "*");
+    let r;
+    for (let i = 0; i < cap; i++) {
+      r = await env.api("GET", path + "?cursor=", undefined, headers);
+      assert.equal(r.status, 200, `request ${i}: ` + j(r.body));
+    }
+    r = await env.api("GET", path + "?cursor=", undefined, headers);
+    assert.equal(r.status, 429);
+    assert.ok(Number(r.headers.get("retry-after")) > 0);
+  } finally {
+    env.config.server.rateLimitMultiplier = saved;
+    env.config.agent.loopbackIpFactor = savedLoopback;
+    await env.redis.getClient().flushdb();
+  }
+});
+
 test("超出範圍或格式錯誤的輸入：回 4xx，不回 500，也不改變狀態", async () => {
   const before = await env.account("user");
   const user = env.address("user");

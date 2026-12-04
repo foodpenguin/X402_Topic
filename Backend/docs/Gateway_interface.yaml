@@ -1403,7 +1403,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: 限流（42901）。標頭 `Retry-After` 為秒數；`X-RateLimit-Limit`、`X-RateLimit-Remaining` 為該請求適用的桶。路徑上帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*`、`/provider/{address}/balance｜macaroons｜evidence`）同時以該地址與來源 IP（地址上限的 5 倍）限流；其餘公開讀取端點只以來源 IP 限流；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）驗簽前只以來源 IP（上限為 5 倍）限流，驗簽後另以簽名者本人限流。各路由的上限見 `src/redis/rateLimiter.js`（`RATE_LIMIT_MULTIPLIER` 可整體調整）。Redis 不可用時讀取端點放行，寫入端點回 500（50001）
+      description: 限流（42901）。標頭 `Retry-After` 為秒數；`X-RateLimit-Limit`、`X-RateLimit-Remaining` 為該請求適用的桶。路徑上帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*`、`/provider/{address}/balance｜macaroons`）同時以該地址與來源 IP（地址上限的 5 倍）限流；其餘公開讀取端點只以來源 IP 限流；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）與供應商的證據匯出（`/provider/{address}/evidence`）驗簽前只以來源 IP（上限為 5 倍）限流，驗簽後另以簽名者本人限流。各路由的上限見 `src/redis/rateLimiter.js`（`RATE_LIMIT_MULTIPLIER` 可整體調整）。Redis 不可用時讀取端點放行，寫入端點回 500（50001）
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

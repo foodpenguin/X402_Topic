@@ -1158,7 +1158,7 @@ RPC 錯誤或狀態未知一律不動作。
 **Redis**：只保存三類資料：帳戶餘額快照投影、限流計數，以及出金告警的滑動窗。鍵的命名空間前綴為 `x402:v3:{chainId}:{vault 位址前 8 個 hex}`（`src/redis/keyBuilder.js`），重新部署後自動換到新的命名空間。
 
 - 帳戶快照（Hash，`{prefix}:acct:{address}`）：欄位為 `version`（對應 `Account.version`）、各分桶、`disputeReserved`、`totalEarned`、`updatedAt`。由 outbox 消費 `ACCOUNT_PROJECTION` 事件，以 Lua 的 `setSnapshotIfNewer` 寫入（版本較新時才覆寫，重複或亂序投遞都安全）；可由 PG 重建（`Backend/scripts/rebuild-redis.js`，對帳 worker 也會修復）。
-- 限流計數（`{prefix}:rl:{route}:{key}`，窗口 60 秒）：路徑帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*` 的 GET、`/provider/{address}/balance｜macaroons｜evidence`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限的 5 倍）；其餘公開讀取端點只計來源 IP 桶，不以路徑上宣稱的地址為鍵，所以第三方無法用某個地址耗盡它的讀取額度，供應商目錄與商家資料的讀取就屬於這一類（`GET /providers` 用 `providers_list`，`GET /providers/{address}` 與 `GET /providers/{address}/profile` 共用 `provider_detail`）；擁有者自己用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）在驗簽前只計 IP 桶（上限為 5 倍），驗簽後另有以簽名者本人為鍵的桶（宣稱別人的地址或不帶地址都無法繞過）；委託簽發的簽名者是委派金鑰，每份委託一個桶。
+- 限流計數（`{prefix}:rl:{route}:{key}`，窗口 60 秒）：路徑帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*` 的 GET、`/provider/{address}/balance｜macaroons`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限的 5 倍）；其餘公開讀取端點只計來源 IP 桶，不以路徑上宣稱的地址為鍵，所以第三方無法用某個地址耗盡它的讀取額度，供應商目錄與商家資料的讀取就屬於這一類（`GET /providers` 用 `providers_list`，`GET /providers/{address}` 與 `GET /providers/{address}/profile` 共用 `provider_detail`）；擁有者自己用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）與供應商的證據匯出（`GET /provider/{address}/evidence`）在驗簽前只計 IP 桶（上限為 5 倍），驗簽後另有以簽名者本人為鍵的桶（宣稱別人的地址或不帶地址都無法繞過）；委託簽發的簽名者是委派金鑰，每份委託一個桶。
   Redis 不可用時：GET 放行，POST 回 500（沒有濫用防護時不簽發）。各路由上限見 `src/redis/rateLimiter.js`。
 - 出金告警滑動窗（`{prefix}:alert:withdraw-window`）：只用於告警、不阻擋出金；Redis 不可用時退回行程內計算。
 
