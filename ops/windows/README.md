@@ -40,6 +40,7 @@
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\install.ps1"
    ```
+   重跑安全：已存在的服務只更新設定。加 `-SkipAccount` 會略過執行身分的設定（不跳出密碼視窗）；加 `-Only <服務>` 只處理指定的服務。
 3. 演練搬移（不需要系統管理員；舊的 soak 照常運作）：
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.ps1" -DryRun

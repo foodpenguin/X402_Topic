@@ -1,6 +1,6 @@
 # 評估實驗
 
-這個目錄是評估實驗的腳本、執行方式與結果。本文件的每個數字都來自 `data/` 的原始資料（`*.csv`、`*.json`）、`data/summary.md`（由 `analysis/analyze.py` 從原始資料產生，完整的表在那裡），或 `Backend/test/testnet/evidence/` 的紀錄；數字的出處在各節標明。樣本數寫在每個表內：跨鏈實驗每種路徑 10 筆、測試網延遲每組 30 筆，信賴區間很寬，只適合判斷量級與方向，不適合當成精確的服務水準。
+這個目錄是評估實驗的腳本、執行方式與結果。本文件的每個數字都來自 `data/` 的原始資料（`*.csv`、`*.json`）、`data/summary.md`（由 `analysis/analyze.py` 從原始資料產生，完整的表在那裡），或 `Backend/test/testnet/evidence/` 的紀錄；數字的出處在各節標明。樣本數寫在每個表內：跨鏈實驗每種路徑 10 筆、測試網延遲的 A 與 C 各 30 筆（C-first 5 筆），信賴區間很寬，只適合判斷量級與方向，不適合當成精確的服務水準。
 
 ## 檔案
 
@@ -33,7 +33,7 @@ node experiments/exp5-security.js          # 有引用不存在的測試時 exit
 python experiments/analysis/analyze.py     # 讀 data/*.csv，重新產生 summary 與圖
 ```
 
-測試網的實驗會送出真實的測試網交易，需要 `Backend/scripts/testnet/` 的部署與金鑰設定（`setup-env.js` 產生測試網設定，`exp2-crosschain.js` 只允許在該設定下執行），一次只能執行一支。跨鏈的來源鏈以 `--source <鏈名稱>`（或環境變數 `X402_TESTNET_SOURCE`）指定，省略時為 `Backend/.env` 設定的第一條來源鏈（[協議規格 §12.10](../docs/Protocol_Spec_v3.md)）；本文的跨鏈數據都是 Ethereum Sepolia：
+測試網的實驗會送出真實的測試網交易，需要 `Backend/scripts/testnet/` 的部署與金鑰設定（`setup-env.js` 產生測試網設定，`exp2-crosschain.js` 只允許在該設定下執行），一次只能執行一支。`exp1-testnet.js` 與 `exp2-crosschain.js` 在本機行程內啟動 Gateway，資料庫與 Redis 用本機測試容器（`npm run test:env:up`），所以也需要 Docker；`exp3-gas.js --receipts` 只做唯讀的 RPC 查詢。跨鏈的來源鏈以 `--source <鏈名稱>`（或環境變數 `X402_TESTNET_SOURCE`）指定，省略時為 `Backend/.env` 設定的第一條來源鏈（[協議規格 §12.10](../docs/Protocol_Spec_v3.md)）；本文的跨鏈數據都是 Ethereum Sepolia：
 
 ```bash
 node experiments/exp2-crosschain.js --mode solver-2conf    # 另有 solver-1conf、cctp-fast、cctp-standard；每筆約 0.2 USDC
@@ -49,7 +49,9 @@ node experiments/exp3-gas.js --receipts experiments/data/exp3-receipts.json   # 
 - 測試網是 Base Sepolia（84532，目標鏈）與 Ethereum Sepolia（11155111，來源鏈），使用真實的 Circle USDC、CCTP V2 與證明服務（sandbox）、Uniswap v3；RPC 為公開端點，有流量限制。供應商與代理在同一台機器。
 - 測試網的時間受公開 RPC 的行為影響：節點之間有讀取落後，`safe` 區塊落後最新區塊。報告把「鏈上入帳」與「Gateway 帳本可用」分開列出，後者包含 Indexer 等待 `safe` 區塊的時間。
 - 測試網的 gas 價格與主網不同。費用的比較以 gas 用量與資料大小為主；以 wei 計的金額只代表量測當時的測試網。測試網上 Uniswap 池子的價格是任意的，與市場無關。
-- 測試網的數字對應 `Backend/test/testnet/evidence/deploy-47719129/` 所記錄的部署（Base Sepolia 區塊 47719129）。之後的合約變更與重新部署沒有重跑這些量測。
+- 量測時間（各 `data/*.run.json` 的 `recordedAt`）：EXP-1 到 EXP-4 在 2026-10-05，長時間運轉在 2026-10-06 到 07。
+- 測試網的數字對應 `Backend/test/testnet/evidence/deploy-47719129/` 所記錄的部署（Base Sepolia 區塊 47719129，當時的 Solver 是 `0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23`）。目前的測試網部署是區塊 66977712（見 [foundry/README.md](../../foundry/README.md)）；之後的合約與後端變更（含支出委託）以及兩次重新部署，都沒有重跑 EXP-1、EXP-2、EXP-4 與長時間運轉，這些數字只代表當時的程式與部署。
+- 例外是 EXP-3 的 forge 批次量測：以目前的合約重跑 `GasBenchmarkTest`（forge 1.7.1），每個批次大小的執行 gas 比 `data/exp3-gas-batch.csv` 多 76（批次大小 1）到 3,244（批次大小 100），換算成整筆交易的 gas 不到 0.05%，所以該表的結論不變。重跑的輸出沒有寫回 `data/`，表中數字仍是 2026-10-05 的原始資料。
 
 ## EXP-1：每次 API 呼叫的端對端延遲
 
@@ -201,7 +203,7 @@ k = 1 時直連反而較差：簽發（含 PostgreSQL 交易與 Gateway 附署�
 
 ### 結果
 
-實際運轉 14.25 小時，分成兩段（5.78 小時與 8.47 小時），中間有一次約 3.5 小時的非預期中斷（見下節）。
+2026-10-06 16:27（UTC）起實際運轉 14.25 小時，分成兩段（5.78 小時與 8.47 小時），中間有一次約 3.5 小時的非預期中斷（見下節）。部署是 Base Sepolia 區塊 47719129 的那一版。
 
 | 項目 | 次數 | 失敗 | 耗時 |
 |---|---|---|---|
@@ -213,6 +215,7 @@ k = 1 時直連反而較差：簽發（含 PostgreSQL 交易與 Gateway 附署�
 
 - 171 次健康監測中 170 次正常、1 次連不上 API。有回應的各次監測，Indexer 都是已同步（`notSyncedSamples` 為 0），`gaps` 與死信（`deadEvents`）皆為 0；卡住的代送請求、結算交易與跨鏈入金的計數在最後一次監測都是 0。
 - 另外 1 次監測連不上 API，同一次也查不到 workers 行程；5 分鐘後的下一次恢復正常。原因沒有查出來。
+- 流量驅動程式在第一次啟動時因 Prisma 用戶端建構失敗而崩潰一次（紀錄的 `driver_crashed`，發生在運轉開始的當下），之後重新啟動；這次崩潰沒有算進上表的呼叫與失敗次數，之後沒有再崩潰。
 - 各行程的記憶體用量沒有成長（常駐集大小：開始時 51～95 MB，結束時 31～59 MB）。
 - 代送者（同時是結算送出者）在 Base Sepolia 上的 ETH 餘額從 0.019926 降到 0.019887（約 0.00004 ETH）。
 - 延遲的數字與 EXP-1、EXP-2 的量級一致，但這裡的樣本來自低流量下的連續運轉（每小時約 18 次呼叫），不是專門的量測，樣本數也小（跨鏈 5 筆、出金 3 筆）。

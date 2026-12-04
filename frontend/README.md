@@ -45,7 +45,7 @@ TypeScript 為 `strict`；路徑別名 `@/*` 指向 `frontend/` 根目錄。`nex
 | `/` | `home/page.tsx` | 產品說明、運作方式、設計原則與現況 |
 | `/login` | `login/page.tsx` | 以錢包或 Email 登入；登入後導向 `/dashboard` |
 | `/providers` | `providers/page.tsx` | 已質押註冊的供應商目錄與詳情，`?p=<地址>` 指定供應商。顯示供應商簽名的商家資料（名稱、說明、參考單價、官網），沒有資料的標示「資料未填」並以端點主機名或位址當標題；搜尋框 debounce 後以 Gateway 的 `q` 依商家名稱搜尋（最多 60 字），貼上完整地址則改為地址比對。順序沿用 Gateway（有商家資料者在前）。商家資料是不可信的文字：只當純文字顯示，過長的說明收合，官網只有通過 https 驗證才做成連結（`target="_blank" rel="noopener noreferrer nofollow"`） |
-| `/console` | `console-entry/page.tsx` | 主控台入口：選使用者或供應商身分（只是偏好，不是權限）。錢包已連線且選過身分時直接導向該身分的首頁（使用者 `/dashboard`；供應商依 Gateway 鏡像，已註冊 `/provider-dashboard`，否則 `/provider-dashboard/settings`），頁首的「主控台」連結也指向同一處；`?switch=1`（側欄的「切換身分」）不自動導向 |
+| `/console` | `console-entry/page.tsx` | 主控台入口：選使用者或供應商身分（只是偏好，不是權限；第三張營運卡片是停用的）。錢包已連線且選過身分時直接導向該身分的首頁（使用者 `/dashboard`；供應商依 Gateway 鏡像，已註冊 `/provider-dashboard`，否則 `/provider-dashboard/settings`；查詢失敗時不猜，停在選身分頁），頁首的「主控台」連結也指向同一處；`?switch=1`（側欄的「切換身分」）不自動導向 |
 | `/docs` | `docs/page.tsx` | 文件區總覽 |
 | `/docs/whitepaper` | `docs/whitepaper/page.tsx` | 協議說明 |
 | `/docs/api` | `docs/api/page.tsx` | Gateway API 參考 |
@@ -67,8 +67,8 @@ TypeScript 為 `strict`；路徑別名 `@/*` 指向 `frontend/` 根目錄。`nex
 | `/withdraw` | `withdraw/page.tsx` | `withdraw/WithdrawView` | 出金：簽署請求、取得 Gateway 的出金憑證、自行送出或由 Gateway 代送 |
 | `/exit` | `exit/page.tsx` | `exit/ExitView` | 鏈上退出：發起、等待視窗、領取、取消；狀態直接讀鏈 |
 | `/disputes` | `disputes/page.tsx` | `disputes/DisputesView`、`EquivocationCard` | 支付爭議的開啟、舉證、觸發結案；供應商雙簽舉證 |
-| `/provider-dashboard` | `provider-dashboard/page.tsx` | `provider-dashboard/ProviderDashboardView`、`SelfSettleCard`、`ExitChallengeCard` | 供應商收益、收到的憑證；以證據檔自行結算、挑戰 Exit |
-| `/provider-dashboard/evidence` | `provider-dashboard/evidence/page.tsx` | `provider-dashboard/EvidenceExportView` | 把結算證據整批下載成本機檔案（離線退路用） |
+| `/provider-dashboard` | `provider-dashboard/page.tsx` | `provider-dashboard/ProviderDashboardView` | 供應商收益與可提領額、收到的憑證 |
+| `/provider-dashboard/evidence` | `provider-dashboard/evidence/page.tsx` | `provider-dashboard/EvidenceExportView`、`SelfSettleCard`、`ExitChallengeCard` | 把結算證據整批下載成本機檔案（離線退路用）；以證據檔自行結算、挑戰 Exit |
 | `/provider-dashboard/settings` | `provider-dashboard/settings/page.tsx` | `provider-dashboard/ProviderSettingsView`、`ProviderProfileCard`、`ProviderProfileForm` | 供應商註冊、質押、更新、解質押（直接讀寫 Registry），以及商家資料（見下） |
 | `/agent` | `agent/page.tsx` | `agent/AgentServiceView` 與同目錄各卡片 | Claude 代理設定：登入代理服務、連接器網址（附說明：連上之後 Claude 可透過 MCP 唯讀查詢白名單與暱稱、自主付款限額與委託狀態、待簽請求的狀態、這個錢包最近 50 筆的請求與憑證歷史、錢包 USDC 與 Vault 可用餘額，不能修改）、白名單、支出委託、已連線客戶端、推播 |
 | `/agent/authorize` | `agent/authorize/page.tsx` | `agent/AuthorizeView` | 代理服務的 OAuth 同意頁（由 `/oauth/authorize` 轉址而來，`?request=`） |
@@ -138,8 +138,9 @@ frontend/
 | `query-keys.ts`、`query-policy.ts` | React Query 快取鍵與輪詢、重試、429 退避規則 |
 | `hooks/` | `useActiveWallet`、`useViewedAccount`、`useConsole`、`useGatewayQueries`、`useChainRead`、`useTxFlow`、`useAuthQuery`（簽名查詢）、`useCrossChain`、`useMandates`、`useAgent*` 等 |
 | `format.ts`、`credentials.ts`、`data-view.ts` | 金額（BigInt）、地址、時間格式；憑證狀態呈現；查詢狀態收斂 |
-| `i18n.ts`、`theme.ts`、`role.ts`、`browser-storage.ts` | 語言、主題、入口身分偏好與 localStorage 封裝 |
-| `console-nav.ts`、`provider-identity.ts`、`hooks/useProviderIdentity.ts`、`hooks/useConsoleHome.ts` | 主控台入口的首頁決定與側欄群組規則；以 Gateway 的 `GET /providers/{address}` 判斷目前位址是不是供應商（不讀鏈），結果依 chainId 與位址存在 sessionStorage（供應商 10 分鐘、非供應商 1 分鐘；查詢失敗不快取）。側欄的「供應商」群組只給供應商：非供應商只剩「成為供應商」，判斷中或失敗時不顯示。這只決定導覽，供應商頁面仍可用網址進入 |
+| `i18n.ts`、`theme.ts`、`role.ts`、`browser-storage.ts` | 語言、主題、入口身分偏好（`hooks/useConsoleRole.ts` 讀取）與 localStorage 封裝 |
+| `withdraw-limit.ts`、`zap-validate.ts` | 出金金額上限（帳本可用與鏈上可用）的計算；Zap 報價的本地核對（逐欄位核對、以釘選的 QuoterV2 獨立估價） |
+| `console-nav.ts`、`provider-identity.ts`、`hooks/useProviderIdentity.ts`、`hooks/useConsoleHome.ts` | 主控台入口的首頁決定與側欄群組規則；以 Gateway 的 `GET /providers/{address}` 判斷目前位址是不是供應商（不讀鏈），結果依 chainId 與位址存在 sessionStorage（供應商 10 分鐘、非供應商 1 分鐘；查詢失敗不快取）。側欄的「供應商」群組只給供應商：非供應商與確定沒有錢包（未登入、無法登入）時只剩「成為供應商」，判斷中或查詢失敗時不顯示。這只決定導覽，供應商頁面仍可用網址進入 |
 | `approval-count.ts`、`hooks/useApprovalCount.ts` | 側欄「待簽付款」旁的進行中件數：只在已登入代理服務時顯示，資料來自 `/approvals` 既有的 15 秒更新，其他頁面只在換頁且件數超過一分鐘沒更新時補取一次，不新增輪詢；一次取 100 件，伺服器還有下一頁時件數只是下限，徽章顯示「100+」（`hooks/useOpenApprovals.ts` 是待簽清單的分頁載入） |
 | `provider-profile.ts`、`provider-profile-submit.ts`、`provider-display.ts`、`hooks/useProviderProfileFlow.ts`、`api/provider-profile.ts` | 供應商商家資料：欄位驗證與 EIP-712 typed data（與 `Backend/sdk/common/providerProfile.js` 逐位元組相同，向量 `Backend/test/fixtures/provider-profile-vectors.json`）、簽好的草稿保存與重新送出的規則、送出結果分類（retry／version／resign／invalid）、目錄的標題與收合規則、現行資料的讀取（GET）與送出（POST）端點 |
 | `credential-requests.ts`、`hooks/useCredentialAgent.ts` | 支付憑證頁與代理服務的對應：以請求的 `macaroonId` 找出憑證對應的付款請求、篩出已結束、沒有 Gateway 憑證的請求（exact，與沒有綁定憑證的 settle402） |
@@ -156,7 +157,8 @@ frontend/
 | `status/` | 環境、同步、錢包、查詢狀態提示：`EnvironmentNotice`、`SyncStatus`、`WalletNotice`、`CardStatus`、`Notice` |
 | `ui/` | 基礎元件：`primitives`（`StatusBadge`、`Stat`、`Usdc`、`AddressText`、`TxHashLink`、`Pagination` 等）、`Drawer`、`ConfirmDialog`、`AddressAvatar`、`Motion`、`download.ts` |
 | `brand/` | `BrandIcon`（載入 `public/brand/logo.svg`）、`BrandMark`（圖示加產品名稱） |
-| 其餘資料夾 | 對應 2.2 節的各頁（`deposit/`、`withdraw/`、`exit/`、`disputes/`、`provider-dashboard/`、`agent/`、`approvals/` 等） |
+| `account/` | `AccountBar`：各主控台頁上方的帳戶列，顯示正在檢視的地址（錢包或唯讀），可切換為唯讀檢視其他地址 |
+| 其餘資料夾 | 對應 2.1、2.2 節的各頁（`home/`、`login/`、`providers/`、`docs/`、`dashboard/`、`credentials/`、`deposit/`、`withdraw/`、`exit/`、`disputes/`、`provider-dashboard/`、`agent/`、`approvals/` 等） |
 
 ### 3.3 `lang/` 與多語系
 
@@ -218,10 +220,10 @@ Next.js 只會在建置時替換 `process.env.NEXT_PUBLIC_*` 的靜態屬性存�
 ### 4.3 鏈與合約位址
 
 - **預設來源**：合約位址（Vault、ExitManager、Registry、Dispute 等）由 Gateway 的 `GET /v1/meta` 提供，此時畫面會揭露「合約位址信任 Gateway」。
-- **釘選**：設定 `NEXT_PUBLIC_DEPLOYMENT` 後，`/meta` 回報的位址必須與釘選值完全一致，否則狀態為 `deployment-mismatch`，所有需要 Gateway 的寫入停用。欄位為 `chainId`、`vault`、`exitManager`、`registry`、`dispute`，以及選填的 `depositRouter`、`quoter`、`weth`、跨鏈的 `solver`、`sources[]`（每條含 `chainId`、`domain`、`tokenMessenger`，選填 `router`、`quoter`）、`irisUrl`。值取自 `foundry/deployments/`，合約重新部署後必須一併更新。
+- **釘選**：設定 `NEXT_PUBLIC_DEPLOYMENT` 後，`/meta` 回報的位址必須與釘選值完全一致，否則狀態為 `deployment-mismatch`，所有需要 Gateway 的寫入停用。欄位為 `chainId`、`vault`、`exitManager`、`registry`、`dispute`，以及選填的 `depositRouter`、`quoter`、`weth`、跨鏈的 `solver`、`sources[]`（每條含 `chainId`、`domain`、`tokenMessenger`，選填 `router`、`quoter`）、`irisUrl`。值取自 `foundry/deployments/`，合約重新部署後必須一併更新。跨鏈來源鏈的舊格式（單一的 `sourceChainId`、`sourceDomain` 等欄位）仍可讀，與 `sources` 同時出現時視為格式錯誤。
 - **Gateway 停機時的退路**：有釘選時，Exit、續送已保存的出金憑證、自行結算與爭議的鏈上操作改用釘選位址與公開 RPC 繼續運作（`libs/environment.ts` 的 `OFFLINE_FEATURES`）；其餘需要 Gateway 的功能顯示停機。沒有釘選時，取不到 `/meta` 就整體不可用。
 - **Zap**：以釘選的 QuoterV2 在瀏覽器獨立估價；正式建置沒有釘選 `quoter` 時停用 Zap（同鏈與跨鏈各自判斷）。
-- **鏈對照表**：`libs/chains.ts` 內建 Base Sepolia、Base、Anvil、Ethereum Sepolia、Arbitrum Sepolia 與本機測試用來源鏈。預期鏈為 Base Sepolia 時，跨鏈入金來源鏈為 Ethereum Sepolia 與 Arbitrum Sepolia；Circle CCTP 的 TokenMessenger 與 USDC 位址在 `chains.ts` 釘選，不單憑 Gateway 回應。
+- **鏈對照表**：`libs/chains.ts` 內建 Base Sepolia、Base、Anvil、Ethereum Sepolia、Arbitrum Sepolia 與本機測試用來源鏈。預期鏈為 Base Sepolia 時，跨鏈入金來源鏈為 Ethereum Sepolia 與 Arbitrum Sepolia；Circle CCTP 的 TokenMessenger 與 USDC 位址在 `chains.ts` 釘選，不單憑 Gateway 回應。頁尾的 `supportedChains`（`lang/zh-TW.ts`）目前只列 Base Sepolia 與 Ethereum Sepolia，沒有 Arbitrum Sepolia；它只是頁尾的顯示文字，不影響上面的設定。
 - **送交易前核對**：`libs/onchain.ts` 在 approve 或送交易前，於鏈上核對各合約彼此一致（Vault 的 USDC、各合約指向的 Vault 等）。
 - **RPC**：鏈上讀取使用 viem 內建鏈定義的公開 RPC（`http()` 預設），沒有另外的 RPC 環境變數。
 
@@ -257,7 +259,7 @@ Next.js 只會在建置時替換 `process.env.NEXT_PUBLIC_*` 的靜態屬性存�
 
 **快取隔離**（`libs/query-keys.ts`）：業務資料的快取鍵含 chainId 與 Vault 位址，帳戶資料另含帳戶地址，合約重新部署或切換帳戶後不會讀到舊資料。
 
-**本機儲存**：只存偏好與進行中紀錄。`localStorage`：`settle402:lang`、`theme`、`role`、`sidebar-collapsed`、`withdraw-proof`、`evidence-last-export`、`agent-device-id`、`agent-approval-auto-logout`，以及 `libs/pending-store.ts` 的進行中入金（鍵為 `x402:crosschain-pending:*`、`x402:crosschain-relay:*`、`x402:gasless-deposit-relay:*`，7 天後過期）；`settle402:provider-profile-draft:*`（已簽名、尚未送到 Gateway 的商家資料，7 天後過期）；`sessionStorage`：`x402:preferred-wallet-source`（導覽列選的錢包來源）；IndexedDB：`settle402-agent-evidence`（待簽付款的證據，不可用時退回記憶體）。代理服務的 Bearer 權杖只放記憶體。
+**本機儲存**：只存偏好與進行中紀錄。`localStorage`：`settle402:lang`、`theme`、`role`、`sidebar-collapsed`、`withdraw-proof:*`（尚未送出的出金憑證）、`evidence-last-export`、`agent-device-id`、`agent-approval-auto-logout`，以及 `libs/pending-store.ts` 的進行中入金（鍵為 `x402:crosschain-pending:*`、`x402:crosschain-relay:*`、`x402:gasless-deposit-relay:*`，7 天後過期）；`settle402:provider-profile-draft:*`（已簽名、尚未送到 Gateway 的商家資料，7 天後過期）；`sessionStorage`：`x402:preferred-wallet-source`（導覽列選的錢包來源）、`settle402:provider-identity:*`（是否為供應商的判斷結果）；IndexedDB：`settle402-agent-evidence`（待簽付款的證據，不可用時退回記憶體）。代理服務的 Bearer 權杖只放記憶體。
 
 ## 7. 開發、測試、建置
 

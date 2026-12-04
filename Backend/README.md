@@ -9,6 +9,27 @@ USDC 微支付的資金託管在鏈上 Vault，Gateway 負責鏈下帳本、憑�
 
 需要 Node.js 22 以上（`package.json` 的 `engines`）。
 
+## 快速開始
+
+`npm ci` 會執行 `prisma generate`，需要 `DATABASE_URL` 能被解析：先 `cp .env.example .env`（或自行設定該環境變數）。
+
+本機完整環境：不需要真實的鏈與金鑰（金鑰是 anvil 公開的測試金鑰），需要 Docker，以及在 PATH 上的 `anvil` 與 `forge`。
+
+```bash
+npm ci
+npm run test:env:up                  # PostgreSQL 與 Redis 容器（只綁 127.0.0.1）
+node test/integration/dev-stack.js   # anvil、合約、API、Indexer、workers 與示範資料；API 在 http://127.0.0.1:3001/v1
+```
+
+連到測試網或自己的部署：在 `.env` 填入 `DATABASE_URL`、`REDIS_URL`、`RPC_URL`、`DEPLOYMENT_MANIFEST` 與三把 Gateway 金鑰（第 4 節），再依序執行：
+
+```bash
+npm run db:migrate:deploy            # 套用 prisma/migrations
+npm run start:indexer
+npm run start:api
+npm run start:workers
+```
+
 ## 1. 組成
 
 | 路徑 | 內容 |
@@ -35,7 +56,7 @@ USDC 微支付的資金託管在鏈上 Vault，Gateway 負責鏈下帳本、憑�
 | `docker-compose.test.yml` | 整合測試用的 PostgreSQL 與 Redis |
 
 `sdk/` 只依賴 `ethers` 與 Node 內建模組，`examples/` 另用 `express`（`provider-server.js`）；兩者都不引用 `src/`（`agent-service` 另有自己的相依）。
-Gateway 反過來引用 `sdk/common` 的共用規則（交易重送狀態機、錯誤訊息遮蔽、委託原因碼、政策格式）。
+Gateway 反過來引用 `sdk/common` 的共用規則（交易重送狀態機、錯誤訊息遮蔽、委託原因碼、政策格式、商家資料格式）。
 
 ## 2. 行程與背景 workers
 
@@ -53,7 +74,7 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 |---|---|---|
 | `outbox` | 500 ms（`OUTBOX_POLL_MS`） | 消費 `OutboxEvent` 的 `ACCOUNT_PROJECTION`，以版本號把 PostgreSQL 的帳戶列寫成 Redis 快照；以資料庫列鎖取得租約，可多行程並行 |
 | `settlement` | 1 小時（`SETTLEMENT_INTERVAL_MS`） | 把已鏈下結算的憑證分成有界批次，以 `Vault.postSettlement` 送上鏈；先保存簽名交易再廣播，結果未知時保持 `SENDING`，只以收據與 nonce 判定；入帳由 Indexer 依鏈上事件決定 |
-| `expiry` | 60 秒（`EXPIRY_CRON_MS`） | 憑證到期處理：`PREPARED` 逾時取消；`LOCKED` 過期釋放圈存；`SETTLED` 但期限過後仍未上鏈者反向沖銷（供應商承擔）；委託憑證回報 0 的額度釋放。「期限已過」與「鏈上沒有紀錄」都以 finality 區塊判定，狀態未知時不動作 |
+| `expiry` | 60 秒（`EXPIRY_CRON_MS`） | 憑證到期處理：`PREPARED` 逾時取消；`LOCKED` 超過結算期限（`settleDeadline`）仍未回報者釋放圈存；`SETTLED` 但期限過後仍未上鏈者反向沖銷（供應商承擔）；委託憑證回報 0 的額度釋放。「期限已過」與「鏈上沒有紀錄」都以 finality 區塊判定，狀態未知時不動作 |
 | `reconciliation` | 10 分鐘（`RECONCILIATION_MS`） | 鏈上、PostgreSQL、Redis 三方對帳：Redis 不符就以 PostgreSQL 重寫；帳本高於鏈上的帳戶寫入 `ReconciliationHold` 並停止簽發與出金；結果寫入 `ReconciliationRun` |
 | `mandateReconciler` | 5 分鐘（`MANDATE_RECONCILER_MS`） | 核對支出委託已用額度（`SpendingMandate.used`）與鏈上 `mandateSpent`，不符則暫停該委託的簽發並告警；偵測到帳本落後鏈時為擁有者開 hold |
 | `reclaim` | 60 秒（`RECLAIM_CRON_MS`） | 回收逾期未使用的出金 proof；只在 finality 區塊時間已過 deadline 且鏈上確認 nonce 未使用時才退回可用餘額 |
@@ -68,7 +89,7 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 明確指定 `WORKERS` 時，列出未啟用功能的 worker 會直接拒絕啟動。
 
 多行程注意：`outbox`、`expiry`、`reclaim`、`reconciliation`、`mandateReconciler` 以資料庫列鎖與唯一 `opKey` 保護，可多行程並行；
-`settlement`、`exitChallenger`、`cctpRelayer` 共用送出者金鑰，同一把金鑰只應由一個行程使用（並行不會重複扣款，但會互搶 nonce）。
+`settlement`、`exitChallenger`、`cctpRelayer`（以及未設定 `GASLESS_RELAYER_KEY` 時的 `gaslessRelayer`）共用送出者金鑰，同一把金鑰只應由一個行程使用（並行不會重複扣款，但會互搶 nonce）。
 `sdk/common/txpool.js`（狀態機）與 `txrunner.js`（執行）是結算代送、Gasless 代送與供應商自行結算共用的重送、加價與放棄規則，見協議規格 §17。
 
 其他不在 `ALL` 內的檔案：`settlementTx.js`（結算交易的資料列與狀態轉移）、`revertTracker.js`（上鏈後執行失敗的批次追蹤，決定可疑憑證與批次大小）、`loop.js`（不重疊、錯誤不終止行程的共用迴圈與 JSON 日誌）。
@@ -79,7 +100,7 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 取回新區塊的 log，每個事件在一筆 PostgreSQL 交易內同時寫入業務效果與 `ProcessedEvent`（永久去重）。
 
 - 監看 Vault、Registry、Dispute、ExitManager，啟用跨鏈時另含 Solver。**只有 Vault 事件改變帳本**；其他合約的事件只更新鏡像表。
-- `IndexerState` 分開記錄 `scannedBlock`（已取回 log）與 `appliedBlock`（其下沒有死信）。無法處理的事件記為死信（`ProcessedEvent.status = DEAD`），不阻擋後續事件，但涉及的帳戶停止簽發與出金，`GET /v1/meta` 與 `GET /v1/health` 不回報 synced。
+- 進度分成兩個值：`IndexerState.scannedBlock`（已取回 log 的最高區塊）與衍生的 `appliedBlock`（其下沒有死信的最高區塊，由 `src/indexer/status.js` 計算）。無法處理的事件記為死信（`ProcessedEvent.status = DEAD`），不阻擋後續事件，但涉及的帳戶停止簽發與出金，`GET /v1/meta` 與 `GET /v1/health` 不回報 synced。
 - 鏈上事實與鏈下帳不符時以鏈上為準入帳並告警，可用餘額因此可能為負，不截斷。
 - 起點必須明確：`DEPLOYMENT_MANIFEST` 的部署區塊，或 `INDEXER_START_BLOCK`；不會自動從最新區塊開始。
 - 進度超過 `INDEXER_STALE_MS` 未更新，或最近一輪有錯誤，視為停滯：簽發與出金停止（`src/indexer/status.js` 的 `indexerHealth` 是唯一判斷）。
@@ -96,7 +117,7 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 
 | model | 用途 |
 |---|---|
-| `Account` | 每個地址一列的餘額彙總：`available`、`locked`、`spentUnposted`、`withdrawPending`、`earnedUnposted`、`bondHeld`、`disputeReserved`、`totalEarned`，帶遞增的 `version`。`available` 允許為負，其餘各桶由資料庫 CHECK 保證非負 |
+| `Account` | 每個地址一列的餘額彙總：`available`、`locked`、`spentUnposted`、`withdrawPending`、`earnedUnposted`、`bondHeld`、`disputeReserved`、`totalEarned`、最後配發的出金 `withdrawNonce`，帶遞增的 `version`。`available` 允許為負，其餘各桶由資料庫 CHECK 保證非負 |
 | `LedgerOp`、`LedgerEntry` | 帳本的操作與雙邊分錄；重組以反向分錄撤銷（`revertOf`） |
 | `MacaroonTicket` | 支付憑證（macaroon）：使用者與供應商、圈存上限、實際用量、鏈下生命週期 `status` 與鏈上結算進度 `onChainStatus`（`NONE／QUEUED／SENDING／POSTED／VOID`）、簽名與附署 |
 | `UsageReportEvidence` | 供應商用量回報的每一份有效簽名，包含被拒絕的衝突回報（雙簽證據） |
@@ -105,7 +126,7 @@ Gateway 由三種行程組成，各自啟動時都會核對部署（RPC 的 `cha
 | `OutboxEvent` | Redis 投影的待處理事件（租約、重試次數） |
 | `ProcessedEvent`、`IndexedBlock`、`IndexerState` | Indexer 的去重紀錄與死信、重組偵測用的區塊 hash、掃描與套用進度 |
 | `Provider` | Registry 事件的鏡像（只由 Indexer 寫入；供應商不經人工建檔） |
-| `User` | 使用者活動紀錄（簽發時 upsert） |
+| `User` | 使用者活動紀錄（簽發與 Indexer 套用事件時建立） |
 | `Dispute`、`ExitRequest` | 爭議與 Exit 的鏈上鏡像（Indexer 維護） |
 | `OnChainTransaction` | Indexer 套用的鏈上事件紀錄，供 `/user/{address}/transactions` 與跨鏈、Gasless 查詢 |
 | `GovernanceEvent` | 治理與設定變更事件的紀錄 |
@@ -141,8 +162,8 @@ Lua 腳本（`src/redis/luaScripts.js`）：
 
 限流（`src/redis/rateLimiter.js`，`src/api/middlewares`）：
 
-- 每路由每 60 秒一個上限（`LIMITS`，未列出者 30）。帶地址的請求同時計入地址桶與 IP 桶（IP 桶上限為路由上限乘 5）。
-- 擁有者自己要用的寫入端點（`auth_prepare`、`auth_macaroon`、`user_withdraw`、`provider_withdraw`、`gasless_submit`、`mandate_write`、`policy_write`）在驗簽之前只計 IP 桶，因為請求中的地址只是宣稱；驗簽之後另以 `verified:{簽名者}` 的桶限流（`assertVerified`；`auth_prepare` 本身不驗簽，只計 IP 桶）。`exact` 的 settle 以驗證後的付款人限流。
+- 每路由每 60 秒一個上限（`LIMITS`，未列出者 30）。路徑上帶地址的列表與餘額讀取（`/user/{address}/*`、`/provider/{address}/balance｜macaroons｜evidence`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限乘 5）；其餘公開讀取端點（`/meta`、`/providers*`、`/settlements*`、`/disputes*`、`/x402/*`、`/crosschain/*`、`/gasless/*`、`/zap/*`、`/mandates*`、`/policies*`）只計 IP 桶，上限不乘 5。
+- 擁有者自己要用的寫入端點（`auth_prepare`、`auth_macaroon`、`user_withdraw`、`provider_withdraw`、`gasless_submit`、`mandate_write`、`policy_write`、`provider_profile_write`）在驗簽之前只計 IP 桶（上限乘 5），因為請求中的地址只是宣稱；驗簽之後另以 `verified:{簽名者}` 的桶限流（`assertVerified`；`auth_prepare` 本身不驗簽，只計 IP 桶）。`exact` 的 settle 以驗證後的付款人限流。
 - 上限可用 `RATE_LIMIT_MULTIPLIER` 整體調整；`AGENT_LOOPBACK_IP_FACTOR` 只對「來源是 loopback 且沒有 `X-Forwarded-For`、`Forwarded`、`CF-Connecting-IP`」的請求放寬 IP 桶（預設 1，即關閉）。
 - Redis 不可用時：GET 放行；寫入端點回 `REDIS_UNAVAILABLE`（HTTP 500、code 50001），不在沒有濫用防護的情況下簽發。
 
@@ -157,7 +178,7 @@ Lua 腳本（`src/redis/luaScripts.js`）：
 |---|---|---|
 | 資料庫 | `DATABASE_URL`、`REDIS_URL` | 所有行程必填 |
 | 服務 | `PORT`、`PUBLIC_URL`、`CORS_ORIGINS`、`TRUST_PROXY`、`RATE_LIMIT_MULTIPLIER`、`AGENT_LOOPBACK_IP_FACTOR` | `CORS_ORIGINS` 為完整 origin 白名單，空表示不允許跨來源；只有設定 `TRUST_PROXY` 才採信 `X-Forwarded-For` |
-| 鏈與部署 | `RPC_URL`、`RPC_URL_FALLBACKS`、`DEPLOYMENT_MANIFEST`、`RPC_BATCH_MAX_COUNT`、`RPC_TIMEOUT_MS`、`RPC_SCAN_COOLDOWN_MS`、`CHAIN_READ_TIMEOUT_MS` | 建議以 manifest（foundry 部署腳本產生）提供 `chainId`、合約地址、部署區塊與 ABI 版本；不用 manifest 時改設 `CHAIN_ID` 與各合約地址，並必須設 `INDEXER_START_BLOCK`。備援端點是可用性的一部分：主要端點額度用盡會讓 Indexer 停住並連帶暫停資金操作。區塊掃描每輪固定用同一個端點，出錯才冷卻並換下一個 |
+| 鏈與部署 | `RPC_URL`、`RPC_URL_FALLBACKS`、`DEPLOYMENT_MANIFEST`、`RPC_BATCH_MAX_COUNT`、`RPC_TIMEOUT_MS`、`RPC_SCAN_COOLDOWN_MS`、`CHAIN_READ_TIMEOUT_MS` | 建議以 manifest（foundry 部署腳本產生）提供 `chainId`、合約地址、部署區塊與 ABI 版本；不用 manifest 時改設 `CHAIN_ID` 與各合約地址，並必須設 `INDEXER_START_BLOCK`。備援端點是可用性的一部分：主要端點額度用盡會讓 Indexer 停住並連帶暫停資金操作。區塊掃描每輪固定用同一個端點，出錯才冷卻並換下一個。鏈上唯讀呼叫逾時（`CHAIN_READ_TIMEOUT_MS`）視為未知並停止資金動作；`/meta` 與 `/health` 的鏈上探測另用較短的 `CHAIN_STATUS_READ_TIMEOUT_MS` |
 | 金鑰 | `WITHDRAW_SIGNER_KEY`、`ATTESTATION_SIGNER_KEY`、`SETTLEMENT_POSTER_KEY` | 出金 proof 簽署者、圈存與結算附署者、付 gas 的送出者（沒有任何鏈上特權）。啟動時檢查與 `SOLVER_KEY`、`GASLESS_RELAYER_KEY`、`GASLESS_SOURCE_RELAYER_KEY` 彼此不得相同。目前以環境變數提供，未接 KMS／HSM |
 | 憑證與結算 | `MACAROON_MAX_TTL`、`MACAROON_DEFAULT_TTL`、`MACAROON_PREPARE_TTL`、`MACAROON_DELEGATED_MAX_TTL`、`REPORT_GRACE_SECONDS`、`PROVIDER_EXPOSURE_MULTIPLIER`、`SETTLEMENT_*` | TTL 上限不得大於鏈上 `MAX_MACAROON_TTL`（啟動時核對）；`REPORT_GRACE_SECONDS` 必須小於鏈上結算寬限期；供應商曝險上限是質押乘倍數（Gateway 風控，不是鏈上保證）；`SETTLEMENT_BATCH_SIZE` 超過單筆交易 gas 或大小上限時拒絕啟動；其餘 `SETTLEMENT_*` 控制批次數、重送、加價與放棄 |
 | 出金 | `WITHDRAW_PROOF_TTL`、`WITHDRAW_MIN_AMOUNT`、`WITHDRAW_RECLAIM_MARGIN`、`WITHDRAW_ALERT_*` | proof 有效期、最小金額、逾期回收的額外等待、出金告警門檻 |
@@ -335,7 +356,7 @@ Gateway 以圈存、Exit 挑戰與曝險上限降低這個情況，但不是鏈�
 | 檔案 | 內容 |
 |---|---|
 | `types.js` | x402 憑證的共用常數、標頭名稱與 EIP-712 型別（須與 `foundry/src/lib/X402Types.sol`、`src/core/eip712.js` 一致） |
-| `credential.js` | 憑證離線驗證、鏈上核對（附署者、已結算、Exit、委託）、用量回報簽名、結算證據包 |
+| `credential.js` | 憑證離線驗證、鏈上核對（附署者、已結算、Exit、委託）、用量回報簽名、結算證據包，以及證據轉成鏈上結算項目（`toSettlementItem`） |
 | `session.js` | `SessionKey`、`Voucher`、`Receipt` 的簽署與驗證（協議規格 §15） |
 | `eip3009.js` | USDC EIP-3009 簽名（`ReceiveWithAuthorization`、`TransferWithAuthorization`） |
 | `e2ee.js` | 最小端對端加密示範：X25519、HKDF-SHA256、AES-256-GCM（協議規格 §16；不屬於核心支付協議，合約與 Gateway 不依賴） |
@@ -382,6 +403,9 @@ npm run test:env:down
 | `DEPLOYMENT_MANIFEST` | 核心合約（Vault、Registry、Dispute、ExitManager、USDC）、`chainId`、部署區塊、`protocolVersion`（必須為 `v3`）、`abiVersion` |
 | `CROSSCHAIN_MANIFEST` | Solver、CCTP 的 MessageTransmitter 與 TokenMessenger、本鏈 domain、來源鏈清單；需與核心 manifest 一致 |
 | `DEPOSIT_ROUTER_MANIFEST`、各來源鏈的 `*_ROUTER_MANIFEST` | DepositRouter 與 SourceRouter；其 Vault、USDC、`chainId` 必須屬於同一個部署，否則拒絕啟動 |
+
+目前的測試網（Base Sepolia，`chainId` 84532）部署在 `foundry/deployments/`：`84532.json`（核心合約）、`84532.crosschain.json`（Solver 與 CCTP）、`84532.deposit-router.json`（DepositRouter 與 Uniswap 位址）、
+`11155111.source-router.json` 與 `421614.source-router.json`（Ethereum Sepolia 與 Arbitrum Sepolia 的 SourceRouter）。`.env.example` 的 `DEPLOYMENT_MANIFEST` 預設指向 `84532.json`；位址與部署區塊以這些檔案為準，舊部署封存在 `archive/`。
 
 `src/core/deployment.js` 確保資料庫帳本與目前部署對應。測試網部署腳本（`scripts/testnet/deploy.js`、`deploy-solver.js`、`deploy-routers.js`、`fund.js`、`preflight.js`、`setup-env.js`）
 透過 foundry 部署並寫出 manifest 與 `.env`；`deploy.js --force` 重新部署前會把舊 manifest 搬到 `deployments/archive/`，重新部署後必須換新的資料庫。

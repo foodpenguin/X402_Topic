@@ -41,8 +41,8 @@ info:
     進度用 `GET /gasless/requests/{relayId}` 查（`relayId` 就是該資源的 `id`；`kind` 為 `MANDATE_REGISTER`／`MANDATE_REVOKE`）。
     委託相關的錯誤回應除數字 `code` 外另帶 `error`（小寫蛇形原因，例如 `mandate_revoked`），客戶端以 `error` 判斷。
 
-    **已停用**（本階段不提供）：以 Vault 的 `ROLE_PAYMENT_GATEWAY` 扣款的 Gas 代付、v2 的 `/settlement/batches`、
-    `/internal/webhook/*`、`/admin/solvers*`、經 Gateway 代理的爭議寫入端點（爭議直接在鏈上操作）。
+    **不提供**：以 Vault 的 `ROLE_PAYMENT_GATEWAY` 扣款的 Gas 代付（該角色不授予任何合約）、經 Gateway 代理的爭議寫入端點
+    （開爭議與提交證據由使用者與供應商直接呼叫合約）。
 
     **信任假設（測試網）**：合約 owner 為單一 EOA、沒有 timelock，可即時升級與變更設定；
     `/meta.governance.timelock = false`。Gateway 失聯時：供應商以保存的證據自行送鏈（`scripts/provider-settle.js`），
@@ -76,6 +76,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Meta" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /auth/macaroon/prepare:
     post:
@@ -130,13 +131,14 @@ paths:
         依序檢查（失敗時回應帶 `error`）：
         1. 開 PG 交易之前，以 **latest** 區塊（`CHAIN_STATUS_READ_TIMEOUT_MS`）讀鏈上撤銷狀態：讀取失敗 → 503 `mandate_status_unavailable`；已撤銷 → 409 `mandate_revoked`。
            這是只會拒絕的讀取，屬於「Indexer 使用 safe 區塊」之外的例外；同一份簽名的重送（已是 LOCKED）不重新檢查。
-        2. 既有檢查（帳戶可操作、無進行中的 Exit、供應商曝險、餘額）；委託列的 `pausedReason` 不為空，或有未解除的 `MANDATE_LEDGER_BEHIND` 對帳 hold → 409 `mandate_paused`。
+        2. 帳戶可操作、無進行中的 Exit（與擁有者自己簽的憑證相同）；委託列的 `pausedReason` 不為空，或有未解除的 `MANDATE_LEDGER_BEHIND` 對帳 hold → 409 `mandate_paused`。
         3. 鎖順序：憑證列 → 帳戶列 → `SpendingMandate` 列（FOR UPDATE）→ 供應商 advisory lock。
         4. 時間與上限：現在早於 `validAfter` → 409 `mandate_not_yet_valid`；委託已到期、`expiresAt` 不在 `(validAfter, 委託 expiresAt + MAX_MACAROON_TTL]`、
            `maxCap > maxPerLock` → 400 `mandate_invalid`（`reason`：`mandate_expired`｜`time_bound`｜`cap_per_lock`）。
         5. 額度：`used + open + maxCap ≤ totalCap`，否則 403 `mandate_quota_exceeded`（`remaining` 可為負值，不截斷）。
         6. 政策：沒有現行政策 → 403 `policy_missing`；供應商不在允許清單（空 = 全部不允許，即緊急停用）→ 403 `provider_not_allowed`；
            最近 60 分鐘這份委託已簽發的張數或對該供應商的張數達上限 → 429 `policy_rate_limited`（`scope`：`mandate`｜`provider`）。
+           通過以上檢查後才檢查可動用餘額與供應商曝險（與擁有者自己簽的憑證相同）。
         委託憑證的 TTL 上限為 `MACAROON_DELEGATED_MAX_TTL`（預設 900 秒；`prepare` 省略 `ttlSeconds` 時的預設仍是 600 秒），超過回 400（40001）。成功時回應多 `delegated: true`、`signer`（委派金鑰）、`mandateHash`；
         憑證記錄 `mandateHash`／`signerAddress`，稽核紀錄標記委派簽發。`/x402/settle` 不簽發委託憑證（未經 prepare 的委派簽名一律拒絕）。
       requestBody:
@@ -226,7 +228,7 @@ paths:
     get:
       tags: [settlement]
       summary: 單筆憑證的結算證據與全部收到的用量回報（含被拒絕的衝突回報）
-      description: 需 `AuthQuery{account, macaroonId = 路徑上的 id, timestamp}` 簽名；簽署者必須是該憑證的使用者或供應商。
+      description: 需 `AuthQuery{account, macaroonId = 路徑上的 id, timestamp}` 簽名；簽署者必須是該憑證的使用者或供應商。限流只以來源 IP 為鍵。
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, description: UUID 或 bytes32 }
         - { $ref: "#/components/parameters/AuthAccount" }
@@ -257,15 +259,18 @@ paths:
         "403": { description: 不是該憑證的當事人 }
         "404": { description: 憑證不存在 }
         "409": { description: 舊部署憑證（40908） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /provider/{address}/evidence:
     get:
       tags: [settlement]
       summary: 供應商整批匯出自己的結算證據
       description: |
-        需 `AuthQuery{account = address, macaroonId = "*", timestamp}` 簽名。
+        需 `AuthQuery{account = address, macaroonId = "*", timestamp}` 簽名；簽署者必須是路徑上的供應商。
+        範圍：本鏈、狀態為 `LOCKED` 或 `SETTLED` 的憑證（舊部署遺留的憑證不含），依 (createdAt, macaroonId) 由舊到新。
         帶 `cursor`（第一頁為空字串）時以 (createdAt, macaroonId) 的游標分頁，回應帶 `nextCursor`；
         匯出期間有憑證新增或狀態改變時不漏不重。不帶 `cursor` 時以頁碼分頁（相容舊版）。每頁最多 200 筆。
+        限流（每分鐘 60 次）在驗證簽名之前以路徑上的地址與來源 IP 為鍵，簽名無效的請求也計入。
       parameters:
         - { $ref: "#/components/parameters/AddressPath" }
         - { $ref: "#/components/parameters/AuthAccount" }
@@ -306,6 +311,7 @@ paths:
         "400": { description: 位址無效（40010）、未知的 onChainStatus、無效的 cursor 或 `since` 不是 Unix 秒（40001） }
         "401": { description: 缺少或無效的 AuthQuery 簽名 }
         "403": { description: 簽署者不是該供應商 }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /user/{address}/balance:
     get:
@@ -346,10 +352,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WithdrawProof" }
-        "400": { description: 缺少必填欄位或 `relay` 不是布林值（40001）、簽名無效或時間戳與伺服器時間相差超過 300 秒（40013）、金額無效（40011）、低於最低出金額（40044）、代送出金的時間戳晚於伺服器時間 + 240 秒（40052；回應帶 maxFutureSeconds、serverTime） }
+        "400": { description: 位址無效（40010）、缺少必填欄位或 `relay` 不是布林值（40001）、簽名無效或時間戳與伺服器時間相差超過 300 秒（40013）、金額無效（40011）、低於最低出金額（40044）、代送出金的時間戳晚於伺服器時間 + 240 秒（40052；回應帶 maxFutureSeconds、serverTime） }
         "402": { description: 可動用餘額不足（40012）或超過鏈上可動用額（40047） }
         "409": { description: 簽名請求已使用（40018）、帳戶為負餘額待對帳（40048）、Exit 進行中（40049）、鏈上 nonce 超前（40902）、對帳發現帳本高於鏈上或無法讀取鏈上餘額（40909） }
-        "429": { description: 限流（42901）或今日免費代送次數已用完（42902，僅 relay=true） }
+        "429": { description: 限流（42901）；今日免費代送次數（該帳戶或全體）已用完（42902，僅 relay=true） }
         "501": { description: FEATURE_DISABLED（50003）：要求代送但此部署未啟用 }
         "503": { description: 鏈上狀態不可用（50301）或 Indexer 缺口／停滯（50302） }
 
@@ -372,6 +378,8 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+        "400": { description: 位址無效（40010）或未知的 status（40001） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /user/{address}/transactions:
     get:
@@ -391,6 +399,8 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/ChainTx" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+        "400": { description: 位址無效（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /user/{address}/exit:
     get:
@@ -422,6 +432,8 @@ paths:
                         claimableAt: { type: integer }
                         status: { type: string, enum: [ACTIVE, FINALIZED, CANCELLED] }
                         payout: { type: string, nullable: true }
+        "400": { description: 位址無效（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /providers:
     get:
@@ -434,6 +446,7 @@ paths:
         商家資料是供應商自己填寫的不可信文字，只可當成純文字顯示；`refPrice` 只是參考，實際收費以供應商的 402 回應為準。
         `q`：依商家名稱做不分大小寫的子字串搜尋（沒有商家資料的供應商不會被搜到；大小寫折疊依資料庫的 `lower()`，非 ASCII 的大小寫可能不折疊）。
         前後空白會被修剪；空白視為沒有 `q`；超過 60 個字元、含控制字元或重複給多個 `q` 回 400（40001）。
+        限流只以來源 IP 為鍵。
       parameters:
         - { $ref: "#/components/parameters/Page" }
         - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 24 } }
@@ -449,6 +462,7 @@ paths:
                   data: { type: array, items: { $ref: "#/components/schemas/Provider" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
         "400": { description: q 不合法（40001） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /providers/{address}:
     get:
@@ -458,6 +472,7 @@ paths:
         `profile` 是現行的商家資料並附上供應商的簽名（`signature`），第三方可用規格 §6.5 的 typed data 自行驗證 Gateway 沒有竄改；
         沒有商家資料時 `profile` 為 `null`、`profileStatus` 為 `missing`。
         這個端點要等 Indexer 鏡像到該供應商才有（未鏡像回 404）；只要商家資料，請改讀 `GET /providers/{address}/profile`。
+        限流只以來源 IP 為鍵（與 `GET /providers/{address}/profile` 共用同一個桶）。
       parameters: [{ $ref: "#/components/parameters/AddressPath" }]
       responses:
         "200":
@@ -473,7 +488,9 @@ paths:
                       totalEarned: { $ref: "#/components/schemas/Amount" }
                       activeDisputeCount: { type: integer }
                       openapiSpec: { nullable: true, description: 本階段恆為 null }
+        "400": { description: 位址無效（40010） }
         "404": { description: 未在本鏈註冊（40402） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /providers/{address}/profile:
     get:
@@ -558,6 +575,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderBalance" }
+        "400": { description: 位址無效（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /provider/{address}/withdraw:
     post:
@@ -602,6 +621,8 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Ticket" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+        "400": { description: 位址無效（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /settlements/{id}:
     get:
@@ -641,6 +662,7 @@ paths:
                       bondForFullAmount: { allOf: [{ $ref: "#/components/schemas/Amount" }], description: "以 maxDisputableAmount 爭議時的保證金：max(0.1 USDC, maxDisputableAmount / 10)" }
         "404": { description: 憑證不存在或尚未簽發（40401） }
         "409": { description: 舊部署憑證（40908） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /settlement/txs:
     get:
@@ -671,6 +693,7 @@ paths:
                         sentAt: { type: integer, nullable: true }
                         minedAt: { type: integer, nullable: true }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /disputes:
     get:
@@ -693,6 +716,7 @@ paths:
                   data: { type: array, items: { $ref: "#/components/schemas/Dispute" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
         "400": { description: 位址無效（40010）或未知的 status（40001） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /disputes/{id}:
     get:
@@ -720,6 +744,7 @@ paths:
                             evidenceHash: { type: string }
                             createdAt: { type: string, format: date-time }
         "404": { description: 不存在（40401，訊息為 Dispute not found；格式不是 UUID 或 bytes32 的 id 也回 404） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /x402/supported:
     get:
@@ -740,6 +765,7 @@ paths:
                   kinds: { type: array, items: { type: object } }
                   extensions: { type: array, items: { type: object } }
                   signers: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/Address" } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /x402/verify:
     post:
@@ -786,7 +812,8 @@ paths:
                   delegated: { type: boolean, description: "只有委託憑證，為 true" }
                   extra:
                     type: object
-                    description: settle402-batch 已簽發的憑證：`{ commitmentId }`（憑證 UUID；委託憑證另有 `mandateHash`）。2026-11-19 以前在頂層
+                    description: settle402-batch 已簽發的憑證：`{ commitmentId }`（憑證 UUID；委託憑證另有 `mandateHash`）
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /x402/settle:
     post:
@@ -826,6 +853,7 @@ paths:
                   extensions:
                     type: object
                     description: settle402-batch：`{ commitmentId, lockedAmount, gatewayAttestation, paymentPayload, settleDeadline }`
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /crosschain/config:
     get:
@@ -841,6 +869,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CrossChainConfig" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /crosschain/quote:
     get:
@@ -863,6 +892,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CrossChainQuote" }
         "400": { description: "多條來源鏈時未指定 sourceChainId（40056 SOURCE_CHAIN_REQUIRED）、不是已設定的來源鏈（40055 UNKNOWN_SOURCE_CHAIN）；金額或參數無效（40011、40001）" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "501": { description: FEATURE_DISABLED（50003）：此部署未啟用跨鏈 }
         "503": { description: CHAIN_UNAVAILABLE（50301）：費率暫時無法讀取 }
 
@@ -913,6 +943,7 @@ paths:
               schema: { $ref: "#/components/schemas/CrossChainDeposit" }
         "400": { description: id 不是 UUID（40001） }
         "404": { description: DEPOSIT_NOT_FOUND（40404） }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "501": { description: FEATURE_DISABLED（50003）：此部署未啟用跨鏈 }
 
   /user/{address}/crosschain/deposits:
@@ -933,6 +964,8 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/CrossChainDeposit" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+        "400": { description: 位址無效（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "501": { description: FEATURE_DISABLED（50003）：此部署未啟用跨鏈 }
 
   /gasless/config:
@@ -949,6 +982,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GaslessConfig" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /gasless/deposit:
     post:
@@ -1025,6 +1059,7 @@ paths:
               schema: { $ref: "#/components/schemas/RelayRequest" }
         "400": { description: id 不是 UUID（40001） }
         "404": { description: RELAY_NOT_FOUND（40405） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /user/{address}/gasless/requests:
     get:
@@ -1044,6 +1079,8 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/RelayRequest" } }
                   pagination: { $ref: "#/components/schemas/Pagination" }
+        "400": { description: 位址無效（40010） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /mandates:
     get:
@@ -1147,6 +1184,7 @@ paths:
               schema: { $ref: "#/components/schemas/MandateDetail" }
         "400": { description: mandateHash 格式錯誤（40001） }
         "404": { description: "not_found（40406）：Indexer 還沒有這份委託的紀錄" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /policies:
     post:
@@ -1200,6 +1238,7 @@ paths:
               schema: { $ref: "#/components/schemas/PolicyView" }
         "400": { description: mandateHash 或 version 格式錯誤（40001） }
         "404": { description: not_found（40407）：沒有政策（或沒有該版本） }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /zap/config:
     get:
@@ -1215,6 +1254,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ZapConfig" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /zap/quote:
     get:
@@ -1238,6 +1278,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ZapQuote" }
         "400": { description: 沒有可用的路徑（40054）、金額無效（40011）、位址無效（40010）、不支援的鏈（40016）、未知的來源鏈（40055）、參數格式（40001） }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "501": { description: FEATURE_DISABLED（50003）：該鏈未部署 Zap 或沒有設定 Quoter }
         "503": { description: CHAIN_UNAVAILABLE（50301）；SOURCE_CHAIN_UNAVAILABLE（50303）：該來源鏈或其 SourceRouter 未通過核對 }
 
@@ -1245,7 +1286,7 @@ paths:
     get:
       tags: [system]
       summary: 健康檢查
-      description: PostgreSQL 不可用為 unhealthy（503）；其餘元件不可用或 Indexer 非 synced 為 degraded。
+      description: PostgreSQL 不可用為 unhealthy（503）；其餘元件不可用或 Indexer 非 synced 為 degraded。沒有驗證也沒有限流。
       responses:
         "200":
           description: healthy 或 degraded
@@ -1350,8 +1391,8 @@ components:
       name: X-Admin-Api-Key
   parameters:
     AddressPath: { name: address, in: path, required: true, schema: { $ref: "#/components/schemas/Address" } }
-    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
-    PageSize: { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }, description: 非數字視為 1；超出範圍取邊界值，不回錯誤 }
+    PageSize: { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 }, description: 非數字視為預設值；超出範圍取邊界值，不回錯誤 }
     AuthAccount: { name: X-Auth-Account, in: header, required: true, schema: { $ref: "#/components/schemas/Address" } }
     AuthTimestamp: { name: X-Auth-Timestamp, in: header, required: true, schema: { type: integer }, description: Unix 秒；與伺服器時間相差不得超過 300 秒 }
     AuthSignature: { name: X-Auth-Signature, in: header, required: true, schema: { $ref: "#/components/schemas/Signature" } }
@@ -1362,7 +1403,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: 限流（42901）。標頭 `Retry-After` 為秒數。同一路由同時以地址與來源 IP（地址上限的 5 倍）限流（有地址的讀取端點）；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）驗簽前只以來源 IP 限流，驗簽後另以簽名者本人限流。Redis 不可用時讀取端點放行，寫入端點回 500（50001）
+      description: 限流（42901）。標頭 `Retry-After` 為秒數；`X-RateLimit-Limit`、`X-RateLimit-Remaining` 為該請求適用的桶。路徑上帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*`、`/provider/{address}/balance｜macaroons｜evidence`）同時以該地址與來源 IP（地址上限的 5 倍）限流；其餘公開讀取端點只以來源 IP 限流；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）驗簽前只以來源 IP（上限為 5 倍）限流，驗簽後另以簽名者本人限流。各路由的上限見 `src/redis/rateLimiter.js`（`RATE_LIMIT_MULTIPLIER` 可整體調整）。Redis 不可用時讀取端點放行，寫入端點回 500（50001）
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1376,13 +1417,13 @@ components:
     Error:
       type: object
       description: |
-        所有業務錯誤的形狀。部分錯誤另帶附加欄位（例如 `error`、`reason`、`expected`、`retryAfter`、`minFee`），依各端點說明。
+        所有業務錯誤的形狀。部分錯誤另帶附加欄位（例如 `error`、`reason`、`path`、`expected`、`retryAfter`、`minFee`、`sourceChainIds`），依各端點說明。
         請求本文超過 512 KB 回 413（`code: 41300`）；不存在的路徑回 404（`code: 40400`）；未預期的錯誤回 500（`code: 50000`）。
       properties:
         code: { type: integer }
         message: { type: string }
         requestId: { type: string }
-        error: { type: string, description: 只有支出委託與代理政策的錯誤：小寫蛇形原因，例如 mandate_revoked }
+        error: { type: string, description: 支出委託、代理政策與供應商商家資料的錯誤另帶：小寫蛇形原因，例如 mandate_revoked、invalid_profile }
     Health:
       type: object
       properties:
@@ -1459,7 +1500,7 @@ components:
         lockAttestation: { $ref: "#/components/schemas/Signature" }
         report: { type: object, nullable: true }
         providerSignature: { type: string, nullable: true }
-        settlementAttestation: { type: string, nullable: true, description: 階段一（到期後 2 小時內）上鏈需要；之後不需要 }
+        settlementAttestation: { type: string, nullable: true, description: 到期後 `settlementGrace` 秒內（階段一）上鏈需要；之後不需要 }
     ReportResult:
       type: object
       properties:
@@ -1537,7 +1578,7 @@ components:
         updatedAt: { type: string, nullable: true }
     ProviderProfileSubmit:
       type: object
-      description: 型別欄位加 `signature`；沒有列出的欄位一律拒絕
+      description: 型別欄位加 `signature`；沒有列出的欄位一律拒絕。`version`、`issuedAt` 也接受不含前導 0 的十進位字串；`refPrice` 只接受字串
       required: [provider, name, description, refPrice, version, issuedAt, signature]
       properties:
         provider: { $ref: "#/components/schemas/Address" }
@@ -1615,8 +1656,8 @@ components:
         id: { type: string }
         txHash: { type: string, nullable: true }
         chainId: { type: integer }
-        type: { type: string }
-        status: { type: string }
+        type: { type: string, description: "DEPOSIT、SETTLEMENT_ITEM、USER_WITHDRAW、PROVIDER_WITHDRAW、EXIT（舊部署的資料另可能有 SOLVER_FUNDED、SETTLEMENT_POSTED、GAS_DEDUCTED）" }
+        status: { type: string, description: "Indexer 只寫入已達 finality 的事件，目前恆為 SUCCESS" }
         userAddress: { type: string, nullable: true }
         providerAddress: { type: string, nullable: true }
         grossAmount: { $ref: "#/components/schemas/Amount" }
@@ -1676,7 +1717,7 @@ components:
           type: object
           properties:
             deployBlock: { type: integer, nullable: true }
-            contracts: { type: object, additionalProperties: { $ref: "#/components/schemas/Address" } }
+            contracts: { type: object, additionalProperties: { $ref: "#/components/schemas/Address" }, description: "vault、registry、dispute、exitManager、usdc" }
         usdcDecimals: { type: integer }
         params:
           type: object
@@ -1866,7 +1907,7 @@ components:
             blockNumber: { type: integer }
             timestamp: { type: integer, nullable: true }
             confirmations: { type: integer, nullable: true }
-            requiredConfirmations: { type: integer }
+            requiredConfirmations: { type: integer, nullable: true, description: 該來源鏈已從設定移除時為 null }
         fronting:
           type: object
           properties:

@@ -42,7 +42,7 @@
 | `AUTH_CODE_TTL_SECONDS` | | 300 | 授權碼 |
 | `ACCESS_TOKEN_TTL_SECONDS` | | 3600 | |
 | `REFRESH_TOKEN_TTL_SECONDS` | | 2592000（30 天） | |
-| `MAX_CLIENTS` | | 10000 | 動態註冊的客戶端總數上限。額滿時先回收「從沒兌換過、註冊超過 1 小時」的客戶端，還是滿才拒絕 |
+| `MAX_CLIENTS` | | 10000 | 動態註冊的客戶端總數上限。額滿時先回收「從沒兌換過、註冊超過 1 小時（`UNUSED_CLIENT_TTL_SECONDS` 較短時以它為準）」的客戶端，還是滿才拒絕 |
 | `UNUSED_CLIENT_TTL_SECONDS` | | 86400 | 註冊後從沒成功兌換過授權碼的客戶端，超過這個秒數由 `cleanup()` 清掉（最小 600） |
 | `RATE_LIMIT_REGISTER_MAX`、`_AUTHORIZE_MAX`、`_TOKEN_MAX`、`_REVOKE_MAX`、`_SIWE_MAX` | | 60／120／300／120／60 | 每個視窗每個 IP 的上限。視窗：register 與 authorize 與 siwe 10 分鐘，token 與 revoke 1 分鐘；IPv6 以 /64 計 |
 | `RATE_LIMIT_APPROVALS_MAX` | | 240 | 主控台待簽請求、委託、白名單 API：每個擁有者每分鐘的呼叫數 |
@@ -129,11 +129,11 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 | 端點 | 說明 |
 |---|---|
 | `GET /console/siwe/nonce` | 發單次使用的 nonce，並回傳要簽的 `domain`、`uri`、`chainId`、`version`，以及伺服器時間 `serverTime`（ISO 8601，UTC，毫秒）。主控台以 `serverTime` 組 Issued At，不用瀏覽器的時鐘 |
-| `POST /console/siwe/verify` | 驗證 EIP-4361 訊息與簽名（`{ message, signature }`），成功回傳 Bearer 權杖 |
-| `GET /console/me`、`POST /console/logout` | 目前的登入身分、登出 |
-| `GET /console/oauth/request/:id` | 讀取待同意的授權請求（客戶端名稱標示不可信） |
+| `POST /console/siwe/verify` | 驗證 EIP-4361 訊息與簽名（`{ message, signature }`），成功回傳 `{ token, tokenType: "Bearer", expiresAt, address }`。訊息格式錯誤 400 `invalid_message`，其餘驗證失敗 401（錯誤代碼見 `src/siwe/service.js`） |
+| `GET /console/me`、`POST /console/logout` | 目前的登入身分 `{ address, expiresAt }`、登出 |
+| `GET /console/oauth/request/:id` | 讀取待同意的授權請求：`{ requestId, client: { id, name, nameTrusted: false, redirectHost, createdAt }, redirectUri, resource, expiresAt }`（客戶端名稱不可信）；不存在、已使用或已過期 404 |
 | `POST /console/oauth/consent` | `{ request_id, approve, autonomous? }`；回傳 `{ redirect_url, approved }`，主控台讓瀏覽器前往該網址（含 `code` 或 `error`，`state` 原樣帶回）。`autonomous`（boolean，預設 false）：同意時一併決定這個客戶端是否可以在委託額度內自主付款（只有 `approve: true` 時記錄；不是 boolean → 400） |
-| `GET /console/clients` | 這個擁有者授權過的客戶端，依 redirect 主機與建立時間辨識；每項另有 `autonomous: boolean` |
+| `GET /console/clients` | 這個擁有者授權過的客戶端，新的在前：`{ clients: [{ id, name, nameTrusted: false, redirectHost, createdAt, lastUsedAt, firstAuthorizedAt, lastAuthorizedAt, activeAuthorizations, status（active｜expired｜revoked）, autonomous }] }`；以 `redirectHost` 與建立時間辨識客戶端，名稱不可信 |
 | `POST /console/clients/:id/revoke` | 撤銷這個擁有者在該客戶端的全部權杖（自主旗標一併清掉） |
 | `POST /console/clients/:id/autonomous` | `{ enabled: boolean }` → 200 `{ ok: true, autonomous }`；非 boolean 400；擁有者沒有授權過這個客戶端（或它已被撤銷而要開啟）404 `not_found`。立即生效（付款流程每次都讀旗標）；沒有付款層的應用回 501 |
 | `POST /console/mandates/prepare` | `{ maxPerLock, totalCap, validAfter, expiresAt, registerBy }`（金額十進位字串、時間 Unix 秒）。擁有者來自工作階段。產生新的委派金鑰（每次新的、永不重用）與隨機 `salt`、算 `mandateHash`、以委派金鑰簽 `DelegateAcceptance`，金鑰以擁有者的資料金鑰信封加密存放。**201** `{ mandate, mandateHash, delegateSignature }`。驗證失敗 400 `invalid_mandate`；同一擁有者已有 3 份 PREPARED（未登記、未過 `registerBy`）409 `too_many_prepared`。前端必須自己重算 `mandateHash`、核對 `mandate.owner` 是已連線的錢包、驗證 `delegateSignature` 還原成 `mandate.delegate`，才請錢包簽名；**絕不簽服務給的 typed data** |
@@ -143,7 +143,7 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 | `POST /console/allowlist` | `{ kind: "address" \| "url", value, label? }`；位址存成 EIP-55 校驗和（混合大小寫須通過校驗），網址只存 `URL.host`（小寫、punycode、非預設埠才帶埠，拒絕帳密與非 http(s)）；`label` 最多 32 字元。新增回 201 `{ entry, created: true }`，已存在則更新暱稱回 200；每人最多 200 筆（409 `allowlist_full`）；輸入不合法 400 `invalid_request` |
 | `POST /console/allowlist/:id/delete` | 刪除一筆（CORS 只開 GET／POST，所以用 POST）：200 `{ ok: true, removed: true }`；不存在或是別人的 404 `not_found` |
 | `GET /console/push/vapid-public-key` | 瀏覽器訂閱時的 `applicationServerKey`：`{ publicKey }` |
-| `POST /console/push/subscribe` | `{ endpoint, keys: { p256dh, auth } }`（即 `PushSubscription.toJSON()`）→ `{ ok: true, created }`。端點須在推播服務主機白名單內；訂閱綁在 Bearer 的擁有者，有數量上限與寫入限流 |
+| `POST /console/push/subscribe` | `{ endpoint, keys: { p256dh, auth } }`（即 `PushSubscription.toJSON()`）→ `{ ok: true, created }`。端點須在推播服務主機白名單內；訂閱綁在 Bearer 的擁有者，有數量上限（超過 409 `subscription_limit`）與寫入限流；新增回 201、已存在回 200 |
 | `POST /console/push/unsubscribe` | `{ endpoint }` → `{ ok: true, removed }`，只能刪自己的 |
 
 待簽請求與憑證相關的主控台 API 見「付款層」一節。
@@ -211,7 +211,7 @@ redirect_uri 白名單（DCR 時檢查，授權時 SDK 再比對）：`https://c
 | `POST .../:id/exact/typed-data` | `{ deviceId }` | exact：重新探測 402，回傳 `{ request, typedData: { domain, types, primaryType, message }, payTo, amount, validBefore }`（DEVICE_LOCKED → PREPARED，`validBefore` 約 5 分鐘）。條件（收款人或金額）與請求不同 → 409 `requirements_changed`（請求已更新成新的，要擁有者確認後再取一次）。冪等：未過期時回同一份（同一個 nonce） |
 | `POST .../:id/exact/submit` | `{ deviceId, authorization, signature }` | **202**。`authorization` 必須就是發出去的那一份（nonce 綁定，否則 422 `authorization_mismatch`，仍可重簽）；其餘由 SDK 的 `submitExact` 逐項核對（簽名者、收款人、金額、期限），不符 → 請求 FAILED、不送出。背景送出，結果含交易雜湊 |
 | `POST .../:id/reject` | `{}` | 任何時候（EXECUTING 除外）→ REJECTED，原文與暫存金鑰清掉。已簽發的憑證仍鎖定到期限（回應 `warning`） |
-| `GET /console/credentials` | | `{ credentials: [...] }` 這個擁有者的全部憑證（會話）摘要；每項另有 `delegated: boolean`、`mandateHash: string｜null`、`signer: string｜null`（委派金鑰地址，EIP-55） |
+| `GET /console/credentials` | | `{ credentials: [...] }` 這個擁有者最近 100 張憑證（會話）的摘要，欄位同 `list_sessions` 的項目（`macaroon_id`、`state`、`provider`、`spent`…），另有 `key_destroyed_at`、`deactivated_at`、`delegated: boolean`、`mandateHash: string｜null`、`signer: string｜null`（委派金鑰地址，EIP-55） |
 | `GET /console/credentials/:macaroonId/evidence` | UUID 或雜湊 | 一張憑證的證據包（見下方「證據」） |
 
 **`view`（請求檢視）**：`{ id, kind（settle402｜exact）, status, clientId, provider, payTo, endpointUrl, endpointHost, method, path, pricePerCall, suggestedCap, strict, reason, reasonTrusted: false, createdAt, expiresAt, secondsLeft, lock: { deviceId, expiresAt, expired, heldByThisDevice }, macaroonId, macaroonIdHash, previousMacaroonIds, sessionKeyAddress, exact, failure: { code, reason }, result（結果摘要：http_status、ok、transaction…，不含內容）, resultAvailable, completedAt }`。`reason`、`endpointUrl` 是不可信的外部文字，只能當資料顯示。
@@ -363,20 +363,13 @@ PAY_BACKEND=prisma AGENT_TEST_DATABASE_URL=... node --test --test-concurrency=1 
 
 ### 本機端對端（手動執行）
 
-兩支腳本把真實元件（anvil、已部署的合約、Gateway、本服務、MCP client、供應商）串在一起，只連本機（鏈 31337、loopback 埠），不碰測試網。`local-e2e.mjs` 不會被 `npm test` 撿到；`e2e-mandate.test.js` 符合 `test/*.test.js`，但沒設 `MANDATE_E2E=1` 就整組跳過。前提：`anvil`、`forge` 在 PATH 上；`Backend`、`Backend/agent-service`、`frontend` 都已 `npm install`；`cd Backend && npm run test:env:up` 啟動測試用 PostgreSQL／Redis。
-
-- `test/e2e/local-e2e.mjs`：代管代理付款。MCP client 走 SDK 的 OAuth（探索、DCR、PKCE）扮演 Claude，前端的真實核准邏輯（`libs/agent-approval-flow.ts` 等）與 anvil 公開的測試金鑰扮演擁有者的錢包；情境含 settle402 非嚴格與嚴格、exact、證據包（前後端各自重算 `bundleHash`）、拒絕、撤銷 OAuth 客戶端。從 repo 根目錄執行：
-
-  ```
-  node --experimental-strip-types --import ./frontend/libs/__tests__/register.mjs Backend/agent-service/test/e2e/local-e2e.mjs
-  ```
-
-  結束碼 0 代表全部情境通過；結束時停止 anvil、關閉伺服器、刪除自己建立的資料庫。與 `main()` 不同之處：`providerFetch` 以同一個 `createSafeFetch` 加上它既有的 `testOnlyAllow`／`allowedPorts` 連到 loopback 的供應商；沒有 signal handler 與定期維護工作；前端的 React hook 沒有執行（只是把同樣的 deps 接到 React）。
-- `test/e2e-mandate.test.js`：支出委託與自主付款，對真實 Gateway（不是假 Gateway）。預設跳過，執行：
+- `test/e2e-mandate.test.js`：支出委託與自主付款，把真實元件（anvil、已部署的合約、Gateway、本服務、MCP client、供應商）串在一起，只連本機（鏈 31337、loopback 埠），不碰測試網。它符合 `test/*.test.js`，但沒設 `MANDATE_E2E=1` 就整組跳過。前提：`anvil`、`forge` 在 PATH 上；`Backend` 與 `Backend/agent-service` 都已 `npm install`；`cd Backend && npm run test:env:up` 啟動測試用 PostgreSQL／Redis。執行：
 
   ```
   cd Backend/agent-service && MANDATE_E2E=1 node --test --test-concurrency=1 test/e2e-mandate.test.js
   ```
+
+- `test/e2e/local-e2e.mjs`（代管代理付款的本機端對端）目前**無法執行**：它載入已刪除的 `frontend/libs/agent-local-lists.ts`，在腳本前段就會失敗。它不屬於 `npm test`，也沒有其他測試依賴它；修復前，請以上面的 `pay-*.test.js` 與 `e2e-mandate.test.js` 取得同類的覆蓋。
 
 ## 已知限制
 

@@ -17,7 +17,7 @@ AI 代理可以用無頭代理 SDK 付款，或透過代管的 Claude 代理服�
 - 目標鏈限定 L2。目前的測試網是 Base Sepolia（`chainId=84532`），位址與部署區塊見 `foundry/deployments/84532.json`。
 - 跨鏈入金的來源鏈是 Ethereum Sepolia 與 Arbitrum Sepolia（Circle CCTP V2）。
 - 合約變更以重新部署處理。程式中的合約若比 manifest 記錄的部署新，要重新部署後才會生效。目前測試網的核心部署區塊是 66977712，前次部署的 manifest 封存在 `foundry/deployments/archive/`。
-- 可升級合約的 owner 是單一 EOA，沒有 timelock。
+- 可升級合約（Vault、Registry、Dispute、ExitManager、Solver）的 owner 是同一個 EOA，沒有 timelock 或多簽。
 
 細節見 [foundry/README.md](foundry/README.md)。
 
@@ -26,7 +26,7 @@ AI 代理可以用無頭代理 SDK 付款，或透過代管的 Claude 代理服�
 | 目錄 | 內容 | 核心文件 |
 |---|---|---|
 | `foundry/` | Solidity 合約：Vault、Registry、Dispute、ExitManager、Solver、DepositRouter、SourceRouter | [foundry/README.md](foundry/README.md) |
-| `Backend/` | Gateway API、Indexer、背景 workers；`sdk/` 供應商與代理端參考實作；`agent-service/` 代管的 Claude 代理服務；`experiments/` 評估實驗 | [Backend/README.md](Backend/README.md) |
+| `Backend/` | Gateway API、Indexer、背景 workers；`sdk/` 供應商與代理端參考實作；`examples/` 示範程式；`agent-service/` 代管的 Claude 代理服務；`experiments/` 評估實驗；`interop/` 與官方 x402 SDK 的互通驗證 | [Backend/README.md](Backend/README.md) |
 | `frontend/` | Next.js 前端，包含官網與主控台 | [frontend/README.md](frontend/README.md) |
 | `ops/windows/` | 測試網服務在 Windows 上常駐的安裝與維運腳本 | [ops/windows/README.md](ops/windows/README.md) |
 
@@ -35,7 +35,7 @@ Gateway 的 HTTP 介面見 [Gateway_interface.yaml](Backend/docs/Gateway_interfa
 
 ## 快速開始
 
-clone 時要帶 `--recurse-submodules`。OpenZeppelin 以 git submodule 收錄，已經 clone 的話，執行 `git submodule update --init --recursive`。
+clone 時要帶 `--recurse-submodules`。OpenZeppelin 以 git submodule 收錄，已經 clone 的話，執行 `git submodule update --init --recursive`。後端與代理服務需要 Node.js 22 以上，合約需要 [Foundry](https://book.getfoundry.sh/)。
 
 | 範圍 | 指令 |
 |---|---|
