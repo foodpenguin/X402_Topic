@@ -16,8 +16,8 @@ AI 代理可以用無頭代理 SDK 付款，或透過代管的 Claude 代理服�
 
 - 目標鏈限定 L2。目前的測試網是 Base Sepolia（`chainId=84532`），位址與部署區塊見 `foundry/deployments/84532.json`。
 - 跨鏈入金的來源鏈是 Ethereum Sepolia 與 Arbitrum Sepolia（Circle CCTP V2）。
-- 合約變更以重新部署處理。程式中的合約若比 manifest 記錄的部署新，要重新部署後才會生效。
-- 可升級合約的 owner 是單一 EOA，沒有 timelock，也未經第三方審計。
+- 合約變更以重新部署處理。程式中的合約若比 manifest 記錄的部署新，要重新部署後才會生效。目前測試網的核心部署區塊是 66977712，前次部署的 manifest 封存在 `foundry/deployments/archive/`。
+- 可升級合約的 owner 是單一 EOA，沒有 timelock。
 
 細節見 [foundry/README.md](foundry/README.md)。
 

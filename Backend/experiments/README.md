@@ -26,14 +26,14 @@
 ```bash
 cd Backend
 npm run test:env:up
-node experiments/exp1-latency.js           # 逐筆鏈上支付要等出塊，耗時較長；選項 --n、--delays、--block-times、--n-chain
+node experiments/exp1-latency.js           # 逐筆鏈上支付要等出塊，耗時較長；選項 --n、--n-first、--delays、--block-times、--n-chain
 node experiments/exp3-gas.js               # forge 的批次量測 → data/exp3-gas-batch.csv
 node experiments/exp4-throughput.js        # 選項 --seconds、--concurrency
 node experiments/exp5-security.js          # 有引用不存在的測試時 exit 1
 python experiments/analysis/analyze.py     # 讀 data/*.csv，重新產生 summary 與圖
 ```
 
-測試網的實驗會送出真實的測試網交易，需要 `Backend/scripts/testnet/` 的部署與金鑰設定（`setup-env.js` 產生測試網設定，`exp2-crosschain.js` 只允許在該設定下執行），一次只能執行一支：
+測試網的實驗會送出真實的測試網交易，需要 `Backend/scripts/testnet/` 的部署與金鑰設定（`setup-env.js` 產生測試網設定，`exp2-crosschain.js` 只允許在該設定下執行），一次只能執行一支。跨鏈的來源鏈以 `--source <鏈名稱>`（或環境變數 `X402_TESTNET_SOURCE`）指定，省略時為 `Backend/.env` 設定的第一條來源鏈（[協議規格 §12.10](../docs/Protocol_Spec_v3.md)）；本文的跨鏈數據都是 Ethereum Sepolia：
 
 ```bash
 node experiments/exp2-crosschain.js --mode solver-2conf    # 另有 solver-1conf、cctp-fast、cctp-standard；每筆約 0.2 USDC
@@ -181,7 +181,7 @@ Base Sepolia 上實際交易的收據（`data/exp3-baselines.csv`；全部 21 �
 | 1 | 35 | 83 | 0.4 |
 | 10 | 354 | 83 | 4.3 |
 | 100 | 3,540 | 83 | 42.5 |
-| 1,000 | 35,400 | 83 | 425 |
+| 1,000 | 35,400 | 83 | 425.5 |
 
 k = 1 時直連反而較差：簽發（含 PostgreSQL 交易與 Gateway 附署）比驗證貴。直連的優勢同樣來自一張憑證涵蓋多次呼叫。
 

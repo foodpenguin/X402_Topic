@@ -100,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.p
 
 | 檔案（`ops/windows/`） | 用途 | 需要系統管理員 |
 |---|---|---|
-| `setup-agent-db.ps1` | 建立資料庫與帳號、產生 `agent-db.env`、複製設定範本；`-Domain` 先填掉範本裡的 `<網域>`；`-NewMasterKey [-MasterKeyFormat hex\|base64]` 產生主金鑰檔；`-DryRun` | 否 |
+| `setup-agent-db.ps1` | 建立資料庫與帳號、產生 `agent-db.env`、複製設定範本；`-Domain` 先填掉範本裡的 `<網域>`；`-NewMasterKey [-MasterKeyFormat hex\|base64]`（預設 hex）產生主金鑰檔；`-DryRun` | 否 |
 | `install.ps1 -Only X402-Agent` | 註冊（或更新設定）X402-Agent，不碰其他服務 | 是 |
 | `update-agent.ps1` | 停止 → 備份 → `prisma migrate deploy` → 啟動 → 健康檢查；`-DryRun`、`-SkipBackup`、`-NoStart` | 是（`-DryRun` 不用） |
 | `backup-agent.ps1` | `pg_dump` 備份；`-Restore <dump> -Yes` 還原 | 否（還原前服務要先停止） |
@@ -109,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.p
 
 ### 為什麼 migration 不在服務啟動前自動執行
 
-服務失敗時 WinSW 會在 10／30／60 秒後自動重啟。若每次啟動前都跑 `prisma migrate deploy`，schema 變更會在重啟循環裡反覆執行，沒有機會先備份，也無法在出錯時停手；舊版程式也可能在已升級的 schema 上運作。所以 migration 是獨立的一步：`update-agent.ps1` 先停服務、先備份，migration 成功才啟動。另一個結果是：設定或資料庫有問題時服務會失敗重啟，這時 `services.ps1 start`／`restart` 會先檢查設定（缺檔、`<…>` 佔位符沒填、`MASTER_KEY_FILE`／`VAPID_KEY_FILE` 指向的檔案不存在），不讓它進入重啟循環。
+服務失敗時 WinSW 會在 10／30／60 秒後自動重啟。若每次啟動前都跑 `prisma migrate deploy`，schema 變更會在重啟循環裡反覆執行，沒有機會先備份，也無法在出錯時停手；舊版程式也可能在已升級的 schema 上運作。所以 migration 是獨立的一步：`update-agent.ps1` 先停服務、先備份，migration 成功才啟動。另一個結果是：設定或資料庫有問題時服務會失敗重啟，這時 `services.ps1 start`／`restart` 會先檢查設定（缺檔、必填變數沒設定、`<…>` 佔位符沒填、`MASTER_KEY_FILE`／`VAPID_KEY_FILE` 指向的檔案不存在），不讓它進入重啟循環。
 
 ### 安裝與首次啟動
 
@@ -122,7 +122,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.p
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\setup-agent-db.ps1" -Domain <你的網域>
    ```
-3. 編輯 `D:\x402-svc\secrets\agent.env`，把 `<…>` 佔位符填完（`CONSOLE_ORIGIN`、`CONSOLE_AUTHORIZE_URL` 依前端的網域與授權頁路徑）。`main()` 另外一律要求下列變數（範本只以註解預留其中幾項，需要自己取消註解或補上；`VAULT_ADDRESS`、`REGISTRY_ADDRESS` 不在範本裡，取自 `foundry/deployments/84532.json`）：`MASTER_KEY_FILE`、`GATEWAY_URL`（含 `/v1`，例如 `http://127.0.0.1:3001/v1`）、`RPC_URL`、`VAULT_ADDRESS`、`REGISTRY_ADDRESS`。啟用 Web Push 另需 `VAPID_KEY_FILE` 與 `VAPID_SUBJECT`。每個變數的說明、預設值與範圍見代理服務 README 的設定表。
+3. 編輯 `D:\x402-svc\secrets\agent.env`，把 `<…>` 佔位符填完（`CONSOLE_ORIGIN`、`CONSOLE_AUTHORIZE_URL` 依前端的網域與授權頁路徑）。範本的「必填」區已列出 `main()` 一律要求的變數：`PUBLIC_BASE_URL`、`CONSOLE_ORIGIN`、`CONSOLE_AUTHORIZE_URL`、`MASTER_KEY_FILE`（範本填的是 `D:\x402-svc\secrets\agent-master.key`）、`GATEWAY_URL`（含 `/v1`，範本是 `http://127.0.0.1:3001/v1`）、`RPC_URL`、`VAULT_ADDRESS`、`REGISTRY_ADDRESS`（後兩者取自 `foundry/deployments/84532.json` 的 `contracts.vault`、`contracts.registry`）。啟用 Web Push 另需取消範本裡 `VAPID_KEY_FILE` 與 `VAPID_SUBJECT` 的註解並填值。每個變數的說明、預設值與範圍見代理服務 README 的設定表。
 4. 主金鑰與 VAPID 金鑰：主金鑰可以用 `setup-agent-db.ps1 -NewMasterKey [-MasterKeyFormat hex|base64]` 產生（32 位元組隨機值，**絕不覆蓋既有的檔案**）。VAPID 金鑰由 `Backend/agent-service` 的 `node scripts/gen-vapid.js <輸出檔>` 產生（建議路徑 `D:\x402-svc\secrets\agent-vapid.key`）；之後重跑 `setup-agent-db.ps1` 會補上 ACL。**產生後馬上依「備份」一節把它們另存**。
 5. 註冊服務（系統管理員；會跳出視窗要你的 Windows 密碼，只套用到 X402-Agent）：
    ```powershell

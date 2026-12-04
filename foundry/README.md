@@ -39,14 +39,14 @@ Vault 的 `onlyRole` 以 `_authorizedContracts[role]` 單一地址判斷，由 o
 
 | 權限者 | 可做的事 |
 |---|---|
-| 任何人 | `Vault.postSettlement`（逐筆結算；每筆仍須使用者、Gateway 附署與供應商簽名）、`Vault.depositFor`、`*WithdrawFor`（須帳戶本人的 `WithdrawRequest` 簽名，每份同意只能用一次）、`revokeMandateFor`、`Dispute.autoResolve`／`resolveByTimeout`／`slashEquivocation`／`claimEquivocationCompensation`、`ExitManager.challenge`／`releaseChallenges`、`Solver.settle` |
-| 帳戶本人 | `deposit`、`providerWithdraw`／`userWithdraw`（須 Gateway 出金簽署者的 `WithdrawProof`）、`registerMandate`／`revokeMandate`、`Dispute.openDispute`、`ExitManager.requestExit`／`cancelExit`／`finalizeExit` |
+| 任何人 | `Vault.postSettlement`（逐筆結算；每筆仍須使用者、Gateway 附署與供應商簽名）、`Vault.depositFor`、`*WithdrawFor`（須帳戶本人的 `WithdrawRequest` 簽名，每份同意只能用一次）、`registerMandate`（須擁有者簽委託與委派金鑰簽 `DelegateAcceptance`；沒有 msg.sender 限制）、`revokeMandateFor`、`Dispute.autoResolve`／`resolveByTimeout`／`slashEquivocation`／`claimEquivocationCompensation`、`ExitManager.challenge`／`releaseChallenges`、`Solver.settle` |
+| 帳戶本人 | `deposit`、`providerWithdraw`／`userWithdraw`（須 Gateway 出金簽署者的 `WithdrawProof`）、`revokeMandate`、`Registry.registerProvider`／`updateProvider`／`initiateUnstake`／`completeUnstake`、`Dispute.openDispute`（結算的使用者）／`submitEvidence`（爭議雙方）、`ExitManager.requestExit`／`cancelExit`／`finalizeExit`／`finalizeExitWithRelease` |
 | Vault owner | `pause`／`unpause`（只擋 `deposit`、出金與 `registerMandate`，不擋逐筆結算、`depositFor`、Exit、撤銷委託）、`setAuthorizedContract`、`setWithdrawSigner`、`setAttestationSigner`／`revokeAttestationSigner`、`setSettlementFeeBps`、`setDailyWithdrawLimit`、`withdrawTreasury`、UUPS 升級 |
 | Registry owner | `setMaxSlashPercentage`、`setMinStake`、`setDisputeContract`、`setVault`、UUPS 升級 |
 | Dispute owner | `resolveDispute`（仲裁）、`setEvidencePeriod`、UUPS 升級 |
 | ExitManager owner | `setChallengePeriod`、UUPS 升級 |
 | Solver owner | `addSolver`／`removeSolver`、`setSourceDomain`、`setFees`、`sweepUnaccounted`（只取走帳外餘額）、UUPS 升級 |
-| 白名單 Solver | `depositLiquidity`、`withdrawLiquidity`、`fulfillIntent`（墊付） |
+| 白名單 Solver | `depositLiquidity`、`fulfillIntent`（墊付）；`withdrawLiquidity` 只看自己的流動性餘額，移出白名單後仍可提領 |
 | Dispute 合約（Registry 視角） | `Registry.slash`、`Registry.compensate`（`onlyDispute`） |
 
 ## 2. 關鍵常數與參數
@@ -153,14 +153,16 @@ manifest 的參數與角色寫入的是腳本讀回的鏈上值，不是輸入�
 
 位址與區塊以 `deployments/84532*.json` 為準，下表僅為快照；重新部署後以 manifest 為準。
 
+
 | 項目 | 值 |
 |---|---|
 | 核心部署區塊 | 66977712 |
 | Vault（代理） | `0xfdb03B9c5daCd88d07954d33e210043C35072111` |
 | Registry／Dispute／ExitManager（代理） | `0x9F20ad9DbD16198Ec33C75565Bf0781c2481C40a`／`0x9B33696BC936D0412b62811e40BA0Db65F388F2d`／`0xffcCE0FAc39D82a33aF73651df0Dff44F692Fd3B` |
 | USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| CCTP TokenMessengerV2／MessageTransmitterV2 | `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`／`0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` |
 | Solver（代理），部署區塊 | `0xdEaDC4898F9385dEeD43A25bbE3A7C3Aa305D957`，66977879 |
-| DepositRouter，部署區塊 | `0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E`，66978130 |
+| DepositRouter，部署區塊／Uniswap v3 QuoterV2 | `0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E`，66978130／`0xC5290058841028F1614F3A6F0F5816cAd0df5E27` |
 | SourceRouter（Ethereum Sepolia 11155111，區塊 12264270） | `0xF6f32cB633016C903B9F480BdF369cB2ad944A42` |
 | SourceRouter（Arbitrum Sepolia 421614，區塊 334747775） | `0x4CEAeF2e338aD28472C20688e669197FAe4c7286` |
 | 部署參數 | `minStake` 10 USDC、`evidencePeriod` 1 天、`challengePeriod` 12 小時、`maxSlashBps` 5000、`settlementFeeBps` 0；Solver 費率 10／20 bps |
