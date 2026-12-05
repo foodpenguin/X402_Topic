@@ -73,7 +73,7 @@ export default function AboutPage() {
       <DocSection id="status" title={t("目前階段")}>
         <p>
           {t("測試網合約於 2026-11-18 重新部署，已包含 2026-10-27 的修正，細節見「安全與審查」。")}{' '}
-          {t("Base Sepolia 測試網部署，合約治理為單一管理者、沒有 timelock（已揭露的信任假設），尚未經第三方安全審計。 主網需先完成 timelock、外部審計與升級治理門檻。請勿存入有價值的資產。")}</p>
+          {t("Base Sepolia 測試網部署，合約治理為單一管理者、沒有 timelock（已揭露的信任假設），尚未經第三方安全稽核。 主網需先完成 timelock、外部稽核與升級治理門檻。請勿存入有價值的資產。")}</p>
       </DocSection>
     </DocsLayout>
   )

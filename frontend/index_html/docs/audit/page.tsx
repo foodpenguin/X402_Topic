@@ -14,23 +14,23 @@ export default function AuditPage() {
         title={t("安全與審查")}
         description={t("已經驗證了什麼、怎麼驗證的，以及還沒有做到的部分。")}
         toc={[
-          { id: 'status', label: t("審計狀態") },
+          { id: 'status', label: t("稽核狀態") },
           { id: 'reviews', label: t("內部審查") },
           { id: 'tests', label: t("測試證據") },
           { id: 'invariants', label: t("核心保證") },
           { id: 'limits', label: t("已知限制") },
         ]}
       >
-        <DocSection id="status" title={t("審計狀態")}>
+        <DocSection id="status" title={t("稽核狀態")}>
           <div className="rounded-[14px] bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-[inset_4px_0_0_rgb(var(--c-marigold))]">
-            {t("合約尚未經第三方安全審計。目前為測試網部署，請勿存入有價值的資產。主網上線前須完成外部審計、timelock 治理與金鑰隔離。")}</div>
+            {t("合約尚未經第三方安全稽核。目前為測試網部署，請勿存入有價值的資產。主網上線前須完成外部稽核、timelock 治理與金鑰隔離。")}</div>
         </DocSection>
 
         <DocSection id="reviews" title={t("內部審查")}>
           <DocTable
             head={[t("時間"), t("範圍"), t("結果")]}
             rows={[
-              ['2026-07', t("v2 合約與 Gateway 四輪審計"), t("發現並修復 15 個缺陷，含一個可掏空 Solver 合約的嚴重漏洞")],
+              ['2026-07', t("v2 合約與 Gateway 四輪稽核"), t("發現並修復 15 個缺陷，含一個可掏空 Solver 合約的嚴重漏洞")],
               ['2026-10-01', t("架構複查"), t("發現 5 個設計缺陷：結算未綁定使用者授權、憑證需共享金鑰、爭議賠付與期限等")],
               ['2026-10-03', t("後端與合約完整審查"), t("50 項發現與 40 個修正任務；上述 5 個設計缺陷在 v3 以逐筆三方簽名結算、ECDSA 憑證與爭議綁定結算紀錄修正")],
               ['2026-10-04', t("v3 實作的獨立審查"), t("9 項發現，已修正並補上回歸測試")],
@@ -38,7 +38,7 @@ export default function AuditPage() {
               ['2026-10-05', t("Gasless、Zap 與參考實作的獨立審查"), t("指出的問題已修正（例如手續費收款人綁定、代送出金需本人同意、部分成交整筆失敗）")],
             ]}
           />
-          <p className="text-sm">{t("這些審查由專案內部進行，不能取代第三方審計。")}</p>
+          <p className="text-sm">{t("這些審查由專案內部進行，不能取代第三方稽核。")}</p>
         </DocSection>
 
         <DocSection id="tests" title={t("測試證據")}>

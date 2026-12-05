@@ -12,6 +12,49 @@ AI 代理可以用無頭代理 SDK 付款，或透過代管的 Claude 代理服�
 - 由擁有者逐筆用錢包核准。
 - 由擁有者簽一份支出委託，代理在委託額度內自行付款。
 
+## 系統全貌
+
+下圖回答「Settle402 由哪些部分組成、各自連到誰」。只畫人與外部系統；Gateway、代理服務與合約的內部元件見 [協議規格 v3](Backend/docs/Protocol_Spec_v3.md) §1 的元件圖。
+
+```mermaid
+flowchart TB
+    U["使用者（瀏覽器）"]
+    AG["AI 代理（MCP 或 SDK）"]
+    P["供應商的服務"]
+    PRV["Privy"]
+    subgraph OFF["Settle402 鏈下服務"]
+        FE["前端主控台"]
+        AS["代理服務"]
+        GW["Gateway"]
+    end
+    DST["目標鏈 Base Sepolia"]
+    SRC["來源鏈（Eth、Arb Sepolia）"]
+    CIR["Circle CCTP"]
+    UNI["Uniswap v3"]
+
+    U -->|"瀏覽器操作"| FE
+    FE -->|"Email 或錢包登入"| PRV
+    FE -->|"查詢、簽發憑證"| GW
+    FE -->|"SIWE、核准付款"| AS
+    FE -->|"錢包送交易"| DST
+    AG -->|"MCP 加 OAuth"| AS
+    AG -->|"SDK 簽發憑證"| GW
+    AG -->|"SDK 請求與憑證"| P
+    AS -->|"代為呼叫"| P
+    P -->|"用量回報"| GW
+    P -->|"讀鏈、自行結算"| DST
+    GW -->|"送交易、掃描事件"| DST
+    GW -->|"監看燒毀事件"| SRC
+    GW -->|"取得證明"| CIR
+    SRC -->|"燒毀訊息"| CIR
+    DST & SRC -->|"Zap 換幣"| UNI
+```
+
+- 鏈下服務：Gateway 簽發憑證、批次結算並同步鏈上事件；代理服務是代管的 MCP server，擁有者在前端主控台核准付款；前端主控台是 Next.js 網站。
+- 代理服務與供應商都不經過 Gateway 傳輸服務內容：代理服務或 SDK 直接呼叫供應商，Gateway 只在簽發憑證與用量回報時出現。代理服務也會讀取 Gateway 的餘額與供應商清單，圖中省略。
+- 鏈上：資金與結算在目標鏈的 Vault；跨鏈入金從來源鏈（Ethereum Sepolia、Arbitrum Sepolia）以 CCTP 燒毀，由 Circle 出證明、目標鏈入帳。Zap 在各鏈的合約內經 Uniswap v3 換成 USDC，再入金或燒毀。
+- Privy 負責登入與錢包連線；Email 登入的使用者由 Privy 建立嵌入式錢包。
+
 ## 部署與信任假設
 
 - 目標鏈限定 L2。目前的測試網是 Base Sepolia（`chainId=84532`），位址與部署區塊見 `foundry/deployments/84532.json`。

@@ -8,6 +8,63 @@
 
 ## 架構
 
+### 服務與連線
+
+下圖回答「這台主機上跑哪些服務、它們彼此連到哪裡、從外部進來的路在哪」。箭頭是連線方向；圖中省略 X402-Provider 與 X402-Driver 讀鏈的連線，以及各服務的日誌。
+
+```mermaid
+flowchart TB
+    EXT["外部網路（Cloudflare）"]
+    RPC["區塊鏈 RPC（外部）"]
+    subgraph HOST["Windows 主機"]
+        TUN["X402-Tunnel"]
+        FE["X402-Frontend（3000）"]
+        AGT["X402-Agent（4040）"]
+        API["X402-API（3001）"]
+        BG["Indexer 與 Workers"]
+        PRV["X402-Provider（4021）"]
+        DRV["X402-Driver"]
+        PG[("X402-Postgres（25432）")]
+        RD[("Memurai（26379）")]
+    end
+
+    EXT -->|"請求經 Cloudflare"| TUN
+    TUN -->|"前端主機名稱"| FE
+    TUN -->|"agent 主機名稱"| AGT
+    AGT -->|"GATEWAY_URL 讀取"| API
+    AGT -->|"x402_agent 資料庫"| PG
+    API -->|"Gateway 資料庫"| PG
+    BG -->|"Gateway 資料庫"| PG
+    API -->|"限流、餘額快照"| RD
+    BG -->|"餘額快照投影"| RD
+    PRV -->|"用量回報"| API
+    DRV -->|"測試流量"| API
+    DRV -->|"測試流量"| PRV
+    API & BG & AGT -->|"讀鏈"| RPC
+```
+
+- 括號內是 port。X402-Indexer 與 X402-Workers 是兩個服務，圖中合成一塊；它們和 X402-Driver 都不監聽 port。
+- X402-Tunnel 只對 Cloudflare 發起出站連線；哪個主機名稱轉到哪個本機 port 由 `%USERPROFILE%\.cloudflared\config.yml` 的 `ingress` 決定（不在 repo，本文件只記錄代理服務那一條，見「Cloudflare Tunnel」）。
+- X402-Workers 另外連 Circle 的證明服務，並對目標鏈與來源鏈送交易、查事件；X402-Indexer 讀鏈。這些外部連線都是出站。
+- X402-Postgres 是同一個 PostgreSQL 實例上的兩個 database：Gateway 的與 `x402_agent`（代理服務專用，見「代理服務」）。
+
+### Port
+
+| 服務 | Port | 說明 |
+|---|---|---|
+| `X402-Postgres` | 25432 | 只聽 127.0.0.1 |
+| `Memurai` | 26379 | 只聽 127.0.0.1 |
+| `X402-Agent` | 4040 | 只聽 127.0.0.1（程式固定，不可設定）；對外只經 Tunnel |
+| `X402-Frontend` | 3000 | |
+| `X402-API` | 3001 | 3001 是預設值，實際由 `Backend/.env` 的 `PORT` 決定 |
+| `X402-Provider` | 4021 | 示範供應商 |
+| `X402-Indexer`、`X402-Workers`、`X402-Driver`、`X402-Tunnel` | 無 | 不監聽，只有出站連線 |
+
+- 只在本機：Postgres、Memurai、X402-Agent。代理服務的跨主機連線只有出站，外部要連它只能經 Tunnel。
+- Gateway 的營運端點（`/v1/admin/...`）需要 `X-Admin-Api-Key` 標頭；金鑰設定在 `Backend/.env`，未設定時這些端點一律不可用。
+
+### 服務清單
+
 | 服務 | 內容 | 執行身分 | 位置 |
 |---|---|---|---|
 | `X402-Postgres` | PostgreSQL（免安裝版），只聽 `127.0.0.1:25432`，`fsync` 開啟，時區 UTC | NetworkService | `D:\x402-svc\pgsql`、資料 `D:\x402-svc\pgdata` |

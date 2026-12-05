@@ -122,7 +122,7 @@ enum IntentStatus {
   FAILED        // 墊付失敗
 }
 
-// 審計操作類型
+// 稽核操作類型
 // v3: AuditAction enum 已移除，AuditLog.action 改為字串
 
 // v2.0: 結算入帳批次狀態
@@ -370,7 +370,7 @@ model MacaroonTicket {
 // 使鏈上餘額追上熱帳本（帳實誤差上限 = 單小時結算量）。
 //
 // 鏈上強制不變式: Σdebits == Σcredits + treasuryFee
-// 冪等鍵: batchRoot（同時是審計錨點，任何人可用 Vault.isBatchPosted 獨立驗證）
+// 冪等鍵: batchRoot（同時是稽核錨點，任何人可用 Vault.isBatchPosted 獨立驗證）
 model SettlementBatch {
   id              String   @id @default(uuid()) @db.Uuid
   // 批內 macaroonIds 的 Merkle root，對應鏈上冪等鍵
@@ -436,7 +436,7 @@ model IndexerCursor {
   @@index([chainId])
 }
 
-// 審計日誌
+// 稽核日誌
 // ⚠️ 資料保留: 建議 90 天後歸檔至冷儲存
 model AuditLog {
   id              String      @id @default(uuid()) @db.Uuid
