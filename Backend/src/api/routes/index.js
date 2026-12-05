@@ -305,7 +305,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
     const t = await settlement.findTicket(prisma, req.params.id);
-    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("CREDENTIAL_NOT_FOUND");
     if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
     if (req.authAccount !== t.userAddress && req.authAccount !== t.providerAddress) throw new ApiError("FORBIDDEN");
     const reports = await prisma.usageReportEvidence.findMany({ where: { macaroonId: t.macaroonId }, orderBy: { createdAt: "asc" } });
@@ -679,7 +679,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
     const t = await settlement.findTicket(prisma, req.params.id);
-    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("CREDENTIAL_NOT_FOUND");
     if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
     let rec = await chain.getSettlement(t.macaroonIdHash);
     // 雙簽補償後，Dispute 只接受剩下的金額（record.amount − getCompensated）；讀不到補償額時整體視為鏈上狀態未知
@@ -777,7 +777,7 @@ router.get(
       : UUID_RE.test(id)
         ? await prisma.dispute.findUnique({ where: { id }, include: { evidences: true } })
         : null;
-    if (!d) throw new ApiError("MACAROON_NOT_FOUND", "Dispute not found");
+    if (!d) throw new ApiError("CREDENTIAL_NOT_FOUND", "Dispute not found");
     res.json({
       ..._serializeDispute(d),
       evidences: d.evidences.map((e) => ({

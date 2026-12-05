@@ -154,7 +154,7 @@ contract AuditVaultSolverTest is RouterFixture {
     // F9 / F16 / F20 暫停中的 Vault 仍可 depositFor
     // ─────────────────────────────────────────────
 
-    /// @dev F9：DepositRouter 經 Vault.depositFor 入帳；暫停時仍成功。規格 v3 §3、§13.6 明文如此（刻意）。
+    /// @dev DepositRouter 經 Vault.depositFor 入帳；暫停時仍成功。規格 v3 §3、§13.6 明文如此（刻意）。
     ///      資金沒有被鎖死：Exit 不受 pause 影響，窗口後可全額取回。
     function test_9_depositRouterIntoPausedVault_isDesign_exitRecovers() public {
         vm.prank(owner);
@@ -189,7 +189,7 @@ contract AuditVaultSolverTest is RouterFixture {
         assertEq(usdc.balanceOf(user1), walletBefore - RELAY_FEE, "user lost only the signed relay fee");
     }
 
-    /// @dev F16：Solver 在暫停的 Vault 上墊付與直接入帳都成功（同樣是 depositFor）；規格 §13.6 列為「不受影響」。
+    /// @dev Solver 在暫停的 Vault 上墊付與直接入帳都成功（同樣是 depositFor）；規格 §13.6 列為「不受影響」。
     function test_16_solverIntoPausedVault_isDesign() public {
         _fundSolver(solver1, 1_000e6);
         vm.prank(owner);
@@ -216,7 +216,7 @@ contract AuditVaultSolverTest is RouterFixture {
         assertEq(usdc.balanceOf(user1) - walletBefore, bal);
     }
 
-    /// @dev F20：depositFor 刻意不受 pause 影響（Vault 註解、規格 §3）。若加上 whenNotPaused 會讓
+    /// @dev depositFor 刻意不受 pause 影響（Vault 註解、規格 §3）。若加上 whenNotPaused 會讓
     ///      「爭議結案的質押補償」在暫停期間 revert：Registry.compensate → Vault.depositFor。
     ///      任意人入金只是用自己的 USDC 加給別人的餘額，沒有任何人的資金減少。
     function test_20_depositForWhilePaused_registryCompensationDependsOnIt() public {
@@ -440,13 +440,13 @@ contract AuditVaultSolverTest is RouterFixture {
         return _attackerPk;
     }
 
-    /// @dev F22：使用者端。需要：出金簽署金鑰 + 帳戶先前的 WithdrawRequest 簽名（只存在於 Gateway）+ 視窗內（2 小時）。
+    /// @dev 使用者端。需要：出金簽署金鑰 + 帳戶先前的 WithdrawRequest 簽名（只存在於 Gateway）+ 視窗內（2 小時）。
     ///      效果僅是把同額 USDC 再推到帳戶自己的錢包，不是竊取。
     function test_22_userDirectWithdraw_requestConsentStillReplayable() public {
         _replayScenario(user1, user1Pk, false);
     }
 
-    /// @dev F21：供應商端，同上。
+    /// @dev 供應商端，同上。
     function test_21_providerDirectWithdraw_requestConsentStillReplayable() public {
         _replayScenario(provider1, provider1Pk, true);
     }

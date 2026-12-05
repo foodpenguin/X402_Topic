@@ -114,7 +114,7 @@ async function reportUsage({ macaroonId, actualAmount, reportedAt, providerSigna
 
   const prisma = getPrisma();
   const found = await findTicket(prisma, macaroonId);
-  if (!found || found.status === "PREPARED" || found.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+  if (!found || found.status === "PREPARED" || found.status === "CANCELLED") throw new ApiError("CREDENTIAL_NOT_FOUND");
   if (isLegacy(found)) throw new ApiError("LEGACY_CREDENTIAL");
 
   // 1. 供應商簽名（正規化後驗證與保存）
@@ -152,13 +152,13 @@ async function reportUsage({ macaroonId, actualAmount, reportedAt, providerSigna
       return { kind: "reject", ticket, key: "CONFLICTING_REPORT", reason: "CONFLICTING_REPORT" };
     }
     if (ticket.status !== "LOCKED") {
-      return { kind: "reject", ticket, key: "MACAROON_EXPIRED", reason: `STATUS_${ticket.status}` };
+      return { kind: "reject", ticket, key: "CREDENTIAL_REPORT_CLOSED", reason: `STATUS_${ticket.status}` };
     }
 
     const nowSec = clock.nowSec();
     const reportDeadline = Math.floor(ticket.expiresAt.getTime() / 1000) + config.macaroon.reportGraceSeconds;
     if (nowSec > reportDeadline) {
-      return { kind: "reject", ticket, key: "MACAROON_EXPIRED", reason: "REPORT_WINDOW_CLOSED" };
+      return { kind: "reject", ticket, key: "CREDENTIAL_REPORT_CLOSED", reason: "REPORT_WINDOW_CLOSED" };
     }
 
     const attestation =
@@ -229,7 +229,7 @@ async function reportUsage({ macaroonId, actualAmount, reportedAt, providerSigna
         acceptedAmount: outcome.ticket.actualAmount.toString(),
       });
     }
-    throw new ApiError("MACAROON_EXPIRED", undefined, {
+    throw new ApiError("CREDENTIAL_REPORT_CLOSED", undefined, {
       status: outcome.ticket.status,
       selfSettleAfter: Math.floor(outcome.ticket.expiresAt.getTime() / 1000) + chain.getParams().settlementGrace,
       settleDeadline: Math.floor(outcome.ticket.settleDeadline.getTime() / 1000),

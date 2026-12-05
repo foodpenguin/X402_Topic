@@ -89,7 +89,7 @@ async function requestWithdraw({ role, account, amount, timestamp, signature, re
     throw new ApiError("INVALID_SIGNATURE");
   }
   if (recovered !== addr) throw new ApiError("INVALID_SIGNATURE");
-  await rateLimiter.assertVerified(`${role}_withdraw`, recovered); // 以簽名者本人限流（BP-5）
+  await rateLimiter.assertVerified(`${role}_withdraw`, recovered); // 以簽名者本人限流
   const digest = eip712.withdrawRequestDigest(req);
   // 代送出金時 Vault 會驗證這份簽名（帳戶本人的同意）；保存為鏈上可驗證的標準形式
   const consent = { timestamp: ts, signature: eip712.normalizeSignature(signature) };

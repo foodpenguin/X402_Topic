@@ -273,7 +273,7 @@ async function issue({ lockAuthorization, userSignature, allowUnprepared = false
       throw new ApiError("INVALID_LOCK_AUTH", "Delegated credentials are issued only through POST /auth/macaroon");
     }
   }
-  // 以簽名者本人限流（BP-5）；委託簽發的簽名者是委派金鑰：每份委託一個桶
+  // 以簽名者本人限流；委託簽發的簽名者是委派金鑰：每份委託一個桶
   await rateLimiter.assertVerified(allowUnprepared ? "x402_settle" : "auth_macaroon", recovered);
 
   const nowSec = clock.nowSec();
@@ -337,7 +337,7 @@ async function issue({ lockAuthorization, userSignature, allowUnprepared = false
         return { ticket, replay: true };
       }
       if (ticket.status === "CANCELLED") throw new ApiError("PREPARE_NOT_FOUND");
-      throw new ApiError("DUPLICATE_MACAROON");
+      throw new ApiError("DUPLICATE_CREDENTIAL");
     }
 
     // 3. PREPARED 紀錄必須與簽名內容逐欄相符（ID 綁定使用者、供應商、金額與期限）
@@ -371,7 +371,7 @@ async function issue({ lockAuthorization, userSignature, allowUnprepared = false
         ...(delegation ? { mandateHash: delegation.mandate.mandateHash, signerAddress: delegation.signer } : {}),
       },
     });
-    if (updated.count !== 1) throw new ApiError("DUPLICATE_MACAROON");
+    if (updated.count !== 1) throw new ApiError("DUPLICATE_CREDENTIAL");
 
     await ledger.applyOp(tx, {
       opKey: `lock:${ticket.macaroonId}`,
@@ -413,7 +413,7 @@ async function issue({ lockAuthorization, userSignature, allowUnprepared = false
       replay: false,
       zeroReport: mandateCheck ? mandateCheck.zeroReport : null,
     };
-  }, TX_OPTS).catch((e) => guards.rethrowUnique(e, "DUPLICATE_MACAROON"));
+  }, TX_OPTS).catch((e) => guards.rethrowUnique(e, "DUPLICATE_CREDENTIAL"));
 
   if (out.zeroReport) _alertZeroReport(out.zeroReport);
   const t = out.ticket;

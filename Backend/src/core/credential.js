@@ -1,5 +1,5 @@
 // src/core/credential.js
-// 支付憑證（F17）— ECDSA 附署的 x402 v2 PaymentPayload
+// 支付憑證 — ECDSA 附署的 x402 v2 PaymentPayload
 //
 // 憑證 = 使用者簽名的 LockAuthorization + Gateway 附署（對同一 digest 的簽名）。
 // 供應商**不需要任何 Gateway 秘密**即可本地驗證：只需知道有效附署者的公開地址

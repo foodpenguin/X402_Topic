@@ -2,7 +2,7 @@
 // 統一業務錯誤碼 — 對應 Gateway_interface.yaml
 //
 // ⚠️ 三層同步要求: 此處新增/修改錯誤碼時，必須同步
-//    docs/Gateway_interface.yaml 的 ErrorResponse.code 說明
+//    docs/Gateway_interface.yaml 各端點回應的錯誤碼說明，與 Protocol_Spec_v3.md 附錄 C 的錯誤碼總表
 //    frontend/libs/api/errors.ts 的 CODE_MESSAGES
 //
 // 標示「保留」的碼目前沒有程式丟出，但前端仍有對應訊息，保留以免舊版或日後恢復時無法顯示。
@@ -47,7 +47,7 @@ const ERRORS = {
   PROVIDER_FROZEN:        { code: 40031, status: 403, message: "Provider has active disputes. Withdrawal frozen." }, // 保留（目前未丟出）：v3 改為只保留爭議金額
 
   // ── 不存在 ──
-  MACAROON_NOT_FOUND:     { code: 40401, status: 404, message: "Macaroon not found" },
+  CREDENTIAL_NOT_FOUND:   { code: 40401, status: 404, message: "Credential not found" },
   PROVIDER_NOT_FOUND:     { code: 40402, status: 404, message: "Provider not found" },
   DEPOSIT_NOT_FOUND:      { code: 40404, status: 404, message: "Cross-chain deposit not found" },
   RELAY_NOT_FOUND:        { code: 40405, status: 404, message: "Relay request not found" },
@@ -55,10 +55,10 @@ const ERRORS = {
   POLICY_NOT_FOUND:       { code: 40407, status: 404, message: "No policy has been uploaded for this mandate" },
 
   // ── 衝突 / 冪等 ──
-  ALREADY_SETTLED:        { code: 40901, status: 409, message: "Macaroon already settled (replay rejected)" },
+  ALREADY_SETTLED:        { code: 40901, status: 409, message: "Credential already settled (replay rejected)" },
   NONCE_USED:             { code: 40902, status: 409, message: "Nonce already used" },
-  MACAROON_EXPIRED:       { code: 40905, status: 409, message: "Reporting window for this credential has closed" },
-  DUPLICATE_MACAROON:     { code: 40906, status: 409, message: "A credential with this id already exists" },
+  CREDENTIAL_REPORT_CLOSED: { code: 40905, status: 409, message: "Reporting window for this credential has closed" },
+  DUPLICATE_CREDENTIAL:   { code: 40906, status: 409, message: "A credential with this id already exists" },
   LEGACY_CREDENTIAL:      { code: 40908, status: 409, message: "This credential belongs to a previous deployment and cannot be processed here" },
   RECONCILIATION_HOLD:    { code: 40909, status: 409, message: "Reconciliation found the ledger above the on-chain balance (or could not read it); issuance and withdrawals are paused until it clears" },
   CONFLICTING_REPORT:     { code: 40907, status: 409, message: "A different usage amount was already reported for this credential" },

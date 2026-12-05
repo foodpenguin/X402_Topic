@@ -66,7 +66,7 @@ function cors(req, res, next) {
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, _next) {
   if (err instanceof ApiError) {
-    // 服務層的限流（以已驗證的地址；BP-5）把等待秒數放在 meta：與中介層一樣帶 Retry-After
+    // 服務層的限流（以已驗證的地址）把等待秒數放在 meta：與中介層一樣帶 Retry-After
     if (err.key === "RATE_LIMITED" && err.meta && err.meta.retryAfter) res.set("Retry-After", String(err.meta.retryAfter));
     return res.status(err.status).json(err.toJSON(req.id));
   }
@@ -91,7 +91,7 @@ function errorHandler(err, req, res, _next) {
  * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束；
  * 反過來，任何人只要知道某個地址，就能用那個地址把它的桶打滿，讓本人被擋。所以「擁有者自己要用的寫入端點」
  * 不應以宣稱的地址為鍵：改用 { keyExtractor: () => null, ipFactor }，驗簽前只以來源 IP 限流，
- * 驗簽之後在服務層改以簽名者本人限流（redis.rateLimiter.assertVerified；BP-5），例如 /auth/macaroon。
+ * 驗簽之後在服務層改以簽名者本人限流（redis.rateLimiter.assertVerified），例如 /auth/macaroon。
  * 選項：
  *   keyExtractor  取得限流用的地址；回傳 null 表示不看地址、只用來源 IP。
  *   ipFactor      只用來源 IP 時，該 IP 桶的上限倍數（預設 1；地址桶已不存在時，用它維持單一 IP 的總量上限）。

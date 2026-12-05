@@ -32,7 +32,7 @@ HTTP 端點與資料格式見 [Gateway_interface.yaml](./Gateway_interface.yaml)
 | 威脅對照 | 21 項威脅對應 45 個測試引用（`exp5-security.js` 確認引用的測試都存在） | 只證明「威脅有對應的測試」，不記錄測試是否通過，也不代表沒有其他弱點 |
 | 評估實驗 | 見 [評估實驗](../experiments/README.md)（EXP-1～EXP-5） | 沒有主網費用量測、沒有多機擴展實驗、沒有出塊抖動與 RPC 失敗注入下的延遲分佈、不含前端 |
 
-**實驗數據對應的部署版本**：[評估實驗](../experiments/README.md)的測試網數字對應 Base Sepolia 區塊 47719129 的部署；之後的合約變更與重新部署（含支出委託）**沒有重跑這些量測**。長時間運轉的紀錄未另標部署區塊（其紀錄的已套用區塊約 47.78M）。本機實驗（anvil）不屬於任何測試網部署。三個部署區塊（47719129、60264519、66977712）是不同的部署，數字不可互相套用。
+**實驗數據對應的部署版本**：[評估實驗](../experiments/README.md)的測試網數字對應 Base Sepolia 區塊 47719129 的部署；之後的合約變更與重新部署（含支出委託）**沒有重跑這些量測**。長時間運轉的紀錄也是區塊 47719129 的部署（其紀錄的已套用區塊約 47.78M）。本機實驗（anvil）不屬於任何測試網部署。三個部署區塊（47719129、60264519、66977712）是不同的部署，數字不可互相套用。
 
 ### 0.2 摘要
 
@@ -152,7 +152,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | Gateway 失聯（離線、被封鎖、停止服務） | 不簽發憑證與附署、不簽出金 proof、不代送交易、不挑戰、不更新帳本 | 動用已存入的資金；阻止 Exit；阻止供應商憑自存證據自行送鏈；阻止入金（`depositFor` 無須許可） | 使用者：資金停留到 Exit 完成（最早 13 小時，測試網）。供應商：已簽發的憑證須在 `E` 之後、`E + 4 小時` 之前自行送鏈；錯過窗口該憑證的應收款永久失去，損失以該憑證的回報金額（不超過 `maxCap`）為限 | 使用者 `requestExit`，Gateway 不必在線；供應商保存證據包並常駐自行結算（`autoSettle`）；出金改走 Exit | §3、§9、§13.6、§15 |
 | Gateway 被入侵或作惡：**附署金鑰** | 對任意 `LockAuthorization` 簽圈存附署、對任意金額簽結算附署，不受鏈下帳本檢查約束（同一把金鑰簽兩種附署） | 單獨扣任何帳戶的款：每筆結算仍需使用者（或其登記的委派金鑰）對 `LockAuthorization` 的簽名與供應商對 `UsageReport` 的簽名；單獨出金 | 供應商：收到「附署了但餘額不足」的憑證，結算以 `INSUFFICIENT_BALANCE` 失敗，損失以它已接受而無法結算的憑證的 `Σ maxCap` 為上界。使用者：損失以其簽出的 `LockAuthorization` 的 `Σ maxCap` 為上界（簽名無法撤回） | owner 以 `setAttestationSigner` 換新金鑰、`revokeAttestationSigner` 撤銷舊金鑰；**撤銷會讓舊金鑰附署過的所有憑證（含誠實的）無法結算也無法挑戰**，須等它們都過 `settleDeadline`（§4）。供應商自保見下節 | §4、§5、§8.1 |
-| Gateway 被入侵或作惡：**出金簽署金鑰** | 簽任何帳戶、任何金額的 `WithdrawProof`（不扣鏈下圈存） | 單獨使資金離開 Vault：直接出金只有帳戶本人能送；代送出金另需該帳戶 2 小時內、每份只能用一次的 `WithdrawRequest` 簽名；款項只付給帳戶本人；金額受鏈上可用餘額（扣除爭議保留額）與每日上限限制；不影響 Exit。例外（§13.5）：帳戶簽過的請求若改走直接出金，同一份簽名可在有效期內配新 proof 代送一次，造成第二筆同額出金，仍只付給帳戶本人 | 與該帳戶有未結清憑證的供應商：配合的帳戶可提走已被圈存的餘額，結算以 `INSUFFICIENT_BALANCE` 失敗；損失以該帳戶未結清憑證的 `Σ maxCap` 為上界。沒有第三方的資金被轉走 | owner `setWithdrawSigner` 換金鑰；已簽出的舊 proof 到 deadline（預設 1 小時）失效 | §4、§7、§13.3、§13.5、§13.6 |
+| Gateway 被入侵或作惡：**出金簽署金鑰** | 簽任何帳戶、任何金額的 `WithdrawProof`（不扣鏈下圈存） | 單獨使資金離開 Vault：直接出金只有帳戶本人能送；代送出金另需該帳戶 2 小時內、每份只能用一次的 `WithdrawRequest` 簽名；款項只付給帳戶本人；金額受鏈上可用餘額（扣除爭議保留額）與每日上限限制；不影響 Exit。例外（§13.5）：帳戶簽過的請求若改走直接出金，同一份簽名可在有效期內配新 proof 代送一次，造成第二筆同額出金，仍只付給帳戶本人 | 與該帳戶有未結清憑證的供應商：配合的帳戶可提走已被圈存的餘額，結算以 `INSUFFICIENT_BALANCE` 失敗；損失以該帳戶未結清憑證的 `Σ maxCap` 為上界。沒有第三方的資金被轉走 | owner `setWithdrawSigner` 換金鑰：Vault 只認目前的簽署金鑰，舊金鑰簽出、尚未使用的 proof 立即失效（誠實帳戶手上未用的 proof 也一併失效，過期後由 Gateway 回收帳本保留額，帳戶再重新申請） | §4、§7、§13.3、§13.5、§13.6 |
 | Gateway 被入侵或作惡：**代送者金鑰**（`SETTLEMENT_POSTER_KEY`、`GASLESS_RELAYER_KEY`、來源鏈代送者）與 **Solver 金鑰** | 代送者：付 gas 送出已簽名的交易、拒送；收取使用者簽名指定的手續費。Solver 金鑰：動用該 Solver 存入的流動性 | 代送者：更改金額、受益人或手續費（都在簽名內）；持有任何 Vault 角色；`exact` 只能轉出付款人簽名授權的 USDC。Solver 金鑰：動用 Vault 餘額（對 Vault 沒有任何角色） | 代送者：金鑰內的原生代幣與已收手續費。Solver：該 Solver 自己的流動性（§12.2、§12.8）。延遲或拒送只造成延遲 | 使用者與供應商自行送交易；owner 以 `removeSolver` 停止新的墊付；金鑰必須各自不同（`config.validate`） | §9、§12、§13.4、§13.5 |
 | Gateway 被入侵或作惡：**帳本與服務**（PostgreSQL、Indexer、API） | 改寫鏈下帳本，等同繞過簽發與出金時的帳本檢查；拒絕回報、拒絕附署、沿用舊證據 | 改變鏈上餘額或鏈上結算規則；偽造使用者或供應商的簽名 | 損失上界同上列兩把金鑰（Gateway 對外的效力只有附署與出金 proof）；使用者的鏈上餘額不受影響 | 對帳 worker 以鏈上餘額比對，「帳本高於鏈上」的帳戶停止簽發與出金（§10）；這只能事後偵測，**不能阻止**帳本被竄改後的簽發 | §7、§10 |
 | 供應商惡意 | 回報高於實際用量的金額（不超過 `maxCap`）；收款後不提供服務；對同一憑證簽兩份不同金額（雙簽）；不回應爭議；解除質押（受 §6.5 條件限制）；拒收委託憑證 | 收超過 `maxCap` 或未經使用者簽名與附署的款；同一 `macaroonId` 結算兩次；在 `E + 4 小時` 後結算；動用他人餘額 | 使用者：每張憑證最多 `maxCap`（鏈上不驗 `Voucher`；使用者只能以爭議追回，判定受證據限制，§6、§15）。其他使用者：見共謀列 | 使用者以小額、短 TTL 的憑證與會話協議控制曝險；爭議窗口 72 小時、保證金 `max(0.1 USDC, 10%)`；雙簽可被任何人舉證，罰沒質押的 10%（受 `maxSlashBps` 限制）並補償使用者 | §6、§15 |
@@ -263,7 +263,7 @@ flowchart LR
 | Zap（同鏈、跨鏈） | 使用者自己送交易 | Router 不收費；Uniswap v3 池費（`ZAP_FEE_TIERS` 預設 500、3000、100、10000，即 0.05%、0.3%、0.01%、1%）；跨鏈 Zap 之後的費用同跨鏈入金 | 無 | 滑點預設 50 bps、上限 1000 bps（報價參數） | Gateway 只做唯讀報價 |
 | 出金（自行送出） | 帳戶本人 | 無 | 無 | Gateway 最低出金 1 USDC（`WITHDRAW_MIN_AMOUNT`）；需 Gateway 簽 `WithdrawProof` | 無 |
 | 代送出金 | Gateway | 無（免費） | 無 | 每帳戶 24 小時 5 次、全體每 UTC 日 1000 次（`GASLESS_WITHDRAW_*`） | 超過額度時整筆回滾，帳戶改自行送出 |
-| exact 代送 | Gateway 代送者 | Gateway 不收費，款項全額給收款方 | 無 | 預設關閉（`X402_EXACT_ENABLED`），測試網腳本不開啟；單筆 0.001～100 USDC；全體每 UTC 日 2000 筆；每帳戶排隊 ≤ 3 | 補貼 gas；另有付款人與 IP 限流 |
+| exact 代送 | Gateway 代送者 | Gateway 不收費，款項全額給收款方 | 無 | 預設關閉（`X402_EXACT_ENABLED`），測試網的部署設定腳本不開啟（x402 互通的驗收腳本在自己啟動的 Gateway 上開啟）；單筆 0.001～100 USDC；全體每 UTC 日 2000 筆；每帳戶排隊 ≤ 3 | 補貼 gas；另有付款人與 IP 限流 |
 | 支出委託登記與撤銷 | 經 Gateway 代送時為 Gateway；自送時為擁有者（撤銷可由任何人憑擁有者簽名代送） | 無 | 無 | 登記、撤銷各自每 UTC 日 500 筆（`MANDATE_RELAY_DAILY_TX_BUDGET`）；每帳戶排隊 ≤ 3 | 補貼 gas；Gateway 停機時只能自送 |
 | 爭議 | 開啟與提交證據：當事人；`autoResolve`、`resolveByTimeout`：任何人；`resolveDispute`：owner | 保證金（不是手續費）= `max(0.1 USDC, 爭議額 / 10)`，由使用者錢包轉入，去向依結案方式（§0.12） | `MIN_BOND` 0.1 USDC、`BOND_DIVISOR` 10 | 同合約常數 | 無 |
 | Exit | 帳戶本人付 `requestExit`、`finalizeExit` 兩筆；`challenge` 由 Gateway 或任何人 | 無 | 無 | 等待 1 小時 + `challengePeriod`（12 小時）= 13 小時 | Gateway 為 Exit 進行中的帳戶優先送出結算與挑戰，沒有預算設定 |
@@ -1024,7 +1024,7 @@ stateDiagram-v2
   質押部分因條件未成立而延後時記一筆（事件 `StakeCompensationDeferred`），之後以質押支付過、餘額已付清、或應補變成 0 時清除；
   `Registry.completeUnstake` 要求這個筆數為 0（`Registry__PendingCompensation`），任何人（包括供應商自己）呼叫 `claimEquivocationCompensation` 即可清除。
   記錄只在有人觸發補償（舉證、領取或爭議結案）時寫入：憑證在舉證之後才上鏈的情況，要有人在供應商 `completeUnstake` 之前呼叫一次 `claimEquivocationCompensation`。
-  上鏈後 72 小時內呼叫會寫入延後記錄（因而阻擋解除質押）；72 小時後呼叫則直接以質押支付。
+  呼叫時質押的支付條件尚未成立（供應商有進行中的爭議，或最後一筆結算未滿 72 小時）會寫入延後記錄（因而阻擋解除質押）；條件成立後呼叫則直接以質押支付。
 - 爭議結案時（同一筆交易）也會支付該憑證已證明的雙簽補償，遵守同樣的條件；所以舉證在先、爭議在後時，補償不會因為供應商接著解除質押而落空。
 - 與爭議的關係：`openDispute` 的可爭議額為 `record.amount − 已補償`，爭議本身仍可退到全額；雙簽補償不超過
   `max(0, record.amount − provenLower − 爭議已退款)`；使用者由爭議退款與雙簽補償取回的總額不超過 `record.amount`。
@@ -1244,7 +1244,7 @@ sequenceDiagram
 供應商簽 `UsageReport` 後回報：簽名必須出自該憑證的供應商；`0 ≤ actualAmount ≤ maxCap`（超過上限的有效簽名保存為證據後拒絕）；憑證必須是 `LOCKED` 且在回報期限內。
 接受後在同一個 PG 交易內：憑證改為 `SETTLED`、寫入 `settle` 分錄（§7）、保存簽名；`X > 0` 時簽出結算附署並排入代送，`X = 0` 時不上鏈。
 一張憑證只接受一個金額：憑證已是 `SETTLED` 時，相同金額的重送回傳相同結果，不同金額拒絕（`CONFLICTING_REPORT`）並**保存為衝突證據**（兩份簽名皆保留，可用於 `Dispute.slashEquivocation`；即使回應是錯誤，證據也已提交）。
-憑證不是 `LOCKED`／`SETTLED`，或已過回報期限（`expiresAt + REPORT_GRACE`）時回 `MACAROON_EXPIRED`。兩種拒絕都先把有效的簽名存成證據（`accepted=false`）再回應。
+憑證不存在、或是尚未簽發的 `PREPARED` 與已取消的 `CANCELLED` 時回 `CREDENTIAL_NOT_FOUND`（不驗簽、不保存）；其餘不是 `LOCKED`／`SETTLED` 的狀態，或已過回報期限（`expiresAt + REPORT_GRACE`），回 `CREDENTIAL_REPORT_CLOSED`。`CONFLICTING_REPORT` 與 `CREDENTIAL_REPORT_CLOSED` 都先把有效的簽名存成證據（`accepted=false`）再回應。
 回應含完整證據包（§9）。
 
 ## 9. 結算代送（Gateway）
@@ -1423,7 +1423,7 @@ sequenceDiagram
 - 金額由合約依費率計算：`platformFee = amount × platformFeeBps / 10000`、`spread = amount × solverSpreadBps / 10000`（皆捨去）。
   - 墊付：`userAmount = amount − maxFee − platformFee − spread`；Solver 墊出 `userAmount + platformFee`，之後收到 `amount − feeExecuted`。
     因 `feeExecuted ≤ maxFee`，報銷額不低於墊出額加價差。
-  - 直接入帳：`userAmount = (amount − feeExecuted) − platformFee`，不收價差。
+  - 直接入帳：`userAmount = (amount − feeExecuted) − platformFee`，不收價差；`platformFee` 超過實收的 `amount − feeExecuted` 時以實收為上限。
 - `maxFee` 與 `minFinalityThreshold` 寫在燒毀交易（或使用者的簽名）裡，送出後不能更改。三種付款方式（錢包燒毀、§13.2 免 gas、§14 Zap）的前端
   在簽名或送出前都核對：finality 依使用者選的入帳方式（1000 或 2000），不採信 Gateway 的回報；`maxFee` 不得超過燒毀金額的 0.25%
   （前端的核對，不是合約規則；Gateway 依 Circle 費率算出的上限約 0.01%）。這是為了在 Gateway 被入侵時，限制它能從入金中吃掉的金額。
@@ -1921,7 +1921,7 @@ bundleHash = keccak256( UTF-8( JCS( 證據包 ) ) )
 ```
 
 - JCS 是 RFC 8785（JSON Canonicalization Scheme）：物件成員依鍵名的 UTF-16 code unit 順序排序，不含空白；字串依 JSON 的最短跳脫（`\b \t \n \f \r \" \`，其餘小於 0x20 的控制字元用小寫的 `\u00xx`，斜線與非 ASCII 字元不跳脫，孤立的 surrogate 輸出成小寫 `\udXXX`）；數字依 ECMAScript `Number::toString`（RFC 8785 §3.2.2.3），NaN 與 Infinity 不合法。
-- **金額一律是十進位字串**，不得使用 JSON 數字（超過 2^53 的整數無法在 JSON 數字中安全往返）。實作遇到 bigint 時先轉成十進位字串再輸出。證據包內的 JSON 數字只有：`chainId`、事件與 Voucher 項目的 `at`（毫秒時間戳）、`credential` 內 PaymentPayload 原有的整數（`x402Version`、`accepted.maxTimeoutSeconds`），以及 v2 `mandate` 的時間欄位與 `registerBlock`（§15.2）；Voucher 與 Receipt 內的 `seq`、`cumulativeAmount` 也都是字串。
+- **金額一律是十進位字串**，不得使用 JSON 數字（超過 2^53 的整數無法在 JSON 數字中安全往返）。實作遇到 bigint 時先轉成十進位字串再輸出。證據包內的 JSON 數字只有：`chainId`、事件、Voucher 項目與 `invalidReceipts` 項目的 `at`（毫秒時間戳）、`credential` 內 PaymentPayload 原有的整數（`x402Version`、`accepted.maxTimeoutSeconds`），以及 v2 `mandate` 的時間欄位與 `registerBlock`（§15.2）；Voucher 與 Receipt 內的 `seq`、`cumulativeAmount` 也都是字串。
 - 輸出的 UTF-8 位元組取 `keccak256`，結果是 `0x` 開頭、小寫的 64 個十六進位字元。證據包的字串逐位元組保留：不做 Unicode 正規化，不修剪空白。
 - 雜湊只涵蓋上表的十六個欄位。驗證者從下載的 JSON 取出這十六個欄位、依 JCS 序列化、取 keccak256，應該等於回應的 `bundleHash`。證據包的內容會隨新的 Voucher、票根與事件而增加，所以同一張憑證在不同時間取得的 `bundleHash` 會不同；內容不變時，無論何時取得都相同。
 - 共用向量（v1）：`Backend/test/fixtures/agent-evidence-vectors.json`（產生器 `gen-agent-evidence-vectors.js`，含 Unicode、鍵排序、空容器、數字邊界、大整數字串與完整證據包；v2 的向量見 §15.2）。代理服務的 `Backend/agent-service/src/payments/evidenceBundle.js` 與前端的 `frontend/libs/agent-evidence-hash.ts` 各自實作 JCS，都與同一份向量比對。
@@ -2310,7 +2310,7 @@ Gateway 的 `/x402/verify` 對委託憑證另驗委託與撤銷，回傳的 `pay
 
 | 項目 | 約定 |
 |---|---|
-| 金額、時間、序號 | JSON 中一律是**十進位字串**（`"1000000"`），不得用 JSON 數字：超過 2^53 的值（例如 `nonce`，最大 2^62）無法在 JSON 數字中安全往返。例外是 `chainId`（證據包頂層，JSON 數字）。讀取端多半以 `BigInt()` 解析，也會接受 JSON 數字與 `0x` 十六進位字串，但那不是格式的一部分，寫入端只輸出十進位字串 |
+| 金額、時間、序號 | JSON 中一律是**十進位字串**（`"1000000"`），不得用 JSON 數字：超過 2^53 的值（例如 `nonce`，最大 2^62）無法在 JSON 數字中安全往返。例外是 `chainId`（證據包頂層，JSON 數字），以及 x402 格式原有的整數欄位（`x402Version`、`maxTimeoutSeconds`）與代理證據包中的毫秒時間戳（§15.1 列出）。讀取端多半以 `BigInt()` 解析，也會接受 JSON 數字與 `0x` 十六進位字串，但那不是格式的一部分，寫入端只輸出十進位字串 |
 | 位元組與雜湊 | `0x` 開頭的十六進位；`bytes32` 為 64 個十六進位字元。輸出一律小寫（讀取端大小寫都接受） |
 | 位址 | 輸出為 EIP-55 校驗和；全小寫也可讀。混合大小寫但校驗和錯誤的位址會被拒絕 |
 | 簽名 | 寫入時一律是 65 bytes（`r ‖ s ‖ v`）、low-s、`v ∈ {27, 28}` 的 `0x` 十六進位字串（132 個十六進位字元）。**Vault 只接受 65 bytes**：長度不是 65 或 `s` 為 high-s 時還原結果為零地址，該筆以對應原因被跳過。Gateway 與 SDK 的入口也接受 64 bytes（EIP-2098）並在保存與上鏈前展開成 65 bytes，所以直接送進合約的資料必須先展開 |
@@ -2655,7 +2655,7 @@ struct Intent {
 | 後端對照 | `Backend/test/unit/eip712-vector.test.js`、`mandate-vector.test.js` | 與上列相同的常數（含不經 ethers 的手算核對） | 後端 |
 | 代理付款型別 | `Backend/test/fixtures/agent-typed-data-vectors.json`（產生器 `gen-agent-typed-data-vectors.js`） | `LockAuthorization`（與 Solidity 同一組輸入）、`SessionKey`、USDC `TransferWithAuthorization` 的 domain、訊息、typeString、digest 與簽名 | 後端、SDK、前端（`LockAuthorization` 另含 Solidity） |
 | 供應商商家資料 | `Backend/test/fixtures/provider-profile-vectors.json`（產生器 `gen-provider-profile-vectors.js`） | `ProviderProfile` 的 domain、訊息、typeString、typeHash、digest 與簽名；兩組：含中文、非 BMP 字元與換行，以及選填欄位為空字串；digest 另以不經 ethers 的手算核對 | 後端、SDK（`sdk/common/providerProfile.js`）、前端 |
-| 代理政策 | `Backend/test/fixtures/agent-policy-vectors.json` | `AgentPolicy` 正規化與 `policyHash` | 後端、代理服務、前端 |
+| 代理政策 | `Backend/test/fixtures/agent-policy-vectors.json` | `AgentPolicy` 正規化與 `policyHash` | `Backend/sdk`（Gateway 與代理服務共用）、前端 |
 | 代理證據包 | v1：`Backend/test/fixtures/agent-evidence-vectors.json`；v2：`Backend/agent-service/test/fixtures/agent-evidence-v2-vectors.json`（產生器 `gen-agent-evidence-v2-vectors.js`） | `settle402-agent-evidence-v1`、`v2` 各自的 JCS 與 `bundleHash`（§15.1、§15.2） | 代理服務、前端 |
 | 供應商證據檔 | `Backend/test/fixtures/evidence-page-v3.json`、`evidence-export-v1.json`（產生器 `gen-evidence-fixtures.js`） | `x402-evidence-v3` 的一頁 Gateway 回應與前端整批匯出檔，內含以公開測試金鑰簽出的真實簽名；三筆涵蓋已回報且有附署、交易在途、圈存中尚未回報 | 後端讀檔與自行結算測試、前端匯出測試 |
 | CCTP 訊息 | `Backend/test/fixtures/cctp-v2-messages.json` | CCTP V2 燒毀訊息的解析（`foundry/src/lib/CctpMessageV2.sol` 與 Gateway 的 `cctp.js`） | 後端 |
@@ -2810,7 +2810,7 @@ struct Intent {
 
 | 名稱 | 碼 | HTTP | 重試 | 說明 |
 |---|---|---|---|---|
-| `MACAROON_NOT_FOUND` | 40401 | 404 | 否 | 找不到憑證（含尚未簽發的 `PREPARED` 與已取消者），或找不到爭議 |
+| `CREDENTIAL_NOT_FOUND` | 40401 | 404 | 否 | 找不到憑證（含尚未簽發的 `PREPARED` 與已取消者），或找不到爭議 |
 | `PROVIDER_NOT_FOUND` | 40402 | 404 | 視原因 | 找不到供應商（尚未註冊或 Indexer 尚未追上） |
 | `DEPOSIT_NOT_FOUND` | 40404 | 404 | 視原因 | 找不到跨鏈入金；來源鏈的燒毀尚未被 Gateway 偵測到時，稍後可查到 |
 | `RELAY_NOT_FOUND` | 40405 | 404 | 否 | 找不到代送請求 |
@@ -2823,8 +2823,8 @@ struct Intent {
 |---|---|---|---|---|
 | `ALREADY_SETTLED` | 40901 | 409 | — | 保留，目前沒有程式丟出（重複結算由合約以 `macaroonId` 去重） |
 | `NONCE_USED` | 40902 | 409 | 否 | 出金的鏈上 nonce 領先帳本，需人工檢視（回應文字即說明） |
-| `MACAROON_EXPIRED` | 40905 | 409 | 否 | 這張憑證的回報窗口已關閉（狀態不是 `LOCKED`，或已過 `expiresAt + REPORT_GRACE`）；有效簽名仍保存為證據 |
-| `DUPLICATE_MACAROON` | 40906 | 409 | 否 | 已有同 ID 的憑證（或並行簽發撞到唯一鍵） |
+| `CREDENTIAL_REPORT_CLOSED` | 40905 | 409 | 否 | 這張憑證的回報窗口已關閉（狀態不是 `LOCKED`，或已過 `expiresAt + REPORT_GRACE`）；有效簽名仍保存為證據 |
+| `DUPLICATE_CREDENTIAL` | 40906 | 409 | 否 | 已有同 ID 的憑證（或並行簽發撞到唯一鍵） |
 | `CONFLICTING_REPORT` | 40907 | 409 | 否 | 同一憑證已回報另一個金額；兩份簽名都保存，可用於雙簽罰沒（§6.4）。回應帶已接受的金額 |
 | `LEGACY_CREDENTIAL` | 40908 | 409 | 否 | 這張憑證屬於舊部署，不能在這裡處理 |
 | `RECONCILIATION_HOLD` | 40909 | 409 | 視原因 | 對帳發現帳本高於鏈上餘額（或讀不到鏈上值），簽發與出金暫停至對帳解除（回應帶 `reason`、`scope`） |

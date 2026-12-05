@@ -18,6 +18,9 @@ info:
     但憑證列表（`/user/{address}/macaroons`、`/provider/{address}/macaroons`）也列出尚未上鏈的憑證（付款人、供應商、圈存上限、回報金額、狀態），這部分在鏈上看不到。
     結算證據（含簽名）需以 `AuthQuery` 簽名證明是當事人才可取得。
 
+    **命名**：路徑與欄位中的 `macaroon`（`/auth/macaroon`、`macaroonId`）是支付憑證沿用早期設計的名稱；
+    現在的憑證是使用者的 EIP-712 圈存授權加上 Gateway 附署，不是 HMAC macaroon。`macaroonId` 也是鏈上簽名型別的欄位名，所以不改名。
+
     **金額**：一律為 USDC 最小單位（6 位小數）的十進位**字串**。`null` 代表未知（例如 RPC 不可用），不是 0。
 
     **x402**：採用 x402 v2 的傳輸格式與 facilitator 介面（`/x402/supported`、`/x402/verify`、`/x402/settle`），
@@ -270,7 +273,7 @@ paths:
         範圍：本鏈、狀態為 `LOCKED` 或 `SETTLED` 的憑證（舊部署遺留的憑證不含），依 (createdAt, macaroonId) 由舊到新。
         帶 `cursor`（第一頁為空字串）時以 (createdAt, macaroonId) 的游標分頁，回應帶 `nextCursor`；
         匯出期間有憑證新增或狀態改變時不漏不重。不帶 `cursor` 時以頁碼分頁（相容舊版）。每頁最多 200 筆。
-        限流（每分鐘 60 次）在驗證簽名之前以路徑上的地址與來源 IP 為鍵，簽名無效的請求也計入。
+        限流：驗證簽名之前只以來源 IP 為鍵（上限為每分鐘 60 次的 5 倍），不看路徑上宣稱的地址；驗簽通過後另以簽名者本人限流（每分鐘 60 次）。簽名無效的請求只計入 IP 桶。
       parameters:
         - { $ref: "#/components/parameters/AddressPath" }
         - { $ref: "#/components/parameters/AuthAccount" }

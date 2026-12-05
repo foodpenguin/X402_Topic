@@ -217,7 +217,7 @@ class Ctx {
       ...extra,
     });
     console.error(JSON.stringify(event));
-    alerts.notify(`handler:${type}`, event); // BP-6；不等待
+    alerts.notify(`handler:${type}`, event); // 送出告警，不等待
   }
 
   async audit(action, details, targetId = null, targetType = null) {

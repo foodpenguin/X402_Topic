@@ -402,7 +402,7 @@ const config = {
     // gas 價格高於上限時暫不送出（請求留在佇列，授權過期即結案）。0 = 不限制。單位 gwei
     maxGasPriceGwei: Number(optional("GASLESS_MAX_GAS_PRICE_GWEI", "0")),
     sourceMaxGasPriceGwei: Number(optional("GASLESS_SOURCE_MAX_GAS_PRICE_GWEI", "0")),
-    // 全部帳戶合計、每 24 小時免費代送出金的次數上限（Gateway 的 gas 預算）
+    // 全部帳戶合計、每個 UTC 日免費代送出金的次數上限（Gateway 的 gas 預算）
     withdrawGlobalDailyLimit: int("GASLESS_WITHDRAW_GLOBAL_DAILY_LIMIT", 1000),
     // 已廣播但還沒有收據的交易（規格 v3 §17；代送不加價）：每隔這麼久原樣重播一次；
     // 代送者的 nonce 已被用掉、沒有收據時，等 replacedGraceMs 再查一次收據才判定被取代；
@@ -460,7 +460,7 @@ const config = {
  * 啟動時驗證 — 依進程角色檢查所需設定是否齊全
  * @param {'api'|'worker'|'indexer'|'script'} role
  */
-// 結算批次的上限（N-3）：每筆最壞情況的 gas 與 calldata 長度，以及低於 Base 單筆交易上限、留出餘裕的交易上限
+// 結算批次的上限：每筆最壞情況的 gas 與 calldata 長度，以及低於 Base 單筆交易上限、留出餘裕的交易上限
 const SETTLEMENT_ITEM_MAX_GAS = 137000;
 const SETTLEMENT_ITEM_MAX_BYTES = 1000;
 const SETTLEMENT_TX_MAX_GAS = 14000000;

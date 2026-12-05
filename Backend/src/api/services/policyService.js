@@ -61,7 +61,7 @@ async function upload({ policy, signature, requestId }) {
   const at = agentPolicy.checkIssuedAt(doc.issuedAt, clock.nowSec(), ISSUED_AT_SKEW);
   if (!at.ok) throw mandateError("ISSUED_IN_FUTURE", `issuedAt is more than ${ISSUED_AT_SKEW} seconds ahead of the server time`);
 
-  await rateLimiter.assertVerified("policy_write", signer); // 以簽名者本人限流（BP-5）
+  await rateLimiter.assertVerified("policy_write", signer); // 以簽名者本人限流
 
   const sig = eip712.normalizeSignature(signature);
   const hash = agentPolicy.policyHash(doc);

@@ -158,11 +158,11 @@ Lua 腳本（`src/redis/luaScripts.js`）：
 - `rateLimit`：原子 `INCR` 加首次 `EXPIRE`，回傳 `[count, ttl, allowed]`。
 - `withdrawWindow`：加入成員、移除窗外成員、回傳窗內全部成員；金額加總在呼叫端。
 
-帳戶快照只有兩處寫入：`outbox` worker 與修復／重建（`reconciliation` worker、`scripts/rebuild-redis.js`）。
+帳戶快照有三處寫入：`outbox` worker、讀取端點未命中時的回填（同樣只在版本較新時寫入），以及修復／重建（`reconciliation` worker、`scripts/rebuild-redis.js`）。
 
 限流（`src/redis/rateLimiter.js`，`src/api/middlewares`）：
 
-- 每路由每 60 秒一個上限（`LIMITS`，未列出者 30）。路徑上帶地址的列表與餘額讀取（`/user/{address}/*`、`/provider/{address}/balance｜macaroons`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限乘 5）；其餘公開讀取端點（`/meta`、`/providers*`、`/settlements*`、`/disputes*`、`/x402/*`、`/crosschain/*`、`/gasless/*`、`/zap/*`、`/mandates*`、`/policies*`）只計 IP 桶，上限不乘 5。
+- 每路由每 60 秒一個上限（`LIMITS`，未列出者 30）。路徑上帶地址的列表與餘額讀取（`/user/{address}/*`、`/provider/{address}/balance｜macaroons`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限乘 5）；其餘公開讀取端點（`/meta`、`/providers*`、`/settlements*`、`/settlement/txs`、`/disputes*`、`/x402/*`、`/crosschain/*`、`/gasless/*`、`/zap/*`、`/mandates*`、`/policies*`）只計 IP 桶，上限不乘 5。
 - 擁有者自己要用的寫入端點（`auth_prepare`、`auth_macaroon`、`user_withdraw`、`provider_withdraw`、`gasless_submit`、`mandate_write`、`policy_write`、`provider_profile_write`）與供應商的證據匯出（`provider_evidence` 的 `GET /provider/{address}/evidence`）在驗簽之前只計 IP 桶（上限乘 5），因為請求中的地址只是宣稱；驗簽之後另以 `verified:{簽名者}` 的桶限流（寫入端點在服務層的 `assertVerified`，證據匯出在路由上的 `rateLimitSigner`；`auth_prepare` 本身不驗簽，只計 IP 桶）。`exact` 的 settle 以驗證後的付款人限流。
 - 上限可用 `RATE_LIMIT_MULTIPLIER` 整體調整；`AGENT_LOOPBACK_IP_FACTOR` 只對「來源是 loopback 且沒有 `X-Forwarded-For`、`Forwarded`、`CF-Connecting-IP`」的請求放寬 IP 桶（預設 1，即關閉）。
 - Redis 不可用時：GET 放行；寫入端點回 `REDIS_UNAVAILABLE`（HTTP 500、code 50001），不在沒有濫用防護的情況下簽發。

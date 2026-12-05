@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // scripts/provider-verify.js
-// 供應商端驗證付款憑證的參考實作（F17）— 不需要任何 Gateway 秘密，也不需要 Gateway 在線
+// 供應商端驗證付款憑證的參考實作 — 不需要任何 Gateway 秘密，也不需要 Gateway 在線
 //
 // 驗證內容：使用者簽名、Gateway 圈存附署（附署者是否在 Vault 的有效集合，直接讀鏈）、
 // 收款對象、鏈、上限、有效期；並查詢該憑證是否已在鏈上結算。
