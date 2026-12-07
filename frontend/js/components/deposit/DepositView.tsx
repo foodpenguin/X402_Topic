@@ -44,7 +44,7 @@ export default function DepositView() {
 
   return (
     <>
-      <PageHeader title={t("入金")} help="/docs/whitepaper#crosschain" />
+      <PageHeader title={t("入金")} help="/docs/guide#deposit" />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />

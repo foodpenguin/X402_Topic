@@ -9,7 +9,7 @@
  */
 
 export interface DocEntry {
-  /** 連結，例如 /docs/whitepaper#exit；頁首為 /docs/whitepaper */
+  /** 連結，例如 /docs/guide#exit；頁首為 /docs/guide */
   href: string
   /** 頁名（文件目錄上的名稱） */
   page: string

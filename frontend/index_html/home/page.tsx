@@ -126,7 +126,7 @@ export default function HomePage() {
           <div>
             <h2 className="text-lg font-bold text-ink">{text.trust.title}</h2>
             <p className="mt-1 text-sm text-text-secondary">{text.trust.body}</p>
-            <Link href="/docs/audit" className="link mt-4 inline-block text-sm">
+            <Link href="/docs/risks" className="link mt-4 inline-block text-sm">
               {text.trust.link}
             </Link>
           </div>

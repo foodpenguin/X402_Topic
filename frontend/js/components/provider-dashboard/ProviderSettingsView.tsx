@@ -292,7 +292,7 @@ export default function ProviderSettingsView() {
     <>
       <PageHeader
         title={t("註冊與質押")}
-        help="/docs/whitepaper#provider"
+        help="/docs/provider#register"
         description={t("質押 USDC 即可上架，不需審核。")}
       />
       <div className="page space-y-5">

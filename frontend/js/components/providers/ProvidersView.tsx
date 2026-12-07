@@ -238,7 +238,7 @@ export default function ProvidersView() {
     <>
       <PageHeader
         title={tc('nav', "供應商")}
-        help="/docs/whitepaper#provider"
+        help="/docs/provider"
         description={t("已質押註冊、可接受新憑證的供應商。")}
       />
       <div className="page space-y-6">

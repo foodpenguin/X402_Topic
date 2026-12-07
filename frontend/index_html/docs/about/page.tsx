@@ -1,19 +1,19 @@
 'use client'
 
-import { t } from '@/libs/i18n'
+import { t, tn } from '@/libs/i18n'
+import Link from 'next/link'
 import DocsLayout, { DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 import { brand, project } from '@/lang/zh-TW'
 
 /**
- * 關於本計畫：完整的計畫名稱、Settle402 與 x402 的關係、研究目標、系統組成，
- * 以及計畫書預期與實測結果的對照。
- * 依據：Backend/README.md、Backend/docs/Protocol_Spec_v3.md、Backend/experiments/README.md。
+ * 關於本計畫：計畫名稱、研究目標、系統組成，以及計畫書預期與實測的對照。
+ * 數字取自 Backend/docs/Evaluation_Report.md（§1 結論摘要、§3～§6、§8）與 Backend/experiments/。
  */
 export default function AboutPage() {
   return (
     <DocsLayout
       title={t("關於本計畫")}
-      description={t("{0}（{1}）是這個研究計畫的產品原型；支付協議沿用 x402。", brand.name, brand.tagline)}
+      description={t("{0}（{1}）是這個研究計畫做出來的產品原型；付款方式沿用公開的 x402 標準。", brand.name, brand.tagline)}
       toc={[
         { id: 'project', label: t("計畫名稱") },
         { id: 'goals', label: t("研究目標") },
@@ -30,50 +30,61 @@ export default function AboutPage() {
       </DocSection>
 
       <DocSection id="goals" title={t("研究目標")}>
-        <p>{t("以三項設計原則回答「AI 代理如何在大量、小額的 API 呼叫上付款」：")}</p>
+        <p>{t("這個計畫想回答一個問題：AI 代理要大量、小額地呼叫 API，錢該怎麼付？設計上有三個原則：")}</p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>
-            <span className="font-medium text-ink">{t("純支付介面")}</span>{t("：協議只處理鏈上資金託管與結算、鏈下支付憑證與用量結算，以及支付爭議；服務內容與資料傳輸由交易雙方自行處理。")}</li>
+            <span className="font-medium text-ink">{t("只做付款")}</span>
+            {t("：只處理資金保管、付款授權、結算與付款爭議。服務的內容與資料傳輸，由使用者和供應商自己處理。")}
+          </li>
           <li>
-            <span className="font-medium text-ink">{t("無須許可加入")}</span>{t("：供應商依規則質押即可上架，使用者依規則入金即可消費，不需要人工審批或白名單；簽發憑證仍需 Gateway 附署，跨鏈入金的墊付走白名單 Solver。")}</li>
+            <span className="font-medium text-ink">{t("自由加入")}</span>
+            {t("：供應商質押就能上架，使用者入金就能使用，不需要人工審核或白名單。不過簽發憑證仍需要 Gateway 附署，跨鏈入金的墊付則由白名單內的 Solver 負責。")}
+          </li>
           <li>
-            <span className="font-medium text-ink">{t("降低信任依賴")}</span>{t("：Gateway 不配合或不可用時，使用者以鏈上退出（Exit）、供應商以自存證據自行結算，仍能取回應得的資金。")}</li>
+            <span className="font-medium text-ink">{t("降低對營運方的依賴")}</span>
+            {t("：Gateway 停擺或不配合時，使用者可以用 Exit 取回餘額，供應商可以用自己保存的證據自行結算。")}
+          </li>
         </ul>
-        <p className="text-sm text-text-muted">{t("這些是設計目標；目前的授權模型、治理權限與外部依賴見「安全與審查」。")}</p>
+        <p className="text-sm text-text-muted">
+          {tn(
+            "這些是設計目標，不是已經完全達成的保證；目前實際的限制見 {0}。",
+            <Link href="/docs/risks" className="font-medium text-ink underline underline-offset-2">{t("測試與已知風險")}</Link>
+          )}
+        </p>
       </DocSection>
 
       <DocSection id="system" title={t("系統組成")}>
         <DocTable
-          head={[t("元件"), t("職責")]}
+          head={[t("元件"), t("做什麼")]}
           rows={[
-            [t("Vault 與周邊合約（Base Sepolia）"), t("USDC 託管、逐筆授權結算、出金、Exit、爭議與供應商質押；入金周邊合約（Router、Solver）對 Vault 沒有任何角色")],
-            ['Gateway', t("簽發與附署支付憑證、鏈下帳本（PostgreSQL 為權威）、每小時逐筆送鏈、出金憑證、Gasless 代送")],
-            ['Indexer', t("依 safe 區塊鏡像鏈上事件並套用到帳本；有缺口時停止受影響帳戶的資金操作")],
-            [t("跨鏈入金"), t("Ethereum Sepolia → Base Sepolia，Circle CCTP V2 加白名單 Solver 墊付")],
-            [t("參考實作"), t("無頭代理與 Provider middleware（Backend/sdk）、點對點會話協議與 E2EE 最小示範")],
-            [t("主控台（本網站）"), t("餘額、支付憑證、鏈上活動、入出金、Exit、爭議、供應商註冊與證據備份")],
+            [t("鏈上合約"), t("Base Sepolia 上的 Vault 保管 USDC，並處理結算、出金、Exit、爭議與供應商質押。入金與跨鏈用的輔助合約，對 Vault 沒有任何特殊權限。")],
+            ['Gateway', t("簽發與附署付款憑證、記帳、每小時把結算送上鏈、簽出金憑證，並為使用者代送免 gas 的交易。")],
+            ['Indexer', t("把鏈上發生的事件同步到帳本；資料有缺口時，會停止受影響帳戶的資金操作。")],
+            [t("跨鏈入金"), t("從 Ethereum Sepolia 或 Arbitrum Sepolia 的 USDC 存入 Base Sepolia，使用 Circle 的跨鏈服務，並可由白名單內的 Solver 先墊付。")],
+            [t("參考實作"), t("給 AI 代理與 API 供應商使用的程式範例（付款中介層、無頭代理），以及點對點加密會話的最小示範。")],
+            [t("主控台（本網站）"), t("查餘額、看支付憑證與鏈上活動、入金、出金、Exit、爭議、供應商註冊與證據備份。")],
           ]}
         />
       </DocSection>
 
       <DocSection id="results" title={t("計畫書預期與實測")}>
-        <p>{t("以下摘自評估報告（2026-10）。樣本數不大，適合判斷量級與方向，不是服務水準承諾。")}</p>
+        <p>{t("下表是計畫書的預期，與在測試網與本機實際量到的結果。樣本數不大，適合看量級與方向，不是服務水準的承諾。")}</p>
         <DocTable
           head={[t("計畫書的預期"), t("實測"), t("結論")]}
           rows={[
-            [t("服務驗證延遲在 1 秒內"), t("取得憑證後每次呼叫：Base Sepolia 中位數 15.2 ms（p95 21.0 ms）"), t("達成")],
-            [t("跨鏈入金 10 秒內可用"), t("Solver 墊付：燒毀上鏈到 Vault 入帳中位數 33 秒；比 Circle 標準路徑快約 30 倍"), t("未達成（來源鏈出塊 12 秒）")],
-            [t("批次結算節省 90% 以上 gas"), t("每張憑證結算約 87k～135k gas；節省來自一張憑證涵蓋多次呼叫"), t("有條件成立（約 14～22 次以上呼叫）")],
-            [t("逐筆鏈上支付不適合高頻呼叫"), t("逐筆鏈上支付每次 1.1～6 秒；直連 15～190 ms"), t("成立")],
-            [t("直連可水平擴展"), t("每張憑證涵蓋 100 次呼叫時，Gateway 可支撐的呼叫量約為線上驗證的 42 倍"), t("成立（每張只用 1 次時較差）")],
+            [t("服務驗證延遲在 1 秒內"), t("拿到憑證之後，每次呼叫在 Base Sepolia 的中位數是 15.2 毫秒（95% 的呼叫在 21.0 毫秒內）。"), t("達成")],
+            [t("跨鏈入金 10 秒內可用"), t("由 Solver 墊付時，從來源鏈燒毀上鏈到 Vault 入帳的中位數是 33 秒，約比 Circle 標準路徑快 30 倍；但 Gateway 帳本要再過約 2.5 分鐘才能使用。"), t("未達成")],
+            [t("批次結算節省 90% 以上的 gas"), t("每張憑證的結算約 87,000～135,000 gas，比一筆 USDC 轉帳（62,159 gas）還高；節省來自一張憑證涵蓋多次呼叫。"), t("有條件成立：一張憑證要涵蓋約 14～22 次以上的呼叫")],
+            [t("逐筆鏈上支付不適合高頻呼叫"), t("逐筆鏈上付款每次要 1.1～1.4 秒（出塊 2 秒）或約 6 秒（出塊 12 秒）；Settle402 的直連呼叫是 15～190 毫秒。"), t("成立")],
+            [t("可以水平擴展"), t("每張憑證涵蓋 100 次呼叫時，Gateway 能支撐的呼叫量約是「每次都線上驗證」做法的 42 倍；每張憑證只用 1 次時則比較差。"), t("成立，但要看每張憑證涵蓋幾次呼叫")],
           ]}
         />
+        <p className="text-sm text-text-muted">{t("這些數字量測於 2026 年 10 月的測試網部署與本機環境；之後合約有修改並重新部署，量測沒有重跑。每筆結果的原始資料與腳本，在專案的評估實驗目錄與評估報告裡。")}</p>
       </DocSection>
 
       <DocSection id="status" title={t("目前階段")}>
-        <p>
-          {t("測試網合約於 2026-11-18 重新部署，已包含 2026-10-27 的修正，細節見「安全與審查」。")}{' '}
-          {t("Base Sepolia 測試網部署，合約治理為單一管理者、沒有 timelock（已揭露的信任假設），尚未經第三方安全稽核。 主網需先完成 timelock、外部稽核與升級治理門檻。請勿存入有價值的資產。")}</p>
+        <p>{t("Settle402 目前只部署在 Base Sepolia 測試網。合約由單一管理者控制、沒有延遲機制，也還沒有經過第三方安全稽核；主網上線前需要先補上這些。請勿存入有價值的資產。")}</p>
+        <p>{t("測試網上連續運轉約 14 小時：264 次代理呼叫、15 筆免 gas 入金、5 筆跨鏈入金、3 筆代送出金都沒有失敗，30 次三邊對帳沒有差異。流量很低，驗證的是連續運轉的正確性，不是承載能力。")}</p>
       </DocSection>
     </DocsLayout>
   )

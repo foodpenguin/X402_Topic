@@ -175,7 +175,7 @@ export default function EvidenceExportView() {
     <>
       <PageHeader
         title={t("結算證據")}
-        help="/docs/whitepaper#provider"
+        help="/docs/provider#earnings"
         description={t("Gateway 失聯時，可憑證據自行結算。")}
       />
       <div className="page space-y-5">

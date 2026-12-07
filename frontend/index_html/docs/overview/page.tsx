@@ -1,0 +1,124 @@
+'use client'
+
+import { t, tn } from '@/libs/i18n'
+import Link from 'next/link'
+import DocsLayout, { DocSection, DocTable } from '@/js/components/docs/DocsLayout'
+import PaymentFlowDiagram from '@/js/components/docs/diagrams/PaymentFlowDiagram'
+import FundsDiagram from '@/js/components/docs/diagrams/FundsDiagram'
+
+/**
+ * 認識 Settle402。依據：Backend/docs/Protocol_Spec_v3.md §0.2（摘要）、§0.8（費用）、§0.10.1（Gateway 停機）；
+ * 費用的預設值取自 Backend/src/core/config.js（gasless、withdraw、macaroon），測試網值取自 foundry/deployments/84532*.json。
+ */
+export default function OverviewPage() {
+  return (
+    <DocsLayout
+      title={t("認識 Settle402")}
+      description={t("給 AI 代理與 API 服務用的 USDC 小額付款。這一篇說明它是什麼、一次付款怎麼完成、錢放在哪裡，以及會收哪些費用。")}
+      toc={[
+        { id: 'what', label: t("這是什麼") },
+        { id: 'problem', label: t("解決什麼問題") },
+        { id: 'flow', label: t("一次付款怎麼完成") },
+        { id: 'funds', label: t("錢放在哪裡") },
+        { id: 'fees', label: t("費用") },
+        { id: 'terms', label: t("幾個名詞") },
+        { id: 'testnet', label: t("目前是測試網") },
+      ]}
+    >
+      <DocSection id="what" title={t("這是什麼")}>
+        <p>{t("Settle402 是一套付款服務：你（或你的 AI 代理）先把 USDC 存進鏈上的保管合約，之後呼叫 API 服務時，用簽名授權一筆額度來付款。服務供應商做完事，回報實際用了多少，款項就從你的餘額記給供應商。")}</p>
+        <p>{t("它只處理錢：授權、付款、結算、爭議，以及把資金取回。你呼叫的 API 內容和回傳的資料，只在你和供應商之間往來，Settle402 看不到，也不保存。")}</p>
+      </DocSection>
+
+      <DocSection id="problem" title={t("解決什麼問題")}>
+        <p>{t("AI 代理常常要在短時間內呼叫很多次 API，每次只花一點點錢。如果每次呼叫都付一筆鏈上交易，要等區塊確認、手續費也不划算；如果改成先儲值給平台，錢和帳都在平台手上。")}</p>
+        <p>{t("Settle402 的做法是：錢放在鏈上，付款先用簽名授權，呼叫過程不需要鏈上交易；供應商回報用量後，再批次送上鏈結算。如果營運的 Gateway 服務停擺，你仍然可以直接向合約取回資金。")}</p>
+        <p>{t("一張授權涵蓋越多次呼叫，平均每次的鏈上成本越低；只呼叫一兩次時，直接轉帳反而比較便宜。")}</p>
+      </DocSection>
+
+      <DocSection id="flow" title={t("一次付款怎麼完成")}>
+        <PaymentFlowDiagram />
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>{t("入金：把 USDC 存進鏈上的 Vault 合約，餘額記在你的錢包地址名下。")}</li>
+          <li>{t("授權：你（或你設定好的 AI 代理）對某個供應商簽一份付款授權，包含最高可花金額與有效時間；Gateway 在帳本上保留這筆額度並附署。這份授權加上附署，就是「支付憑證」，預設 10 分鐘內有效。")}</li>
+          <li>{t("呼叫：把憑證交給供應商。供應商自己檢查簽名與鏈上狀態，不必每次呼叫都問 Gateway；通過後提供服務。")}</li>
+          <li>{t("回報：供應商在期限內簽署並回報實際用量，沒用完的額度會釋放回你的餘額。用量為 0 的憑證不會上鏈。")}</li>
+          <li>{t("結算：Gateway 約每小時把回報批次送上鏈，Vault 逐筆驗證你、Gateway、供應商三方的簽名後，從你的餘額扣款、記給供應商。同一張憑證在鏈上只會結算一次。")}</li>
+          <li>{t("出金：供應商的收入與你沒花完的餘額，都能提回自己的錢包。")}</li>
+        </ol>
+        <p className="text-sm text-text-muted">{t("鏈上結算完成後，Gateway 還要等區塊達到「safe」才會把它算進帳本，所以入金後到可以付款之間，要等數分鐘到數十分鐘不等。")}</p>
+      </DocSection>
+
+      <DocSection id="funds" title={t("錢放在哪裡")}>
+        <FundsDiagram />
+        <p>{t("所有資金都在鏈上的 Vault 合約裡，而且只有 USDC。Gateway 不持有你的資金，它只持有簽發憑證與出金憑證用的金鑰。")}</p>
+        <p className="font-medium text-ink">{t("存進去的方式")}</p>
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>{t("同鏈入金：從錢包直接存入，需要少量 ETH 付手續費。")}</li>
+          <li>{t("免 gas 入金：簽一份授權，由 Gateway 代為送出交易，手續費從入金金額扣。")}</li>
+          <li>{t("跨鏈入金：從 Ethereum Sepolia 或 Arbitrum Sepolia 的 USDC 存入 Base Sepolia。")}</li>
+          <li>{t("換幣入金：把其他代幣換成 USDC 再存入，一筆交易完成。")}</li>
+        </ul>
+        <p className="font-medium text-ink">{t("拿回來的方式")}</p>
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>{t("出金：在主控台申請，Gateway 簽出出金憑證後送出；免費，最低 1 USDC。你也可以自己拿憑證送出交易。")}</li>
+          <li>
+            <span className="font-medium text-ink">Exit</span>
+            {t("：Gateway 停擺或不配合時的退路。你直接向合約申請退出，等候期結束後自己領回，不需要 Gateway 的簽名。測試網約需等 13 小時，領取需要少量 ETH。")}
+          </li>
+          <li>{t("供應商：收入也記在 Vault。Gateway 停擺時，供應商用事先保存的結算證據自行送上鏈，再用 Exit 領回。")}</li>
+        </ul>
+        <p>
+          {tn(
+            "合約由單一管理者控制，這是目前已知的信任前提；細節見 {0}。",
+            <Link href="/docs/risks" className="font-medium text-ink underline underline-offset-2">{t("測試與已知風險")}</Link>
+          )}
+        </p>
+      </DocSection>
+
+      <DocSection id="fees" title={t("費用")}>
+        <p>{t("下列是測試網目前的設定。金額單位都是 USDC；每筆畫面送出前都會顯示實際金額。日後上線的收費不一定相同。")}</p>
+        <DocTable
+          head={[t("項目"), t("費用"), t("說明")]}
+          rows={[
+            [t("同鏈入金"), t("無協議費"), t("你自己付鏈上手續費（ETH）。")],
+            [t("免 gas 入金"), t("至少 0.01 USDC"), t("手續費由你在簽名時同意，從入金金額扣除；扣完後至少要有 0.1 USDC。")],
+            [t("跨鏈入金"), t("約 0.1%～0.3%"), t("包含 0.10% 平台費；若由 Solver 先墊付，另收 0.20% 價差。來源鏈的手續費由你負擔；Circle 的快速轉帳另有費用。免 gas 的跨鏈燒毀手續費至少 0.05 USDC。")],
+            [t("換幣入金"), t("Uniswap 池費"), t("依交易路徑為 0.01%～1%，Settle402 不另收費。成交不完整時整筆交易會失敗，不會留下資金。")],
+            [t("付款結算"), t("0%"), t("測試網的結算費設為 0；合約允許的上限是 10%。結算上鏈的手續費由 Gateway 補貼。")],
+            [t("出金"), t("無"), t("最低 1 USDC。由 Gateway 代送時免費；自己送出則付鏈上手續費。")],
+            [t("Exit"), t("無協議費"), t("需要自己付兩筆交易的鏈上手續費。")],
+            [t("提出爭議"), t("押金"), t("押金是 0.1 USDC 或爭議金額的 10%，取較大者；它不是手續費，依結案結果退還或歸供應商。")],
+            [t("供應商質押"), t("至少 10 USDC"), t("供應商註冊時要質押；質押也是對使用者的賠付保證。")],
+          ]}
+        />
+      </DocSection>
+
+      <DocSection id="terms" title={t("幾個名詞")}>
+        <DocTable
+          head={[t("名詞"), t("意思")]}
+          rows={[
+            ['Vault', t("鏈上的保管合約，只持有 USDC。入金、結算、出金與 Exit 都經過它。")],
+            ['Gateway', t("Settle402 營運的服務：簽發與附署憑證、記帳、每小時送結算上鏈、簽出金憑證。")],
+            [t("支付憑證"), t("你簽的付款授權（供應商、上限、有效時間）加上 Gateway 的附署。供應商憑它確認這筆額度已被保留。")],
+            [t("結算"), t("供應商回報實際用量後，由 Gateway 送上鏈，從你的餘額扣款、記給供應商。")],
+            ['Exit', t("不經 Gateway、直接向合約取回餘額的退路。")],
+            [t("爭議"), t("結算上鏈後 72 小時內，你可以對那一筆提出爭議。協議看不到服務內容，判定只能依雙方提交的證據。")],
+          ]}
+        />
+      </DocSection>
+
+      <DocSection id="testnet" title={t("目前是測試網")}>
+        <div className="rounded-[14px] bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-[inset_4px_0_0_rgb(var(--c-marigold))]">
+          {t("Settle402 目前只部署在 Base Sepolia 測試網，尚未經第三方安全稽核。請勿存入有價值的資產。")}
+        </div>
+        <p>
+          {tn(
+            "想知道限制在哪裡、哪些風險要自己承擔，請看 {0}。",
+            <Link href="/docs/risks" className="font-medium text-ink underline underline-offset-2">{t("測試與已知風險")}</Link>
+          )}
+        </p>
+      </DocSection>
+    </DocsLayout>
+  )
+}

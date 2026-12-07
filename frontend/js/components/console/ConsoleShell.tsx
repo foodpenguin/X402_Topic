@@ -24,6 +24,7 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   BadgeCheck,
+  BookOpen,
   ClipboardCheck,
   FileCheck2,
   LayoutDashboard,
@@ -65,6 +66,7 @@ const ICONS: Record<ConsoleIcon, LucideIcon> = {
   provider: Server,
   settings: BadgeCheck,
   evidence: Archive,
+  integration: BookOpen,
 }
 
 const COLLAPSE_KEY = 'settle402:sidebar-collapsed'

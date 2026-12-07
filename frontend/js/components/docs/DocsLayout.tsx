@@ -2,7 +2,7 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 文件區的版面：左側文件目錄、中間內容、右側本頁目錄。內容取自 Backend/docs 的技術文件。
+ * 文件區的版面：左側文件目錄、中間內容、右側本頁目錄。內容是給一般讀者的簡介與教學（認識產品、使用者教學、成為供應商、已知風險與隱私），不放協議規格；各頁文字寫在頁面裡。
  *
  * - 寬度：比一般頁面寬（最寬 100rem）；手機上左側目錄改為可橫向捲動的列，本頁目錄隱藏。
  * - 本頁目錄會標示目前瀏覽到的段落（IntersectionObserver），點選後平滑捲動。
@@ -17,12 +17,12 @@ import DocsSearch from '@/js/components/docs/DocsSearch'
 
 const NAV = lazy(() => ([
   { href: '/docs', label: t("概覽") },
+  { href: '/docs/overview', label: t("認識 Settle402") },
+  { href: '/docs/guide', label: t("使用者教學") },
+  { href: '/docs/provider', label: t("成為供應商") },
   { href: '/docs/about', label: t("關於本計畫") },
-  { href: '/docs/whitepaper', label: t("協議說明") },
-  { href: '/docs/api', label: t("API 參考") },
-  { href: '/docs/audit', label: t("安全與審查") },
+  { href: '/docs/risks', label: t("測試與已知風險") },
   { href: '/docs/privacy', label: t("隱私說明") },
-  { href: '/docs/changelog', label: t("更新紀錄") },
 ]))
 
 type TocItem = { id: string; label: string }

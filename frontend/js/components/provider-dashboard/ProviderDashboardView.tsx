@@ -87,7 +87,7 @@ export default function ProviderDashboardView() {
     <>
       <PageHeader
         title={t("收益總覽")}
-        help="/docs/whitepaper#provider"
+        help="/docs/provider#earnings"
         actions={
           !watch && (
             <>

@@ -47,14 +47,16 @@ TypeScript 為 `strict`；路徑別名 `@/*` 指向 `frontend/` 根目錄。`nex
 | `/providers` | `providers/page.tsx` | 已質押註冊的供應商目錄與詳情，`?p=<地址>` 指定供應商。顯示供應商簽名的商家資料（名稱、說明、參考單價、官網），沒有資料的標示「資料未填」並以端點主機名或位址當標題；搜尋框 debounce 後以 Gateway 的 `q` 依商家名稱搜尋（最多 60 字），貼上完整地址則改為地址比對。順序沿用 Gateway（有商家資料者在前）。商家資料是不可信的文字：只當純文字顯示，過長的說明收合，官網只有通過 https 驗證才做成連結（`target="_blank" rel="noopener noreferrer nofollow"`） |
 | `/console` | `console-entry/page.tsx` | 主控台入口：選使用者或供應商身分（只是偏好，不是權限；第三張營運卡片是停用的）。錢包已連線且選過身分時直接導向該身分的首頁（使用者 `/dashboard`；供應商依 Gateway 鏡像，已註冊 `/provider-dashboard`，否則 `/provider-dashboard/settings`；查詢失敗時不猜，停在選身分頁），頁首的「主控台」連結也指向同一處；`?switch=1`（側欄的「切換身分」）不自動導向 |
 | `/docs` | `docs/page.tsx` | 文件區總覽 |
-| `/docs/whitepaper` | `docs/whitepaper/page.tsx` | 協議說明 |
-| `/docs/api` | `docs/api/page.tsx` | Gateway API 參考 |
-| `/docs/audit` | `docs/audit/page.tsx` | 安全與審查 |
-| `/docs/privacy` | `docs/privacy/page.tsx` | 隱私說明（公開端點、需簽名的資料、瀏覽器儲存） |
+| `/docs/overview` | `docs/overview/page.tsx` | 認識 Settle402：一次付款怎麼完成、錢放在哪裡、費用與名詞 |
+| `/docs/guide` | `docs/guide/page.tsx` | 使用者教學：登入、入金、接上 Claude、核准與自主付款、付款憑證、出金、爭議、Exit（主控台各頁的說明圖示連到這裡的段落） |
+| `/docs/provider` | `docs/provider/page.tsx` | 成為供應商：準備、註冊與質押、接上付款中介層、收款與風險 |
 | `/docs/about` | `docs/about/page.tsx` | 關於本計畫 |
-| `/docs/changelog` | `docs/changelog/page.tsx` | 更新紀錄 |
+| `/docs/risks` | `docs/risks/page.tsx` | 測試與已知風險：目前狀態、管理者權限、使用者與供應商的風險、Gateway 停擺時、外部依賴、測試 |
+| `/docs/privacy` | `docs/privacy/page.tsx` | 隱私說明（公開端點、需簽名的資料、瀏覽器儲存） |
 
-`next.config.mjs` 另把 `/about` 永久轉址到 `/docs/about`、`/blog` 轉址到 `/docs/changelog`。文件區的內容是寫在頁面裡的靜態文案（共用版面 `js/components/docs/DocsLayout.tsx`，站內搜尋 `DocsSearch.tsx` 與 `libs/docs-search.ts`），修改協議或 API 時需同步更新。
+文件區是給一般讀者的簡介與教學，不放協議規格與 API 細節。內容寫在頁面裡的靜態文案（共用版面 `js/components/docs/DocsLayout.tsx`，站內搜尋 `DocsSearch.tsx` 與 `libs/docs-search.ts`；目錄 `NAV` 與搜尋的 `PAGES` 要保持同一個順序）。
+
+`next.config.mjs` 的永久轉址：`/about` → `/docs/about`、`/blog` → `/docs`；文件區改版時移除的舊頁 `/docs/whitepaper` → `/docs/overview`、`/docs/audit` → `/docs/risks`、`/docs/api` 與 `/docs/changelog` → `/docs`。
 
 ### 2.2 主控台 `(console)`
 
@@ -69,6 +71,7 @@ TypeScript 為 `strict`；路徑別名 `@/*` 指向 `frontend/` 根目錄。`nex
 | `/disputes` | `disputes/page.tsx` | `disputes/DisputesView`、`EquivocationCard` | 支付爭議的開啟、舉證、觸發結案；供應商雙簽舉證 |
 | `/provider-dashboard` | `provider-dashboard/page.tsx` | `provider-dashboard/ProviderDashboardView` | 供應商收益與可提領額、收到的憑證 |
 | `/provider-dashboard/evidence` | `provider-dashboard/evidence/page.tsx` | `provider-dashboard/EvidenceExportView`、`SelfSettleCard`、`ExitChallengeCard` | 把結算證據整批下載成本機檔案（離線退路用）；以證據檔自行結算、挑戰 Exit |
+| `/provider-dashboard/integration` | `provider-dashboard/integration/page.tsx` | `provider-dashboard/IntegrationGuideView`、`SdkDownloadCard` | 已註冊供應商的整合教學與付款中介層下載（簽名確認身分後才下載） |
 | `/provider-dashboard/settings` | `provider-dashboard/settings/page.tsx` | `provider-dashboard/ProviderSettingsView`、`ProviderProfileCard`、`ProviderProfileForm` | 供應商註冊、質押、更新、解質押（直接讀寫 Registry），以及商家資料（見下） |
 | `/agent` | `agent/page.tsx` | `agent/AgentServiceView` 與同目錄各卡片 | Claude 代理設定：登入代理服務、連接器網址（附說明：連上之後 Claude 可透過 MCP 唯讀查詢白名單與暱稱、自主付款限額與委託狀態、待簽請求的狀態、這個錢包最近 50 筆的請求與憑證歷史、錢包 USDC 與 Vault 可用餘額，不能修改）、白名單、支出委託、已連線客戶端、推播 |
 | `/agent/authorize` | `agent/authorize/page.tsx` | `agent/AuthorizeView` | 代理服務的 OAuth 同意頁（由 `/oauth/authorize` 轉址而來，`?request=`） |

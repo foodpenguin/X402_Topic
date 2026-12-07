@@ -28,12 +28,12 @@ export const DocsIndexingContext = createContext(false)
 /** 與文件目錄（DocsLayout 的 NAV）同一個順序 */
 const PAGES: { href: string; load: () => Promise<PageModule> }[] = [
   { href: '/docs', load: () => import('@/index_html/docs/page') },
+  { href: '/docs/overview', load: () => import('@/index_html/docs/overview/page') },
+  { href: '/docs/guide', load: () => import('@/index_html/docs/guide/page') },
+  { href: '/docs/provider', load: () => import('@/index_html/docs/provider/page') },
   { href: '/docs/about', load: () => import('@/index_html/docs/about/page') },
-  { href: '/docs/whitepaper', load: () => import('@/index_html/docs/whitepaper/page') },
-  { href: '/docs/api', load: () => import('@/index_html/docs/api/page') },
-  { href: '/docs/audit', load: () => import('@/index_html/docs/audit/page') },
+  { href: '/docs/risks', load: () => import('@/index_html/docs/risks/page') },
   { href: '/docs/privacy', load: () => import('@/index_html/docs/privacy/page') },
-  { href: '/docs/changelog', load: () => import('@/index_html/docs/changelog/page') },
 ]
 
 const cache = new Map<string, Promise<DocEntry[]>>()

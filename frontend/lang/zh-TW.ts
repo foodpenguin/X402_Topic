@@ -57,6 +57,7 @@ export type ConsoleIcon =
   | 'provider'
   | 'settings'
   | 'evidence'
+  | 'integration'
 
 export interface ConsoleNavItem {
   href: string
@@ -90,6 +91,7 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
     items: [
       { href: '/provider-dashboard', label: t("收益總覽"), icon: 'provider' },
       { href: '/provider-dashboard/evidence', label: t("結算證據"), icon: 'evidence' },
+      { href: '/provider-dashboard/integration', label: t("整合教學"), icon: 'integration' },
       { href: '/provider-dashboard/settings', label: t("註冊與質押"), icon: 'settings' },
     ],
   },
@@ -104,17 +106,16 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
     { label: t("入金"), href: '/deposit' },
     { label: t("出金"), href: '/withdraw' },
     { label: t("供應商後台"), href: '/provider-dashboard' },
+    { label: t("使用者教學"), href: '/docs/guide' },
   ],
   開發者: [
     { label: t("文件"), href: '/docs' },
-    { label: t("API 參考"), href: '/docs/api' },
-    { label: t("協議說明"), href: '/docs/whitepaper' },
-    { label: t("安全與審查"), href: '/docs/audit' },
+    { label: t("成為供應商"), href: '/docs/provider' },
+    { label: t("測試與已知風險"), href: '/docs/risks' },
     { label: t("隱私說明"), href: '/docs/privacy' },
   ],
   計畫: [
     { label: t("關於本計畫"), href: '/docs/about' },
-    { label: t("更新紀錄"), href: '/docs/changelog' },
     { label: t("供應商目錄"), href: '/providers' },
   ],
 }))

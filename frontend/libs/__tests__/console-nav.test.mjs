@@ -4,7 +4,7 @@ import { PROVIDER_HOME, PROVIDER_REGISTER, USER_HOME, resolveConsoleHome, startH
 
 const account = { group: '帳戶', items: [{ href: '/dashboard' }, { href: '/approvals' }] }
 const funds = { group: '資金', items: [{ href: '/deposit' }] }
-const provider = { group: '供應商', items: [{ href: '/provider-dashboard' }, { href: '/provider-dashboard/evidence' }, { href: '/provider-dashboard/settings' }] }
+const provider = { group: '供應商', items: [{ href: '/provider-dashboard' }, { href: '/provider-dashboard/evidence' }, { href: '/provider-dashboard/integration' }, { href: '/provider-dashboard/settings' }] }
 const become = { href: '/provider-dashboard/settings', label: '成為供應商' }
 const groups = [account, funds, provider]
 
@@ -51,7 +51,7 @@ test('側欄：不是供應商 → 供應商群組只剩「成為供應商」一
   assert.equal(shown[2].group, '供應商')
   assert.deepEqual(shown[2].items, [become])
   // 不改動原本的群組
-  assert.equal(provider.items.length, 3)
+  assert.equal(provider.items.length, 4)
 })
 
 test('側欄：還不知道或查詢失敗時不顯示供應商群組（避免閃動）', () => {

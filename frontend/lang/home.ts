@@ -55,7 +55,7 @@ export const homeText = lazy(() => ({
     title: t("給誰使用"),
     items: [
       { title: t("AI 代理開發者"), body: t("無頭代理參考實作，自動取得憑證與付款。"), href: '/docs' },
-      { title: t("API 供應商"), body: t("付款中介層：驗證憑證、計費、自動結算。"), href: '/docs/whitepaper#provider' },
+      { title: t("API 供應商"), body: t("付款中介層：驗證憑證、計費、自動結算。"), href: '/docs/provider' },
       { title: t("營運與財務"), body: t("唯讀檢視任何地址的餘額、憑證與活動。"), href: '/dashboard' },
     ],
   },
@@ -68,7 +68,7 @@ export const homeText = lazy(() => ({
       t("內部審查的發現已處理或列為限制"),
     ],
     limits: [t("單一管理者治理，測試網無 timelock"), t("尚未經第三方安全稽核"), t("Exit 挑戰釋放與雙簽補償尚未在測試網驗證"), t("跨鏈入金依賴 Circle CCTP"), t("依賴 Privy（Email 錢包）與公開 RPC"), t("本網站的錢包操作尚未以真實錢包完整驗收")],
-    link: t("查看安全與審查"),
+    link: t("查看測試與已知風險"),
   },
   cta: {
     title: t("用測試網 USDC 試用"),

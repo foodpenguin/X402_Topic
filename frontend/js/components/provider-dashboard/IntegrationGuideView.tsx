@@ -1,0 +1,349 @@
+'use client'
+import { t, tn } from '@/libs/i18n'
+
+/**
+ * 供應商整合教學（只給已註冊的供應商）：從下載付款中介層到收到第一筆款。
+ *
+ *   身分判斷    useProviderIdentity：Gateway 的 GET /providers/{address}；未連錢包、未註冊顯示空狀態，
+ *              查詢失敗（unknown）不當成未註冊，改顯示無法確認並提供重試
+ *   下載        SdkDownloadCard（簽名與下載由它自己處理）
+ *   範例對應    Backend/sdk/provider/index.js 的 createProvider 選項與回傳值；Backend/README.md §7.2～§7.5
+ *
+ * 範例裡的選項名稱必須與 createProvider 一致；環境值（chainId、Vault、USDC、Gateway 位址）取自目前連線的 Gateway，
+ * 只是方便複製，供應商收款依據的合約位址仍應以自己的設定為準。
+ */
+import Link from 'next/link'
+import type { ReactNode } from 'react'
+import { BadgeCheck, Server } from 'lucide-react'
+import { Code, CodeBlock } from '@/js/components/docs/DocsLayout'
+import ProviderJourneyDiagram from '@/js/components/docs/diagrams/ProviderJourneyDiagram'
+import PageHeader from '@/js/components/PageHeader'
+import SdkDownloadCard from '@/js/components/provider-dashboard/SdkDownloadCard'
+import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import Notice, { TextButton } from '@/js/components/status/Notice'
+import WalletNotice from '@/js/components/status/WalletNotice'
+import { CopyButton, EmptyState } from '@/js/components/ui/primitives'
+import { appConfig } from '@/libs/config'
+import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
+import { useEnvironment } from '@/libs/hooks/useEnvironment'
+import { useProviderIdentity } from '@/libs/hooks/useProviderIdentity'
+
+const INSTALL = `npm install ./settle402-provider-3.0.0.tgz express`
+
+const MIDDLEWARE_CODE = `const express = require("express");
+const { ethers } = require("ethers");
+const { createProvider, FileStore } = require("settle402-provider");
+
+const rpc = new ethers.JsonRpcProvider(process.env.RPC_URL);
+
+const provider = createProvider({
+  wallet: new ethers.Wallet(process.env.PROVIDER_KEY),
+  chainId: Number(process.env.CHAIN_ID),
+  vault: process.env.VAULT,
+  usdc: process.env.USDC,
+  rpc,
+  gatewayUrl: process.env.GATEWAY_URL,
+  price: 50000n,
+  store: new FileStore("./provider-store"),
+  autoSettle: { wallet: new ethers.Wallet(process.env.PROVIDER_KEY, rpc) },
+});
+
+const app = express();
+
+app.post("/v1/my-api", provider.middleware, (req, res) => {
+  res.json({ answer: "hello", payer: req.x402.payer });
+});
+
+provider.reporter.start();
+app.listen(4021);`
+
+const PRICE_FIXED_CODE = `price: 50000n,`
+
+const PRICE_DYNAMIC_CODE = `price: (req) => (req.body && req.body.size === "large" ? 100000n : 50000n),`
+
+const TEST_CODE = `curl -i -X POST http://localhost:4021/v1/my-api \\
+  -H "content-type: application/json" \\
+  -d '{}'`
+
+const REPORT_CODE = `provider.reporter.start();`
+
+const SHUTDOWN_CODE = `provider.reporter.stop();
+await provider.reporter.tick();`
+
+const SETTLE_CODE = `const pending = await provider.pendingEvidence();
+const gasWallet = new ethers.Wallet(process.env.PROVIDER_KEY, rpc);
+const result = await provider.settleOnChain(gasWallet);
+const preview = await provider.settleOnChain(gasWallet, { dryRun: true });`
+
+/** 一個步驟：編號＋標題＋內容 */
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <section className="card" aria-labelledby={`step-${n}`}>
+      <div className="card-header">
+        <h2 id={`step-${n}`} className="card-title flex items-center gap-3">
+          <span className="font-pixel text-[13px] text-ember" aria-hidden>
+            {String(n).padStart(2, '0')}
+          </span>
+          {title}
+        </h2>
+      </div>
+      <div className="card-body space-y-4 text-sm leading-[1.8] text-text-secondary">{children}</div>
+    </section>
+  )
+}
+
+/** 選項說明表：選項名稱用等寬字，說明可以換行 */
+function OptionTable({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <div className="overflow-x-auto rounded-[12px] bg-surface-subtle">
+      <table className="w-full min-w-[28rem] text-left text-sm">
+        <tbody className="divide-y-2 divide-dashed divide-line">
+          {rows.map(([name, text]) => (
+            <tr key={name}>
+              <td className="whitespace-nowrap px-4 py-2.5 align-top">
+                <Code>{name}</Code>
+              </td>
+              <td className="px-4 py-2.5 align-top leading-relaxed">{text}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** 目前連線環境的值：複製後設成環境變數 */
+function EnvValues() {
+  const { environment } = useEnvironment()
+  const ready = environment.status === 'ready' ? environment : null
+  const rows: { option: string; env: string; value: string | null }[] = [
+    { option: 'gatewayUrl', env: 'GATEWAY_URL', value: appConfig.apiBaseUrl },
+    { option: 'chainId', env: 'CHAIN_ID', value: ready ? String(ready.meta.chainId) : null },
+    { option: 'vault', env: 'VAULT', value: ready?.meta.deployment.contracts.vault ?? null },
+    { option: 'usdc', env: 'USDC', value: ready?.meta.deployment.contracts.usdc ?? null },
+  ]
+  return (
+    <div className="overflow-x-auto rounded-[12px] bg-surface-subtle">
+      <table className="w-full min-w-[28rem] text-left text-sm">
+        <tbody className="divide-y-2 divide-dashed divide-line">
+          {rows.map((row) => (
+            <tr key={row.option}>
+              <td className="whitespace-nowrap px-4 py-2.5 align-top">
+                <Code>{row.option}</Code>
+                <span className="mt-0.5 block text-xs text-text-muted">{row.env}</span>
+              </td>
+              <td className="px-4 py-2.5 align-top">
+                {row.value ? (
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <span className="break-all font-mono text-xs text-ink">{row.value}</span>
+                    <CopyButton value={row.value} label={t("複製")} />
+                  </span>
+                ) : (
+                  <span className="text-text-muted">{t("尚未取得，請確認 Gateway 連線")}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function Guide() {
+  return (
+    <div className="space-y-6">
+      <div className="card card-body space-y-4">
+        <p className="text-sm leading-[1.8] text-text-secondary">
+          {t("整合只有幾件事：把付款中介層掛在你的 API 前面、讓它自動回報用量、備份它存下的證據，最後把收入提到錢包。照下面八步做，就能從零走到收到第一筆款。")}
+        </p>
+        <ProviderJourneyDiagram />
+      </div>
+
+      <Notice tone="warning" title={t("你要拿得到註冊錢包的私鑰")}>
+        <p>{t("中介層跑在你自己的伺服器上，要用註冊地址的私鑰替每筆收據與用量回報簽名。本網站的 Email 登入錢包（內建錢包）沒有提供匯出私鑰的功能，所以用它註冊的話，這份教學你無法完成。要當供應商，請用自己掌握私鑰的外部錢包（例如 MetaMask）註冊。私鑰只放在伺服器的環境變數，不要寫進程式碼或上傳。")}</p>
+      </Notice>
+
+      <Notice tone="warning" title={t("三件必須遵守的事")}>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>{t("同一個供應商地址的所有行程，必須共用同一個 store 資料夾。分開存放時，同一張憑證可能被簽出兩份不同金額的回報，這是可被罰沒質押的雙簽。")}</li>
+          <li>{t("付款中介層要掛在 body parser（例如 express.json()）之前。中介層會自己讀取並解析請求內容。")}</li>
+          <li>{t("不支援串流回應。中介層要先收完整個回應才能簽收據，串流（逐段送出）的回應會被緩衝。")}</li>
+        </ul>
+      </Notice>
+
+      <Step n={1} title={t("下載並安裝")}>
+        <p>{t("先在下方取得中介層的安裝包（簽名確認你是這個地址的供應商後才會下載）。需要 Node.js 22 以上。")}</p>
+        <SdkDownloadCard />
+        <p>{t("下載後在你的 API 專案資料夾安裝（把檔名換成實際下載的檔案，上面卡片會顯示）。套件已經包含 ethers，不必另外安裝：")}</p>
+        <CodeBlock code={INSTALL} label="shell" />
+      </Step>
+
+      <Step n={2} title={t("掛上付款中介層")}>
+        <p>{t("下面是最小可用的版本。先把環境值設成環境變數：")}</p>
+        <EnvValues />
+        <p className="text-xs text-text-muted">{t("你收款依據的 Vault 與 USDC 位址請以自己的設定為準，不要在程式執行時動態向 Gateway 取得。")}</p>
+        <CodeBlock code={MIDDLEWARE_CODE} label="server.js" />
+        <p>{t("各選項的意思：")}</p>
+        <OptionTable
+          rows={[
+            ['wallet', t("供應商錢包。必須是你註冊時用的那個地址的私鑰，用來簽收據與用量回報。私鑰只放在伺服器的環境變數，不要寫進程式碼或上傳。")],
+            ['chainId、vault、usdc', t("要結算的鏈與合約位址，取自上面的環境值。")],
+            ['rpc', t("讀取鏈上資料的連線（驗證憑證的附署者、確認是否已結算），不需要給它私鑰。")],
+            ['gatewayUrl', t("用量回報的對象，位址要包含 /v1。省略時不回報，全部改走自行結算。")],
+            ['price', t("每次呼叫的價格，單位是 USDC 的最小單位（1 USDC = 1000000）。")],
+            ['store', t("持久保存會話與結算證據的地方，必填。這個資料夾要備份，見步驟 6。")],
+            ['autoSettle', t("Gateway 沒有按時把結算送上鏈時，由你自己送。付 gas 的錢包需要少量 ETH，見步驟 7。")],
+          ]}
+        />
+        <p>{t("付費的路由不需要另外的 body parser；請求內容會由中介層解析後放在 req.body，付款人的資訊在 req.x402。回應 4xx 或 5xx 時不會計費。")}</p>
+      </Step>
+
+      <Step n={3} title={t("設定價格")}>
+        <p>{t("價格可以是固定金額，也可以是依請求計算的函式。金額一律用 USDC 最小單位的整數（BigInt）：50000n 是 0.05 USDC，1000000n 是 1 USDC。")}</p>
+        <CodeBlock code={PRICE_FIXED_CODE} label="price" />
+        <p>{t("依請求內容計價時，改傳一個函式（可以是 async，回傳 BigInt）：")}</p>
+        <CodeBlock code={PRICE_DYNAMIC_CODE} label="price" />
+        <p>{t("價格會寫進 402 的付款條件。請讓它和你在商家資料裡填的參考單價大致一致，使用者才不會意外。")}</p>
+      </Step>
+
+      <Step n={4} title={t("用測試呼叫驗證")}>
+        <p>{t("啟動服務後，不帶任何付款憑證呼叫一次你的 API：")}</p>
+        <CodeBlock code={TEST_CODE} label="shell" />
+        <p>
+          {tn(
+            "正常會收到 {0}，標頭裡有 {1}（付款條件，包含價格與收款地址）。看到這個代表中介層已經擋在你的 API 前面。若直接回 200，表示路由沒有掛上中介層。",
+            <Code key="status">HTTP 402</Code>,
+            <Code key="header">PAYMENT-REQUIRED</Code>
+          )}
+        </p>
+        <p>{t("要測完整的付款流程，可以請使用者的代理（例如 Claude）實際呼叫一次，細節見使用者教學。")}</p>
+      </Step>
+
+      <Step n={5} title={t("自動回報與結算")}>
+        <p>{t("中介層不會每次呼叫就上鏈，而是記下每張憑證的用量，在憑證快到期（預設到期前 60 秒）、額度用盡時，簽一份用量回報送給 Gateway，並把回傳的結算證據存進 store。Gateway 再每小時把已回報的項目分批上鏈，收入進入你在 Vault 的餘額。")}</p>
+        <p>{t("這個巡檢要啟動才會動作：")}</p>
+        <CodeBlock code={REPORT_CODE} label="reporter" />
+        <p>{t("start() 可以傳巡檢間隔（毫秒，預設 15000）。服務要關閉時先停止巡檢，再巡一次，把還沒回報的送出：")}</p>
+        <CodeBlock code={SHUTDOWN_CODE} label="shutdown" />
+      </Step>
+
+      <Step n={6} title={t("備份 store 目錄")}>
+        <Notice tone="warning">
+          <p>{t("store 目錄裡的證據，是 Gateway 停擺時你自己把收入送上鏈的唯一依據。遺失它，已經服務過但還沒上鏈的款項就拿不回來。")}</p>
+        </Notice>
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>{t("定期把整個資料夾（上例是 ./provider-store）複製到另一台機器或雲端儲存，並限制誰能讀取，證據檔含有完整的簽名。")}</li>
+          <li>{t("不要在服務執行期間刪除或清空它；換伺服器時整個搬過去，不要重新建立一個空的。")}</li>
+          <li>
+            {tn(
+              "也可以在「{0}」匯出證據檔，並用同一頁的功能直接送上鏈。",
+              <Link key="evidence" href="/provider-dashboard/evidence" className="underline underline-offset-2 hover:text-ink">{t("備份證據")}</Link>
+            )}
+          </li>
+        </ul>
+      </Step>
+
+      <Step n={7} title={t("Gateway 停擺時自行結算")}>
+        <p>{t("結算不需要 Gateway 的許可：任何人都能把簽好名的證據送上鏈。目前的設定是憑證到期後有 2 小時的寬限期留給 Gateway；寬限期過了，再過 2 小時內你可以自己送，錯過就收不到這筆款項。")}</p>
+        <p>{t("步驟 2 的範例已經開啟 autoSettle，中介層會在寬限期結束後自動送出，你不用盯著時間。幾個值得知道的選項：")}</p>
+        <OptionTable
+          rows={[
+            ['autoSettle.wallet', t("付 gas 的錢包，要連上 rpc。可以用別的地址，不必是供應商本人，款項一律進憑證上的供應商帳戶。")],
+            ['autoSettle.delaySeconds', t("寬限期結束後等多久才開始送，預設 60 秒。寬限期內留給 Gateway。")],
+            ['autoSettle.retrySeconds', t("送失敗或結果不明時多久後重試，預設 300 秒。")],
+          ]}
+        />
+        <p>{t("也可以手動檢查與送出：")}</p>
+        <CodeBlock code={SETTLE_CODE} label="settle" />
+        <p>{t("pendingEvidence() 列出還沒確認上鏈的證據；dryRun 只預覽、不送出交易。")}</p>
+      </Step>
+
+      <Step n={8} title={t("出金")}>
+        <p>
+          {tn(
+            "結算上鏈後，收入會出現在供應商後台的可提領餘額。到「{0}」簽名提領，款項就轉到你的錢包。Gateway 沒有回應時，改用 Exit 從鏈上取回。",
+            <Link key="withdraw" href="/withdraw?role=provider" className="underline underline-offset-2 hover:text-ink">{t("提領收益")}</Link>
+          )}
+        </p>
+        <p>
+          {tn(
+            "使用者可以在結算上鏈後的 72 小時內對該筆提出爭議，請到「{0}」留意，並在期限內提交證據。",
+            <Link key="disputes" href="/disputes" className="underline underline-offset-2 hover:text-ink">{t("爭議")}</Link>
+          )}
+        </p>
+      </Step>
+    </div>
+  )
+}
+
+export default function IntegrationGuideView() {
+  const wallet = useActiveWallet()
+  const envResult = useEnvironment()
+  const { lookup, refresh } = useProviderIdentity()
+
+  const noWallet = wallet.status === 'disconnected' || wallet.status === 'unavailable' || wallet.status === 'no-wallet'
+  const loading = !noWallet && lookup === 'loading'
+
+  return (
+    <>
+      <PageHeader
+        title={t("整合教學")}
+        description={t("把付款中介層接上你的 API，從安裝到收到第一筆款。")}
+        help="/docs/provider#integration"
+        actions={
+          lookup === 'provider' && (
+            <Link href="/provider-dashboard/evidence" className="btn-secondary">
+              {t("備份證據")}
+            </Link>
+          )
+        }
+      />
+
+      <div className="page space-y-6">
+        <div className="space-y-3 empty:hidden">
+          <EnvironmentNotice result={envResult} />
+          <WalletNotice wallet={wallet} />
+        </div>
+
+        {noWallet && (
+          <div className="card">
+            <EmptyState icon={<Server size={18} />} title={t("連接錢包後才能查看")}>
+              {t("整合教學與中介層下載只給已註冊的供應商。請連接你註冊用的錢包。")}
+            </EmptyState>
+            <div className="flex justify-center border-t-2 border-dashed border-line px-5 py-4">
+              <Link href="/provider-dashboard/settings" className="btn-primary btn-sm">
+                <BadgeCheck size={14} aria-hidden />
+                {t("成為供應商")}
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {loading && <p className="text-sm text-text-muted">{t("正在確認這個地址是否已註冊為供應商…")}</p>}
+
+        {!noWallet && lookup === 'none' && (
+          <div className="card">
+            <EmptyState icon={<Server size={18} />} title={t("此地址尚未註冊為供應商")}>
+              {t("整合教學與中介層下載只給已註冊的供應商。質押註冊後即可使用。")}
+            </EmptyState>
+            <div className="flex justify-center border-t-2 border-dashed border-line px-5 py-4">
+              <Link href="/provider-dashboard/settings" className="btn-primary btn-sm">
+                <BadgeCheck size={14} aria-hidden />
+                {t("成為供應商")}
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {!noWallet && lookup === 'unknown' && (
+          <Notice tone="warning" action={<TextButton onClick={refresh}>{t("重新確認")}</TextButton>}>
+            <p>{t("暫時無法確認這個地址是否已註冊為供應商，請稍後再試。")}</p>
+          </Notice>
+        )}
+
+        {lookup === 'provider' && !noWallet && <Guide />}
+      </div>
+    </>
+  )
+}
