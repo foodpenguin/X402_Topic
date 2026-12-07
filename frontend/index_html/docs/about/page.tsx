@@ -7,13 +7,13 @@ import { brand, project } from '@/lang/zh-TW'
 
 /**
  * 關於本計畫：計畫名稱、研究目標、系統組成，以及計畫書預期與實測的對照。
- * 數字取自 Backend/docs/Evaluation_Report.md（§1 結論摘要、§3～§6、§8）與 Backend/experiments/。
+ * 數字取自 Backend/docs/Evaluation_Report.md（結論摘要、各項實驗與運轉紀錄）與 Backend/experiments/。
  */
 export default function AboutPage() {
   return (
     <DocsLayout
       title={t("關於本計畫")}
-      description={t("{0}（{1}）是這個研究計畫做出來的產品原型；付款方式沿用公開的 x402 標準。", brand.name, brand.tagline)}
+      description={t("{0}（{1}）是這個研究計畫做出來的產品原型；付款以 x402（HTTP 402 付款）為基礎，另自訂了批次結算方式，也支援標準的 exact 方式。", brand.name, brand.tagline)}
       toc={[
         { id: 'project', label: t("計畫名稱") },
         { id: 'goals', label: t("研究目標") },
@@ -38,11 +38,14 @@ export default function AboutPage() {
           </li>
           <li>
             <span className="font-medium text-ink">{t("自由加入")}</span>
-            {t("：供應商質押就能上架，使用者入金就能使用，不需要人工審核或白名單。不過簽發憑證仍需要 Gateway 附署，跨鏈入金的墊付則由白名單內的 Solver 負責。")}
+            {t("：供應商質押就能上架，使用者入金就能使用，不需要人工審核或白名單。不過簽發付款憑證仍需要 Gateway 簽名背書（附署），跨鏈入金的墊付則由白名單內的 Solver（先墊錢給你的業者）負責。")}
           </li>
           <li>
             <span className="font-medium text-ink">{t("降低對營運方的依賴")}</span>
-            {t("：Gateway 停擺或不配合時，使用者可以用 Exit 取回餘額，供應商可以用自己保存的證據自行結算。")}
+            {tn(
+              "：Gateway 停擺或不配合時，使用者可以用 Exit 取回餘額（Exit 是不經 Gateway、直接向合約申請的退路，見 {0}），供應商可以用自己保存的證據自行結算。",
+              <Link href="/docs/overview#funds" className="font-medium text-ink underline underline-offset-2">{t("錢放在哪裡")}</Link>
+            )}
           </li>
         </ul>
         <p className="text-sm text-text-muted">
@@ -59,8 +62,8 @@ export default function AboutPage() {
           rows={[
             [t("鏈上合約"), t("Base Sepolia 上的 Vault 保管 USDC，並處理結算、出金、Exit、爭議與供應商質押。入金與跨鏈用的輔助合約，對 Vault 沒有任何特殊權限。")],
             ['Gateway', t("簽發與附署付款憑證、記帳、每小時把結算送上鏈、簽出金憑證，並為使用者代送免 gas 的交易。")],
-            ['Indexer', t("把鏈上發生的事件同步到帳本；資料有缺口時，會停止受影響帳戶的資金操作。")],
-            [t("跨鏈入金"), t("從 Ethereum Sepolia 或 Arbitrum Sepolia 的 USDC 存入 Base Sepolia，使用 Circle 的跨鏈服務，並可由白名單內的 Solver 先墊付。")],
+            ['Indexer', t("把鏈上發生的事件同步到帳本（鏈上同步程式）；資料有缺口時，會停止受影響帳戶的資金操作。")],
+            [t("跨鏈入金"), t("從 Ethereum Sepolia 或 Arbitrum Sepolia 的 USDC 存入 Base Sepolia，使用 Circle 的跨鏈服務，並可由白名單內的 Solver（先墊錢給你的業者）先墊付。")],
             [t("參考實作"), t("給 AI 代理與 API 供應商使用的程式範例（付款中介層、無頭代理），以及點對點加密會話的最小示範。")],
             [t("主控台（本網站）"), t("查餘額、看支付憑證與鏈上活動、入金、出金、Exit、爭議、供應商註冊與證據備份。")],
           ]}
@@ -73,8 +76,8 @@ export default function AboutPage() {
           head={[t("計畫書的預期"), t("實測"), t("結論")]}
           rows={[
             [t("服務驗證延遲在 1 秒內"), t("拿到憑證之後，每次呼叫在 Base Sepolia 的中位數是 15.2 毫秒（95% 的呼叫在 21.0 毫秒內）。"), t("達成")],
-            [t("跨鏈入金 10 秒內可用"), t("由 Solver 墊付時，從來源鏈燒毀上鏈到 Vault 入帳的中位數是 33 秒，約比 Circle 標準路徑快 30 倍；但 Gateway 帳本要再過約 2.5 分鐘才能使用。"), t("未達成")],
-            [t("批次結算節省 90% 以上的 gas"), t("每張憑證的結算約 87,000～135,000 gas，比一筆 USDC 轉帳（62,159 gas）還高；節省來自一張憑證涵蓋多次呼叫。"), t("有條件成立：一張憑證要涵蓋約 14～22 次以上的呼叫")],
+            [t("跨鏈入金 10 秒內可用"), t("由 Solver 墊付時，從來源鏈燒毀上鏈到 Vault 入帳的中位數是 33 秒，約比 Circle 標準路徑快 30 倍；但 Gateway 帳本要再過約 2.5 分鐘（測試網量測，網路較慢時可能更久）才能使用。"), t("未達成")],
+            [t("批次結算節省 90% 以上的 gas"), t("每張憑證的結算約 87,000～135,000 gas，比一筆 USDC 轉帳（62,159 gas）還高；節省來自一張憑證涵蓋多次呼叫。"), t("有條件成立：每次呼叫的成本要比逐筆轉帳低 90%，一張憑證要涵蓋約 14 次（同一對帳戶）到 22 次（各不相同的帳戶）以上的呼叫")],
             [t("逐筆鏈上支付不適合高頻呼叫"), t("逐筆鏈上付款每次要 1.1～1.4 秒（出塊 2 秒）或約 6 秒（出塊 12 秒）；Settle402 的直連呼叫是 15～190 毫秒。"), t("成立")],
             [t("可以水平擴展"), t("每張憑證涵蓋 100 次呼叫時，Gateway 能支撐的呼叫量約是「每次都線上驗證」做法的 42 倍；每張憑證只用 1 次時則比較差。"), t("成立，但要看每張憑證涵蓋幾次呼叫")],
           ]}
@@ -84,7 +87,7 @@ export default function AboutPage() {
 
       <DocSection id="status" title={t("目前階段")}>
         <p>{t("Settle402 目前只部署在 Base Sepolia 測試網。合約由單一管理者控制、沒有延遲機制，也還沒有經過第三方安全稽核；主網上線前需要先補上這些。請勿存入有價值的資產。")}</p>
-        <p>{t("測試網上連續運轉約 14 小時：264 次代理呼叫、15 筆免 gas 入金、5 筆跨鏈入金、3 筆代送出金都沒有失敗，30 次三邊對帳沒有差異。流量很低，驗證的是連續運轉的正確性，不是承載能力。")}</p>
+        <p>{t("測試網上連續運轉約 14 小時：264 次代理呼叫、15 筆免 gas 入金、5 筆跨鏈入金、3 筆代送出金都沒有失敗，30 次三邊對帳沒有差異。流量很低，驗證的是連續運轉的正確性，不是承載能力。這是較早部署上的量測，合約之後重新部署過，沒有重跑。")}</p>
       </DocSection>
     </DocsLayout>
   )

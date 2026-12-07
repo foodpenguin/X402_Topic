@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * 錢放在哪裡、怎麼拿回來：USDC 存進鏈上的 Vault；一般出金要 Gateway 簽出金證明；
- * Gateway 不配合或停擺時，使用者與供應商都能自己在鏈上發起 Exit，等挑戰期後領回。
- * 內容依據：Backend/docs/Protocol_Spec_v3.md §0.10.1（Gateway 停機時的退路；測試網 Exit 最早 13 小時）、
- * foundry/src/ExitManager.sol（requestExit、挑戰期）、Backend/README.md §7.5。
+ * 錢放在哪裡、怎麼拿回來：USDC 存進鏈上的 Vault；一般出金要 Gateway 簽出金憑證；
+ * Gateway 不配合或停擺時，使用者可以自己在鏈上發起 Exit，等候期結束後領回（供應商的收入也在 Vault，取回方式相同，圖以使用者為例）。
+ * 內容依據：Backend/docs/Protocol_Spec_v3.md 的 Gateway 停機時的退路（測試網 Exit 最早 13 小時）、
+ * foundry/src/ExitManager.sol（requestExit、等候期）、Backend/README.md 的出金與 Exit 說明。
  * 供應商的質押由 Registry 保管，這張圖不畫。
  */
 import { t } from '@/libs/i18n'
@@ -17,7 +17,7 @@ export default function FundsDiagram({ className }: { className?: string }) {
     <DiagramFrame
       className={className}
       title={t("資金存取流程圖")}
-      caption={t("錢放在哪裡、怎麼拿回來？存進 Vault 之後，一般出金靠 Gateway 簽證明；Gateway 停擺時，使用者與供應商都能自己發起 Exit 領回。")}
+      caption={t("錢放在哪裡、怎麼拿回來？存進 Vault 之後，一般出金靠 Gateway 簽出金憑證；Gateway 停擺時，你可以自己發起 Exit 領回。供應商的收入也在 Vault，取回方式相同。")}
       narrow={{
         size: [340, 340],
         children: (
@@ -30,7 +30,7 @@ export default function FundsDiagram({ className }: { className?: string }) {
             <Arrow pts={[[84, 84], [256, 84]]} />
 
             {/* ② 一般出金 */}
-            <Tag x={170} y={128} n={2} lines={split(t("一般出金"))} sub={split(t("Gateway 簽\n出金證明\n可免 gas 代送"))} size={14} />
+            <Tag x={170} y={128} n={2} lines={split(t("一般出金"))} sub={split(t("Gateway 簽\n出金憑證\n可免 gas 代送"))} size={14} />
             <Arrow pts={[[256, 204], [84, 204]]} />
 
             {/* ③ Exit */}
@@ -54,7 +54,7 @@ export default function FundsDiagram({ className }: { className?: string }) {
             {/* ② 一般出金 */}
             <Tag x={360} y={164} n={2} lines={split(t("一般出金"))} size={15.5} />
             <Arrow pts={[[560, 180], [160, 180]]} />
-            <Lines x={360} y={202} lines={split(t("Gateway 簽一張出金證明，可免 gas 代送"))} size={14} className="fill-text-secondary" />
+            <Lines x={360} y={202} lines={split(t("Gateway 簽一張出金憑證，可免 gas 代送"))} size={14} className="fill-text-secondary" />
 
             {/* ③ Exit */}
             <Tag x={360} y={269} n={3} lines={split(t("Exit：Gateway 停擺時自己退出"))} size={15.5} />
@@ -62,7 +62,7 @@ export default function FundsDiagram({ className }: { className?: string }) {
             <Lines
               x={360}
               y={307}
-              lines={split(t("不需要 Gateway，自己在鏈上發起\n等挑戰期後領回（測試網約 13 小時）"))}
+              lines={split(t("不需要 Gateway，自己在鏈上發起\n等候期結束後領回（測試網約 13 小時）"))}
               size={14}
               className="fill-text-secondary"
             />

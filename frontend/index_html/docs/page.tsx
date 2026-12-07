@@ -75,6 +75,7 @@ export default function DocsPage() {
 
       <DocSection id="status" title={t("目前狀態")}>
         <p>{t("Settle402 目前只在 Base Sepolia 測試網運作，只支援 USDC。請勿存入有價值的資產。")}</p>
+        <p className="text-sm text-text-muted">{t("USDC 是價值對應美元的穩定幣（1 USDC 約等於 1 美元）。測試網是用沒有價值的測試幣練習的區塊鏈網路，Base Sepolia 是目前使用的那一個。")}</p>
       </DocSection>
     </DocsLayout>
   )

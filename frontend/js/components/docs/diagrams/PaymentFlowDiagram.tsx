@@ -2,7 +2,7 @@
 
 /**
  * 一次付費呼叫怎麼完成：你（或 AI 代理）、供應商、Gateway、鏈上 Vault 四個角色與五個動作。
- * 內容依據：Backend/README.md §3.1（帳本與圈存）、§5（憑證簽發）、§7.2～§7.3（供應商驗證與回報用量）。
+ * 內容依據：Backend/README.md 的帳本與圈存、憑證簽發、供應商驗證與回報用量各節。
  * 服務內容只在代理與供應商之間傳送，不經過 Gateway。
  */
 import { t } from '@/libs/i18n'
@@ -19,7 +19,7 @@ export default function PaymentFlowDiagram({ className }: { className?: string }
     <DiagramFrame
       className={className}
       title={t("一次付費呼叫的流程圖")}
-      caption={t("一次付費呼叫要經過哪些角色？服務內容只在你和供應商之間傳送；錢先放在 Vault，用量回報後才從你的餘額移到供應商的餘額。")}
+      caption={t("一次付費呼叫要經過哪些角色？服務內容只在你和供應商之間傳送；錢先放在 Vault；用量回報後先記在 Gateway 的帳本，定期結算上鏈時，鏈上餘額才從你移到供應商。")}
       narrow={{
         size: [340, 352],
         children: (
@@ -42,7 +42,7 @@ export default function PaymentFlowDiagram({ className }: { className?: string }
             <Lines x={170} y={66} lines={split(t("服務內容\n不經過 Gateway"))} size={13.5} className="fill-text-secondary" />
             <Tag x={56} y={118} n={1} lines={split(t("先存入\nUSDC"))} size={14} mask />
             <Tag x={284} y={118} n={4} lines={split(t("回報\n實際用量"))} size={14} mask />
-            <Tag x={185} y={186} n={2} lines={split(t("圈存一筆上限\n發付款憑證"))} size={14} mask />
+            <Tag x={185} y={186} n={2} lines={split(t("保留一筆額度\n發付款憑證"))} size={14} mask />
             <Tag x={170} y={324} n={5} lines={split(t("定期結算\n上鏈"))} size={14} />
           </>
         ),
@@ -66,9 +66,9 @@ export default function PaymentFlowDiagram({ className }: { className?: string }
             <Lines x={360} y={86} lines={split(t("服務內容只在雙方之間，不經過 Gateway"))} size={14} className="fill-text-secondary" />
             <Tag x={95} y={163} n={1} lines={split(t("先存入\nUSDC"))} size={15} mask />
             <Tag x={625} y={163} n={4} lines={split(t("回報\n實際用量"))} size={15} mask />
-            <Tag x={372} y={158} n={2} lines={split(t("圈存一筆上限\n發付款憑證給你"))} size={15} mask />
+            <Tag x={372} y={158} n={2} lines={split(t("保留一筆額度\n發付款憑證給你"))} size={15} mask />
             <Tag x={360} y={256} n={5} lines={split(t("定期把結算送上鏈"))} size={15} />
-            <Lines x={360} y={298} lines={split(t("錢從你的餘額移到供應商的餘額"))} size={14} className="fill-text-secondary" />
+            <Lines x={360} y={298} lines={split(t("鏈上餘額從你移到供應商"))} size={14} className="fill-text-secondary" />
           </>
         ),
       }}

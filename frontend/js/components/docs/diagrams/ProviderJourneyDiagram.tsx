@@ -3,8 +3,9 @@
 /**
  * 供應商從開始到收到錢的六個步驟：備好錢包與 USDC → 質押註冊 → 掛上付款中介層（設定一次）；
  * 有人付費呼叫時中介層驗證並計費 → 自動回報用量、Gateway 定期結算入帳 → 出金到錢包（之後每次收款）。
- * 內容依據：Backend/README.md §7.1（註冊與質押，無須許可）、§7.2（付款中介層）、§7.3（回報用量與結算入帳）、
- * §7.5（出金）；frontend/js/components/provider-dashboard/ProviderSettingsView.tsx（質押註冊頁）。
+ * 內容依據：frontend/js/components/provider-dashboard/ProviderSettingsView.tsx（質押註冊頁，無須許可）、
+ * Backend/sdk/provider/index.js（付款中介層、回報用量與結算入帳）、
+ * frontend/js/components/provider-dashboard/IntegrationGuideView.tsx（整合教學的八步，這張圖是其中的概要，只用在公開的供應商頁）。
  */
 import { t } from '@/libs/i18n'
 import { Arrow, Badge, DiagramFrame, Lines, TONES, wrapText, type Tone } from './shared'

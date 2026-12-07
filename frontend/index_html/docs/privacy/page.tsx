@@ -7,8 +7,8 @@ import DocsLayout, { Code, DocSection, DocTable } from '@/js/components/docs/Doc
 
 /**
  * 隱私說明。公開讀取端點維持公開，本頁如實記錄其隱私影響。依據：
- * Backend/docs/Protocol_Spec_v3.md §0.6「資料可見範圍」、Backend/docs/Gateway_interface.yaml（各端點的認證方式）、
- * Backend/agent-service/README.md（代理服務存的資料），以及前端寫入瀏覽器儲存空間的項目
+ * Backend/docs/Protocol_Spec_v3.md 的資料可見範圍、Backend/docs/Gateway_interface.yaml（各端點的認證方式）、
+ * Backend/agent-service/README.md（代理服務存的資料；請求內容與結果的保存期限見 deliver 說明、加密欄位與 RESULT_RETENTION_SECONDS，預設 2 小時、至少 1 小時），以及前端寫入瀏覽器儲存空間的項目
  * （libs/pending-store.ts、libs/pending-withdraw.ts、libs/agent-approvals.ts、libs/agent-evidence-store.ts、libs/hooks/useActiveWallet.ts、libs/role.ts）。
  */
 
@@ -44,7 +44,7 @@ export default function PrivacyPage() {
           <li>{t("只要知道錢包地址，任何人就能查到這個地址在 Settle402 的餘額、支付憑證、鏈上活動、Exit、爭議與代送紀錄。這些查詢不需要登入或簽名。")}</li>
           <li>{t("入金、結算、出金、Exit 與爭議都是鏈上交易，本來就公開；Gateway 的查詢大多只是把鏈上事件整理成好讀的形式，但也包含還沒上鏈的憑證。")}</li>
           <li>{t("含簽名的結算證據，只給那張憑證的使用者或供應商本人，下載前要用錢包簽名。")}</li>
-          <li>{t("Settle402 只處理付款，不經手你呼叫的 API 內容、傳輸的資料或服務結果。")}</li>
+          <li>{t("直接呼叫供應商時，API 內容只在你和供應商之間往來，Gateway 與合約不經手。透過代管的代理服務呼叫時例外：內容會短暫經過該服務，見「不經手的資料」。")}</li>
           <li>{t("隱私不是這個協議的目標。不要期待付款對象與金額不被第三方看到。")}</li>
         </ul>
       </DocSection>
@@ -61,7 +61,7 @@ export default function PrivacyPage() {
             [<Named key="e" name={t("供應商收益")} path="/provider/{address}/balance" />, t("供應商的累計收益、待上鏈金額與可提領金額。")],
             [<Named key="f" name="Exit" path="/user/{address}/exit" />, t("Exit 的申報金額、可領取時間與被挑戰的憑證。")],
             [<Named key="g" name={t("單張憑證的結算")} path="/settlements/{id}" />, t("結算狀態、上鏈金額與爭議。")],
-            [<Named key="h" name={t("爭議")} path="/disputes" />, t("爭議清單與明細：理由、金額、雙方提交的證據雜湊與結案結果。")],
+            [<Named key="h" name={t("爭議")} path="/disputes" />, t("爭議清單與明細：理由、金額、雙方提交的證據（以雜湊，也就是證據內容的數位指紋表示）與結案結果。")],
             [<Named key="i" name={t("跨鏈入金")} path="/user/{address}/crosschain/deposits" />, t("來源鏈的地址與交易、金額與進度。")],
             [<Named key="j" name={t("免 gas 代送")} path="/user/{address}/gasless/requests" />, t("免 gas 入金、跨鏈燒毀與代送出金的請求。")],
             [<Named key="k" name={t("供應商目錄")} path="/providers" />, t("已註冊供應商的服務網址、公鑰、質押與 OpenAPI 網址，以及供應商自己填寫並簽名的商家資料（名稱、說明、參考單價、官網）。")],
@@ -75,7 +75,7 @@ export default function PrivacyPage() {
       <DocSection id="signed-api" title={t("需要你簽名的資料")}>
         <p>
           {tn(
-            "結算證據包含你的授權簽名、Gateway 的附署，以及供應商的用量回報與簽名，可以直接拿去鏈上結算或舉證。所以下載單張憑證的證據、或供應商整批匯出證據時，要先用錢包簽一份 {0}（帳戶、憑證編號、時間）；Gateway 確認簽署者是該憑證的使用者或供應商本人，才會回應。整批匯出只有供應商本人能做。",
+            "結算證據包含你的授權簽名、Gateway 的附署（加簽），以及供應商的用量回報與簽名，可以直接拿去鏈上結算或舉證。所以下載單張憑證的證據、或供應商整批匯出證據時，要先用錢包簽一份 {0}（帳戶、憑證編號、時間）；Gateway 確認簽署者是該憑證的使用者或供應商本人，才會回應。整批匯出只有供應商本人能做。",
             <Code>AuthQuery</Code>
           )}
         </p>
@@ -92,13 +92,13 @@ export default function PrivacyPage() {
             [t("結算"), t("憑證編號、使用者、供應商、結算金額與手續費。交易內容另含完整的授權（上限、到期時間）、用量回報與各方簽名。")],
             [t("出金"), t("出金的地址與金額。")],
             ['Exit', t("發起的帳戶、申報金額、可領取時間、被挑戰的憑證與最後領取的金額。")],
-            [t("爭議"), t("憑證編號、使用者、供應商、理由、金額、押金、證據雜湊與結案結果。")],
+            [t("爭議"), t("憑證編號、使用者、供應商、理由、金額、保證金、證據雜湊與結案結果。")],
             [t("供應商註冊"), t("地址、服務網址、公鑰、質押金額與 OpenAPI 網址。")],
             [t("跨鏈入金"), t("來源鏈的燒毀交易、受益人地址與金額；Circle 的跨鏈訊息也是公開的。")],
             [t("支出委託"), t("擁有者、代理的委派地址、額度與期限。")],
           ]}
         />
-        <p>{t("爭議只把證據的雜湊寫上鏈，證據內容本身不上鏈。")}</p>
+        <p>{t("爭議只把證據的雜湊（證據內容的數位指紋）寫上鏈，證據內容本身不上鏈。")}</p>
       </DocSection>
 
       <DocSection id="agent-service" title={t("代理服務存的資料")}>
@@ -108,13 +108,15 @@ export default function PrivacyPage() {
           <li>{t("會話金鑰：只能簽付款收據，以加密方式保存，期限到就銷毀。")}</li>
           <li>{t("委派金鑰：只有你設定了自主付款的額度時才會產生，以加密方式保存，用來在額度內代簽憑證。")}</li>
           <li>{t("付款證據（付款收據、供應商回簽的票根），讓你在需要時能拿去舉證。")}</li>
+          <li>{t("代你呼叫供應商時的內容：請求內容加密暫存，執行完就刪除；供應商的回應加密保存 2 小時（營運方可調整，最短 1 小時），讓你取回結果。")}</li>
         </ul>
         <p>{t("代理服務沒有你的錢包私鑰，沒有你的核准簽名，就開不出憑證。要注意的是：同一個擁有者的任何一個代理連線，都讀得到這個擁有者所有連線最近的付款請求、白名單、委託額度與政策摘要；不想讓某個代理看到，請撤銷那個連線。")}</p>
       </DocSection>
 
       <DocSection id="not-collected" title={t("不經手的資料")}>
         <ul className="list-disc space-y-2 pl-5">
-          <li>{t("服務內容：你呼叫 API 的請求、回應與傳輸的資料，只在你和供應商之間往來。Settle402 只處理付款，看不到也不保存這些內容。")}</li>
+          <li>{t("服務內容（直接呼叫供應商時）：你呼叫 API 的請求、回應與傳輸的資料，只在你和供應商之間往來。Gateway 與合約只處理付款，看不到也不保存這些內容。")}</li>
+          <li>{t("服務內容（透過代管的代理服務呼叫時）：請求內容會加密暫存，執行完就刪除；供應商的回應會加密保存 2 小時（營運方可調整，最短 1 小時）後不再保留。這段期間內容會經過代理服務，也不是端到端加密；不想讓內容經手，請改用直接呼叫。Gateway 與合約仍然不經手。")}</li>
           <li>{t("私鑰：簽名都在你的錢包裡完成，網站與 Gateway 只收到簽名結果。")}</li>
           <li>{t("Email：以 Email 登入時，帳號與嵌入式錢包由第三方服務 Privy 提供，Email 由 Privy 處理；本網站與 Gateway 只會拿到錢包地址。")}</li>
         </ul>
