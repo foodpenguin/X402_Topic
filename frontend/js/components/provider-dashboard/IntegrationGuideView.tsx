@@ -19,7 +19,7 @@ import { BadgeCheck, Server } from 'lucide-react'
 import { Code, CodeBlock } from '@/js/components/docs/DocsLayout'
 import PageHeader from '@/js/components/PageHeader'
 import SdkDownloadCard from '@/js/components/provider-dashboard/SdkDownloadCard'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import EnvironmentNotice, { ContractSourceNote } from '@/js/components/status/EnvironmentNotice'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import WalletNotice from '@/js/components/status/WalletNotice'
 import { CopyButton, EmptyState } from '@/js/components/ui/primitives'
@@ -376,6 +376,7 @@ export default function IntegrationGuideView() {
         )}
 
         {lookup === 'provider' && !noWallet && <Guide />}
+        <ContractSourceNote result={envResult} />
       </div>
     </>
   )

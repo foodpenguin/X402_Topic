@@ -7,7 +7,7 @@ import { t, lazy } from '@/libs/i18n'
  * - 寬度：比一般頁面寬（最寬 100rem）；手機上左側目錄改為可橫向捲動的列。
  * - 本頁目錄：寬螢幕（xl 以上）在右側；較窄的螢幕改成標題下方可展開的「本頁目錄」（用同一份 toc）。
  *   兩者都會標示目前瀏覽到的段落，點選後平滑捲動。
- * - 頂端與底部有上一篇／下一篇（依左側目錄的順序）；往上捲動一段距離後出現「回到頂端」按鈕。
+ * - 頂端與底部有上一篇／下一篇（依左側目錄的順序）；捲過一個畫面後，往上捲動或停止捲動約 1 秒會出現「回到頂端」按鈕（鍵盤可 Tab 聚焦）。
  * - 分頁標題：依目前頁面與語言設定為「頁名 · Settle402」（見 useDocumentTitle）。
  * - 表格（DocTable）：窄螢幕每列堆疊，寬螢幕維持表格。
  */
@@ -146,34 +146,54 @@ function PagerBottom({ pathname }: { pathname: string }) {
 }
 
 /**
- * 捲過一個畫面高度後，往上捲動時才出現（往下讀的時候不擋字）；點擊回到頂端。
+ * 捲過一個畫面高度後：往上捲動，或停止捲動約 1 秒，就會出現；往下捲動中先隱藏（不擋字）。點擊回到頂端。
+ * 捲過門檻後不論有沒有顯示，都可以用 Tab 聚焦（用鍵盤往下翻頁的讀者也找得到）；聚焦時一定會顯示。
  * 按鈕小而半透明，停在畫面右下角的邊緣。
  */
+const BACK_TO_TOP_IDLE_MS = 1000
+
 function BackToTop() {
+  const [past, setPast] = useState(false)
   const [show, setShow] = useState(false)
+  const [focused, setFocused] = useState(false)
   useEffect(() => {
     let last = window.scrollY
+    let idle: number | undefined
     const onScroll = () => {
       const y = window.scrollY
-      if (y <= window.innerHeight * 0.8) setShow(false)
-      else if (y < last - 4) setShow(true)
-      else if (y > last + 4) setShow(false)
+      window.clearTimeout(idle)
+      if (y <= window.innerHeight * 0.8) {
+        setPast(false)
+        setShow(false)
+      } else {
+        setPast(true)
+        if (y < last - 4) setShow(true)
+        else if (y > last + 4) setShow(false)
+        // 停止捲動一陣子之後也顯示（鍵盤翻頁、拖曳捲軸後停在這裡的情況）
+        idle = window.setTimeout(() => setShow(true), BACK_TO_TOP_IDLE_MS)
+      }
       last = y
     }
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.clearTimeout(idle)
+    }
   }, [])
+  const visible = past && (show || focused)
   return (
     <button
       type="button"
       onClick={() => window.scrollTo({ top: 0 })}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       aria-label={t("回到頂端")}
       title={t("回到頂端")}
-      className={`fixed bottom-4 right-3 z-30 flex h-9 w-9 items-center justify-center bg-brand/80 text-ink [clip-path:var(--px-corner)] transition-all duration-200 hover:bg-marigold md:bottom-6 md:right-6 md:h-11 md:w-11 md:bg-brand ${
-        show ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
+      className={`fixed bottom-4 right-3 z-30 flex h-9 w-9 items-center justify-center bg-brand/80 text-ink [clip-path:var(--px-corner)] transition-all duration-200 hover:bg-marigold focus-visible:translate-y-0 focus-visible:opacity-100 md:bottom-6 md:right-6 md:h-11 md:w-11 md:bg-brand ${
+        visible ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
       }`}
-      tabIndex={show ? 0 : -1}
+      tabIndex={past ? 0 : -1}
     >
       <ArrowUp size={18} aria-hidden />
     </button>
@@ -405,8 +425,8 @@ export function Code({ children }: { children: ReactNode }) {
   return <code className="rounded-md bg-surface-muted px-1.5 py-0.5 font-mono text-[0.84em] text-ink">{children}</code>
 }
 
-/** 程式碼區塊：右上角有「複製」按鈕，複製完整內容。 */
-export function CodeBlock({ code, label }: { code: string; label?: string }) {
+/** 程式碼區塊：右上角有「複製」按鈕，複製完整內容。wrap 讓長行自動換行（給要複製的文字，例如 prompt）。 */
+export function CodeBlock({ code, label, wrap = false }: { code: string; label?: string; wrap?: boolean }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -440,7 +460,7 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
           </button>
         </span>
       </div>
-      <pre className="overflow-x-auto px-4 py-3.5 font-mono text-[0.8125rem] leading-relaxed text-cream">
+      <pre className={`px-4 py-3.5 font-mono text-[0.8125rem] leading-relaxed text-cream ${wrap ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto'}`}>
         <code>{code}</code>
       </pre>
     </div>

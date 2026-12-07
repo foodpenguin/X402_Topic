@@ -35,11 +35,10 @@ test('query key：不同帳戶、不同鏈、不同部署的鍵都不同', () =>
   // 同一帳戶的不同資料也是不同鍵
   const kinds = [
     queryKeys.userBalance(SCOPE, ALICE),
-    queryKeys.userMacaroonCount(SCOPE, ALICE),
     queryKeys.providerProfile(SCOPE, ALICE),
     queryKeys.providerBalance(SCOPE, ALICE),
   ].map((key) => JSON.stringify(key))
-  assert.equal(new Set(kinds).size, 4)
+  assert.equal(new Set(kinds).size, 3)
 })
 
 test('query key：地址與 Vault 大小寫不同視為同一把鍵', () => {

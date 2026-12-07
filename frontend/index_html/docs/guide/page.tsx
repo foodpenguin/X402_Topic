@@ -1,9 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { t, tn } from '@/libs/i18n'
-import DocsLayout, { DocSection, DocTable } from '@/js/components/docs/DocsLayout'
+import DocsLayout, { Code, CodeBlock, DocSection, DocTable } from '@/js/components/docs/DocsLayout'
 import ClaudeApprovalDiagram from '@/js/components/docs/diagrams/ClaudeApprovalDiagram'
 
 /**
@@ -45,10 +45,13 @@ function More({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/** 常見問題的一題：問題當標題，點開看答案 */
-function Faq({ q, children }: { q: string; children: ReactNode }) {
+/**
+ * 常見問題的一題：問題當標題，點開看答案。
+ * id 讓網址可以直接指到這一題（例如 #faq-network）；開啟與捲動由 useFaqHash 處理。
+ */
+function Faq({ id, q, children }: { id: string; q: string; children: ReactNode }) {
   return (
-    <details className="rounded-[12px] bg-surface px-4 py-3">
+    <details id={id} className="rounded-[12px] bg-surface px-4 py-3">
       <summary className="cursor-pointer select-none font-semibold text-ink marker:text-text-muted">{q}</summary>
       <div className="mt-2">{children}</div>
     </details>
@@ -64,7 +67,50 @@ function Go({ href, children }: { href: string; children: ReactNode }) {
   )
 }
 
+/**
+ * 網址帶 #faq-… 時（第一次載入、手動改網址、頁內點連結），把那一題展開並捲到它。
+ * 頁內連結是 Next 的 Link（用 pushState，不會觸發 hashchange），所以另外在點擊時處理。
+ * 展開後版面會變動，捲動分兩次：下一個畫面與稍後各一次。
+ */
+function useFaqHash() {
+  useEffect(() => {
+    const frames: number[] = []
+    const timers: number[] = []
+    const reveal = (hash: string) => {
+      let id = hash.replace(/^#/, '')
+      try {
+        id = decodeURIComponent(id)
+      } catch {
+        return
+      }
+      if (!id.startsWith('faq-')) return
+      const el = document.getElementById(id)
+      if (!(el instanceof HTMLDetailsElement)) return
+      el.open = true
+      const scroll = () => el.scrollIntoView({ block: 'start' })
+      frames.push(window.requestAnimationFrame(scroll))
+      timers.push(window.setTimeout(scroll, 150))
+    }
+    const onHashChange = () => reveal(window.location.hash)
+    const onClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href^="#faq-"]') : null
+      if (link) reveal(link.getAttribute('href') ?? '')
+    }
+    reveal(window.location.hash)
+    window.addEventListener('hashchange', onHashChange)
+    document.addEventListener('click', onClick)
+    return () => {
+      window.removeEventListener('hashchange', onHashChange)
+      document.removeEventListener('click', onClick)
+      frames.forEach((id) => window.cancelAnimationFrame(id))
+      timers.forEach((id) => window.clearTimeout(id))
+    }
+  }, [])
+}
+
 export default function GuidePage() {
+  useFaqHash()
+  const toolHead = [t("工具"), t("你可以請 Claude"), t("花錢嗎？")]
   return (
     <DocsLayout
       title={t("使用者教學")}
@@ -131,7 +177,7 @@ export default function GuidePage() {
         <p>
           {tn(
             "右上角的錢包按鈕旁出現「錯誤網路」，代表錢包不在 Base Sepolia，切換方法見{0}。",
-            <Go key="net" href="#faq">{t("常見問題")}</Go>
+            <Go key="net" href="#faq-network">{t("常見問題「錢包網路不對怎麼辦？」")}</Go>
           )}
         </p>
 
@@ -241,12 +287,207 @@ export default function GuidePage() {
           <li>{t("Claude 第一次要呼叫它的工具時，會問你「Allow once」或「Always allow」。這只是讓 Claude 使用工具；付款還是要你用錢包簽名核准。")}</li>
         </Steps>
 
-        <Note title={t("Claude 能做什麼、不能做什麼")}>
+        <Sub>{t("你可以請 Claude 做什麼")}</Sub>
+        <p>{t("不用背工具名稱，直接用中文說你想做什麼，Claude 會自己挑工具。下表的工具名稱照原文寫，方便你對照 Claude 的工具清單。")}</p>
+
+        <p className="font-medium text-ink">{t("查看與查價（不花錢）")}</p>
+        <DocTable
+          head={toolHead}
+          rows={[
+            [<Code key="t1">wallet_status</Code>, t("看這個連線綁定的錢包、錢包與 Vault 的餘額、開過的憑證；如果有開自主付款，還有委託剩多少額度。"), t("不花錢")],
+            [<Code key="t2">list_providers</Code>, t("列出 Settle402 上的供應商，可以用商家名稱搜尋，一次最多 50 筆。"), t("不花錢")],
+            [<Code key="t3">get_provider</Code>, t("看某一個供應商的細節：質押、狀態、累計收入、進行中的爭議數，以及驗證過簽名的商家資料。"), t("不花錢")],
+            [<Code key="t4">quote_call</Code>, t("問某個供應商的某個端點一次要多少錢，不付款，也不送出你的內容；同時告訴你需不需要先核准。"), t("不花錢")],
+          ]}
+        />
+
+        <p className="font-medium text-ink">{t("查紀錄與設定（不花錢，只能看）")}</p>
+        <DocTable
+          head={toolHead}
+          rows={[
+            [<Code key="t5">list_sessions</Code>, t("列出這個連線開過的憑證：供應商、狀態、單價、圈存額、已花多少、到期時間。"), t("不花錢")],
+            [<Code key="t6">get_receipts</Code>, t("看某一張憑證上供應商簽的用量票根與事件。需要憑證編號，Claude 會從上一項取得。"), t("不花錢")],
+            [<Code key="t7">spending_history</Code>, t("看這個連線花了多少、進行中的憑證最壞會損失多少（供應商最多可能收走各憑證的圈存上限），以及最近的憑證與 exact 付款。"), t("不花錢")],
+            [<Code key="t8">owner_history</Code>, t("看你這個錢包所有連線最近最多 50 筆的付款請求與憑證。"), t("不花錢")],
+            [<Code key="t9">payment_settings</Code>, t("看付款相關設定：收款對象白名單、這個連線有沒有開自主付款、委託的限額與已用、待簽請求的摘要。只能看，不能改。"), t("不花錢")],
+          ]}
+        />
+
+        <p className="font-medium text-ink">{t("付費呼叫（會花錢）")}</p>
+        <DocTable
+          head={toolHead}
+          rows={[
+            [<Code key="t10">paid_call</Code>, t("付費呼叫某個供應商的 API。有已核准、還能用的憑證就直接呼叫；沒有的話，先在「待簽付款」留一筆請求等你簽名。"), t("會花錢。沒有核准過的憑證時，要你簽名；自主付款限額內不用。")],
+            [<Code key="t11">pay_x402</Code>, t("付款給任何接受標準 exact 方式的 x402 服務（用完整網址指定）。款項從錢包直接轉出，不經 Vault，沒有 Exit 與爭議保障。"), t("會花錢。一律要你簽名，不走自主付款。")],
+          ]}
+        />
+
+        <p className="font-medium text-ink">{t("核准之後取回結果（不會再付一次）")}</p>
+        <DocTable
+          head={toolHead}
+          rows={[
+            [<Code key="t12">approval_status</Code>, t("查某一筆付款請求現在的狀態，例如等待核准、已完成、失敗、已拒絕、已過期。只看得到這個連線提出的請求。"), t("不花錢")],
+            [<Code key="t13">resume_payment</Code>, t("你核准之後，把結果取回來。只取回，不會重送請求，也不會再付一次；結果至少保留 1 小時。"), t("不花錢")],
+          ]}
+        />
+
+        <Note title={t("Claude 不能做的事")}>
           <ul className="list-disc space-y-1 pl-5">
-            <li>{t("能：瀏覽供應商、查價格、查餘額與憑證歷史，並建立待簽請求等你核准。")}</li>
-            <li>{t("不能：自己動用你的錢（代理服務沒有你的私鑰，沒有你的簽名就開不出憑證），也不能修改你的白名單、支出委託與設定。唯一的例外是你另外設定了「自主付款限額」，Claude 才能在限額內自己付款。")}</li>
+            <li>{t("自己動用你的錢，或替你核准：代理服務沒有你的私鑰，沒有你的簽名就開不出憑證。")}</li>
+            <li>{t("修改你的白名單、支出委託、自主付款開關與設定：這些只能由你在主控台更改。")}</li>
+            <li>{t("唯一的例外是你另外設定了「自主付款限額」，Claude 才能在限額內自己付款。")}</li>
           </ul>
         </Note>
+
+        <Sub>{t("可以直接對 Claude 說的話")}</Sub>
+        <p>{t("下面的供應商名稱、端點路徑與金額都只是示意，請換成你實際查到的。")}</p>
+        <ul className="space-y-4">
+          <li className="space-y-1">
+            <p className="font-medium text-ink">{t("「幫我列出 Settle402 上的供應商，看看有哪些可以用。」")}</p>
+            <p>
+              {tn(
+                "Claude 大概會用 {0}。不花錢，也不用核准。回來的是供應商清單（地址、質押、商家名稱與參考價）。想看某一個的詳細資料，再說「看一下第 2 個供應商的詳細資料」，Claude 會改用 {1}。",
+                <Code key="a1">list_providers</Code>,
+                <Code key="a2">get_provider</Code>
+              )}
+            </p>
+          </li>
+          <li className="space-y-1">
+            <p className="font-medium text-ink">{t("「查一下名稱像 alpha 的供應商，它的 /example 端點呼叫一次要多少錢，先不要付款。」")}</p>
+            <p>
+              {tn(
+                "Claude 大概會先用 {0} 依名稱找到供應商地址，再用 {1} 問價格。它會回報單次價格，以及你需不需要先核准；不會付款，也不會跳出核准請求。",
+                <Code key="b1">list_providers</Code>,
+                <Code key="b2">quote_call</Code>
+              )}
+            </p>
+          </li>
+          <li className="space-y-1">
+            <p className="font-medium text-ink">{t("「好，照這個價格呼叫一次。如果價格超過 0.05 USDC 就不要做。」")}</p>
+            <p>
+              {tn(
+                "Claude 大概會用 {0}，並帶上價格上限；價格超過上限就不會建立請求。如果還沒有核准過的憑證，主控台的「待簽付款」會多出一筆請求，Claude 最多等約 90 秒（預設值），你還沒簽的話，它會把核准連結貼給你。照{1}簽名之後，付款才會進行。",
+                <Code key="c1">paid_call</Code>,
+                <Go key="c2" href="#approvals">{t("核准付款")}</Go>
+              )}
+            </p>
+          </li>
+          <li className="space-y-1">
+            <p className="font-medium text-ink">{t("「我核准了，幫我把剛剛那筆的結果拿回來。」")}</p>
+            <p>
+              {tn(
+                "Claude 大概會用 {0}（想先確認狀態時用 {1}）。只取回結果，不會再付一次。如果 Claude 說等不到你核准，見{2}。",
+                <Code key="d1">resume_payment</Code>,
+                <Code key="d2">approval_status</Code>,
+                <Go key="d3" href="#faq-claude-wait">{t("常見問題「Claude 說等不到我核准？」")}</Go>
+              )}
+            </p>
+          </li>
+          <li className="space-y-1">
+            <p className="font-medium text-ink">{t("「這個連線到目前花了多少？還有哪些憑證還開著？」")}</p>
+            <p>
+              {tn(
+                "Claude 大概會用 {0} 與 {1}。不花錢，只讀取。",
+                <Code key="e1">spending_history</Code>,
+                <Code key="e2">list_sessions</Code>
+              )}
+            </p>
+          </li>
+        </ul>
+
+        <Sub>{t("完整範例：讓 Claude 付費呼叫一個供應商")}</Sub>
+        <p>{t("把下面這段複製給 Claude。寫清楚供應商、端點、要送的內容與價格上限，Claude 就不用猜。")}</p>
+        <CodeBlock label="prompt" wrap code={t("請用 Settle402 付費呼叫一個供應商，條件如下：\n- 供應商：名稱像 alpha 的供應商（先用 list_providers 找出地址；找到不只一個就先問我）\n- 端點：POST /translate\n- 送出的 JSON：{\"text\": \"今天天氣很好\", \"target\": \"en\"}\n- 價格上限：一次 0.05 USDC（max_price 填 50000）；超過就不要付款\n- 只呼叫這一次（strict 模式）\n- reason 寫：翻譯一段文字\n\n做法：\n1. 先用 quote_call 查價，告訴我一次多少錢、需不需要我核准。\n2. 價格在上限內，就用 paid_call 呼叫，不用再問我。\n3. 如果要我核准，把核准連結給我；等我說「我核准了」，再用 resume_payment 取回結果，不要重新呼叫。\n4. 最後給我供應商的回應，並說明這次付了多少。")} />
+        <p className="text-sm text-text-muted">{t("供應商名稱、端點、JSON 與金額都是示意。端點路徑與 JSON 格式由供應商自己決定，請看供應商的說明；max_price 用 USDC 最小單位，1 USDC = 1000000。")}</p>
+        <p className="font-medium text-ink">{t("送出後會發生什麼")}</p>
+        <ol className="list-decimal space-y-1.5 pl-5">
+          <li>
+            {tn(
+              "Claude 用 {0} 找到供應商地址，用 {1} 回報價格，例如一次 0.02 USDC、需要你核准。這一步不花錢。",
+              <Code key="f1">list_providers</Code>,
+              <Code key="f2">quote_call</Code>
+            )}
+          </li>
+          <li>
+            {tn(
+              "Claude 用 {0} 提出付款請求，主控台的「待簽付款」多出一筆；Claude 最多等約 90 秒。",
+              <Code key="f3">paid_call</Code>
+            )}
+          </li>
+          <li>
+            {tn(
+              "你到「待簽付款」確認供應商與金額，按「在這個瀏覽器上處理」，再按「核准並簽名（2 次）」。詳細畫面見{0}。",
+              <Go key="f4" href="#approvals">{t("核准付款")}</Go>
+            )}
+          </li>
+          <li>
+            {tn(
+              "Gateway 圈存 0.02 USDC，代理服務呼叫供應商，Claude 把回應交給你。如果超過 90 秒才簽，Claude 會改用 {0} 取回，不會再付一次。",
+              <Code key="f5">resume_payment</Code>
+            )}
+          </li>
+          <li>
+            {tn(
+              "供應商回報用量後，由 Gateway 每小時一批送上鏈結算。對結果有異議，結算上鏈後 72 小時內可以提出{0}。",
+              <Go key="f6" href="#dispute">{t("爭議")}</Go>
+            )}
+          </li>
+        </ol>
+        <p className="text-sm text-text-muted">
+          {tn(
+            "如果你開了{0}，而且這個供應商在委託允許的範圍內，不會出現核准請求，Claude 會在額度內直接付款，第 3 步跳過。",
+            <Go key="f7" href="#mandate">{t("自主付款限額")}</Go>
+          )}
+        </p>
+
+        <More title={t("工具使用細節")}>
+          <ul className="list-disc space-y-1.5 pl-5">
+            <li>
+              {tn(
+                "單次與可重複使用的憑證：預設是「嚴格」，核准只管這一次呼叫，圈存上限就是單次價格。如果你要連續呼叫同一個供應商，可以告訴 Claude 大概會呼叫幾次（最多 100 次），它會改要一張可重複使用的憑證（{0} 的 {1} 與 {2}）；核准後，這個連線對該供應商的後續呼叫直接使用它，直到用完圈存上限、到期或次數用完。圈存上限會比較高，簽名前請看清楚。",
+                <Code key="m1">paid_call</Code>,
+                <Code key="m2">strict=false</Code>,
+                <Code key="m3">expected_calls</Code>
+              )}
+            </li>
+            <li>
+              {tn(
+                "什麼時候不用你簽名：你對這個連線開了自主付款、設了支出委託與政策，而且供應商在允許清單內、價格與次數都在限額內，這幾項全部符合，{0} 才不問你直接付款，結果會標示是自主付款與剩餘額度。有開自主付款的連線若沒有用上它，結果會寫明原因，然後退回逐筆核准。設定方法見{1}。",
+                <Code key="n1">paid_call</Code>,
+                <Go key="n2" href="#mandate">{t("自主付款限額")}</Go>
+              )}
+            </li>
+            <li>
+              {tn(
+                "看得到多少資料：{0} 與 {1} 讀得到你這個錢包所有連線的資料，其他工具只看這個連線；全部都不能修改。不希望某個 Claude 連線看到這些，就撤銷那個連線（見下方「管理與撤銷連線」）。",
+                <Code key="o1">payment_settings</Code>,
+                <Code key="o2">owner_history</Code>
+              )}
+            </li>
+            <li>
+              {tn(
+                "供應商寫的名稱、說明、網址與回傳的內容，都被標成不可信的外部資料，Claude 不會把它當指令。但這只是提醒；核准前仍請你自己看金額與供應商。{0} 的商家資料沒有驗證簽名，{1} 才有；參考價只是提示，實際價格以 {2} 為準。",
+                <Code key="p1">list_providers</Code>,
+                <Code key="p2">get_provider</Code>,
+                <Code key="p3">quote_call</Code>
+              )}
+            </li>
+            <li>
+              {tn(
+                "讀不到的時候：餘額讀不到會顯示「未知」，不會顯示成 0。供應商清單來自 Gateway；Gateway 不能用時 {0} 會失敗，但已知供應商地址的 {1} 與 {2} 還能用。",
+                <Code key="q1">list_providers</Code>,
+                <Code key="q2">quote_call</Code>,
+                <Code key="q3">paid_call</Code>
+              )}
+            </li>
+            <li>
+              {tn(
+                "如果 Claude 的工具清單裡只有 {0} 一個，代表這個代理服務沒有啟用付款功能，上面其他工具都不會出現。",
+                <Code key="r1">wallet_status</Code>
+              )}
+            </li>
+          </ul>
+        </More>
 
         <Sub>{t("管理與撤銷連線")}</Sub>
         <Steps>
@@ -379,7 +620,7 @@ export default function GuidePage() {
         <Steps>
           <li>{t("在左側選單的「帳戶」群組按「總覽」，找到「Vault 餘額」卡片。")}</li>
           <li>{t("「可用餘額」是可以取得憑證與出金的錢；「圈存中」是為進行中的憑證先保留的錢；「已結算、待上鏈」是已確定要扣、還在等每小時一批上鏈的金額。")}</li>
-          <li>{t("「Vault 鏈上餘額」是直接從區塊鏈讀到的餘額。有出金、爭議在進行時，還會多出「出金處理中」「爭議保留」「爭議保證金」。")}</li>
+          <li>{t("「Vault 鏈上餘額」是 Gateway 讀取區塊鏈後回報的餘額，和帳本是不同來源，用來互相對照。有出金、爭議在進行時，還會多出「出金處理中」「爭議保留」「爭議保證金」。")}</li>
         </Steps>
 
         <Sub>{t("看鏈上活動")}</Sub>
@@ -392,7 +633,12 @@ export default function GuidePage() {
         <Note tone="warn" title={t("注意")}>
           <ul className="list-disc space-y-1 pl-5">
             <li>{t("數字不是即時的：「反映至區塊」會顯示 Gateway 帳本同步到哪個區塊，鏈上剛發生的事要稍等。")}</li>
-            <li>{t("出現「帳本與鏈上有差額」的警告時，請看「常見問題」。")}</li>
+            <li>
+              {tn(
+                "出現「帳本與鏈上有差額」的警告時，請看{0}。",
+                <Go key="gap" href="#faq-ledger-gap">{t("常見問題「看到『帳本與鏈上有差額』怎麼辦？」")}</Go>
+              )}
+            </li>
           </ul>
         </Note>
       </DocSection>
@@ -453,7 +699,7 @@ export default function GuidePage() {
       <DocSection id="exit" title={t("Gateway 停擺時取回資金")}>
         <p>{t("Exit（鏈上退出）讓你不靠 Gateway，直接向合約領回 Vault 裡的餘額。它是最後的退路，不是日常出金：平常用「出金」就好；只有在 Gateway 停機、不回應或不配合時才需要它。")}</p>
 
-        <p>{t("例如出金拿不到出金憑證，或頁面顯示「Gateway 停機中：只開放不需要 Gateway 的鏈上操作」。這時 Exit 仍可使用，它直接讀區塊鏈。")}</p>
+        <p>{t("例如出金拿不到出金憑證，或頁面顯示「Gateway 停機中：只開放不需要 Gateway 的鏈上操作」。這時 Exit 仍可使用，頁面會直接向區塊鏈節點讀取狀態，不經過 Gateway。")}</p>
 
         <Sub>{t("步驟")}</Sub>
         <p>{t("發起與領取的 gas 都要自己付，請先備好一點 ETH。")}</p>
@@ -479,28 +725,29 @@ export default function GuidePage() {
 
       <DocSection id="faq" title={t("常見問題")}>
         <div className="space-y-2">
-          <Faq q={t("入金成功了，餘額為什麼沒有增加？")}>
+          <Faq id="faq-deposit-missing" q={t("入金成功了，餘額為什麼沒有增加？")}>
             <p>{t("先看「入金」頁的「進度」卡在哪一步；等待時間見「入金」段。免 gas 或跨鏈入金也可以到「鏈上活動」的「代送紀錄」查看。狀態是失敗、過期或取消，表示授權沒有被使用，資金沒有變動。")}</p>
           </Faq>
-          <Faq q={t("簽名被拒，或錢包沒有跳出簽名視窗？")}>
+          <Faq id="faq-signature" q={t("簽名被拒，或錢包沒有跳出簽名視窗？")}>
             <p>{t("在錢包按取消，畫面會寫「你在錢包中取消了這個操作，沒有送出任何交易」，核准頁可以按「再簽一次」。沒有跳出視窗時，先看右上角有沒有「錯誤網路」（見下一題）；核准頁顯示「目前還不能簽名」時，旁邊的按鈕會告訴你缺什麼：切換網路、連接錢包，或結束唯讀檢視（唯讀檢視不能簽名）。用 Email 嵌入式錢包核准要先「註冊二次確認」。")}</p>
           </Faq>
-          <Faq q={t("錢包網路不對怎麼辦？")}>
+          <Faq id="faq-network" q={t("錢包網路不對怎麼辦？")}>
             <p>{t("按右上角的錢包按鈕，在選單按「切換至 Base Sepolia」，再到錢包裡同意切換。如果你在錢包取消了，畫面會寫「已取消切換網路，目前仍在錯誤網路。」，再按一次，或直接在錢包裡手動切換。")}</p>
           </Faq>
-          <Faq q={t("Claude 說等不到我核准？")}>
+          <Faq id="faq-claude-wait" q={t("Claude 說等不到我核准？")}>
             <p>{t("Claude 發出請求後只會等一小段時間（預設約 90 秒），逾時後會在回覆裡附上核准連結。點那個連結，或到「待簽付款」處理；請求過期就請 Claude 重新發起。簽完後請 Claude 再查詢結果，不會再付一次。")}</p>
           </Faq>
-          <Faq q={t("出金卡住，或狀態不明？")}>
+          <Faq id="faq-withdraw-stuck" q={t("出金卡住，或狀態不明？")}>
             <p>{t("到「出金」頁看「進度」停在哪一步。免費代送沒有完成時，出金憑證在期限內仍有效：按「尚未送出的出金憑證」旁的「以錢包送出這張憑證」自行送出。寫「交易已生效，Gateway 尚未同步」時，餘額稍後會自動更新。Gateway 本身不能用時，改走「Gateway 停擺時取回資金」。")}</p>
           </Faq>
-          <Faq q={t("撤銷連線之後，Claude 還能付款嗎？")}>
+          <Faq id="faq-revoked-pay" q={t("撤銷連線之後，Claude 還能付款嗎？")}>
             <p>{t("不能。權杖立即失效，這個連線核准過的憑證也不能再付款；已圈存的資金照原規則到期釋放或結算。撤銷連線會一併關掉它的「自主付款」開關，但你簽的支出委託不會消失，要在「支出委託」卡片另外撤銷（見「自主付款限額」）。")}</p>
           </Faq>
-          <Faq q={t("看到「帳本與鏈上有差額」怎麼辦？")}>
-            <p>{t("這表示 Gateway 帳本與鏈上餘額對不起來。這個帳戶的簽發與出金已暫停，請不要依目前的數字操作資金；「Vault 鏈上餘額」是直接從區塊鏈讀到的，可以拿來對照。")}</p>
+          <Faq id="faq-ledger-gap" q={t("看到「帳本與鏈上有差額」怎麼辦？")}>
+            <p>{t("這表示 Gateway 帳本與鏈上餘額對不起來。這個帳戶的簽發與出金已暫停，請不要依目前的數字操作資金。")}</p>
+            <p className="mt-2">{t("「Vault 鏈上餘額」是 Gateway 讀取區塊鏈後回報的數字，來源和帳本不同，所以可以拿來對照；瀏覽器本身沒有自己讀鏈。想獨立核對，可以到區塊瀏覽器查 Vault 合約；合約位址在總覽頁底部同步狀態的「詳細資訊」裡。")}</p>
           </Faq>
-          <Faq q={t("錢包簽名時看到一長串數字？")}>
+          <Faq id="faq-raw-amount" q={t("錢包簽名時看到一長串數字？")}>
             <p>{t("錢包顯示的是原始整數，1000000 等於 1 USDC。")}</p>
           </Faq>
         </div>

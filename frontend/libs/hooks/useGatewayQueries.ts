@@ -17,7 +17,6 @@ import {
   fetchProviderProfile,
   fetchProviders,
   fetchUserBalance,
-  fetchUserMacaroonCount,
   fetchUserMacaroons,
   fetchUserTransactions,
 } from '@/libs/api/endpoints'
@@ -90,14 +89,6 @@ export function useUserBalance(scope: DeploymentScope | null, address: string | 
     queryKey: scope && address ? queryKeys.userBalance(scope, address) : null,
     fetcher: (signal) => fetchUserBalance(address as string, { signal }),
     intervalMs: POLL_INTERVAL_MS.balance,
-  })
-}
-
-export function useUserMacaroonCount(scope: DeploymentScope | null, address: string | null): GatewayQuery<number> {
-  return useGatewayQuery({
-    queryKey: scope && address ? queryKeys.userMacaroonCount(scope, address) : null,
-    fetcher: (signal) => fetchUserMacaroonCount(address as string, { signal }),
-    intervalMs: POLL_INTERVAL_MS.macaroonCount,
   })
 }
 

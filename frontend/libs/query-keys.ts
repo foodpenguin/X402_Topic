@@ -30,9 +30,6 @@ export const queryKeys = {
   userBalance: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-balance'] as const,
 
-  userMacaroonCount: (scope: DeploymentScope, address: string) =>
-    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-macaroon-count'] as const,
-
   providerProfile: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-profile'] as const,
 

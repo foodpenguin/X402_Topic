@@ -81,7 +81,7 @@ export default function BalanceOverview({
           value={data ? formatUsdc(data.onChainBalance) ?? t("暫時無法取得") : null}
           unit={data && data.onChainBalance !== null ? 'USDC' : undefined}
           loading={loading}
-          hint={t("直接從鏈上讀取")}
+          hint={t("Gateway 從鏈上讀取後回報")}
         />
       </div>
 

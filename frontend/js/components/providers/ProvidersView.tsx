@@ -291,7 +291,12 @@ export default function ProvidersView() {
 
   const select = (address: string) => router.replace(`${pathname}?p=${address}`, { scroll: false })
   const loading = view.state === 'loading' || (view.state === 'idle' && envResult.environment.status === 'loading')
-  const previewOf = (address: string): ProviderSummary | null => list?.data.find((p) => p.address.toLowerCase() === address.toLowerCase()) ?? null
+  // 預覽：先找整份清單，再找 Gateway 依名稱搜尋的結果（名稱搜尋可能找到不在第一頁的供應商）
+  const previewOf = (address: string): ProviderSummary | null => {
+    const key = address.toLowerCase()
+    const match = (p: ProviderSummary) => p.address.toLowerCase() === key
+    return list?.data.find(match) ?? nameList?.data.find(match) ?? null
+  }
   const partialSearch = searching && !addressMode && list !== null && list.pagination.totalItems > list.data.length
 
   return (

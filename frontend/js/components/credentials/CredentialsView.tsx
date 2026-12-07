@@ -21,6 +21,7 @@ import type { CredentialRole } from '@/js/components/credentials/shared'
 import OtherRequests from '@/js/components/credentials/OtherRequests'
 import PageHeader from '@/js/components/PageHeader'
 import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import SyncStatus from '@/js/components/status/SyncStatus'
 import Drawer from '@/js/components/ui/Drawer'
 import type { Ticket } from '@/libs/api/types'
 import { appConfig } from '@/libs/config'
@@ -110,6 +111,7 @@ function CredentialsBody({ agent }: { agent: CredentialAgent | null }) {
             title={role === 'user' ? t("我付出的憑證") : t("我收到的憑證")}
           />
         )}
+        <SyncStatus result={c.envResult} />
       </div>
 
       <Drawer

@@ -6,7 +6,8 @@ import { t } from '@/libs/i18n'
  * 環境不是 ready 時，業務資料查詢不會送出，卡片只顯示佔位符號。
  * 有釘選位址時，Gateway 停機（offline）或不可信（部署不符、鏈不一致、內容無效）都說明哪些鏈上操作仍可使用。
  * 沒有釘選位址時，「合約位址由 Gateway 提供」這個前提不在頁面頂端顯示（免得搶在連接錢包之前），
- * 改由有交易操作的頁面在底部放 ContractSourceNote，其他頁面放在同步狀態的「詳細資訊」。
+ * 改由頁面底部的 ContractSourceNote（有交易操作的頁面、支付憑證頁、整合教學頁）或同步狀態的「詳細資訊」（SyncStatus）顯示；
+ * 每個使用 EnvironmentNotice 的頁面都應該放其中之一。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { envText } from '@/lang/app'

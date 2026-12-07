@@ -3,7 +3,9 @@ import { t } from '@/libs/i18n'
 
 /**
  * 需要錢包簽名的操作是否可以進行，以及不能進行時要告訴使用者什麼。
- * 未連線時只顯示說明，連接錢包的按鈕在頁面頂端的橫幅（各頁需放 WalletNotice 或 AccountBar）。
+ * 未登入（disconnected）或已登入但沒有已連線的錢包（no-wallet）時只顯示說明，連接錢包的按鈕在頁面頂端的橫幅
+ * （各頁需放 WalletNotice 或 AccountBar，兩種狀態在那裡各有一個「連接錢包」按鈕）；
+ * 其他還沒有地址的狀態（理論上只在切換瞬間）顯示等待文字。
  * 唯讀檢視、未連線、合約錢包、部署資訊尚未就緒、部署不符時一律不能送出；網路不對時允許（送出時才請錢包切換，
  * 並在切換後確認是 EOA 才簽名）。錢包已在正確的鏈上但帳戶型別還沒確認（unknown）時不放行。
  *
@@ -71,7 +73,7 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
   if (wallet.status === 'unavailable') {
     return { ok: false, notice: <Box icon={<Wallet size={16} />} title={walletText.unavailable}>{wallet.unavailableReason}</Box> }
   }
-  if (wallet.status !== 'connected' || !wallet.address) {
+  if (wallet.status === 'disconnected' || wallet.status === 'no-wallet') {
     return {
       ok: false,
       notice: (
@@ -81,6 +83,9 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
         </Box>
       ),
     }
+  }
+  if (!wallet.address) {
+    return { ok: false, notice: <Box icon={<Wallet size={16} />} title={t("正在取得錢包地址")} /> }
   }
   if (wallet.accountKind === 'contract') {
     return { ok: false, notice: <Box icon={<Wallet size={16} />} title={t("不支援合約錢包")}>{walletText.contractWallet}</Box> }
