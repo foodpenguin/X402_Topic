@@ -226,10 +226,7 @@ function Guide() {
             ['delegatedSigners', t("預設 false。開啟後，402 會宣告你接受支出委託（使用者事先設定額度，讓代理在額度內自動付款），Claude 等代理才會用委託憑證自動付款。風險：額度與撤銷在驗證之後仍可能改變，撤銷後已簽出的憑證最久約 5 小時 10 分鐘內仍可能結算，結算失敗的損失由你承擔。自己提供 checkOnChain 時，要自己處理委派的分支。")],
           ]}
         />
-        <p>{t("付費的路由不需要另外的 body parser；請求內容會由中介層解析後放在 req.body，付款人的資訊在 req.x402。回應 4xx 或 5xx 時不會計費。")}</p>
-        <Notice tone="warning" title={t("不要全域掛 body parser")}>
-          <p>{t("不要寫 app.use(express.json())。body parser 要放在中介層之後（同一條路由上），或只用在不收費的路由，否則中介層會回 500。")}</p>
-        </Notice>
+        <p>{t("請求內容會由中介層解析後放在 req.body，付款人的資訊在 req.x402。回應 4xx 或 5xx 時不會計費。")}</p>
       </Step>
 
       <Step n={3} title={t("設定價格")}>
@@ -274,7 +271,7 @@ function Guide() {
           <li>
             {tn(
               "也可以按供應商後台的「{0}」，在標題為「結算證據」的頁面匯出證據檔，並用同一頁的功能直接送上鏈。",
-              <Link key="evidence" href="/provider-dashboard/evidence" className="underline underline-offset-2 hover:text-ink">{t("備份證據")}</Link>
+              <Link key="evidence" href="/provider-dashboard/evidence" className="underline underline-offset-2 hover:text-ink">{t("備份結算證據")}</Link>
             )}
           </li>
         </ul>
@@ -330,7 +327,7 @@ export default function IntegrationGuideView() {
         actions={
           lookup === 'provider' && (
             <Link href="/provider-dashboard/evidence" className="btn-secondary">
-              {t("備份證據")}
+              {t("備份結算證據")}
             </Link>
           )
         }
@@ -344,8 +341,8 @@ export default function IntegrationGuideView() {
 
         {noWallet && (
           <div className="card">
-            <EmptyState icon={<Server size={18} />} title={t("連接錢包後才能查看")}>
-              {t("整合教學與中介層下載只給已註冊的供應商。請連接你註冊用的錢包。")}
+            <EmptyState icon={<Server size={18} />} title={t("連接後才能查看整合教學")}>
+              {t("整合教學與中介層下載只給已註冊的供應商。請用上方的「連接錢包」按鈕，連接你註冊用的錢包。")}
             </EmptyState>
             <div className="flex justify-center border-t-2 border-dashed border-line px-5 py-4">
               <Link href="/provider-dashboard/settings" className="btn-primary btn-sm">

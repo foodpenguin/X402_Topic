@@ -66,11 +66,11 @@ test('t：繁中原文、英文翻譯與參數代入', () => {
 
 test('tc：同一句中文依位置使用不同英文，查不到時退回一般翻譯', () => {
   setCurrentLang('en')
-  assert.equal(t('供應商'), 'Provider')
-  assert.equal(tc('nav', '供應商'), 'Providers')
-  assert.equal(tc('nav', '文件'), 'Docs')
+  assert.equal(t('鏈上退出'), 'On-chain exit')
+  assert.equal(tc('inline', '鏈上退出'), 'on-chain exit')
+  assert.equal(tc('nav', '供應商'), 'Provider')
   setCurrentLang('zh-TW')
-  assert.equal(tc('nav', '供應商'), '供應商')
+  assert.equal(tc('inline', '鏈上退出'), '鏈上退出')
 })
 
 test('tn：夾在句子裡的元件依英文語序放置', () => {

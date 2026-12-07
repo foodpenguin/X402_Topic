@@ -26,22 +26,22 @@ export default function CredentialMachine() {
           </span>
         </div>
 
-        <div className="relative h-[210px] overflow-hidden rounded-xl bg-surface-subtle px-[22px]" aria-hidden>
-          <div className="ticket-print frame-dash relative mt-[22px] grid grid-cols-[minmax(0,1fr)_96px] rounded-[14px] bg-surface">
-            <div className="flex flex-col gap-2 px-[18px] py-4">
-              <span className="font-mono text-[11px] text-text-muted">
+        <div className="relative h-[210px] overflow-hidden rounded-xl bg-surface-subtle px-4 sm:px-[22px]" aria-hidden>
+          <div className="ticket-print frame-dash relative mt-[22px] grid grid-cols-[minmax(0,1fr)_80px] rounded-[14px] sm:grid-cols-[minmax(0,1fr)_96px] bg-surface">
+            <div className="flex min-w-0 flex-col gap-2 px-3.5 py-4 sm:px-[18px]">
+              <span className="break-words font-mono text-[11px] text-text-muted">
                 {text.ticketNo} · {text.payTo}
               </span>
-              <span className="font-mono text-[30px] font-bold leading-none text-ink">
+              <span className="flex flex-wrap items-baseline gap-x-1 font-mono text-[26px] font-bold leading-none text-ink sm:text-[30px]">
                 {text.amount}
-                <span className="text-[13px] font-normal text-text-muted"> {text.cap}</span>
+                <span className="whitespace-nowrap text-xs font-normal text-text-muted sm:text-[13px]">{text.cap}</span>
               </span>
               <span className="h-2.5 overflow-hidden rounded-[3px] bg-surface-muted">
                 <span className="meter-grow block h-full bg-ink" />
               </span>
             </div>
             <div className="flex items-center justify-center border-l-2 border-dotted border-ink">
-              <span className="stamp-in rounded-md border-2 border-emerald-700 bg-emerald-50 px-1.5 py-1 font-pixel text-[11px] text-emerald-800">
+              <span className="stamp-in rounded-md border-2 border-emerald-700 bg-emerald-50 px-1 py-1 font-pixel text-[10px] text-emerald-800 sm:px-1.5 sm:text-[11px]">
                 {text.stamp}
               </span>
             </div>

@@ -4,9 +4,9 @@ import { t } from '@/libs/i18n'
 /**
  * 供應商後台：收益與可提領額（指標摘要）＋ 收到的憑證（資料表＋明細抽屜）。
  *
- *   前提          GET /providers/{addr}：404＋40402＝未註冊（空狀態，不顯示 0）
- *   收益與餘額    GET /provider/{addr}/balance
- *   收到的憑證    GET /provider/{addr}/macaroons
+ *   前提          供應商資料：404＋40402＝未註冊（空狀態，不顯示 0）
+ *   收益與餘額    供應商餘額查詢
+ *   收到的憑證    供應商憑證清單
  *
  * 未註冊地址的 balance 端點也會回 200 與全 0，所以只有確認已註冊後才查 balance 與憑證，
  * 避免把「未註冊」顯示成「零收益的供應商」。
@@ -25,12 +25,12 @@ import Notice from '@/js/components/status/Notice'
 import SyncStatus from '@/js/components/status/SyncStatus'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { EmptyState, Stat, StatusBadge } from '@/js/components/ui/primitives'
+import { dataText } from '@/lang/app'
 import { isProviderNotRegistered } from '@/libs/api/errors'
 import { explorerUrl } from '@/libs/chains'
 import { relativeTime } from '@/libs/credentials'
 import {
   dateFromUnixSeconds,
-  formatBlock,
   formatCount,
   formatDateTime,
   formatUsdc,
@@ -87,13 +87,14 @@ export default function ProviderDashboardView() {
     <>
       <PageHeader
         title={t("收益總覽")}
+        description={t("你的服務收到的付款：可提領金額、待上鏈的收益，以及收到的憑證。")}
         help="/docs/provider#earnings"
         actions={
           !watch && (
             <>
               <Link href="/provider-dashboard/evidence" className="btn-secondary">
                 <Archive size={16} aria-hidden />
-                {t("備份證據")}</Link>
+                {t("備份結算證據")}</Link>
               <Link href="/withdraw?role=provider" className="btn-primary">
                 <ArrowUpFromLine size={16} aria-hidden />
                 {t("提領收益")}</Link>
@@ -151,9 +152,6 @@ export default function ProviderDashboardView() {
                 )}
                 {p && !p.isActive && <StatusBadge tone="neutral">{t("未接受新憑證")}</StatusBadge>}
               </div>
-              {data?.asOf?.appliedBlock !== undefined && data?.asOf?.appliedBlock !== null && (
-                <span className="text-xs text-text-muted">{t("反映至區塊")} {formatBlock(data.asOf.appliedBlock)}</span>
-              )}
             </div>
             <div className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2 xl:grid-cols-4">
                 <Stat
@@ -182,7 +180,7 @@ export default function ProviderDashboardView() {
                 hint={
                   data?.nextBatchEta
                     ? t("下一輪結算約 {0}", relativeTime(data.nextBatchEta, nowSec) ?? formatDateTime(dateFromUnixSeconds(data.nextBatchEta)))
-                    : t("每小時逐筆上鏈")
+                    : t("已收到、還沒寫到鏈上的金額；每小時逐筆上鏈")
                 }
               />
               <Stat
@@ -222,7 +220,7 @@ export default function ProviderDashboardView() {
             nowSec={nowSec}
             selectedId={current?.macaroonId ?? null}
             onSelect={setSelected}
-            idleMessage={env.status === 'ready' ? t("連接錢包，或唯讀檢視一個供應商地址") : t("等待 Gateway 的網路與部署資訊")}
+            idleMessage={env.status === 'ready' ? dataText.connectToShow : t("等待 Gateway 的網路與部署資訊")}
             waiting={loading}
             title={t("收到的憑證")}
           />

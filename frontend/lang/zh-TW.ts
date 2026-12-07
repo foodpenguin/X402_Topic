@@ -1,4 +1,4 @@
-import { getLang, lazy, t, tc } from '@/libs/i18n'
+import { getLang, lazy, t } from '@/libs/i18n'
 export const site = lazy(() => ({
   title: t("Settle402 — AI 微支付結算協定"),
   description:
@@ -39,8 +39,7 @@ export const project = lazy(() => {
 
 /** 官網的頂部導覽。帳戶與資金操作在主控台（側邊導覽）。 */
 export const navLinks = lazy(() => ([
-  { href: '/', label: t("產品") },
-  { href: '/providers', label: tc('nav', "供應商") },
+  { href: '/providers', label: t("供應商目錄") },
   { href: '/docs', label: t("文件") },
 ] as const))
 
@@ -82,7 +81,7 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
     items: [
       { href: '/deposit', label: t("入金"), icon: 'deposit' },
       { href: '/withdraw', label: t("出金"), icon: 'withdraw' },
-      { href: '/exit', label: t("鏈上退出"), icon: 'exit' },
+      { href: '/exit', label: t("鏈上退出（Exit）"), icon: 'exit' },
       { href: '/disputes', label: t("支付爭議"), icon: 'disputes' },
     ],
   },
@@ -124,4 +123,5 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
 export const supportedChains = lazy(() => ([
   { name: 'Base Sepolia', role: t("結算鏈（Vault 所在）") },
   { name: 'Ethereum Sepolia', role: t("跨鏈入金來源") },
+  { name: 'Arbitrum Sepolia', role: t("跨鏈入金來源") },
 ]))

@@ -46,7 +46,7 @@ export default function ApprovalsView() {
     <>
       <PageHeader
         title={t("待簽付款")}
-        description={t("Claude 的付款請求，由你簽名核准。")}
+        description={t("Claude 提出的付款請求在這裡逐筆核對；你用錢包簽名核准，才會付款。")}
         help="/docs/guide#approvals"
       />
       <div className="page space-y-6">

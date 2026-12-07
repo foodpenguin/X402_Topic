@@ -24,6 +24,7 @@ export default function ActivityView() {
     <>
       <PageHeader
         title={t("鏈上活動")}
+        description={t("入金、逐筆結算、出金與 Exit 的時間軸，以及 Gateway 代送請求的進度。")}
         help="/docs/guide#activity"
       />
       <div className="page space-y-5">

@@ -2,14 +2,14 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 供應商註冊與質押（Registry；規格 v3 §1、§2）。無須許可：依協議規則質押即可上架，不需要人工審核或白名單。
+ * 供應商註冊與質押（Registry）。無須許可：依協議規則質押即可上架，不需要人工審核或白名單。
  *
  *   註冊：授權 Registry 動用質押金額 → registerProvider(endpoint, X25519 公鑰, openapiURI, stake)
  *   更新：updateProvider(endpoint, isActive, openapiURI)；公鑰註冊後不能更改
  *   解質押：initiateUnstake（立即停止接受新憑證，冷卻 7 天）→ completeUnstake
  *          完成條件：冷卻期滿、沒有進行中的爭議、最後一筆鏈上結算的 72 小時爭議窗口已過
  *
- * 商家資料（名稱、說明、參考單價、官網；規格 v3 §6.5）是鏈下資料，由供應商以 EIP-712 簽名後送給 Gateway：
+ * 商家資料（名稱、說明、參考單價、官網）是鏈下資料，由供應商以 EIP-712 簽名後送給 Gateway：
  *   註冊：商家資料是必填，與端點、公鑰、質押一起填。順序是先向 Gateway 查現行版本（解質押後重新註冊時 Gateway 仍保留舊資料，
  *        版本要接著往上；查不到就停止，不猜版本，這時還沒送出任何交易）、請錢包簽商家資料、送出註冊交易，交易確認後再把簽好的資料送給
  *        Gateway（Gateway 會讀鏈確認已註冊，不必等 Indexer）。簽好的資料立刻存在本機：送出失敗（網路、限流、503）時
@@ -26,7 +26,7 @@ import { Field, when } from '@/js/components/credentials/shared'
 import PageHeader from '@/js/components/PageHeader'
 import ProviderProfileCard from '@/js/components/provider-dashboard/ProviderProfileCard'
 import ProviderProfileForm from '@/js/components/provider-dashboard/ProviderProfileForm'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import EnvironmentNotice, { ContractSourceNote } from '@/js/components/status/EnvironmentNotice'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
@@ -163,11 +163,11 @@ export default function ProviderSettingsView() {
 
   type Kind = 'register' | 'update' | 'pause' | 'resume' | 'initiate' | 'complete'
   const STEP_LABEL: Record<Exclude<Kind, 'register'>, string> = {
-    update: t("送出 updateProvider 交易"),
-    pause: t("送出 updateProvider（停止接受新憑證）"),
-    resume: t("送出 updateProvider（恢復接受新憑證）"),
-    initiate: t("送出 initiateUnstake 交易"),
-    complete: t("送出 completeUnstake 交易（取回質押）"),
+    update: t("更新註冊資料"),
+    pause: t("停止接受新憑證"),
+    resume: t("恢復接受新憑證"),
+    initiate: t("發起解質押"),
+    complete: t("取回質押"),
   }
 
   const execute = (kind: Kind) => {
@@ -177,7 +177,7 @@ export default function ProviderSettingsView() {
         if (c.env.status !== 'ready' || !s) throw new FlowError(t("部署資訊或供應商狀態尚未就緒。"))
         const meta = c.env.meta
         const reg = meta.deployment.contracts.registry as Address | null
-        if (!reg) throw new FlowError(t("此部署沒有回報 Registry 位址。"))
+        if (!reg) throw new FlowError(t("此部署沒有提供供應商註冊合約的位址。"))
         const session = await getSession(meta.chainId)
         const { usdc: stakeToken, profileVersion } = await ctx.step('check', async () => {
           const checked = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { registry: true })
@@ -299,15 +299,32 @@ export default function ProviderSettingsView() {
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
         </div>
-        <AccountBar account={c.account} walletNotice={false} />
+        <AccountBar account={c.account} />
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="space-y-6">
             {state.view.state === 'loading' && <div className="card card-body"><div className="skeleton h-32 w-full" /></div>}
             {state.view.state === 'idle' && !c.waiting && (
-              <div className="card card-body text-sm text-text-muted">{c.address ? c.idleMessage : gate.notice}</div>
+              c.address ? (
+                <div className="card card-body text-sm text-text-muted">{c.idleMessage}</div>
+              ) : (
+                <section className="card" aria-labelledby="register-needs">
+                  <div className="card-header">
+                    <h2 id="register-needs" className="card-title">
+                      {t("註冊需要準備的資料")}
+                    </h2>
+                  </div>
+                  <div className="card-body space-y-3 text-sm text-text-secondary">
+                    <ul className="list-disc space-y-1.5 pl-5">
+                      <li>{t("服務端點：你的 API 對外的 HTTPS 網址。")}</li>
+                      <li>{t("商家資料：名稱、說明、官網等，顯示在供應商目錄；註冊時由錢包簽名。")}</li>
+                      <li>{t("質押金額：用 USDC 質押，不需審核。最低質押金額由合約決定，連接錢包後會顯示。")}</li>
+                    </ul>
+                  </div>
+                </section>
+              )
             )}
-            {!registry && c.env.status === 'ready' && <div className="card card-body text-sm text-text-muted">{t("此部署沒有回報 Registry 位址。")}</div>}
+            {!registry && c.env.status === 'ready' && <div className="card card-body text-sm text-text-muted">{t("此部署沒有提供供應商註冊合約的位址。")}</div>}
             <QueryFootnote view={state.view} retry={state.retry} />
 
             {s && !s.registered && (
@@ -493,6 +510,7 @@ export default function ProviderSettingsView() {
             )}
           </aside>
         </div>
+        <ContractSourceNote result={c.envResult} />
       </div>
     </>
   )

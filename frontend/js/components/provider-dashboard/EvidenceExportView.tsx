@@ -2,7 +2,7 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 結算證據備份（規格 v3 §3、§11「Gateway 失聯」）。
+ * 結算證據備份。
  *
  * 供應商在 Gateway 正常時把每張憑證的證據包（使用者授權簽名、Gateway 圈存附署、用量回報與結算附署）下載保存；
  * Gateway 停止服務後，仍可在結算期限前憑這些證據自行送鏈結算。只有 Gateway 在線時才拿得到的證據不算離線退路，
@@ -18,7 +18,7 @@ import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
 import SelfSettleCard from '@/js/components/provider-dashboard/SelfSettleCard'
 import ExitChallengeCard from '@/js/components/provider-dashboard/ExitChallengeCard'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import EnvironmentNotice, { ContractSourceNote } from '@/js/components/status/EnvironmentNotice'
 import Notice from '@/js/components/status/Notice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import FlowSteps from '@/js/components/tx/FlowSteps'
@@ -81,15 +81,15 @@ function stopMessage(collection: EvidenceCollection): string {
   const fetched = t("已取得 {0}{1} 筆", collection.items.length, collection.totalItems !== null ? ` / ${collection.totalItems}` : '')
   switch (collection.stopReason) {
     case 'sign-rejected':
-      return t("{0}。匯出途中需要再確認一次簽名，但{1}；已取得的資料保留在下方。", fetched, isUserRejection(collection.error) ? t("你在錢包中取消了") : t("錢包沒有完成簽名"))
+      return t("{0}。備份途中需要再確認一次簽名，但{1}；已取得的資料保留在下方。", fetched, isUserRejection(collection.error) ? t("你在錢包中取消了") : t("錢包沒有完成簽名"))
     case 'account-changed':
       return t("{0}。再次簽名時錢包換成了另一個帳戶，為了不把兩個供應商的證據混在同一個檔案而停止；已取得的資料屬於第一次簽名的帳戶。", fetched)
     case 'page-cap':
-      return t("{0}。已達單次匯出的安全上限，檔案不完整；請改用篩選分批匯出，或以 Provider 參考實作自動保存。", fetched)
+      return t("{0}。已達單次備份的安全上限，檔案不完整；請改用篩選分批備份，或改用付款中介層自動保存。", fetched)
     case 'error':
-      return t("{0}。匯出中斷（{1}）；已取得的資料保留在下方，可稍後重新匯出。", fetched, describeApiError(toApiError(collection.error)))
+      return t("{0}。備份中斷（{1}）；已取得的資料保留在下方，可稍後重新備份。", fetched, describeApiError(toApiError(collection.error)))
     case 'done':
-      return t("{0}。匯出期間資料有變動，無法確認是否完整（舊版 Gateway 只支援頁碼分頁）；請再匯出一次核對筆數。", fetched)
+      return t("{0}。備份期間資料有變動，無法確認是否完整（舊版 Gateway 只支援頁碼分頁）；請再備份一次核對筆數。", fetched)
   }
 }
 
@@ -160,7 +160,7 @@ export default function EvidenceExportView() {
         if (!result.complete) {
           // 不完整：不自動存檔、不顯示「備份完成」，保留已取得的資料讓使用者自行決定是否下載
           setPartial({ provider: auth.account, chainId: meta.chainId, vault: meta.deployment.contracts.vault, filter, collection: result })
-          throw new FlowError(t("匯出沒有完成，檔案尚未儲存；可下載已取得的部分（見左側說明）。"))
+          throw new FlowError(t("備份沒有完成，檔案尚未儲存；可下載已取得的部分（見左側說明）。"))
         }
         return result
       })
@@ -182,16 +182,16 @@ export default function EvidenceExportView() {
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
         </div>
-        <AccountBar account={c.account} walletNotice={false} />
+        <AccountBar account={c.account} />
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <section className="card" aria-labelledby="export">
             <div className="card-header">
               <h2 id="export" className="card-title">
-                {t("匯出證據")}</h2>
+                {t("備份結算證據")}</h2>
               {last && (
                 <span className="text-xs text-text-muted">
-                  {t("上次匯出 {0} · {1} 筆", formatDateTime(new Date(last.at)), last.count)}{last.complete === false ? t("（不完整）") : ''}
+                  {t("上次備份 {0} · {1} 筆", formatDateTime(new Date(last.at)), last.count)}{last.complete === false ? t("（不完整）") : ''}
                 </span>
               )}
             </div>
@@ -208,17 +208,17 @@ export default function EvidenceExportView() {
               </fieldset>
               {filter !== 'ALL' && (
                 <p className="text-xs text-amber-800">
-                  {t("篩選匯出時，憑證在它所在的那一頁讀過之後才變成符合條件的狀態，就不會出現在檔案中。要完整備份請選「全部」。")}</p>
+                  {t("篩選備份時，憑證在它所在的那一頁讀過之後才變成符合條件的狀態，就不會出現在檔案中。要完整備份請選「全部」。")}</p>
               )}
               <p className="text-xs text-text-muted">
-                {t("簽名的有效時間是 5 分鐘；資料多、匯出超過 4 分鐘時，會請你在錢包中再確認一次簽名。拒絕時已取得的資料會保留，可下載已取得的部分。")}</p>
-              <p className="text-xs text-text-muted">{t("檔案只存在你的電腦，請妥善保管；可直接交給 Backend/scripts/provider-settle.js 自行結算。")}</p>
+                {t("簽名的有效時間是 5 分鐘；資料多、備份超過 4 分鐘時，會請你在錢包中再確認一次簽名。拒絕時已取得的資料會保留，可下載已取得的部分。")}</p>
+              <p className="text-xs text-text-muted">{t("檔案只存在你的電腦，請妥善保管；Gateway 停機時，可用下方的「以證據檔自行結算」，或交給付款中介層的自行結算功能（見整合教學）。")}</p>
               <button type="button" className="btn-primary" onClick={exportAll} disabled={!gate.ok || flow.busy}>
                 <Download size={16} aria-hidden />
-                {flow.busy ? t("處理中…") : t("簽名並匯出")}
+                {flow.busy ? t("處理中…") : t("簽名並備份")}
               </button>
               {partial && !flow.busy && (
-                <Notice tone="warning" title={t("匯出沒有完成，檔案尚未儲存")}>
+                <Notice tone="warning" title={t("備份沒有完成，檔案尚未儲存")}>
                   <p>{stopMessage(partial.collection)}</p>
                   <button
                     type="button"
@@ -244,6 +244,7 @@ export default function EvidenceExportView() {
 
         <SelfSettleCard />
         <ExitChallengeCard />
+        <ContractSourceNote result={c.envResult} />
       </div>
     </>
   )

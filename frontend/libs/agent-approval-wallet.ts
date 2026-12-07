@@ -63,7 +63,7 @@ export function signingBlockReason(input: SigningGateInput): SigningBlockReason 
 export function signingBlockMessage(reason: SigningBlockReason): string {
   switch (reason) {
     case 'no_pin':
-      return t("這個網站沒有釘選部署位址（NEXT_PUBLIC_DEPLOYMENT），主控台沒有獨立於 Gateway 的 Vault 位址可以核對，所以不能簽代理付款。")
+      return t("這個網站沒有內建合約位址，無法獨立於 Gateway 核對 Vault 位址，所以不能簽代理付款。")
     case 'environment':
       return t("Gateway 的環境還沒就緒（停機、設定或部署不符），不能簽名。")
     case 'read_only':

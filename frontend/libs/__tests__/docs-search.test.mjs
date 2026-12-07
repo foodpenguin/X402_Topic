@@ -60,3 +60,30 @@ test('同分時依文件目錄的順序；結果數量有上限', () => {
   assert.equal(searchDocs(many, 'x').length, 20)
   assert.equal(searchDocs(many, 'x', 5).length, 5)
 })
+
+test('錨點 id 命中（#exit）排在只有內文提到的段落之前', () => {
+  const list = [
+    { href: '/docs/guide#faq', page: '使用者教學', section: '常見問題', text: '什麼是 Exit？Exit 是不經 Gateway 取回資金的方式；Exit 需要等候。', order: 2012 },
+    { href: '/docs/guide#exit', page: '使用者教學', section: 'Gateway 停擺時取回資金', text: '用 Exit 取回。', order: 2011 },
+  ]
+  const r = searchDocs(list, 'exit')
+  assert.equal(r[0].entry.href, '/docs/guide#exit')
+  assert.equal(r.length, 2)
+})
+
+test('標題命中勝過內文多次出現同一個詞；整句出現在標題時再加分', () => {
+  const list = [
+    { href: '/a', page: 'P', section: '其他', text: '出金 出金 出金 出金 出金', order: 1 },
+    { href: '/b', page: 'P', section: '如何出金', text: '按下按鈕。', order: 2 },
+    { href: '/c', page: 'P', section: '出金 憑證', text: '說明。', order: 3 },
+  ]
+  assert.deepEqual(searchDocs(list, '出金').map((r) => r.entry.href), ['/b', '/c', '/a'])
+  assert.equal(searchDocs(list, '出金 憑證')[0].entry.href, '/c')
+})
+
+test('標題命中時摘要可以是 null；沒有命中時回傳空陣列（畫面據此顯示建議）', () => {
+  const r = searchDocs(entries, '停擺')
+  assert.equal(r[0].entry.href, '/docs/guide#exit')
+  assert.equal(r[0].snippet, null)
+  assert.deepEqual(searchDocs(entries, 'zzzz'), [])
+})

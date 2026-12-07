@@ -13,7 +13,6 @@ import MandateItem from '@/js/components/agent/MandateItem'
 import Notice from '@/js/components/status/Notice'
 import FlowSteps from '@/js/components/tx/FlowSteps'
 import ConfirmDialog from '@/js/components/ui/ConfirmDialog'
-import { saveTextFile } from '@/js/components/ui/download'
 import { EmptyState } from '@/js/components/ui/primitives'
 import { describeApiError } from '@/libs/api/errors'
 import { explorerUrl } from '@/libs/chains'
@@ -21,7 +20,6 @@ import { appConfig } from '@/libs/config'
 import { shortAddress } from '@/libs/format'
 import { useMandateConsole, type MandateAction, type MandateConsole } from '@/libs/hooks/useMandates'
 import type { AgentServiceState } from '@/libs/hooks/useAgentService'
-import { revokeScriptCommand } from '@/libs/mandate-flow'
 import type { MandateRow } from '@/libs/mandate-view'
 
 function actionLabel(action: MandateAction): string {
@@ -36,8 +34,6 @@ function actionLabel(action: MandateAction): string {
       return t("撤銷")
     case 'retire':
       return t("銷毀金鑰")
-    case 'export':
-      return t("匯出撤銷")
   }
 }
 
@@ -50,23 +46,12 @@ export default function MandateCard({ svc }: { svc: AgentServiceState }) {
 export function MandateCardView({ m }: { m: MandateConsole }) {
   const [policyFor, setPolicyFor] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<MandateRow | null>(null)
-  const [exported, setExported] = useState<{ file: string; command: string } | null>(null)
 
   const busy = m.flow.busy
   const canSign = m.block === null
   // idle = 沒有查詢條件（例如 Gateway 停機、環境未就緒）：不是載入中，額度顯示為讀不到
   const gatewayLoading = m.gateway.state === 'loading'
   const explorer = appConfig.deployment ? explorerUrl(appConfig.deployment.chainId) : null
-
-  const exportRevoke = async (row: MandateRow) => {
-    setRevokeTarget(null)
-    setExported(null)
-    const out = await m.exportRevoke(row)
-    if (!out) return
-    const file = `settle402-revoke-${out.mandateHash.slice(2, 10)}.json`
-    saveTextFile(file, JSON.stringify(out, null, 2))
-    setExported({ file, command: revokeScriptCommand(file, out) })
-  }
 
   return (
     <section className="card" aria-labelledby="agent-mandates">
@@ -105,13 +90,6 @@ export function MandateCardView({ m }: { m: MandateConsole }) {
               </button>
             )}
           </div>
-        )}
-
-        {exported && (
-          <Notice tone="info" title={t("已存成 {0}", exported.file)}>
-            <p>{t("交給任何人送出，不需要你的 ETH。這份簽名只能撤銷這一份委託。")}</p>
-            <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-[8px] bg-surface p-2 font-mono text-xs">{exported.command}</pre>
-          </Notice>
         )}
 
         {m.service.status === 'error' && (
@@ -155,13 +133,7 @@ export function MandateCardView({ m }: { m: MandateConsole }) {
           </ul>
         )}
 
-        <details className="text-sm text-text-secondary">
-          <summary className="cursor-pointer select-none">{t("服務停機時")}</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>{t("用自己的錢包撤銷：按「撤銷」，選「自己送出」（要有 ETH）。")}</li>
-            <li>{t("或匯出簽好的撤銷，交給任何人用 Backend/scripts/revoke-mandate.js 送出，不需要你的 ETH。")}</li>
-          </ul>
-        </details>
+        <p className="text-sm text-text-secondary">{t("服務停機時，可以用自己的錢包撤銷：按「撤銷」，選「自己送出」（要有 ETH）。")}</p>
       </div>
 
       <ConfirmDialog
@@ -193,9 +165,6 @@ export function MandateCardView({ m }: { m: MandateConsole }) {
                 }}
               >
                 {t("自己送出（要有 ETH）")}
-              </button>
-              <button type="button" className="btn-secondary btn-sm" disabled={!canSign || busy} onClick={() => void exportRevoke(revokeTarget)}>
-                {t("匯出簽好的撤銷")}
               </button>
             </div>
           </>

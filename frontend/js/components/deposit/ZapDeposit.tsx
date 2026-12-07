@@ -2,7 +2,7 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 原子化 Zap 入金（規格 v3 §14）：一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC，存入 Vault。
+ * 原子化 Zap 入金：一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC，存入 Vault。
  * Gateway 只提供唯讀的試算報價；交易由你的錢包送出。產出低於「最少收到」或超過期限時整筆失敗，資金不動。
  * Vault 仍只持有 USDC。測試網的池子價格是任意的，報價只是試算。
  *
@@ -76,18 +76,18 @@ export default function ZapDeposit() {
       const meta = c.env.meta
       const session = await getSession(meta.chainId)
       await ctx.step('check', async () => {
-        if (side.chainId !== meta.chainId || quote.chainId !== meta.chainId) throw new FlowError(t("Zap 設定的鏈與目前的部署不同。"))
+        if (side.chainId !== meta.chainId || quote.chainId !== meta.chainId) throw new FlowError(t("換幣設定的網路與目前的部署不同。"))
         if (pinProblems.length > 0) throw new FlowError(t("{0}，沒有送出交易。", pinProblems.join(t("；"))))
-        if (!same(side.router, router)) throw new FlowError(t("Zap 設定的 Router 與應使用的 Router 不同，沒有送出交易。"))
+        if (!same(side.router, router)) throw new FlowError(t("換幣設定的合約與應使用的不同，沒有送出交易。"))
         const { usdc } = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { router })
-        if (!same(side.usdc, usdc)) throw new FlowError(t("Zap 設定的 USDC 與 Vault 的不同。"))
+        if (!same(side.usdc, usdc)) throw new FlowError(t("換幣設定的 USDC 與 Vault 的不同。"))
         const checked = await zap.recheck(signatureTimestamp(meta, Date.now()))
         if (!same(checked.usdc, usdc)) throw new FlowError(t("Router 的 USDC 與 Vault 的不同，沒有送出交易。"))
         ctx.detail(
           'check',
           checked.independent !== null
             ? t("鏈上獨立估價 {0} USDC；最少收到 {1} USDC", formatUsdc(checked.independent.toString()), formatUsdc(quote.minUsdcOut))
-            : t("開發模式：沒有釘選的 QuoterV2，最少收到的金額未經獨立核對")
+            : t("開發模式：換幣報價沒有獨立核對，「最少收到」的金額未經驗證")
         )
       })
       await ctx.step('approve', async () => {
@@ -123,9 +123,9 @@ export default function ZapDeposit() {
         const { blockNumber } = await waitForSuccess(session.publicClient, hash)
         return blockNumber
       })
-      ctx.mark('sync', 'active', t("等待區塊達到 safe finality…"))
+      ctx.mark('sync', 'active', t("等待區塊確認…"))
       const synced = await waitForIndexer(block, 300_000)
-      ctx.mark('sync', synced ? 'done' : 'pending', synced ? t("已計入可用餘額") : t("交易已生效；區塊達到 safe finality 後會自動入帳。"))
+      ctx.mark('sync', synced ? 'done' : 'pending', synced ? t("已計入可用餘額") : t("交易已生效；區塊確認後會自動入帳。"))
       if (c.scope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, c.address) })
       zap.setAmountText('')
     })
@@ -133,12 +133,12 @@ export default function ZapDeposit() {
   if (ZAP_LOCKED) {
     return (
       <div className="card card-body text-sm text-text-muted">
-        {t("此網站建置時沒有釘選 Uniswap QuoterV2（NEXT_PUBLIC_DEPLOYMENT 的 quoter），無法在瀏覽器獨立核對報價的最少收到金額，因此停用 Zap。可改用錢包入金或跨鏈入金。")}</div>
+        {t("其他代幣入金目前未開放：本網站無法獨立核對換幣報價。可改用錢包入金或跨鏈入金。")}</div>
     )
   }
 
   if (c.env.status === 'ready' && !enabledInMeta) {
-    return <div className="card card-body text-sm text-text-muted">{t("此部署未啟用同鏈 Zap。可改用錢包入金。")}</div>
+    return <div className="card card-body text-sm text-text-muted">{t("其他代幣入金目前未開放。可改用錢包入金。")}</div>
   }
 
   return (

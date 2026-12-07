@@ -49,9 +49,15 @@ function StepCard({ n, card, x, y, w, h, textX }: { n: number; card: Card; x: nu
   )
 }
 
+/**
+ * 共用外框在容器寬 660px 以上才用橫式；這張圖的橫式（兩列各三張）高度只有直式的一半左右，
+ * 所以提早到 600px（畫面縮到約 83%，字級仍有 11px 以上），避免桌面上目錄欄擠窄內容區時掉回很高的直式。
+ */
+const WIDE_FROM_600 = '@container (min-width:600px){.pj-diagram .dgf-narrow{display:none}.pj-diagram .dgf-wide{display:block}}'
+
 export default function ProviderJourneyDiagram({ className }: { className?: string }) {
   const steps: Step[] = [
-    { title: t("備好錢包與 USDC"), sub: t("USDC 用來質押，另備少量 ETH 付 gas 費"), tone: 'plain' },
+    { title: t("備好錢包與 USDC"), sub: t("USDC 用來質押，ETH 付手續費"), tone: 'plain' },
     { title: t("在主控台質押註冊"), sub: t("質押 USDC 即可上架，不需審核"), tone: 'plain' },
     { title: t("掛上付款中介層"), sub: t("在主控台下載，掛到你的 API 上"), tone: 'plain' },
     { title: t("有人付費呼叫"), sub: t("中介層驗證憑證並計費"), tone: 'provider' },
@@ -83,54 +89,57 @@ export default function ProviderJourneyDiagram({ className }: { className?: stri
   const elbowY = row1Y + rowH[0] + 24
 
   return (
-    <DiagramFrame
-      className={className}
-      title={t("供應商從註冊到收款的流程圖")}
-      caption={t("成為供應商要做哪些事？前三步只要設定一次，之後有人付費呼叫，驗證、回報與結算都自動進行，你只需要把收入提領出來。")}
-      narrow={{
-        size: [340, nHeight],
-        children: (
-          <>
-            <Lines x={6} y={14} lines={[onceLabel]} size={13.5} anchor="start" className="fill-text-secondary font-semibold" />
-            {nCards.map((c, i) => (
-              <StepCard key={i} n={i + 1} card={c} x={4} y={nPos[i]} w={NW} h={c.h} textX={52} />
-            ))}
-            {nCards.slice(0, -1).map((c, i) => (
-              <Arrow key={i} pts={[[170, nPos[i] + c.h], [170, nPos[i + 1]]]} />
-            ))}
-            <Lines
-              x={184}
-              y={nPos[2] + nCards[2].h + 29}
-              lines={[afterLabel]}
-              size={13.5}
-              anchor="start"
-              className="fill-text-secondary font-semibold"
-            />
-          </>
-        ),
-      }}
-      wide={{
-        size: [720, wHeight],
-        children: (
-          <>
-            <Lines x={360} y={16} lines={[onceLabel]} size={14} className="fill-text-secondary font-semibold" />
-            {wCards.slice(0, 3).map((c, i) => (
-              <StepCard key={i} n={i + 1} card={c} x={WX[i]} y={row1Y} w={CW} h={rowH[0]} textX={WX[i] + 50} />
-            ))}
-            <Arrow pts={[[WX[0] + CW, row1Y + rowH[0] / 2], [WX[1], row1Y + rowH[0] / 2]]} />
-            <Arrow pts={[[WX[1] + CW, row1Y + rowH[0] / 2], [WX[2], row1Y + rowH[0] / 2]]} />
-
-            <Arrow pts={[[WX[2] + CW / 2, row1Y + rowH[0]], [WX[2] + CW / 2, elbowY], [WX[0] + CW / 2, elbowY], [WX[0] + CW / 2, row2Y]]} />
-            <Lines x={360} y={row2Y - 14} lines={[afterLabel]} size={14} className="fill-text-secondary font-semibold" />
-
-            {wCards.slice(3).map((c, i) => (
-              <StepCard key={i} n={i + 4} card={c} x={WX[i]} y={row2Y} w={CW} h={rowH[1]} textX={WX[i] + 50} />
-            ))}
-            <Arrow pts={[[WX[0] + CW, row2Y + rowH[1] / 2], [WX[1], row2Y + rowH[1] / 2]]} />
-            <Arrow pts={[[WX[1] + CW, row2Y + rowH[1] / 2], [WX[2], row2Y + rowH[1] / 2]]} />
-          </>
-        ),
-      }}
-    />
+    <>
+      <style>{WIDE_FROM_600}</style>
+      <DiagramFrame
+        className={`pj-diagram ${className ?? ''}`}
+        title={t("供應商從註冊到收款的流程圖")}
+        caption={t("成為供應商要做哪些事？前三步只要設定一次，之後有人付費呼叫，驗證、回報與結算都自動進行，你只需要把收入提領出來。")}
+        narrow={{
+          size: [340, nHeight],
+          children: (
+            <>
+              <Lines x={6} y={14} lines={[onceLabel]} size={13.5} anchor="start" className="fill-text-secondary font-semibold" />
+              {nCards.map((c, i) => (
+                <StepCard key={i} n={i + 1} card={c} x={4} y={nPos[i]} w={NW} h={c.h} textX={52} />
+              ))}
+              {nCards.slice(0, -1).map((c, i) => (
+                <Arrow key={i} pts={[[170, nPos[i] + c.h], [170, nPos[i + 1]]]} />
+              ))}
+              <Lines
+                x={184}
+                y={nPos[2] + nCards[2].h + 29}
+                lines={[afterLabel]}
+                size={13.5}
+                anchor="start"
+                className="fill-text-secondary font-semibold"
+              />
+            </>
+          ),
+        }}
+        wide={{
+          size: [720, wHeight],
+          children: (
+            <>
+              <Lines x={360} y={16} lines={[onceLabel]} size={14} className="fill-text-secondary font-semibold" />
+              {wCards.slice(0, 3).map((c, i) => (
+                <StepCard key={i} n={i + 1} card={c} x={WX[i]} y={row1Y} w={CW} h={rowH[0]} textX={WX[i] + 50} />
+              ))}
+              <Arrow pts={[[WX[0] + CW, row1Y + rowH[0] / 2], [WX[1], row1Y + rowH[0] / 2]]} />
+              <Arrow pts={[[WX[1] + CW, row1Y + rowH[0] / 2], [WX[2], row1Y + rowH[0] / 2]]} />
+  
+              <Arrow pts={[[WX[2] + CW / 2, row1Y + rowH[0]], [WX[2] + CW / 2, elbowY], [WX[0] + CW / 2, elbowY], [WX[0] + CW / 2, row2Y]]} />
+              <Lines x={360} y={row2Y - 14} lines={[afterLabel]} size={14} className="fill-text-secondary font-semibold" />
+  
+              {wCards.slice(3).map((c, i) => (
+                <StepCard key={i} n={i + 4} card={c} x={WX[i]} y={row2Y} w={CW} h={rowH[1]} textX={WX[i] + 50} />
+              ))}
+              <Arrow pts={[[WX[0] + CW, row2Y + rowH[1] / 2], [WX[1], row2Y + rowH[1] / 2]]} />
+              <Arrow pts={[[WX[1] + CW, row2Y + rowH[1] / 2], [WX[2], row2Y + rowH[1] / 2]]} />
+            </>
+          ),
+        }}
+      />
+    </>
   )
 }

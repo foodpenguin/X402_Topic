@@ -36,12 +36,11 @@ const MORE = lazy(() => ([
 export default function DocsPage() {
   return (
     <DocsLayout
-      title={t("文件")}
+      title={t("文件首頁")}
       description={t("Settle402 讓 AI 代理與 API 服務用 USDC 做小額付款：資金放在鏈上，付款不必每次都等區塊確認。這裡用白話說明怎麼使用。")}
       toc={[
         { id: 'start', label: t("從這裡開始") },
         { id: 'more', label: t("更多說明") },
-        { id: 'status', label: t("目前狀態") },
       ]}
     >
       <DocSection id="start" title={t("從這裡開始")}>
@@ -71,11 +70,6 @@ export default function DocsPage() {
             </li>
           ))}
         </ul>
-      </DocSection>
-
-      <DocSection id="status" title={t("目前狀態")}>
-        <p>{t("Settle402 目前只在 Base Sepolia 測試網運作，只支援 USDC。請勿存入有價值的資產。")}</p>
-        <p className="text-sm text-text-muted">{t("USDC 是價值對應美元的穩定幣（1 USDC 約等於 1 美元）。測試網是用沒有價值的測試幣練習的區塊鏈網路，Base Sepolia 是目前使用的那一個。")}</p>
       </DocSection>
     </DocsLayout>
   )

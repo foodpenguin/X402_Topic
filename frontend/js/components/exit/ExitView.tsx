@@ -2,7 +2,7 @@
 import { lazy, t, tn } from '@/libs/i18n'
 
 /**
- * 鏈上退出（Exit，規格 v3 §3「Exit 與結算」）：Gateway 不配合或不可用時，使用者不經 Gateway 取回資金。
+ * 鏈上退出（Exit）：Gateway 不配合或不可用時，使用者不經 Gateway 取回資金。
  *
  *   發起 requestExit(amount)：amount 不得超過 Vault 中當下的可用餘額
  *   等待 Exit 視窗 = MAX_MACAROON_TTL + challengePeriod（> 4 小時）：發起前簽發的憑證都能在這段時間內結算完畢
@@ -22,7 +22,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, Hourglass, LogOut, X } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import EnvironmentNotice, { ContractSourceNote } from '@/js/components/status/EnvironmentNotice'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
@@ -200,7 +200,7 @@ export default function ExitView() {
           if (!access.ok) throw new FlowError(access.message)
           const deployment = access.deployment
           const em = deployment.contracts.exitManager as Address | null
-          if (!em) throw new FlowError(t("此部署沒有回報 ExitManager 位址。"))
+          if (!em) throw new FlowError(t("此部署沒有提供退出合約的位址。"))
           const session = await getSession(deployment.chainId)
           const checked = await ctx.step('check', async () => {
             await verifyDeployment(session.publicClient, deployment.chainId, deployment.contracts, { exitManager: true })
@@ -288,13 +288,13 @@ export default function ExitView() {
       <PageHeader
         title={t("鏈上退出（Exit）")}
         help="/docs/guide#exit"
-        description={t("不經 Gateway，直接向合約領回餘額。")}
+        description={t("Gateway 不配合或停機時，直接向合約領回 Vault 餘額。發起後要等一段等候期才能領取。")}
       />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
         </div>
-        <AccountBar account={c.account} walletNotice={false} />
+        <AccountBar account={c.account} />
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
           <div className="space-y-6">
@@ -306,7 +306,7 @@ export default function ExitView() {
                 {ex && <StatusBadge tone={phaseInfo[phase].tone}>{phaseInfo[phase].label}</StatusBadge>}
               </div>
               <div className="card-body space-y-5">
-                {!exitManager && c.deployment && <p className="text-sm text-text-muted">{t("此部署沒有回報 ExitManager 位址，無法使用 Exit。")}</p>}
+                {!exitManager && c.deployment && <p className="text-sm text-text-muted">{t("此部署沒有提供退出合約的位址，無法使用 Exit。")}</p>}
                 {c.offline && (
                   <p className="text-xs text-text-muted">{t("{0}：狀態以公開 RPC 直接讀鏈，合約位址使用建置時的釘選值。", envText.fallbackLabel(c.deployment?.fallback ?? null))}</p>
                 )}
@@ -325,10 +325,12 @@ export default function ExitView() {
                         <p className="label">{t("Vault 可用餘額（鏈上）")}</p>
                         <p className="mt-0.5 font-semibold tabular-nums text-ink">{formatUsdc(ex.available.toString())} USDC</p>
                       </div>
-                      <div>
-                        <p className="label">{active ? t("這次 Exit 的視窗") : t("Exit 視窗")}</p>
-                        <p className="mt-0.5 tabular-nums text-ink">{formatDuration(active ? ex.claimableAt - ex.requestedAt : ex.window)}</p>
-                      </div>
+                      {!active && (
+                        <div>
+                          <p className="label">{t("等候期")}</p>
+                          <p className="mt-0.5 tabular-nums text-ink">{formatDuration(ex.window)}</p>
+                        </div>
+                      )}
                       {active && (
                         <div>
                           <p className="label">{t("申報金額")}</p>
@@ -369,7 +371,7 @@ export default function ExitView() {
                         )}
                         {!ex.v2 && ex.outstanding > BigInt(0) && (
                           <p className="text-xs text-amber-800">
-                            {t("有 {0} USDC 被挑戰（仍可能被結算的圈存），領取時會保留在 Vault，之後可再出金或 Exit。此部署的 ExitManager 是舊版，被挑戰的金額不會在結算後釋放。", formatUsdc(ex.outstanding.toString()))}
+                            {t("有 {0} USDC 被挑戰（仍可能被結算的圈存），領取時會保留在 Vault，之後可再出金或 Exit。此部署的退出合約是舊版，被挑戰的金額不會在結算後釋放。", formatUsdc(ex.outstanding.toString()))}
                           </p>
                         )}
                         {ex.v2 && ex.outstanding > BigInt(0) && <ChallengeList ex={ex} plan={plan} chainNow={chainNow} />}
@@ -423,7 +425,7 @@ export default function ExitView() {
               <div className="card-header">
                 <h2 id="exit-history" className="card-title">
                   {t("Exit 紀錄")}</h2>
-                <span className="text-xs text-text-muted">{t("由 Gateway 的 Indexer 鏡像")}</span>
+                <span className="text-xs text-text-muted">{t("來自 Gateway 帳本")}</span>
               </div>
               {c.offline && <p className="px-5 py-6 text-sm text-text-muted">{t("Gateway 無法使用，不顯示歷史紀錄；上方的目前狀態直接讀自鏈上。")}</p>}
               {history.view.state === 'ready' && history.view.data.length === 0 && (
@@ -474,6 +476,7 @@ export default function ExitView() {
             </div>
           </aside>
         </div>
+        <ContractSourceNote result={c.envResult} />
       </div>
     </>
   )

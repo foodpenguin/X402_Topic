@@ -2,7 +2,7 @@
 import { t, tn } from '@/libs/i18n'
 
 /**
- * 單張憑證的明細（放在右側抽屜）：規格 §3 的時間線、金額、上鏈結算、爭議入口與結算證據下載。
+ * 單張憑證的明細（放在右側抽屜）：協議規定的時間線、金額、上鏈結算、爭議入口與結算證據下載。
  * 上鏈與爭議資訊來自 GET /settlements/{id}（公開讀取）；證據下載需要使用者或供應商本人簽名（AuthQuery）。
  */
 import { useState } from 'react'
@@ -133,7 +133,7 @@ export default function CredentialDetail({
         {ticket.legacy && <span className="badge-neutral">{t("舊部署")}</span>}
       </div>
 
-      {/* 時間線（規格 §3） */}
+      {/* 時間線 */}
       <section aria-label={t("時間線")}>
         <h3 className="eyebrow mb-2">{t("時間線")}</h3>
         {phase.key !== 'unknown' && (
@@ -274,12 +274,12 @@ export default function CredentialDetail({
             </span>
           </Field>
           {ticket.macaroonIdHash && (
-            <Field label={t("鏈上 macaroonId（bytes32）")}>
+            <Field label={t("鏈上憑證編號")}>
               <span className="inline-flex max-w-full items-center gap-1">
                 <span className="address truncate" title={ticket.macaroonIdHash}>
                   {ticket.macaroonIdHash.slice(0, 18)}…{ticket.macaroonIdHash.slice(-6)}
                 </span>
-                <CopyButton value={ticket.macaroonIdHash} label={t("複製 macaroonId")} />
+                <CopyButton value={ticket.macaroonIdHash} label={t("複製鏈上憑證編號")} />
               </span>
             </Field>
           )}

@@ -8,7 +8,7 @@ import { t } from '@/libs/i18n'
  *     加上每份委託的現行政策（讀回後以 policyHash 核對）；每個資料來源各有自己的載入中、空、失敗狀態；
  *   - 簽名條件：只有外部錢包（不是 Email 錢包）、EOA、已釘選部署位址、環境就緒才能簽（libs/mandate-wallet.ts）；
  *   - 擁有者錢包的 ETH 餘額（撤銷、Exit 與爭議都是擁有者自己送的交易，餘額太少要警示）；
- *   - 動作：建立、設定政策、緊急停用、撤銷（Gateway 代送或自己送）、銷毀金鑰、匯出簽好的撤銷。同一時間只做一件事。
+ *   - 動作：建立、設定政策、緊急停用、撤銷（Gateway 代送或自己送）、銷毀金鑰。同一時間只做一件事。
  * 每次簽名都先經 guardTypedData（型別、domain 與釘選的 Vault 核對），要簽的內容由 libs/mandate.ts 與 libs/agent-policy.ts 自己組出。
  */
 import { useCallback, useMemo, useState } from 'react'
@@ -31,14 +31,12 @@ import { useGatewayQuery } from '@/libs/hooks/useGatewayQueries'
 import { useTxFlow, useWalletSession, waitForSuccess, type FlowStepDef } from '@/libs/hooks/useTxFlow'
 import {
   createMandate,
-  exportSignedRevoke,
   retireMandateKey,
   revokeMandate,
   stopMandate,
   submitPolicy,
   type MandateFlowDeps,
   type PolicyInput,
-  type RevokeExport,
 } from '@/libs/mandate-flow'
 import { mandateBlockMessage, mandateBlockReason, type MandateBlockReason } from '@/libs/mandate-wallet'
 import { mergeMandates, policyIsEmpty, type MandateRow } from '@/libs/mandate-view'
@@ -52,7 +50,7 @@ type Address = `0x${string}`
 
 // ── 步驟 ────────────────────────────────────────────────────────────────────
 
-export type MandateAction = 'create' | 'policy' | 'stop' | 'revoke' | 'retire' | 'export'
+export type MandateAction = 'create' | 'policy' | 'stop' | 'revoke' | 'retire'
 
 export function stepDefs(action: MandateAction): FlowStepDef[] {
   switch (action) {
@@ -81,8 +79,6 @@ export function stepDefs(action: MandateAction): FlowStepDef[] {
       ]
     case 'retire':
       return [{ key: 'retire', label: t("銷毀金鑰") }]
-    case 'export':
-      return [{ key: 'sign', label: t("錢包簽名") }]
   }
 }
 
@@ -134,7 +130,6 @@ export interface MandateConsole {
   stop: (mandateHash: string) => Promise<boolean>
   revoke: (row: MandateRow, mode: 'relay' | 'self') => Promise<boolean>
   retire: (row: MandateRow) => Promise<boolean>
-  exportRevoke: (row: MandateRow) => Promise<RevokeExport | null>
   refresh: () => void
 }
 
@@ -342,18 +337,6 @@ export function useMandateConsole(svc: AgentServiceState): MandateConsole {
     [run, client]
   )
 
-  const exportRevoke = useCallback(
-    async (row: MandateRow): Promise<RevokeExport | null> => {
-      let out: RevokeExport | null = null
-      await run('export', row.mandateHash, async (ctx) => {
-        const { deps } = await prepareDeps()
-        out = await ctx.step('sign', () => exportSignedRevoke(deps, { mandate: row.fields, mandateHash: row.mandateHash }))
-      })
-      return out
-    },
-    [run, prepareDeps]
-  )
-
   const allowlist = useAllowlistEntries(owner)
 
   return {
@@ -373,7 +356,6 @@ export function useMandateConsole(svc: AgentServiceState): MandateConsole {
     stop,
     revoke,
     retire,
-    exportRevoke,
     refresh,
   }
 }

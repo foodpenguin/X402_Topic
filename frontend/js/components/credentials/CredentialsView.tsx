@@ -4,7 +4,7 @@ import { t } from '@/libs/i18n'
 /**
  * 支付憑證（資料表＋右側明細抽屜）。
  * 「我付出的」＝此地址以使用者身分簽出的憑證；「我收到的」＝此地址以供應商身分收到的憑證。
- * 帳戶在鏈上與鏈下都是同一個餘額（規格 §7），兩種身分只是看同一個地址的不同方向。
+ * 帳戶在鏈上與鏈下都是同一個餘額，兩種身分只是看同一個地址的不同方向。
  *
  * 代理服務有啟用（NEXT_PUBLIC_AGENT_SERVICE_URL）時，另有：
  *   - 憑證明細裡，由 Claude 付款請求產生的憑證會連到該請求並可下載證據；
@@ -71,6 +71,7 @@ function CredentialsBody({ agent }: { agent: CredentialAgent | null }) {
     <>
       <PageHeader
         title={t("支付憑證")}
+        description={t("你簽出與收到的付款授權。點一筆看明細，也可以從明細對已上鏈的結算提出爭議。")}
         help="/docs/guide#credentials"
       />
       <div className="page space-y-5">
@@ -90,7 +91,6 @@ function CredentialsBody({ agent }: { agent: CredentialAgent | null }) {
                 {t("其他付款請求")}</button>
             )}
           </div>
-          {tab === 'provider' && <p className="text-xs text-text-muted">{t("供應商收到的憑證不提供狀態篩選（Gateway 端點未支援）。")}</p>}
         </div>
 
         {tab === 'other' && agent ? (

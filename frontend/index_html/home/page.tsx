@@ -1,15 +1,14 @@
 'use client'
 
-import { t } from '@/libs/i18n'
 import Link from 'next/link'
-import { ArrowRight, Check, CircleAlert } from 'lucide-react'
+import { ArrowRight, CircleAlert } from 'lucide-react'
 import { homeText as text } from '@/lang/home'
 import { brand, project } from '@/lang/zh-TW'
 import CredentialMachine from '@/js/components/home/CredentialMachine'
 
 const LEVEL_BG = ['bg-brand', 'bg-marigold', 'bg-sage', 'bg-surface-muted']
 
-/** 首頁：產品說明、實測數據、運作方式、設計原則、使用對象與如實的現況。 */
+/** 首頁：產品說明、為什麼這樣設計、運作方式（附範例）、使用對象與如實的現況。 */
 export default function HomePage() {
   return (
     <>
@@ -20,10 +19,10 @@ export default function HomePage() {
             <p className="font-pixel text-[13px] tracking-[0.06em] text-text-muted">
               {text.hero.kicker} · {brand.tagline}
             </p>
-            <h1 className="text-5xl font-extrabold leading-[1.06] tracking-tight text-ink md:text-6xl xl:text-7xl">
+            <h1 className="text-4xl font-extrabold leading-[1.1] tracking-tight text-ink sm:text-5xl md:text-6xl xl:text-7xl">
               {text.hero.titleLead}
               <br />
-              <span className="mt-2 inline-block rounded-[10px] bg-brand px-2.5 text-ink">{text.hero.titleMark}</span>
+              <span className="mt-2 inline-block whitespace-nowrap rounded-[10px] bg-brand px-2.5 text-ink">{text.hero.titleMark}</span>
             </h1>
             {/* 計畫完整名稱（中英文） */}
             <div className="border-l-4 border-ink pl-3.5">
@@ -47,27 +46,27 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 實測數據 */}
-      <section className="bg-surface">
-        <div className="page py-8">
-          <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            {text.metrics.map((metric, index) => (
-              <div key={metric.label} className={`rounded-[14px] bg-ink-soft px-5 py-5 text-cream ${index === 0 ? 'brackets' : ''}`}>
-                <dt className="text-sm text-on-dark">{metric.label}</dt>
-                <dd className="mt-1 font-mono text-3xl font-bold tracking-tight tabular-nums">{metric.value}</dd>
-                <dd className="mt-1 text-xs text-on-dark">{metric.note}</dd>
+      {/* 為什麼這樣設計：和每次呼叫都轉一筆帳相比，讀者得到什麼 */}
+      <section className="bg-ink-soft text-cream">
+        <div className="page py-16 md:py-20">
+          <h2 className="text-3xl font-extrabold tracking-tight">{text.benefits.title}</h2>
+          <div className="mt-8 grid gap-10 md:grid-cols-3">
+            {text.benefits.items.map((item, index) => (
+              <div key={item.title} className="border-t-2 border-dashed border-marigold pt-5">
+                <p className="font-pixel text-xs text-marigold">RULE 0{index + 1}</p>
+                <h3 className="mt-2 font-semibold">{item.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-on-dark">{item.body}</p>
               </div>
             ))}
-          </dl>
-          <p className="pt-3 text-xs text-text-muted">{text.metricsSource}</p>
+          </div>
         </div>
       </section>
 
-      {/* 運作方式：捲動時一張張疊上來的關卡卡片 */}
+      {/* 運作方式：捲動時一張張疊上來的關卡卡片；右側小框是同一筆範例的數字 */}
       <section className="page py-16 md:py-24">
         <h2 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">{text.steps.title}</h2>
-        <p className="mt-2 text-base text-text-secondary">{text.steps.hint}</p>
-        <ol className="mt-10 flex flex-col gap-7">
+        <p className="mt-3 text-base text-text-secondary">{text.steps.note}</p>
+        <ol className="mt-8 flex flex-col gap-7">
           {text.steps.items.map((step, index) => (
             <li
               key={step.title}
@@ -88,22 +87,6 @@ export default function HomePage() {
         </ol>
       </section>
 
-      {/* 設計原則 */}
-      <section className="bg-ink-soft text-cream">
-        <div className="page py-16 md:py-20">
-          <h2 className="text-3xl font-extrabold tracking-tight">{text.pillars.title}</h2>
-          <div className="mt-8 grid gap-10 md:grid-cols-3">
-            {text.pillars.items.map((pillar, index) => (
-              <div key={pillar.title} className="border-t-2 border-dashed border-marigold pt-5">
-                <p className="font-pixel text-xs text-marigold">RULE 0{index + 1}</p>
-                <h3 className="mt-2 font-semibold">{pillar.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-on-dark">{pillar.body}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* 使用對象 */}
       <section className="page py-16 md:py-20">
         <h2 className="text-2xl font-extrabold tracking-tight text-ink">{text.audiences.title}</h2>
@@ -113,7 +96,7 @@ export default function HomePage() {
               <h3 className="font-semibold text-ink">{item.title}</h3>
               <p className="mt-2 flex-1 text-sm leading-relaxed text-text-secondary">{item.body}</p>
               <span className="mt-5 inline-flex items-center gap-1 text-sm font-medium text-ink">
-                {t("了解更多")}<ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
+                {item.cta}<ArrowRight size={15} className="transition-transform group-hover:translate-x-0.5" aria-hidden />
               </span>
             </Link>
           ))}
@@ -122,7 +105,7 @@ export default function HomePage() {
 
       {/* 現況與限制 */}
       <section className="page pb-16 md:pb-20">
-        <div className="card receipt grid gap-8 rounded-b-none p-6 md:grid-cols-[16rem_1fr_1fr] md:p-8">
+        <div className="card receipt grid gap-8 rounded-b-none p-6 md:grid-cols-[16rem_1fr] md:p-8">
           <div>
             <h2 className="text-lg font-bold text-ink">{text.trust.title}</h2>
             <p className="mt-1 text-sm text-text-secondary">{text.trust.body}</p>
@@ -130,14 +113,6 @@ export default function HomePage() {
               {text.trust.link}
             </Link>
           </div>
-          <ul className="space-y-3">
-            {text.trust.verified.map((item) => (
-              <li key={item} className="flex gap-2.5 text-sm text-text-secondary">
-                <Check size={16} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden />
-                {item}
-              </li>
-            ))}
-          </ul>
           <ul className="space-y-3">
             {text.trust.limits.map((item) => (
               <li key={item} className="flex gap-2.5 text-sm text-text-secondary">

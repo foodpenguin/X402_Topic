@@ -5,7 +5,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { AgentServiceError } from '../agent-service.ts'
 import { agentPolicyTypedData, normalizePolicy, policyHash } from '../agent-policy.ts'
 import { ApiError } from '../api/errors.ts'
-import { CREATE_STEPS, POLICY_STEPS, REVOKE_STEPS, createMandate, exportSignedRevoke, retireMandateKey, revokeMandate, revokeScriptCommand, stopMandate, submitPolicy } from '../mandate-flow.ts'
+import { CREATE_STEPS, POLICY_STEPS, REVOKE_STEPS, createMandate, retireMandateKey, revokeMandate, stopMandate, submitPolicy } from '../mandate-flow.ts'
 import { delegateAcceptanceTypedData, mandateHash, revokeMandateTypedData, spendingMandateTypedData } from '../mandate.ts'
 import { FlowError } from '../onchain.ts'
 
@@ -423,17 +423,3 @@ test('撤銷：擁有者自己送（ownTx）→ 不簽 RevokeMandate、不呼叫
   assert.ok(rec.log.includes(`tx:send:0x${'77'.repeat(32)}`))
 })
 
-test('匯出簽好的撤銷：檔案含委託欄位與簽名，簽名還原回擁有者；指令不含任何秘密', async () => {
-  const { world, deps, created, fields } = await createdWorld()
-  const ex = await exportSignedRevoke(deps, { mandate: fields, mandateHash: created.mandateHash })
-  assert.equal(ex.version, 'settle402-revoke-mandate-v1')
-  assert.equal(ex.mandateHash, created.mandateHash)
-  assert.equal(ex.vault, VAULT)
-  assert.equal(await recoverTypedDataAddress({ ...revokeMandateTypedData(CHAIN_ID, VAULT, ex.mandate), signature: ex.ownerSignature }), world.owner.address)
-  // scripts/revoke-mandate.js 的 parseMandate 接受 { mandate: {...} } 形式
-  assert.deepEqual(Object.keys(ex.mandate).sort(), ['delegate', 'expiresAt', 'maxPerLock', 'owner', 'registerBy', 'salt', 'totalCap', 'validAfter'])
-  const cmd = revokeScriptCommand('revoke.json', ex)
-  assert.match(cmd, /^RELAYER_KEY=<key> node scripts\/revoke-mandate\.js --rpc <rpc-url> --vault 0x/)
-  assert.ok(cmd.includes(ex.ownerSignature))
-  await assert.rejects(() => exportSignedRevoke(deps, { mandate: { ...fields, totalCap: '1' }, mandateHash: created.mandateHash }), FlowError)
-})

@@ -3,6 +3,7 @@ import { t } from '@/libs/i18n'
 
 /**
  * 需要錢包簽名的操作是否可以進行，以及不能進行時要告訴使用者什麼。
+ * 未連線時只顯示說明，連接錢包的按鈕在頁面頂端的橫幅（各頁需放 WalletNotice 或 AccountBar）。
  * 唯讀檢視、未連線、合約錢包、部署資訊尚未就緒、部署不符時一律不能送出；網路不對時允許（送出時才請錢包切換，
  * 並在切換後確認是 EOA 才簽名）。錢包已在正確的鏈上但帳戶型別還沒確認（unknown）時不放行。
  *
@@ -74,20 +75,9 @@ export function useActionGate(env: EnvironmentState, account: ViewedAccount, fea
     return {
       ok: false,
       notice: (
-        <Box
-          icon={<Wallet size={16} />}
-          title={t("需要連接錢包")}
-          action={
-            <button
-              type="button"
-              className="btn-primary btn-sm"
-              onClick={() => (wallet.status === 'no-wallet' ? wallet.connectWallet() : wallet.login())}
-              disabled={wallet.isLoginPending}
-            >
-              {wallet.isLoginPending ? walletText.connecting : walletText.connect}
-            </button>
-          }
-        >
+        // 連接錢包的按鈕只在頁面頂端的橫幅（WalletNotice）放一個；操作區只說明為什麼不能按
+        <Box icon={<Wallet size={16} />} title={t("連接錢包後才能操作")}>
+          {t("請用頁面上方的「連接錢包」按鈕連接。")}
         </Box>
       ),
     }

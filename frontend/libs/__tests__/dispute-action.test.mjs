@@ -45,6 +45,6 @@ test('逾時結案：供應商已回應，且證據期截止 + 7 天之後才可
   const responded = chain({ providerResponded: true })
   assert.equal(ok('timeout', responded, DEADLINE + ARBITRATION_PERIOD_SEC), false)
   assert.equal(ok('timeout', responded, DEADLINE + ARBITRATION_PERIOD_SEC + 1), true)
-  assert.match(disputeActionProblem('timeout', chain(), DEADLINE + ARBITRATION_PERIOD_SEC + 1, USER), /autoResolve/)
+  assert.match(disputeActionProblem('timeout', chain(), DEADLINE + ARBITRATION_PERIOD_SEC + 1, USER), /觸發全額退款/)
   assert.equal(ok('timeout', responded, DEADLINE + ARBITRATION_PERIOD_SEC + 1, OTHER), true)
 })

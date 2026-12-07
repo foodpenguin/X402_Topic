@@ -50,8 +50,8 @@ import { useConsoleRole } from '@/libs/hooks/useConsoleRole'
 import { useProviderIdentity } from '@/libs/hooks/useProviderIdentity'
 import { useStuck } from '@/libs/hooks/useStuck'
 import { countBadgeText, type OpenCount } from '@/libs/approval-count'
-import { visibleNavGroups } from '@/libs/console-nav'
-import { becomeProviderNav, consoleNav, project, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
+import { PROVIDER_HOME, visibleNavGroups } from '@/libs/console-nav'
+import { becomeProviderNav, consoleNav, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
 
 const ICONS: Record<ConsoleIcon, LucideIcon> = {
   overview: LayoutDashboard,
@@ -99,6 +99,13 @@ export function activeNavItem(pathname: string): ConsoleNavItem | null {
   return best
 }
 
+/** 目前頁面屬於供應商群組（最後一組）時回傳那一組，否則 null */
+function activeProviderGroup(pathname: string) {
+  const item = activeNavItem(pathname)
+  const group = consoleNav[consoleNav.length - 1]
+  return item && group && group.items.some((i) => i.href === item.href) ? { group, item } : null
+}
+
 function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const pathname = usePathname() ?? '/'
   const params = useSearchParams()
@@ -111,7 +118,16 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   // 確定沒有錢包（未登入、無法登入、登入了但沒有錢包）時不是「還不知道」：顯示「成為供應商」入口
   const wallet = useActiveWallet()
   const noWallet = wallet.status === 'disconnected' || wallet.status === 'unavailable' || wallet.status === 'no-wallet'
-  const groups = visibleNavGroups(consoleNav, becomeProviderNav, noWallet ? 'none' : lookup, role)
+  // 人在供應商頁面時，側欄要讓人看得到自己在哪：
+  //   身分還在判斷或查詢失敗 → 先顯示完整的供應商群組（只是導覽，不是權限），判斷出不是供應商後再收成「成為供應商」；
+  //   確定不是供應商（或沒有錢包）→ 「成為供應商」之外，把目前這一頁也列出並高亮
+  const here = activeProviderGroup(pathname)
+  const navLookup = noWallet ? 'none' : (lookup === 'loading' || lookup === 'unknown') && here ? 'provider' : lookup
+  const groups = visibleNavGroups(consoleNav, becomeProviderNav, navLookup, role).map((g) =>
+    here && g.group === here.group.group && g.items.length === 1 && g.items[0].href === becomeProviderNav.href && here.item.href !== becomeProviderNav.href
+      ? { ...g, items: [g.items[0], here.item] }
+      : g
+  )
   // 待簽付款的進行中件數：只有已登入代理服務時才有值
   const approvalCount = useApprovalCount()
 
@@ -181,8 +197,8 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
         <Repeat size={12} aria-hidden />
         {t("切換身分")}
       </Link>
-      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.primary}>
-        {t("研究計畫原型 · 測試網")}<span className="mt-0.5 block line-clamp-2 text-text-muted">{project.primary}</span>
+      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink">
+        {t("研究計畫原型 · 測試網")}
       </Link>
     </div>
   )
@@ -225,6 +241,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
   }
 
   const current = activeNavItem(pathname)
+  const providerCrumb = activeProviderGroup(pathname)
   const stuck = useStuck()
 
   return (
@@ -295,6 +312,16 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
             {t("主控台")}{current && (
               <>
                 <span className="mx-2 text-line-strong" aria-hidden>/</span>
+                {providerCrumb && (
+                  <>
+                    {providerCrumb.item.href === PROVIDER_HOME ? (
+                      <span>{providerCrumb.group.group}</span>
+                    ) : (
+                      <Link href={PROVIDER_HOME} className="hover:text-ink hover:underline">{providerCrumb.group.group}</Link>
+                    )}
+                    <span className="mx-2 text-line-strong" aria-hidden>/</span>
+                  </>
+                )}
                 <span className="font-medium text-ink">{current.label}</span>
               </>
             )}

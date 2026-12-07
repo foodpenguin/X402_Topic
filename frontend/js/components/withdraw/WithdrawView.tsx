@@ -2,14 +2,14 @@
 import { t, tc, tn, lazy } from '@/libs/i18n'
 
 /**
- * 出金（規格 v3 §4、§7、§13.3）。
+ * 出金。
  *
  *   1. 帳戶本人簽署 WithdrawRequest{account, amount, timestamp}
  *   2. Gateway 鎖定帳戶、核對鏈上可動用額後簽出 WithdrawProof（帳本：可用 → 出金處理中）
  *   3. 帳戶自行送出 Vault.userWithdraw／providerWithdraw，或由 Gateway 免費代送（Vault 另驗證步驟 1 的簽名）
  *   4. Indexer 套用 Withdrawn 事件後，Gateway 帳本銷帳
  *
- * 使用者與供應商在 Vault 中是同一個餘額（§7）；身分只決定呼叫哪個函式與紀錄類型。
+ * 使用者與供應商在 Vault 中是同一個餘額；身分只決定呼叫哪個函式與紀錄類型。
  * Gateway 不可用時無法取得新的 proof，請改用「鏈上退出」（Exit）；本機已保存、尚未送出的 proof 仍可直接送出
  * （有釘選部署位址時，Gateway 停機也可以，合約位址改用釘選值；）。
  *
@@ -23,7 +23,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUpFromLine, Clock } from 'lucide-react'
 import AccountBar from '@/js/components/account/AccountBar'
 import PageHeader from '@/js/components/PageHeader'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import EnvironmentNotice, { ContractSourceNote } from '@/js/components/status/EnvironmentNotice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
 import FlowSteps from '@/js/components/tx/FlowSteps'
@@ -305,12 +305,16 @@ export default function WithdrawView() {
 
   return (
     <>
-      <PageHeader title={t("出金")} help="/docs/guide#withdraw" />
+      <PageHeader
+        title={t("出金")}
+        description={t("把 Vault 的可用餘額提回錢包。可以自己送出（要付少量 ETH 當 gas），或由 Gateway 免費代送（每日有次數上限）。已上鏈結算的餘額才能出金，尚未上鏈的部分每小時一批上鏈。")}
+        help="/docs/guide#withdraw"
+      />
       <div className="page space-y-5">
         <div className="space-y-3 empty:hidden">
           <EnvironmentNotice result={c.envResult} />
         </div>
-        <AccountBar account={c.account} walletNotice={false} />
+        <AccountBar account={c.account} />
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
           <section className="card" aria-labelledby="withdraw-form">
@@ -337,7 +341,14 @@ export default function WithdrawView() {
                 <div>
                   <p className="label">{t("爭議保留")}</p>
                   <p className="mt-0.5 tabular-nums text-text-secondary">
-                    <Usdc value={data?.disputeReserved ?? null} />
+                    {c.address === null ? (
+                      <>
+                        <span className="text-text-muted">—</span>
+                        <span className="ml-2 text-xs text-text-muted">{t("連接後顯示")}</span>
+                      </>
+                    ) : (
+                      <Usdc value={data?.disputeReserved ?? null} />
+                    )}
                   </p>
                 </div>
               </div>
@@ -453,6 +464,7 @@ export default function WithdrawView() {
             </p>
           </aside>
         </div>
+        <ContractSourceNote result={c.envResult} />
       </div>
     </>
   )

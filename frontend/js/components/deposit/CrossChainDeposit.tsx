@@ -2,7 +2,7 @@
 import { t, tn } from '@/libs/i18n'
 
 /**
- * 跨鏈入金（規格 v3 §12）：在來源鏈燒毀 USDC，由 Solver 墊付或在 Circle 證明後入帳到目標鏈的 Vault。
+ * 跨鏈入金：在來源鏈燒毀 USDC，由 Solver 墊付或在 Circle 證明後入帳到目標鏈的 Vault。
  *
  * 這是本前端第一個會送出交易的頁面。原則：
  * - 交易由使用者的錢包簽名送出；Gateway 不經手資金，也不需要任何簽名。
@@ -26,8 +26,8 @@ import { t, tn } from '@/libs/i18n'
  *
  * 付款方式有三種，都是同一筆 CCTP 入金，共用下面的進度、入金紀錄與自行入帳的退路：
  *   錢包燒毀   使用者送出 depositForBurnWithHook，自付來源鏈的 gas（本檔）
- *   免 gas     簽 USDC 授權，代送者經 SourceRouter 燒毀（CrossChainGaslessForm，規格 §13.2）
- *   其他代幣   一筆交易換成 USDC 並燒毀（CrossChainZapForm，規格 §14）
+ *   免 gas     簽 USDC 授權，代送者經 SourceRouter 燒毀（CrossChainGaslessForm）
+ *   其他代幣   一筆交易換成 USDC 並燒毀（CrossChainZapForm）
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -38,7 +38,6 @@ import { StepIndex } from '@/js/components/tx/FlowSteps'
 import { createPublicClient, createWalletClient, custom, type Chain } from 'viem'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import SyncStatus from '@/js/components/status/SyncStatus'
-import WalletNotice from '@/js/components/status/WalletNotice'
 import { dataText, depositText as text } from '@/lang/app'
 import { registerCrossChainDeposit } from '@/libs/api/crosschain'
 import { describeApiError, toApiError } from '@/libs/api/errors'
@@ -742,8 +741,7 @@ export default function CrossChainDeposit() {
   return (
     <>
       <div className="mb-6 space-y-3 empty:hidden">
-        {/* 部署環境的提示由入金頁（DepositView）統一顯示 */}
-        <WalletNotice wallet={wallet} />
+        {/* 部署環境與錢包連線的提示由入金頁（DepositView）統一顯示 */}
         {disabled && <Notice tone="info">{text.disabled}</Notice>}
         {configQuery.view.state === 'error' && (
           <Notice tone="error" action={<TextButton onClick={configQuery.retry}>{t("重試")}</TextButton>}>
@@ -959,7 +957,7 @@ export default function CrossChainDeposit() {
               disabled={!canSubmit}
             >
               {inFlight && <Loader2 size={18} className="animate-spin" aria-hidden />}
-              {address ? text.submit : text.needWallet}
+              {text.submit}
             </button>
             {wallet.accountKind === 'contract' && <p className="text-xs text-red-700">{text.contractWallet}</p>}
             </>

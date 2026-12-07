@@ -19,7 +19,7 @@ export default function PaymentFlowDiagram({ className }: { className?: string }
     <DiagramFrame
       className={className}
       title={t("一次付費呼叫的流程圖")}
-      caption={t("一次付費呼叫要經過哪些角色？服務內容只在你和供應商之間傳送；錢先放在 Vault；用量回報後先記在 Gateway 的帳本，定期結算上鏈時，鏈上餘額才從你移到供應商。")}
+      caption={t("一次付費呼叫要經過哪些角色？服務內容只在你和供應商之間傳送；錢先放在 Vault；用量回報後先記在 Gateway 的帳本，定期結算上鏈時，鏈上餘額才從你移到供應商。圖只畫到結算，出金見下一節「錢放在哪裡」。")}
       narrow={{
         size: [340, 352],
         children: (

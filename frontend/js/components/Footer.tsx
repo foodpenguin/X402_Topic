@@ -3,7 +3,7 @@
 import { t } from '@/libs/i18n'
 import Link from 'next/link'
 import BrandMark from '@/js/components/brand/BrandMark'
-import { footerLinks, project, supportedChains } from '@/lang/zh-TW'
+import { footerLinks, supportedChains } from '@/lang/zh-TW'
 
 export default function Footer() {
   return (
@@ -14,7 +14,7 @@ export default function Footer() {
           <ul className="space-y-1">
             {supportedChains.map((chain) => (
               <li key={chain.name} className="flex items-center gap-2 text-xs text-text-muted">
-                <span className="dot text-emerald-600" aria-hidden />
+                <span className="dot text-text-muted" aria-hidden />
                 <span className="font-medium text-text-secondary">{chain.name}</span>
                 <span>· {chain.role}</span>
               </li>
@@ -36,15 +36,6 @@ export default function Footer() {
             </ul>
           </div>
         ))}
-      </div>
-
-      {/* 計畫完整名稱（中英文） */}
-      <div className="border-t-2 border-dashed border-line">
-        <div className="page py-5">
-          <p className="eyebrow mb-1.5">{t("研究計畫")}</p>
-          <p className="text-sm font-medium text-ink">{project.primary}</p>
-          <p className="mt-0.5 text-xs text-text-muted">{project.secondary}</p>
-        </div>
       </div>
 
       <div className="border-t-2 border-dashed border-line">

@@ -368,33 +368,3 @@ export async function revokeMandate(
 export async function retireMandateKey(deps: Pick<MandateFlowDeps, 'agent'>, hash: string): Promise<void> {
   await viaAgent(() => deps.agent.retireMandate(hash))
 }
-
-// ── 匯出簽好的撤銷（服務停機時交給別人代送）────────────────────────────────────
-
-/** `Backend/scripts/revoke-mandate.js` 讀得懂的檔案：`mandate` 是委託物件，`ownerSignature` 是擁有者對 RevokeMandate 的簽名 */
-export interface RevokeExport {
-  version: 'settle402-revoke-mandate-v1'
-  chainId: number
-  vault: string
-  mandateHash: string
-  mandate: MandateWire
-  ownerSignature: string
-}
-
-/**
- * 錢包簽一份 RevokeMandate 並組成可匯出的檔案（不送出任何東西）。任何人憑這份簽名都能用
- * `node scripts/revoke-mandate.js --rpc <url> --vault <vault> --mandate <檔案> --signature <簽名>` 代送 `revokeMandateFor`，
- * 不需要 Gateway、代理服務，也不需要擁有者有 ETH。簽名只能用來撤銷這一份委託。
- */
-export async function exportSignedRevoke(deps: Pick<MandateFlowDeps, 'chainId' | 'vault' | 'owner' | 'sign'>, args: { mandate: MandateFields; mandateHash: string }): Promise<RevokeExport> {
-  const wire = mandateToWire(args.mandate as unknown as Record<string, unknown>)
-  if (mandateHash(deps.chainId, deps.vault, wire) !== args.mandateHash.toLowerCase()) throw new FlowError(t("委託的欄位與編號對不上，沒有簽名。請重新整理後再試。"))
-  if (wire.owner.toLowerCase() !== deps.owner.toLowerCase()) throw new FlowError(t("這份委託的擁有者不是目前的錢包。"))
-  const ownerSignature = await deps.sign(revokeMandateTypedData(deps.chainId, deps.vault, wire))
-  return { version: 'settle402-revoke-mandate-v1', chainId: deps.chainId, vault: deps.vault, mandateHash: args.mandateHash.toLowerCase(), mandate: wire, ownerSignature }
-}
-
-/** 給畫面顯示的指令（RPC 網址與代送者金鑰由使用者自己填，這裡不放任何秘密） */
-export function revokeScriptCommand(file: string, ex: Pick<RevokeExport, 'vault' | 'ownerSignature'>): string {
-  return `RELAYER_KEY=<key> node scripts/revoke-mandate.js --rpc <rpc-url> --vault ${ex.vault} --mandate ${file} --signature ${ex.ownerSignature}`
-}

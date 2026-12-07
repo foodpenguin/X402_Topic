@@ -101,6 +101,11 @@ export default function AuthorizeView() {
         ) : !valid ? (
           <Notice tone="error" title={t("授權請求的連結不正確")}>
             <p>{t("請回到 Claude 重新連線。")}</p>
+            <p>
+              <Link className="underline underline-offset-4" href="/console">
+                {t("回到主控台")}
+              </Link>
+            </p>
           </Notice>
         ) : (
           <>

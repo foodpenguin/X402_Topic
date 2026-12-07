@@ -79,10 +79,10 @@ export async function verifyDeployment(
 
   try {
     if (need.exitManager) {
-      if (!contracts.exitManager) problems.push(t("Gateway 沒有回報 ExitManager 位址"))
+      if (!contracts.exitManager) problems.push(t("Gateway 沒有提供退出合約的位址"))
       else {
         const v = await reader.readContract({ address: contracts.exitManager as Address, abi: EXIT_MANAGER_ABI, functionName: 'getVault' })
-        if (!sameAddress(v, vault)) problems.push(t("ExitManager 指向的 Vault 與目前的部署不同"))
+        if (!sameAddress(v, vault)) problems.push(t("退出合約指向的 Vault 與目前的部署不同"))
       }
     }
     if (need.registry || need.dispute) {
