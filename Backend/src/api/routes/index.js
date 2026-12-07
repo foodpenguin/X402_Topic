@@ -37,6 +37,7 @@ const x402Exact = require("../../x402/exact");
 const mandateService = require("../services/mandateService");
 const policyService = require("../services/policyService");
 const providerProfileService = require("../services/providerProfileService");
+const providerSdkPackage = require("../services/providerSdkPackage");
 const mandateChain = require("../services/mandateChain");
 
 const mw = require("../middlewares");
@@ -45,7 +46,7 @@ const { asyncRoute, rateLimit, rateLimitSigner, validateAddressParam, requireAdm
 const router = express.Router();
 const byIp = { keyExtractor: () => null };
 // 擁有者自己要用的寫入端點：憑證簽發（/auth/macaroon/prepare、/auth/macaroon）、出金（/user|provider/:address/withdraw）
-// 與 Gasless 受理（/gasless/deposit、/gasless/burn），以及供應商的證據匯出（/provider/:address/evidence）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
+// 與 Gasless 受理（/gasless/deposit、/gasless/burn），以及供應商的證據匯出（/provider/:address/evidence）與中介層下載（/provider/:address/sdk）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
 // 若以它為鍵，任何人都能打滿擁有者的桶讓本人被擋，所以只以來源 IP 限流。
 // IP 桶的上限維持修正前同一個 IP 的總量上限（單一地址上限 × IP_FACTOR）：換成只看 IP 並不放寬，
 // 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（服務層的 assertVerified：issuanceService.issue、
@@ -397,6 +398,30 @@ router.get(
       pagination: _pageMeta(cursorMode ? 1 : page, pageSize, total),
       ...(cursorMode ? { nextCursor: rows.length === take ? _encodeCursor(rows[rows.length - 1]) : null } : {}),
     });
+  })
+);
+
+/**
+ * 付款中介層（settle402-provider，npm 的 .tgz）：只給已註冊的供應商下載（repo 是私有的，這是外部取得中介層的唯一管道）。
+ * AuthQuery.macaroonId = "sdk"；簽名者必須是路徑上的地址，且在本鏈已註冊為供應商。內容在記憶體中產生並快取，同一版程式的 bytes 固定。
+ */
+router.get(
+  "/provider/:address/sdk",
+  validateAddressParam,
+  rateLimit("provider_sdk", byIpAuth),
+  requireAuthQuery(() => "sdk"),
+  rateLimitSigner("provider_sdk"),
+  asyncRoute(async (req, res) => {
+    if (req.authAccount !== req.params.address) throw new ApiError("FORBIDDEN");
+    await providerProfileService.assertRegisteredProvider(getPrisma(), req.params.address);
+    const pkg = providerSdkPackage.getPackage();
+    res.set({
+      "Content-Type": "application/gzip",
+      "Content-Disposition": `attachment; filename="${pkg.filename}"`,
+      "Content-Length": String(pkg.data.length),
+      "Cache-Control": "no-store",
+    });
+    res.send(pkg.data);
   })
 );
 

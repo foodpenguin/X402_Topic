@@ -210,4 +210,4 @@ async function listPage({ q, skip, take }) {
   return { rows: addresses.map((a) => byAddress.get(a)), profiles, total: counts[0].total };
 }
 
-module.exports = { submit, getCurrent, listPage, parseQuery, serialize, currentProfile, ISSUED_AT_SKEW, Q_MAX_LENGTH };
+module.exports = { submit, getCurrent, listPage, parseQuery, serialize, currentProfile, assertRegisteredProvider, ISSUED_AT_SKEW, Q_MAX_LENGTH };

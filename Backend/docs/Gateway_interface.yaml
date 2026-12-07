@@ -316,6 +316,37 @@ paths:
         "403": { description: 簽署者不是該供應商 }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /provider/{address}/sdk:
+    get:
+      tags: [provider]
+      summary: 下載付款中介層（npm 套件 settle402-provider 的 .tgz）
+      description: |
+        只給已註冊的供應商：repo 是私有的，這是外部取得 `sdk/provider` 的管道。
+        需 `AuthQuery{account = address, macaroonId = "sdk", timestamp}` 簽名（與證據匯出同一套驗證，簽名內容的資源 ID 固定為字串 `sdk`）；
+        簽署者必須是路徑上的地址（否則 403），且在本鏈已註冊為供應商（否則 404，40402；鏡像沒有時讀鏈上 Registry，讀不到鏈回 503，50301）。
+        回應是 `application/gzip`，檔名 `settle402-provider-<版本>.tgz`（版本取自 Gateway 的 `package.json`）：內容為 `sdk/provider` 與它依賴的 `sdk/common`，加上 `package.json` 與 README；
+        由 Gateway 在第一次請求時產生並快取，同一版程式的 bytes 固定。用 `npm install ./settle402-provider-<版本>.tgz` 安裝。
+        限流：驗證簽名之前只以來源 IP 為鍵（上限為每分鐘 10 次的 5 倍），驗簽通過後另以簽名者本人限流（每分鐘 10 次）。
+      parameters:
+        - { $ref: "#/components/parameters/AddressPath" }
+        - { $ref: "#/components/parameters/AuthAccount" }
+        - { $ref: "#/components/parameters/AuthTimestamp" }
+        - { $ref: "#/components/parameters/AuthSignature" }
+      responses:
+        "200":
+          description: npm 套件
+          headers:
+            Content-Disposition: { schema: { type: string }, description: 'attachment; filename="settle402-provider-<版本>.tgz"' }
+          content:
+            application/gzip:
+              schema: { type: string, format: binary }
+        "400": { description: 位址無效（40010） }
+        "401": { description: 缺少或無效的 AuthQuery 簽名 }
+        "403": { description: 簽署者不是路徑上的地址 }
+        "404": { description: 該地址不是本鏈已註冊的供應商（40402） }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: 讀不到鏈上 Registry，無法確認是否已註冊（50301） }
+
   /user/{address}/balance:
     get:
       tags: [user]
@@ -1406,7 +1437,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: 限流（42901）。標頭 `Retry-After` 為秒數；`X-RateLimit-Limit`、`X-RateLimit-Remaining` 為該請求適用的桶。路徑上帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*`、`/provider/{address}/balance｜macaroons`）同時以該地址與來源 IP（地址上限的 5 倍）限流；其餘公開讀取端點只以來源 IP 限流；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）與供應商的證據匯出（`/provider/{address}/evidence`）驗簽前只以來源 IP（上限為 5 倍）限流，驗簽後另以簽名者本人限流。各路由的上限見 `src/redis/rateLimiter.js`（`RATE_LIMIT_MULTIPLIER` 可整體調整）。Redis 不可用時讀取端點放行，寫入端點回 500（50001）
+      description: 限流（42901）。標頭 `Retry-After` 為秒數；`X-RateLimit-Limit`、`X-RateLimit-Remaining` 為該請求適用的桶。路徑上帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*`、`/provider/{address}/balance｜macaroons`）同時以該地址與來源 IP（地址上限的 5 倍）限流；其餘公開讀取端點只以來源 IP 限流；擁有者自己要用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）與供應商的證據匯出與中介層下載（`/provider/{address}/evidence`、`/provider/{address}/sdk`）驗簽前只以來源 IP（上限為 5 倍）限流，驗簽後另以簽名者本人限流。各路由的上限見 `src/redis/rateLimiter.js`（`RATE_LIMIT_MULTIPLIER` 可整體調整）。Redis 不可用時讀取端點放行，寫入端點回 500（50001）
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

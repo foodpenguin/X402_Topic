@@ -15,7 +15,7 @@ const eip712 = require("../../core/eip712");
 const redis = require("../../redis");
 const { redactUrls } = require("../../../sdk/common/redact");
 
-const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
+const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After, Content-Disposition"; // Content-Disposition：前端存檔時用它的檔名（中介層下載）
 const ALLOWED_HEADERS = "Content-Type, X-Request-Id, X-Auth-Account, X-Auth-Timestamp, X-Auth-Signature";
 
 /**

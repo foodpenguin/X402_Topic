@@ -13,6 +13,7 @@ const LIMITS = {
   auth_macaroon: { maxRequests: 30, windowSeconds: 60 },
   provider_report: { maxRequests: 300, windowSeconds: 60 },
   provider_evidence: { maxRequests: 60, windowSeconds: 60 },
+  provider_sdk: { maxRequests: 10, windowSeconds: 60 }, // 付款中介層下載（固定內容，一次約數十 KB）
   user_balance: { maxRequests: 30, windowSeconds: 60 },
   user_withdraw: { maxRequests: 5, windowSeconds: 60 },
   user_transactions: { maxRequests: 30, windowSeconds: 60 },

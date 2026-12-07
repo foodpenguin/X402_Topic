@@ -1872,7 +1872,7 @@ RPC 錯誤或狀態未知一律不動作。
 **Redis**：只保存三類資料：帳戶餘額快照投影、限流計數，以及出金告警的滑動窗。鍵的命名空間前綴為 `x402:v3:{chainId}:{vault 位址前 8 個 hex}`（`src/redis/keyBuilder.js`），重新部署後自動換到新的命名空間。
 
 - 帳戶快照（Hash，`{prefix}:acct:{address}`）：欄位為 `version`（對應 `Account.version`）、各分桶、`disputeReserved`、`totalEarned`、`updatedAt`。由 outbox 消費 `ACCOUNT_PROJECTION` 事件，以 Lua 的 `setSnapshotIfNewer` 寫入（版本較新時才覆寫，重複或亂序投遞都安全）；可由 PG 重建（`Backend/scripts/rebuild-redis.js`，對帳 worker 也會修復）。API 讀餘額（`GET /user/{address}/balance`、`GET /provider/{address}/balance`，以及 `GET /providers/{address}` 內的供應商餘額）的路徑：先讀這份快照，命中就直接回，**不與 PG 比對版本**；未命中或 Redis 不可用時才讀 PG，並（盡力）回填快照。快照由 outbox 非同步更新，剛提交的帳本變動可能短暫看不到；餘額回應的 `asOf.appliedBlock` 與 `asOf.updatedAt` 讓呼叫端判斷新舊。
-- 限流計數（`{prefix}:rl:{route}:{key}`，窗口 60 秒）：路徑帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*` 的 GET、`/provider/{address}/balance｜macaroons`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限的 5 倍）；其餘公開讀取端點只計來源 IP 桶，不以路徑上宣稱的地址為鍵，所以第三方無法用某個地址耗盡它的讀取額度，供應商目錄與商家資料的讀取就屬於這一類（`GET /providers` 用 `providers_list`，`GET /providers/{address}` 與 `GET /providers/{address}/profile` 共用 `provider_detail`）；擁有者自己用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）與供應商的證據匯出（`GET /provider/{address}/evidence`）在驗簽前只計 IP 桶（上限為 5 倍），驗簽後另有以簽名者本人為鍵的桶（宣稱別人的地址或不帶地址都無法繞過）；委託簽發的簽名者是委派金鑰，每份委託一個桶。
+- 限流計數（`{prefix}:rl:{route}:{key}`，窗口 60 秒）：路徑帶 `{address}` 的列表與餘額讀取端點（`/user/{address}/*` 的 GET、`/provider/{address}/balance｜macaroons`）同時計入地址桶與 IP 桶（IP 桶上限為路由上限的 5 倍）；其餘公開讀取端點只計來源 IP 桶，不以路徑上宣稱的地址為鍵，所以第三方無法用某個地址耗盡它的讀取額度，供應商目錄與商家資料的讀取就屬於這一類（`GET /providers` 用 `providers_list`，`GET /providers/{address}` 與 `GET /providers/{address}/profile` 共用 `provider_detail`）；擁有者自己用的寫入端點（憑證簽發、出金、Gasless 受理、委託、政策與商家資料寫入）與供應商的證據匯出、中介層下載（`GET /provider/{address}/evidence`、`GET /provider/{address}/sdk`）在驗簽前只計 IP 桶（上限為 5 倍），驗簽後另有以簽名者本人為鍵的桶（宣稱別人的地址或不帶地址都無法繞過）；委託簽發的簽名者是委派金鑰，每份委託一個桶。
   Redis 不可用時：GET 放行，POST 回 500（沒有濫用防護時不簽發）。各路由上限見 `src/redis/rateLimiter.js`。
 - 出金告警滑動窗（`{prefix}:alert:withdraw-window`）：只用於告警、不阻擋出金；Redis 不可用時退回行程內計算。
 
@@ -2098,6 +2098,7 @@ sequenceDiagram
 - 結算證據包（`x402-evidence-v3`，`sdk/common/types.js` 的 `EVIDENCE_VERSION`）：`{ version, chainId, vault, macaroonId, authorization, userSignature, lockAttestation, report, providerSignature, settlementAttestation }`，
   全部是當事人簽名的公開資料，不含任何秘密。Gateway 在回報回應中交出，供應商應立刻保存；Gateway 停機後供應商仍可離線提交（`Backend/scripts/provider-settle.js`、`sdk/provider/settle.js`；只需要 RPC 與付 gas 的金鑰）。
   取回證據（`GET /provider/{address}/evidence`、`GET /macaroons/{id}/evidence`）需以 `AuthQuery`（§4）簽名證明是當事人。HTTP 細節如下（`Backend/src/api/middlewares/index.js` 的 `requireAuthQuery`、`Backend/src/api/routes/index.js`），第三方的供應商端實作要照這個格式取回證據。
+  供應商的付款中介層（`sdk/provider`）從 `GET /provider/{address}/sdk` 取得（repo 是私有的）：`AuthQuery.macaroonId` 固定為 `"sdk"`，簽名者須等於路徑地址且已註冊為供應商（否則 403／404 `PROVIDER_NOT_FOUND`），回 npm 套件 `settle402-provider` 的 `.tgz`（`Backend/src/api/services/providerSdkPackage.js`）；限流與證據匯出相同（路由 `provider_sdk`，每分鐘 10 次）。
 
 | 項目 | 整批匯出 `GET /provider/{address}/evidence` | 單筆 `GET /macaroons/{id}/evidence` |
 |---|---|---|

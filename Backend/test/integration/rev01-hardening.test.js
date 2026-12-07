@@ -290,3 +290,81 @@ test("啟動核對：錯鏈、錯誤的簽署金鑰或被授權的凍結模組�
   }
   await env.chain.verifyDeployment(good);
 });
+
+test("付款中介層下載：未簽名 401、簽名者與路徑不符 403、未註冊供應商 404；已註冊供應商拿到可解壓的 tgz", async () => {
+  const zlib = require("zlib");
+  const providerAddr = env.address("provider");
+  const path = "/provider/" + providerAddr + "/sdk";
+  const get = async (p, headers = {}) => {
+    const res = await fetch(env.baseUrl + p, { headers });
+    return { status: res.status, headers: res.headers, buf: Buffer.from(await res.arrayBuffer()) };
+  };
+
+  // 沒有簽名
+  assert.equal((await get(path)).status, 401);
+  // 簽名內容的資源 ID 不是 "sdk"（例如拿證據匯出的簽名來用）
+  assert.equal((await get(path, await env.authHeaders("provider", "*"))).status, 401);
+  // 簽名者不是路徑上的供應商（other 已註冊，但路徑是 provider）
+  assert.equal((await get(path, await env.authHeaders("other", "sdk"))).status, 403);
+  // 簽名者與路徑相同，但不是供應商（user 只有入金）
+  const notRegistered = await get("/provider/" + env.address("user") + "/sdk", await env.authHeaders("user", "sdk"));
+  assert.equal(notRegistered.status, 404);
+  assert.equal(JSON.parse(notRegistered.buf.toString("utf8")).code, 40402);
+
+  // 已註冊的供應商
+  const ok = await get(path, await env.authHeaders("provider", "sdk"));
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("content-type"), "application/gzip");
+  const version = require("../../package.json").version;
+  assert.equal(ok.headers.get("content-disposition"), `attachment; filename="settle402-provider-${version}.tgz"`);
+  assert.deepEqual([...ok.buf.subarray(0, 2)], [0x1f, 0x8b]);
+
+  // 可解壓，內含 package.json 與入口
+  const tar = zlib.gunzipSync(ok.buf);
+  const names = [];
+  const files = new Map();
+  for (let off = 0; off + 512 <= tar.length && tar[off] !== 0; ) {
+    const name = tar.subarray(off, off + 100).toString("utf8").replace(/\0.*$/, "");
+    const size = parseInt(tar.subarray(off + 124, off + 136).toString("ascii"), 8);
+    names.push(name);
+    files.set(name, tar.subarray(off + 512, off + 512 + size));
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  const pkg = JSON.parse(files.get("package/package.json").toString("utf8"));
+  assert.equal(pkg.name, "settle402-provider");
+  assert.equal(pkg.version, version);
+  assert.ok(names.includes("package/" + pkg.main), pkg.main);
+  assert.ok(names.includes("package/provider/index.js"));
+  assert.ok(!names.some((n) => n.startsWith("package/agent/")));
+
+  // 同一版程式的 bytes 固定
+  const again = await get(path, await env.authHeaders("provider", "sdk"));
+  assert.ok(again.buf.equals(ok.buf));
+});
+
+test("付款中介層下載限流：驗簽前只計 IP；驗簽後以簽名者本人計次", async () => {
+  const saved = env.config.server.rateLimitMultiplier;
+  const savedLoopback = env.config.agent.loopbackIpFactor;
+  env.config.server.rateLimitMultiplier = 1;
+  env.config.agent.loopbackIpFactor = 1;
+  await env.redis.getClient().flushdb();
+  try {
+    const cap = env.redis.rateLimiter.LIMITS.provider_sdk.maxRequests;
+    const path = "/provider/" + env.address("provider") + "/sdk";
+    // 以供應商地址送的無效請求超過單一地址的上限：只計 IP 桶，不擋住本人
+    for (let i = 0; i < cap + 3; i++) assert.equal((await fetch(env.baseUrl + path)).status, 401);
+    const headers = await env.authHeaders("provider", "sdk");
+    for (let i = 0; i < cap; i++) {
+      const r = await fetch(env.baseUrl + path, { headers });
+      assert.equal(r.status, 200, `request ${i}`);
+      await r.arrayBuffer();
+    }
+    const limited = await fetch(env.baseUrl + path, { headers });
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  } finally {
+    env.config.server.rateLimitMultiplier = saved;
+    env.config.agent.loopbackIpFactor = savedLoopback;
+    await env.redis.getClient().flushdb();
+  }
+});
