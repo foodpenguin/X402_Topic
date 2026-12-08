@@ -187,6 +187,29 @@ if df is not None:
     fig.savefig(os.path.join(FIG, "exp2-crosschain.png"), dpi=150)
     plt.close(fig)
 
+# EXP-2 的其他來源鏈（exp2-crosschain.js --source；檔名加上 chainId）：只列表，不畫圖
+for chain_id, label in [(421614, "Arbitrum Sepolia")]:
+    df = load(f"exp2-crosschain-{chain_id}.csv")
+    if df is None:
+        continue
+    out = {}
+    md.append(f"\n### EXP-2 跨鏈入金（來源鏈 {label}）：來源鏈燒毀上鏈到可用的時間（秒）\n")
+    md.append("| 路徑 | n | 到 Vault 入帳：中位數 | 95% CI | 最小 | 最大 | 到帳本可用：中位數 |")
+    md.append("|---|---|---|---|---|---|---|")
+    for mode in [m for m in ["solver-1conf", "solver-2conf", "cctp-fast", "cctp-standard"] if m in set(df["mode"])]:
+        g = df[(df["mode"] == mode) & df["vault_credit_s"].notna()]
+        if not len(g):
+            continue
+        d = describe(g["vault_credit_s"])
+        led = g["ledger_s"].dropna()
+        d["ledger_median"] = float(np.median(led)) if len(led) else None
+        out[mode] = d
+        md.append(
+            f"| {mode} | {d['n']} | {fmt(d['median'])} | {fmt(d['median_ci95'][0])}–{fmt(d['median_ci95'][1])} | {fmt(d['min'])} | {fmt(d['max'])} | "
+            f"{fmt(d['ledger_median']) if d['ledger_median'] is not None else '—'} |"
+        )
+    summary[f"exp2_{chain_id}"] = {"groups": out}
+
 # ── EXP-3：gas 與費用 ───────────────────────────────────────────────────────
 df = load("exp3-gas-batch.csv")
 if df is not None:
@@ -246,6 +269,25 @@ if df is not None:
             summary["exp3_model"] = [
                 {"scenario": s_, "batch": B, "gas_per_credential": g, "breakeven_calls": be, "calls_for_90pct": n90} for s_, B, g, be, n90 in rows
             ]
+
+        # 同一個模型改用測試網實際的結算收據（items 欄：該筆結算涵蓋的憑證數），對兩種逐筆支付的基準
+        settle = base[base["items"].notna()].copy() if "items" in base.columns else base.iloc[0:0]
+        eip3009 = base[base["label"].str.contains("transferWithAuthorization")]
+        if len(settle) and len(transfer):
+            baselines = [("ERC-20 transfer", float(transfer["gas_used"].iloc[0]))]
+            if len(eip3009):
+                baselines.append(("EIP-3009 transferWithAuthorization", float(eip3009["gas_used"].median())))
+            md.append("\n以測試網實際的結算收據計算（每張憑證的 gas = 結算交易的 gas ÷ 涵蓋的憑證數）：\n")
+            md.append("| 結算交易 | 憑證數 | 每張憑證的 gas | " + " | ".join(f"對 {n}（{fmt(g, 0)}）：損益平衡 k／節省 90% 的 k" for n, g in baselines) + " |")
+            md.append("|---|---|---|" + "---|" * len(baselines))
+            model_rx = []
+            for _, r in settle.sort_values("items").iterrows():
+                items = int(r["items"])
+                per = float(r["gas_used"]) / items
+                cells = [f"{fmt(per / g, 2)}／{fmt(per / (0.1 * g), 1)}" for _, g in baselines]
+                md.append(f"| {r['tx'][:10]}… | {items} | {fmt(per, 0)} | " + " | ".join(cells) + " |")
+                model_rx.append({"tx": r["tx"], "items": items, "gas_per_credential": per, **{f"calls_for_90pct_vs_{n}": per / (0.1 * g) for n, g in baselines}})
+            summary["exp3_model_receipts"] = model_rx
 
 # ── EXP-4：吞吐量 ───────────────────────────────────────────────────────────
 df = load("exp4-throughput.csv")

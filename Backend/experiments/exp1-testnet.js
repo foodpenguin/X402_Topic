@@ -6,9 +6,10 @@
 //   C  直連（本專案） 憑證加會話 Voucher，供應商離線驗證並回簽票根；C-first 為取得憑證的第一次呼叫
 //
 // 供應商與代理都在本機（彼此之間沒有網路延遲）；A 的時間主要是等交易被納入區塊（經公開 RPC），C 的時間是簽名與驗證。
-// 前提：test/testnet/t06-agent.js 已執行過（供應商已在鏈上登記、代理帳戶的帳本有餘額）。
+// 前提：供應商（user2）已在鏈上登記，代理帳戶（.state/t06-agent-key.json）的帳本有餘額（test/testnet/t06-agent.js 會完成這兩項）。
+// 代理一律經 via 連到本機的供應商，不論鏈上登記的端點是什麼（登記的可能是常駐的公開端點）。
 //
-//   node experiments/exp1-testnet.js [--n 30] [--n-first 5]
+//   node experiments/exp1-testnet.js [--n 30] [--n-first 5] [--port 4031]
 // 輸出 experiments/data/exp1-testnet.csv（mode, i, latency_ms, tx）。
 
 "use strict";
@@ -28,7 +29,7 @@ const N = Number(arg("--n", 30));
 const N_FIRST = Number(arg("--n-first", 5));
 const PRICE = 1000n; // 0.001 USDC
 const PATH = "/v1/images/generate";
-const PORT = 4021;
+const PORT = Number(arg("--port", 4031)); // 不用 4021：常駐的示範供應商占用
 
 async function main() {
   const { setup, teardown, log } = require("../test/testnet/env");
@@ -43,7 +44,8 @@ async function main() {
     const providerName = "user2";
     const providerAddress = env.address(providerName);
     const registered = await env.read.registry.getProvider(providerAddress);
-    assert.ok(registered.isActive && registered.endpointUrl === `http://127.0.0.1:${PORT}`, "run test/testnet/t06-agent.js first (the provider must be registered)");
+    assert.ok(registered.isActive, "the provider (user2) must be registered and active; run test/testnet/t06-agent.js first");
+    const localProvider = `http://127.0.0.1:${PORT}`;
 
     // ── C：直連 ──
     const made = createApp({
@@ -70,11 +72,11 @@ async function main() {
       });
     const agent = mkAgent(N + 5);
     const p = await agent.resolveProvider(providerAddress);
-    const first = await agent.call(p, PATH, { body: { prompt: "warm-up" } });
+    const first = await agent.call(p, PATH, { body: { prompt: "warm-up" }, via: localProvider });
     assert.equal(first.status, 200);
     for (let i = 0; i < N; i++) {
       const t0 = now();
-      const r = await agent.call(p, PATH, { body: { prompt: `c-${i}` } });
+      const r = await agent.call(p, PATH, { body: { prompt: `c-${i}` }, via: localProvider });
       const ms = now() - t0;
       assert.deepEqual([r.status, r.newSession], [200, false]);
       out.row({ mode: "C", i, latency_ms: ms.toFixed(3), tx: "" });
@@ -84,7 +86,7 @@ async function main() {
     for (let i = 0; i < N_FIRST; i++) {
       fresh.sessions.clear();
       const t0 = now();
-      const r = await fresh.call(p, PATH, { body: { prompt: `cf-${i}` } });
+      const r = await fresh.call(p, PATH, { body: { prompt: `cf-${i}` }, via: localProvider });
       const ms = now() - t0;
       assert.deepEqual([r.status, r.newSession], [200, true]);
       out.row({ mode: "C-first", i, latency_ms: ms.toFixed(3), tx: "" });

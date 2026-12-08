@@ -1,0 +1,35 @@
+[
+  {
+    "label": "ERC-20 transfer (USDC)",
+    "chain": "baseSepolia",
+    "tx": "0xe1ca505c09c5ab5909f2a4bdafc22359656f604164e15b620c337778e9897c0b"
+  },
+  {
+    "label": "soak: gasless deposit (DepositRouter; relayed by the gateway)",
+    "chain": "baseSepolia",
+    "tx": "0x5b3db8ce4918a85122ca0e7d90b9fb1a69e8ac2aa60a252587e65763cf0f27cb"
+  },
+  {
+    "label": "soak: relayed withdrawal (Vault userWithdrawFor)",
+    "chain": "baseSepolia",
+    "tx": "0x180b0591f23533c4b13e6f36e76828861e5539ca2760b8900cfa336547a88aa1"
+  },
+  {
+    "label": "soak: settled on-chain by the gateway's batch poster",
+    "chain": "baseSepolia",
+    "tx": "0x5c72d8bc559debbf5566152034ec2820233366d81fff5ddd8fe69f974e78efb9",
+    "items": 1
+  },
+  {
+    "label": "soak: settled on-chain by the gateway's batch poster",
+    "chain": "baseSepolia",
+    "tx": "0x06f80b848fb157a9fc0ecd88403d653f9b9a3c2248086e0d0c781618e78c91f4",
+    "items": 2
+  },
+  {
+    "label": "exp1-testnet: settled on-chain by the gateway (mode C sessions)",
+    "chain": "baseSepolia",
+    "tx": "0xccf1d737e09c5b00aaa5d2040b56500cd9c2073dba811cff7dbe087eda9d9143",
+    "items": 6
+  }
+]

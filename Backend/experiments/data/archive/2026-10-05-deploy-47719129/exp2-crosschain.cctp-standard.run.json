@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-10-05T15:06:35.994Z",
+  "node": "v22.12.0",
+  "platform": "win32 10.0.26200",
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900H",
+  "cores": 20,
+  "memoryGb": 16,
+  "mode": "cctp-standard",
+  "n": 10,
+  "amount": "200000",
+  "sourceChainId": 11155111,
+  "destinationChainId": 84532,
+  "solver": "0x6559a8B370Aa2eEde2f93A9F4c03c02844300e23",
+  "confirmations": 2,
+  "completed": 10
+}

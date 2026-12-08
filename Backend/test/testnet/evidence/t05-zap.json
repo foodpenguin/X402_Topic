@@ -1,14 +1,14 @@
 {
-  "recordedAt": "2026-11-19T17:09:16.666Z",
+  "recordedAt": "2026-12-08T08:37:50.614Z",
   "destinationChainId": 84532,
   "sourceChainId": 11155111,
   "steps": [
     {
       "name": "config",
-      "at": "2026-11-19T16:43:04.927Z",
-      "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
-      "depositRouter": "0xA991cB8c8Fb84534f352144dA0e68C2c088831F7",
-      "sourceRouter": "0xe226fd1Da75Cd5fEf2a555f58511F6995BcBd37A",
+      "at": "2026-12-08T08:13:52.837Z",
+      "vault": "0xfdb03B9c5daCd88d07954d33e210043C35072111",
+      "depositRouter": "0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E",
+      "sourceRouter": "0xF6f32cB633016C903B9F480BdF369cB2ad944A42",
       "uniswap": {
         "baseSepolia": {
           "swapRouter": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
@@ -22,13 +22,13 @@
     },
     {
       "name": "A zapAndBurn on Ethereum Sepolia (ETH → USDC → CCTP burn, one transaction)",
-      "at": "2026-11-19T16:47:25.141Z",
-      "tx": "0xc9dc9b58cb154820818b6e212c324b4e8e6cb27e4a66a4ba6db8481db0140585",
-      "block": 12169661,
-      "gasUsed": "264097",
-      "ethIn": "62997165757512",
-      "quotedUsdc": "2000004",
-      "minUsdcOut": "1980003",
+      "at": "2026-12-08T08:17:03.527Z",
+      "tx": "0xd59043ae19c253c90e8b84cf16627daf3be6c5ad4b46f155c18bc664f4695406",
+      "block": 12294234,
+      "gasUsed": "264023",
+      "ethIn": "43649156807413",
+      "quotedUsdc": "2000027",
+      "minUsdcOut": "1980026",
       "route": {
         "path": "0xfff9976782d46cc05630d1f6ebab18b2324d6b140000641c7d4b196cb0c7b01d743fbc6116a902379c7238",
         "tokens": [
@@ -43,58 +43,58 @@
     },
     {
       "name": "A credited in the Vault",
-      "at": "2026-11-19T16:47:54.073Z",
-      "depositId": "c4e319b9-7d23-4107-90dd-37060df08716",
-      "burnedUsdc": "2000004",
+      "at": "2026-12-08T08:17:18.074Z",
+      "depositId": "0cd0074a-f79d-4cfc-9346-1e467bbe12cc",
+      "burnedUsdc": "2000027",
       "path": "SOLVER",
-      "creditTx": "0x3edb23a6f62a60805346c5a8cfd7f935e9675bf969007c946a179bcd3ce65111",
-      "userAmount": "1994004",
-      "secondsFromStart": 58
+      "creditTx": "0xd5788885f6eda2d13c45e183bebc34faa2a3fd81baf06830217f0e493f9ed6f8",
+      "userAmount": "1994027",
+      "secondsFromStart": 48
     },
     {
       "name": "B zapAndDeposit on Base Sepolia (ETH → USDC → Vault, one transaction)",
-      "at": "2026-11-19T16:47:59.839Z",
-      "tx": "0x09d80d3ed97447f7f6f372e7d0f7c02527256910c8f5f8ac0f9eff0f46be3c60",
-      "block": 60925035,
-      "gasUsed": "212529",
-      "ethIn": "37012499120953",
-      "quotedUsdc": "1000033",
-      "minUsdcOut": "990032",
-      "creditedUsdc": "1000033",
+      "at": "2026-12-08T08:17:23.687Z",
+      "tx": "0xcd53e5638b8af369172c2ff8316d148dae3d6d47f97271e179a558b97f6bda2f",
+      "block": 68979855,
+      "gasUsed": "210551",
+      "ethIn": "386404735776441",
+      "quotedUsdc": "993325",
+      "minUsdcOut": "983391",
+      "creditedUsdc": "993325",
       "route": {
-        "path": "0x4200000000000000000000000000000000000006000bb8036cbd53842c5426634e7929541ec2318f3dcf7e",
+        "path": "0x4200000000000000000000000000000000000006000064036cbd53842c5426634e7929541ec2318f3dcf7e",
         "tokens": [
           "0x4200000000000000000000000000000000000006",
           "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
         ],
         "fees": [
-          3000
+          100
         ],
         "hops": 1
       }
     },
     {
       "name": "ledger synced",
-      "at": "2026-11-19T16:50:46.448Z",
-      "available": "49229048"
+      "at": "2026-12-08T08:19:29.377Z",
+      "available": "19172952"
     },
     {
       "name": "A settled by CCTP",
-      "at": "2026-11-19T17:05:46.789Z",
+      "at": "2026-12-08T08:33:50.758Z",
       "outcome": "REIMBURSED",
-      "settleTx": "0xdf39091cb7b00e27b161bfcd4bbc5fd6a671739bb4737a5a51f79f95a3354475",
-      "secondsFromStart": 1131
+      "settleTx": "0xefd0ed70f67c2ed79c6d1bcfcea5d320967e312c528d453a9a64e65f3995b26b",
+      "secondsFromStart": 1040
     },
     {
       "name": "reconciled",
-      "at": "2026-11-19T17:09:16.664Z",
+      "at": "2026-12-08T08:37:50.599Z",
       "chainMismatches": 0
     }
   ],
   "contracts": {
-    "vault": "0x831B232fd3f854Df82911b45BA5C001816bEf71C",
-    "depositRouter": "0xA991cB8c8Fb84534f352144dA0e68C2c088831F7",
-    "sourceRouter": "0xe226fd1Da75Cd5fEf2a555f58511F6995BcBd37A",
+    "vault": "0xfdb03B9c5daCd88d07954d33e210043C35072111",
+    "depositRouter": "0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E",
+    "sourceRouter": "0xF6f32cB633016C903B9F480BdF369cB2ad944A42",
     "uniswap": {
       "baseSepolia": {
         "swapRouter": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",

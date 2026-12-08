@@ -3,189 +3,189 @@
     "groups": {
       "A|0|2": {
         "n": 40,
-        "median": 1105.2469999999998,
-        "p95": 1972.1505499999998,
-        "p99": 1986.0064,
-        "min": 80.748,
-        "max": 1989.805,
+        "median": 1213.0495,
+        "p95": 2048.0089499999995,
+        "p99": 2158.19416,
+        "min": 80.686,
+        "max": 2162.194,
         "median_ci95": [
-          675.8095000000001,
-          1371.911
+          929.947,
+          1486.63
         ]
       },
       "A|0|12": {
         "n": 20,
-        "median": 6039.2145,
-        "p95": 11931.47135,
-        "p99": 11939.91267,
-        "min": 80.351,
-        "max": 11942.023,
+        "median": 7084.973,
+        "p95": 9606.365150000001,
+        "p99": 10883.304229999998,
+        "min": 365.94,
+        "max": 11202.539,
         "median_ci95": [
-          3978.0060000000003,
-          11196.437
+          3087.95,
+          7700.853999999999
         ]
       },
       "A|20|2": {
         "n": 40,
-        "median": 1420.991,
-        "p95": 2164.87495,
-        "p99": 2176.51822,
-        "min": 296.967,
-        "max": 2180.926,
+        "median": 1330.5655,
+        "p95": 2187.43955,
+        "p99": 2219.87416,
+        "min": 172.489,
+        "max": 2228.554,
         "median_ci95": [
-          1108.902,
-          1556.973
+          1125.5145,
+          1788.5825
         ]
       },
       "A|80|2": {
         "n": 40,
-        "median": 1181.453,
-        "p95": 2289.57285,
-        "p99": 2369.98479,
-        "min": 421.402,
-        "max": 2416.332,
+        "median": 1392.4575,
+        "p95": 2073.1697499999996,
+        "p99": 2282.9961,
+        "min": 425.892,
+        "max": 2323.833,
         "median_ci95": [
-          918.3045,
-          1610.3654999999999
+          1178.0145,
+          1601.2665
         ]
       },
       "B|0|0": {
         "n": 200,
-        "median": 21.7235,
-        "p95": 27.1422,
-        "p99": 29.03051,
-        "min": 14.492,
-        "max": 29.37,
+        "median": 16.9185,
+        "p95": 95.42619999999998,
+        "p99": 127.58058999999984,
+        "min": 13.961,
+        "max": 146.462,
         "median_ci95": [
-          20.624000000000002,
-          22.392
+          15.893,
+          21.378
         ]
       },
       "B|20|0": {
         "n": 200,
-        "median": 138.78,
-        "p95": 141.04955,
-        "p99": 142.0451,
-        "min": 123.218,
-        "max": 142.277,
+        "median": 181.4475,
+        "p95": 287.6940499999999,
+        "p99": 347.9324599999998,
+        "min": 131.633,
+        "max": 413.749,
         "median_ci95": [
-          138.535,
-          139.041
+          170.581,
+          188.435
         ]
       },
       "B|80|0": {
         "n": 200,
-        "median": 387.4645,
-        "p95": 391.4988,
-        "p99": 392.79613,
-        "min": 372.325,
-        "max": 393.045,
+        "median": 395.2685,
+        "p95": 407.53495,
+        "p99": 421.24845999999997,
+        "min": 371.568,
+        "max": 422.733,
         "median_ci95": [
-          386.852,
-          387.8725
+          392.039,
+          402.039
         ]
       },
       "C|0|0": {
         "n": 200,
-        "median": 14.8705,
-        "p95": 19.34985,
-        "p99": 20.89052,
-        "min": 9.661,
-        "max": 22.696,
+        "median": 11.948,
+        "p95": 15.569799999999994,
+        "p99": 17.544819999999962,
+        "min": 10.588,
+        "max": 26.97,
         "median_ci95": [
-          14.4875,
-          15.1905
+          11.8035,
+          12.198
         ]
       },
       "C|20|0": {
         "n": 200,
-        "median": 61.876000000000005,
-        "p95": 74.91664999999999,
-        "p99": 76.75076,
-        "min": 58.448,
-        "max": 78.107,
+        "median": 64.48949999999999,
+        "p95": 102.725,
+        "p99": 111.94630999999994,
+        "min": 58.14,
+        "max": 135.137,
         "median_ci95": [
-          61.484,
-          62.251
+          63.956987500000004,
+          67.8515
         ]
       },
       "C|80|0": {
         "n": 200,
-        "median": 185.68349999999998,
-        "p95": 188.99915,
-        "p99": 198.47187999999997,
-        "min": 179.674,
-        "max": 202.335,
+        "median": 190.369,
+        "p95": 221.22899999999996,
+        "p99": 248.78782999999996,
+        "min": 179.474,
+        "max": 266.195,
         "median_ci95": [
-          185.266,
-          186.0475
+          189.924,
+          190.689
         ]
       },
       "C-first|0|0": {
         "n": 40,
-        "median": 152.076,
-        "p95": 173.88864999999996,
-        "p99": 182.96548,
-        "min": 122.619,
-        "max": 184.084,
+        "median": 124.51599999999999,
+        "p95": 140.2806,
+        "p99": 147.13241,
+        "min": 121.71,
+        "max": 150.947,
         "median_ci95": [
-          144.3965,
-          154.7815
+          123.951,
+          126.64750000000001
         ]
       },
       "C-first|20|0": {
         "n": 40,
-        "median": 418.805,
-        "p95": 448.94615,
-        "p99": 449.89000999999996,
-        "min": 384.601,
-        "max": 449.945,
+        "median": 546.6205,
+        "p95": 640.3045500000001,
+        "p99": 642.55215,
+        "min": 390.58,
+        "max": 642.792,
         "median_ci95": [
-          415.905,
-          429.182
+          515.4034999999999,
+          579.6265
         ]
       },
       "C-first|80|0": {
         "n": 40,
-        "median": 1029.3255,
-        "p95": 1072.5383,
-        "p99": 1079.60573,
-        "min": 1002.699,
-        "max": 1082.177,
+        "median": 1092.212,
+        "p95": 1160.07955,
+        "p99": 1168.3674600000002,
+        "min": 1035.996,
+        "max": 1172.457,
         "median_ci95": [
-          1025.645,
-          1039.596
+          1081.8395,
+          1104.3615
         ]
       }
     },
     "tests": {
       "C vs B|0": {
-        "U": 1954.0,
-        "p": 6.385207305690457e-55
+        "U": 1295.5,
+        "p": 7.2172488303682025e-59
       },
       "C vs C-first|0": {
         "U": 0.0,
-        "p": 1.9028932349021604e-23
+        "p": 1.9026856477819597e-23
       },
       "C vs A|0": {
         "U": 0.0,
-        "p": 1.9028932349021604e-23
+        "p": 1.9026856477819597e-23
       },
       "C vs B|20": {
-        "U": 0.0,
-        "p": 4.830108595999492e-67
+        "U": 5.0,
+        "p": 5.207291374789707e-67
       },
       "C vs C-first|20": {
         "U": 0.0,
-        "p": 1.902727163465977e-23
+        "p": 1.9028932349021604e-23
       },
       "C vs A|20": {
         "U": 0.0,
-        "p": 1.902727163465977e-23
+        "p": 1.9028932349021604e-23
       },
       "C vs B|80": {
         "U": 0.0,
-        "p": 4.830584451945651e-67
+        "p": 4.830788404368584e-67
       },
       "C vs C-first|80": {
         "U": 0.0,
@@ -200,38 +200,38 @@
   "exp1_testnet": {
     "A": {
       "n": 30,
-      "median": 1240.1025,
-      "p95": 1690.02675,
-      "p99": 3621.7040400000024,
-      "min": 1180.512,
-      "max": 4404.015,
+      "median": 1248.766,
+      "p95": 1592.7161499999993,
+      "p99": 1848.0284600000002,
+      "min": 542.44,
+      "max": 1905.369,
       "median_ci95": [
-        1233.3593375,
-        1255.3020000000001
+        1209.6145000000001,
+        1313.3020000000001
       ]
     },
     "C": {
       "n": 30,
-      "median": 15.2395,
-      "p95": 20.963649999999998,
-      "p99": 22.95712,
-      "min": 12.957,
-      "max": 23.587,
+      "median": 22.939999999999998,
+      "p95": 27.159699999999994,
+      "p99": 30.216990000000003,
+      "min": 19.252,
+      "max": 31.136,
       "median_ci95": [
-        14.5265,
-        16.2715
+        22.391,
+        23.348999999999997
       ]
     },
     "C-first": {
       "n": 5,
-      "median": 569.656,
-      "p95": 615.3494000000001,
-      "p99": 622.82668,
-      "min": 554.775,
-      "max": 624.696,
+      "median": 280.921,
+      "p95": 337.3702,
+      "p99": 348.58364,
+      "min": 266.79,
+      "max": 351.387,
       "median_ci95": [
-        554.775,
-        624.696
+        266.79,
+        351.387
       ]
     },
     "A vs C": {
@@ -243,431 +243,442 @@
     "groups": {
       "solver-1conf": {
         "n": 10,
-        "median": 22.0,
-        "p95": 27.299999999999994,
-        "p99": 29.46,
-        "min": 20.0,
-        "max": 30.0,
+        "median": 18.5,
+        "p95": 31.39999999999999,
+        "p99": 34.28,
+        "min": 14.0,
+        "max": 35.0,
         "median_ci95": [
-          20.0,
+          16.0,
           24.0
         ],
-        "ledger_median": 171.0
+        "ledger_median": 208.0
       },
       "solver-2conf": {
         "n": 10,
-        "median": 33.0,
-        "p95": 46.199999999999996,
-        "p99": 47.64,
-        "min": 30.0,
-        "max": 48.0,
+        "median": 30.0,
+        "p95": 37.94999999999999,
+        "p99": 41.19,
+        "min": 28.0,
+        "max": 42.0,
         "median_ci95": [
-          30.0,
-          42.0
+          28.0,
+          31.5
         ],
-        "ledger_median": 188.5
+        "ledger_median": 220.5
       },
       "cctp-fast": {
         "n": 10,
-        "median": 24.0,
-        "p95": 52.99999999999998,
-        "p99": 60.2,
-        "min": 22.0,
-        "max": 62.0,
+        "median": 25.0,
+        "p95": 34.74999999999999,
+        "p99": 36.55,
+        "min": 23.0,
+        "max": 37.0,
         "median_ci95": [
-          22.0,
-          37.0
+          24.0,
+          28.5
         ],
-        "ledger_median": 210.0
+        "ledger_median": 235.0
       },
       "cctp-standard": {
         "n": 10,
-        "median": 989.0,
-        "p95": 1104.8999999999999,
-        "p99": 1118.58,
-        "min": 868.0,
-        "max": 1122.0,
+        "median": 969.0,
+        "p95": 1140.95,
+        "p99": 1151.39,
+        "min": 807.0,
+        "max": 1154.0,
         "median_ci95": [
-          920.0,
-          1058.0
+          875.0,
+          1100.0
         ],
-        "ledger_median": 1115.0
+        "ledger_median": 1170.0
       }
     },
     "tests": {
       "solver-2conf vs cctp-standard": {
         "U": 0.0,
-        "p": 0.00017661101166893502
+        "p": 0.0001746242085521927
       },
       "solver-2conf vs cctp-fast": {
-        "U": 72.5,
-        "p": 0.09367346874006686
+        "U": 83.0,
+        "p": 0.013447933725516852
       },
       "solver-1conf vs solver-2conf": {
-        "U": 1.5,
-        "p": 0.0002465091659032328
+        "U": 9.0,
+        "p": 0.002118567218014083
+      }
+    }
+  },
+  "exp2_421614": {
+    "groups": {
+      "solver-2conf": {
+        "n": 10,
+        "median": 9.5,
+        "p95": 11.549999999999999,
+        "p99": 11.91,
+        "min": 4.0,
+        "max": 12.0,
+        "median_ci95": [
+          5.0,
+          11.0
+        ],
+        "ledger_median": 128.5
       }
     }
   },
   "exp3_batch": {
     "1": {
-      "distinct": 167712.0,
-      "same": 172636.0
+      "distinct": 200700.0,
+      "same": 203052.0
     },
     "2": {
-      "distinct": 149597.0,
-      "same": 127760.0
+      "distinct": 170635.0,
+      "same": 147518.0
     },
     "5": {
-      "distinct": 138819.0,
-      "same": 100900.0
+      "distinct": 152694.0,
+      "same": 114253.0
     },
     "10": {
-      "distinct": 135360.0,
-      "same": 92068.0
+      "distinct": 146832.0,
+      "same": 103274.0
     },
     "20": {
-      "distinct": 133928.0,
-      "same": 87909.0
+      "distinct": 144220.0,
+      "same": 98048.0
     },
     "50": {
-      "distinct": 133937.0,
-      "same": 86212.0
+      "distinct": 143502.0,
+      "same": 95706.0
     },
     "100": {
-      "distinct": 135430.0,
-      "same": 86984.0
+      "distinct": 144763.0,
+      "same": 96269.0
     }
   },
   "exp3_baselines": [
     {
       "label": "t01-core: registerProvider",
       "chain": "baseSepolia",
-      "tx": "0xb2a782afb7930b8c79926977d7538dc45fdc781c0117d9f332bb1de1a716d781",
-      "block": 47719225,
-      "gas_used": 334991,
+      "tx": "0x90d15dc90813a738ab5dbec18ab6cbe4087550076cf9e0eac79ef9dd1b006f05",
+      "block": 68975840,
+      "gas_used": 280891,
       "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 2009946000000,
-      "l1_fee_wei": 7167008411,
-      "total_fee_wei": 2017113008411,
-      "items": NaN
-    },
-    {
-      "label": "t01-core: deposit user 20 USDC",
-      "chain": "baseSepolia",
-      "tx": "0x477c01418525a269a62bfa35ae5575212e71c6543ea6a9b0dd864336e51e024a",
-      "block": 47719232,
-      "gas_used": 121847,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 731082000000,
-      "l1_fee_wei": 6004805940,
-      "total_fee_wei": 737086805940,
+      "l2_fee_wei": 1685346000000,
+      "l1_fee_wei": 6830705,
+      "total_fee_wei": 1685352830705,
       "items": NaN
     },
     {
       "label": "t01-core: deposit user2 2 USDC (poisoned for E6)",
       "chain": "baseSepolia",
-      "tx": "0xb1a958e66304b150e34612763ca69b325acd260dcc096654f31c69ce963925ec",
-      "block": 47719239,
-      "gas_used": 84847,
-      "effective_gas_price_wei": 6203369,
-      "l2_fee_wei": 526337249543,
-      "l1_fee_wei": 5996503749,
-      "total_fee_wei": 532333753292,
+      "tx": "0x21ae5ad91072df75f09d6ee7307c4b62a64cd664e230da9b2fe3febe95f5e63b",
+      "block": 68975891,
+      "gas_used": 67704,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 406224000000,
+      "l1_fee_wei": 5093253,
+      "total_fee_wei": 406229093253,
       "items": NaN
     },
     {
       "label": "t01-core: E4 broadcast response lost -> kept in flight -> resolved by receipt; charged once",
       "chain": "baseSepolia",
-      "tx": "0x20fc299a65bc670bcd191efac9d7d31c219f1a67c34f89792bfcb98edd7ce20f",
-      "block": 47719301,
-      "gas_used": 332628,
-      "effective_gas_price_wei": 6986530,
-      "l2_fee_wei": 2323915500840,
-      "l1_fee_wei": 68793944453,
-      "total_fee_wei": 2392709445293,
-      "items": 3.0
+      "tx": "0xfd19ca5b0fb5f2ca0b8dbefd68a01e1f21656ebddc934640d2da54da574d507f",
+      "block": 68977308,
+      "gas_used": 414123,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 2484738000000,
+      "l1_fee_wei": 75608849,
+      "total_fee_wei": 2484813608849,
+      "items": 4.0
     },
     {
       "label": "t01-core: withdrawals executed on-chain [provider withdraw]",
       "chain": "baseSepolia",
-      "tx": "0xba0f8cb9706fc9bafdd8f44caeca0ed7debb0dbff025fc50d6989d10c08f5d9d",
-      "block": 47719341,
-      "gas_used": 108510,
-      "effective_gas_price_wei": 6433842,
-      "l2_fee_wei": 698136195420,
-      "l1_fee_wei": 9332781111,
-      "total_fee_wei": 707468976531,
+      "tx": "0xb19e12ca51b0eb15edf0ea6c8d8338691a1c14348a6323add22939659854f543",
+      "block": 68977878,
+      "gas_used": 108477,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 650862000000,
+      "l1_fee_wei": 9180792,
+      "total_fee_wei": 650871180792,
       "items": NaN
     },
     {
       "label": "t01-core: withdrawals executed on-chain [user withdraw]",
       "chain": "baseSepolia",
-      "tx": "0x126b4ee164c281da7c7cb0a8de4c0972d96bf577123b031b24fc2ec75424bd7c",
-      "block": 47719345,
+      "tx": "0x8edb10fba07602f12e3d8674a53da1984aa39296db5262ca4ead5325c35fb3da",
+      "block": 68977903,
       "gas_used": 108512,
-      "effective_gas_price_wei": 6282035,
-      "l2_fee_wei": 681676181920,
-      "l1_fee_wei": 9489995036,
-      "total_fee_wei": 691166176956,
-      "items": NaN
-    },
-    {
-      "label": "t04-gasless: A gasless deposit confirmed on Base Sepolia",
-      "chain": "baseSepolia",
-      "tx": "0xd10ff43e5b4ad382120fd1c337f0051649c61607b82fcd4a2ece2dc7e5a6daa3",
-      "block": 47719415,
-      "gas_used": 163452,
       "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 980712000000,
-      "l1_fee_wei": 12330910377,
-      "total_fee_wei": 993042910377,
-      "items": NaN
-    },
-    {
-      "label": "t04-gasless: B gasless burn confirmed on Ethereum Sepolia",
-      "chain": "ethereumSepolia",
-      "tx": "0x2d44e356769572b5bdbf5fadc841ca2c9721670e861ee2c2e577ca014284c238",
-      "block": 11849113,
-      "gas_used": 209110,
-      "effective_gas_price_wei": 1031973477,
-      "l2_fee_wei": 215795973775470,
-      "l1_fee_wei": 0,
-      "total_fee_wei": 215795973775470,
-      "items": NaN
-    },
-    {
-      "label": "t04-gasless: B credited in the Vault [credit]",
-      "chain": "baseSepolia",
-      "tx": "0x418cd7b29d2a778798c7b633d88aec97f0f86929237356106d7a8ef5c0cdebad",
-      "block": 47719438,
-      "gas_used": 234236,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 1405416000000,
-      "l1_fee_wei": 8257217804,
-      "total_fee_wei": 1413673217804,
-      "items": NaN
-    },
-    {
-      "label": "t04-gasless: C relayed withdrawal confirmed",
-      "chain": "baseSepolia",
-      "tx": "0x272f17c4f21b6419e1ac26247adc1b71e2f0382167635ea2d5112adcad907f2e",
-      "block": 47719510,
-      "gas_used": 115898,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 695388000000,
-      "l1_fee_wei": 15028129457,
-      "total_fee_wei": 710416129457,
-      "items": NaN
-    },
-    {
-      "label": "t04-gasless: B settled by CCTP [settle]",
-      "chain": "baseSepolia",
-      "tx": "0x5dcb0dafb6b4e2bae5ff789e66a5bfd744ef05237963f0461a8196243f81f145",
-      "block": 47719880,
-      "gas_used": 227081,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 1362486000000,
-      "l1_fee_wei": 22257642800,
-      "total_fee_wei": 1384743642800,
+      "l2_fee_wei": 651072000000,
+      "l1_fee_wei": 9283319,
+      "total_fee_wei": 651081283319,
       "items": NaN
     },
     {
       "label": "t05-zap: A zapAndBurn on Ethereum Sepolia (ETH → USDC → CCTP burn; one transaction)",
       "chain": "ethereumSepolia",
-      "tx": "0xaf855c7dec910eb5319d1e0a61291c7edbf0c7374e1efa2226a3125d76a5020b",
-      "block": 11849212,
-      "gas_used": 245397,
-      "effective_gas_price_wei": 1045792976,
-      "l2_fee_wei": 256634458931472,
+      "tx": "0xd59043ae19c253c90e8b84cf16627daf3be6c5ad4b46f155c18bc664f4695406",
+      "block": 12294234,
+      "gas_used": 264023,
+      "effective_gas_price_wei": 1127593,
+      "l2_fee_wei": 297710486639,
       "l1_fee_wei": 0,
-      "total_fee_wei": 256634458931472,
+      "total_fee_wei": 297710486639,
       "items": NaN
     },
     {
       "label": "t05-zap: A credited in the Vault [credit]",
       "chain": "baseSepolia",
-      "tx": "0x54923ff8ee23b11f82cc2f8a6d612e9701fa39df94d5afe1c8e390c6de886ef8",
-      "block": 47720062,
-      "gas_used": 200036,
+      "tx": "0xd5788885f6eda2d13c45e183bebc34faa2a3fd81baf06830217f0e493f9ed6f8",
+      "block": 68979823,
+      "gas_used": 200001,
       "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 1200216000000,
-      "l1_fee_wei": 8200104077,
-      "total_fee_wei": 1208416104077,
+      "l2_fee_wei": 1200006000000,
+      "l1_fee_wei": 9814373,
+      "total_fee_wei": 1200015814373,
       "items": NaN
     },
     {
       "label": "t05-zap: B zapAndDeposit on Base Sepolia (ETH → USDC → Vault; one transaction)",
       "chain": "baseSepolia",
-      "tx": "0x7c563b4f2833657b61fa017a2b9c2756755dd20811f6ae05ad1428870cfd887a",
-      "block": 47720066,
-      "gas_used": 212536,
+      "tx": "0xcd53e5638b8af369172c2ff8316d148dae3d6d47f97271e179a558b97f6bda2f",
+      "block": 68979855,
+      "gas_used": 210551,
       "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 1275216000000,
-      "l1_fee_wei": 9315495725,
-      "total_fee_wei": 1284531495725,
+      "l2_fee_wei": 1263306000000,
+      "l1_fee_wei": 11420951,
+      "total_fee_wei": 1263317420951,
       "items": NaN
     },
     {
       "label": "t05-zap: A settled by CCTP [settle]",
       "chain": "baseSepolia",
-      "tx": "0x7844609ecf7358ddfcd8db3c2e27cc2d96a8325315e4f9fd45b7044a34496ef4",
-      "block": 47720462,
-      "gas_used": 209947,
+      "tx": "0xefd0ed70f67c2ed79c6d1bcfcea5d320967e312c528d453a9a64e65f3995b26b",
+      "block": 68984789,
+      "gas_used": 209928,
       "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 1259682000000,
-      "l1_fee_wei": 22320919483,
-      "total_fee_wei": 1282002919483,
+      "l2_fee_wei": 1259568000000,
+      "l1_fee_wei": 26112837,
+      "total_fee_wei": 1259594112837,
       "items": NaN
-    },
-    {
-      "label": "t06-agent: A provider registered on-chain with endpoint and X25519 key",
-      "chain": "baseSepolia",
-      "tx": "0x126413160d1a701f37a33b8a38361d1ee9315fbe137627a032038d7db93ea6ec",
-      "block": 47720514,
-      "gas_used": 278852,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 1673112000000,
-      "l1_fee_wei": 8430030579,
-      "total_fee_wei": 1681542030579,
-      "items": NaN
-    },
-    {
-      "label": "ERC-20 transfer (USDC)",
-      "chain": "baseSepolia",
-      "tx": "0xd3c7aa675e7e8efb80148d2bf466b24141dd51facf80bdde50a4f915517dc44c",
-      "block": 47720575,
-      "gas_used": 62159,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 372954000000,
-      "l1_fee_wei": 6063103316,
-      "total_fee_wei": 379017103316,
-      "items": NaN
-    },
-    {
-      "label": "t06-agent: D settled on-chain by the gateway's batch poster",
-      "chain": "baseSepolia",
-      "tx": "0xa46632c5e6f46ee45abc791068412bb97df98db8d7a79ddaa4bfdbd61282c978",
-      "block": 47720671,
-      "gas_used": 148100,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 888600000000,
-      "l1_fee_wei": 25384624186,
-      "total_fee_wei": 913984624186,
-      "items": 1.0
     },
     {
       "label": "EIP-3009 transferWithAuthorization (USDC) #1",
       "chain": "baseSepolia",
-      "tx": "0x4e0fefb2a9463e63edfcd24f6a6d31e678f1717b649434e232872d8d0a0b445a",
-      "block": 47722346,
-      "gas_used": 85720,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 514320000000,
-      "l1_fee_wei": 12401486016,
-      "total_fee_wei": 526721486016,
+      "tx": "0x36661571734fb1014cbea705349c454e936360818f4f6239a749b6ad28e887db",
+      "block": 68937773,
+      "gas_used": 85740,
+      "effective_gas_price_wei": 6004307,
+      "l2_fee_wei": 514809282180,
+      "l1_fee_wei": 6794359,
+      "total_fee_wei": 514816076539,
       "items": NaN
     },
     {
       "label": "EIP-3009 transferWithAuthorization (USDC) #2",
       "chain": "baseSepolia",
-      "tx": "0xd7a8cea87574d6326d58b26ddf1ed7c4f9633a3ac0e7e712b652e171f91a02bd",
-      "block": 47722348,
+      "tx": "0xc9dc9c7b235a9deb83c420e2e48d15ff6c5cda9b8243fabd2981c25f52b0c23f",
+      "block": 68937789,
       "gas_used": 85740,
       "effective_gas_price_wei": 6000000,
       "l2_fee_wei": 514440000000,
-      "l1_fee_wei": 12418658447,
-      "total_fee_wei": 526858658447,
+      "l1_fee_wei": 6794359,
+      "total_fee_wei": 514446794359,
       "items": NaN
     },
     {
       "label": "EIP-3009 transferWithAuthorization (USDC) #3",
       "chain": "baseSepolia",
-      "tx": "0xfb636fb891d539df4035e467ffd371a7c98888108be6f11b2ea9851c43f24dcc",
-      "block": 47722351,
+      "tx": "0x18d3ad0525e3855d02efad7684781f6ddb3107f29100de024de169e29795d240",
+      "block": 68937802,
       "gas_used": 85740,
-      "effective_gas_price_wei": 6000000,
-      "l2_fee_wei": 514440000000,
-      "l1_fee_wei": 12418658447,
-      "total_fee_wei": 526858658447,
+      "effective_gas_price_wei": 6015504,
+      "l2_fee_wei": 515769312960,
+      "l1_fee_wei": 6794359,
+      "total_fee_wei": 515776107319,
       "items": NaN
+    },
+    {
+      "label": "ERC-20 transfer (USDC)",
+      "chain": "baseSepolia",
+      "tx": "0xe1ca505c09c5ab5909f2a4bdafc22359656f604164e15b620c337778e9897c0b",
+      "block": 67915676,
+      "gas_used": 45059,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 270354000000,
+      "l1_fee_wei": 22456892,
+      "total_fee_wei": 270376456892,
+      "items": NaN
+    },
+    {
+      "label": "soak: gasless deposit (DepositRouter; relayed by the gateway)",
+      "chain": "baseSepolia",
+      "tx": "0x5b3db8ce4918a85122ca0e7d90b9fb1a69e8ac2aa60a252587e65763cf0f27cb",
+      "block": 66986356,
+      "gas_used": 163480,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 980880000000,
+      "l1_fee_wei": 9626275299081,
+      "total_fee_wei": 10607155299081,
+      "items": NaN
+    },
+    {
+      "label": "soak: relayed withdrawal (Vault userWithdrawFor)",
+      "chain": "baseSepolia",
+      "tx": "0x180b0591f23533c4b13e6f36e76828861e5539ca2760b8900cfa336547a88aa1",
+      "block": 67102674,
+      "gas_used": 138385,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 830310000000,
+      "l1_fee_wei": 266234347438,
+      "total_fee_wei": 1096544347438,
+      "items": NaN
+    },
+    {
+      "label": "soak: settled on-chain by the gateway's batch poster",
+      "chain": "baseSepolia",
+      "tx": "0x5c72d8bc559debbf5566152034ec2820233366d81fff5ddd8fe69f974e78efb9",
+      "block": 68887391,
+      "gas_used": 131052,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 786312000000,
+      "l1_fee_wei": 31412423,
+      "total_fee_wei": 786343412423,
+      "items": 1.0
+    },
+    {
+      "label": "soak: settled on-chain by the gateway's batch poster",
+      "chain": "baseSepolia",
+      "tx": "0x06f80b848fb157a9fc0ecd88403d653f9b9a3c2248086e0d0c781618e78c91f4",
+      "block": 67559132,
+      "gas_used": 212315,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 1273890000000,
+      "l1_fee_wei": 21846030,
+      "total_fee_wei": 1273911846030,
+      "items": 2.0
+    },
+    {
+      "label": "exp1-testnet: settled on-chain by the gateway (mode C sessions)",
+      "chain": "baseSepolia",
+      "tx": "0xccf1d737e09c5b00aaa5d2040b56500cd9c2073dba811cff7dbe087eda9d9143",
+      "block": 68938129,
+      "gas_used": 537809,
+      "effective_gas_price_wei": 6000000,
+      "l2_fee_wei": 3226854000000,
+      "l1_fee_wei": 65293347,
+      "total_fee_wei": 3226919293347,
+      "items": 6.0
     }
   ],
   "exp3_model": [
     {
       "scenario": "same",
       "batch": 1,
-      "gas_per_credential": 172636.0,
-      "breakeven_calls": 2.777329107611126,
-      "calls_for_90pct": 27.77329107611126
+      "gas_per_credential": 203052.0,
+      "breakeven_calls": 4.5063583301893075,
+      "calls_for_90pct": 45.06358330189307
     },
     {
       "scenario": "same",
       "batch": 10,
-      "gas_per_credential": 92068.0,
-      "breakeven_calls": 1.4811692594797214,
-      "calls_for_90pct": 14.811692594797213
+      "gas_per_credential": 103274.0,
+      "breakeven_calls": 2.291972746843028,
+      "calls_for_90pct": 22.919727468430278
     },
     {
       "scenario": "same",
       "batch": 100,
-      "gas_per_credential": 86984.0,
-      "breakeven_calls": 1.3993790118888656,
-      "calls_for_90pct": 13.993790118888656
+      "gas_per_credential": 96269.0,
+      "breakeven_calls": 2.1365099092301203,
+      "calls_for_90pct": 21.365099092301204
     },
     {
       "scenario": "distinct",
       "batch": 1,
-      "gas_per_credential": 167712.0,
-      "breakeven_calls": 2.698112904004247,
-      "calls_for_90pct": 26.981129040042468
+      "gas_per_credential": 200700.0,
+      "breakeven_calls": 4.454160101200648,
+      "calls_for_90pct": 44.541601012006474
     },
     {
       "scenario": "distinct",
       "batch": 10,
-      "gas_per_credential": 135360.0,
-      "breakeven_calls": 2.1776412104441834,
-      "calls_for_90pct": 21.77641210444183
+      "gas_per_credential": 146832.0,
+      "breakeven_calls": 3.258660866863446,
+      "calls_for_90pct": 32.586608668634454
     },
     {
       "scenario": "distinct",
       "batch": 100,
-      "gas_per_credential": 135430.0,
-      "breakeven_calls": 2.178767354687173,
-      "calls_for_90pct": 21.78767354687173
+      "gas_per_credential": 144763.0,
+      "breakeven_calls": 3.2127432921280987,
+      "calls_for_90pct": 32.127432921280985
+    }
+  ],
+  "exp3_model_receipts": [
+    {
+      "tx": "0x5c72d8bc559debbf5566152034ec2820233366d81fff5ddd8fe69f974e78efb9",
+      "items": 1,
+      "gas_per_credential": 131052.0,
+      "calls_for_90pct_vs_ERC-20 transfer": 29.084533611487156,
+      "calls_for_90pct_vs_EIP-3009 transferWithAuthorization": 15.28481455563331
+    },
+    {
+      "tx": "0x06f80b848fb157a9fc0ecd88403d653f9b9a3c2248086e0d0c781618e78c91f4",
+      "items": 2,
+      "gas_per_credential": 106157.5,
+      "calls_for_90pct_vs_ERC-20 transfer": 23.559666215406466,
+      "calls_for_90pct_vs_EIP-3009 transferWithAuthorization": 12.381327268486121
+    },
+    {
+      "tx": "0xfd19ca5b0fb5f2ca0b8dbefd68a01e1f21656ebddc934640d2da54da574d507f",
+      "items": 4,
+      "gas_per_credential": 103530.75,
+      "calls_for_90pct_vs_ERC-20 transfer": 22.976708315763773,
+      "calls_for_90pct_vs_EIP-3009 transferWithAuthorization": 12.07496501049685
+    },
+    {
+      "tx": "0xccf1d737e09c5b00aaa5d2040b56500cd9c2073dba811cff7dbe087eda9d9143",
+      "items": 6,
+      "gas_per_credential": 89634.83333333333,
+      "calls_for_90pct_vs_ERC-20 transfer": 19.892770219785906,
+      "calls_for_90pct_vs_EIP-3009 transferWithAuthorization": 10.45426094393904
     }
   ],
   "exp4": {
     "best_rate_per_s": {
-      "gateway-issue": 35.4,
-      "gateway-verify": 83.2,
-      "provider-direct": 70.4,
-      "verify-cpu": 60.0
+      "gateway-issue": 43.0,
+      "gateway-verify": 128.0,
+      "provider-direct": 108.4,
+      "verify-cpu": 92.6
     },
     "gateway_capacity": [
       {
         "k": 1,
-        "direct": 35.4,
-        "central": 83.2,
-        "ratio": 0.4254807692307692
+        "direct": 43.0,
+        "central": 128.0,
+        "ratio": 0.3359375
       },
       {
         "k": 10,
-        "direct": 354.0,
-        "central": 83.2,
-        "ratio": 4.2548076923076925
+        "direct": 430.0,
+        "central": 128.0,
+        "ratio": 3.359375
       },
       {
         "k": 100,
-        "direct": 3540.0,
-        "central": 83.2,
-        "ratio": 42.54807692307692
+        "direct": 4300.0,
+        "central": 128.0,
+        "ratio": 33.59375
       },
       {
         "k": 1000,
-        "direct": 35400.0,
-        "central": 83.2,
-        "ratio": 425.4807692307692
+        "direct": 43000.0,
+        "central": 128.0,
+        "ratio": 335.9375
       }
     ]
   }

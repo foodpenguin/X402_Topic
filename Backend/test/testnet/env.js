@@ -114,12 +114,17 @@ async function setup(opts = {}) {
   const provider = lib.provider("baseSepolia");
   // 備援端點也要經過代理：主要端點被節流（429）時代理會改用下一個，情境測試才不會因額度中斷
   const proxy = await harness.startRpcProxy([fileEnv.RPC_URL, ...String(fileEnv.RPC_URL_FALLBACKS || "").split(",")]);
-  await ensureDatabase(fileEnv.DATABASE_URL, { reset: !!opts.resetDatabase });
+  // Backend/.env 同時是常駐服務的設定時，以 X402_TESTNET_DATABASE_URL／X402_TESTNET_REDIS_URL 改用另一個資料庫與 Redis
+  // （例如本機測試容器），不與常駐服務共用帳本
+  const databaseUrl = process.env.X402_TESTNET_DATABASE_URL || fileEnv.DATABASE_URL;
+  await ensureDatabase(databaseUrl, { reset: !!opts.resetDatabase });
 
   Object.assign(process.env, {
     X402_ENV_FILE: ENV_FILE,
     RPC_URL: proxy.url, // 優先於 .env 內的值（dotenv 不覆寫已存在的變數）
     DEPLOYMENT_MANIFEST: manifestFile,
+    ...(process.env.X402_TESTNET_DATABASE_URL ? { DATABASE_URL: databaseUrl } : {}),
+    ...(process.env.X402_TESTNET_REDIS_URL ? { REDIS_URL: process.env.X402_TESTNET_REDIS_URL } : {}),
     ...(opts.env || {}),
   });
   delete process.env.CHAIN_ID;
@@ -373,7 +378,7 @@ async function setup(opts = {}) {
     return r;
   };
 
-  log("environment ready", { api: env.baseUrl, vault: c.vault, database: new URL(fileEnv.DATABASE_URL).pathname.slice(1) });
+  log("environment ready", { api: env.baseUrl, vault: c.vault, database: new URL(databaseUrl).pathname.slice(1) });
   return env;
 }
 
