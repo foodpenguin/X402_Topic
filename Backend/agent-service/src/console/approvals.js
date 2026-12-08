@@ -35,29 +35,36 @@ function sendError(res, e, next) {
 }
 
 /**
- * @param {{ service: object, requireSession: Function, limiter?: { check: Function } }} deps
+ * 每個擁有者的 API 呼叫量上限（Bearer 已驗證之後才計；防止一個被盜的主控台權杖拿來灌爆服務）。
+ * 待簽請求、憑證與支出委託共用同一個鍵（approvals:<擁有者>）；沒有 limiter 就不限制。
  */
-function createApprovalsRouter({ service, requireSession, limiter }) {
-  const router = express.Router();
-
-  // 每個擁有者的 API 呼叫量上限（Bearer 已驗證之後才計；防止一個被盜的主控台權杖拿來灌爆服務）
-  const limit = (req, res, next) => {
+function ownerLimit(limiter) {
+  return (req, res, next) => {
     if (!limiter) return next();
     const r = limiter.check(`approvals:${req.console.ownerAddress}`);
     if (r.allowed) return next();
     res.set("Retry-After", String(r.retryAfterSeconds));
     res.status(429).json({ error: "too_many_requests", error_description: "請求過於頻繁，請稍後再試" });
   };
-  router.use(requireSession, limit);
+}
 
-  const wrap = (fn) => async (req, res, next) => {
-    try {
-      const out = await fn(req, res);
-      if (out !== undefined) res.json(out);
-    } catch (e) {
-      sendError(res, e, next);
-    }
-  };
+/** 處理函式的回傳值不是 undefined 就回 JSON（回 undefined 表示已自行回應）；錯誤交給 sendError */
+const wrapJson = (fn) => async (req, res, next) => {
+  try {
+    const out = await fn(req, res);
+    if (out !== undefined) res.json(out);
+  } catch (e) {
+    sendError(res, e, next);
+  }
+};
+
+/**
+ * @param {{ service: object, requireSession: Function, limiter?: { check: Function } }} deps
+ */
+function createApprovalsRouter({ service, requireSession, limiter }) {
+  const router = express.Router();
+  router.use(requireSession, ownerLimit(limiter));
+
   const owner = (req) => req.console.ownerAddress;
   const body = (req) => (req.body && typeof req.body === "object" ? req.body : {});
 
@@ -71,7 +78,7 @@ function createApprovalsRouter({ service, requireSession, limiter }) {
 
   router.get(
     "/",
-    wrap(async (req) => {
+    wrapJson(async (req) => {
       const rawLimit = queryString(req, "limit");
       if (rawLimit !== undefined && !/^[0-9]{1,4}$/.test(rawLimit)) throw new InputError("limit must be an integer between 1 and 100");
       return service.listApprovalsPage(owner(req), {
@@ -85,23 +92,23 @@ function createApprovalsRouter({ service, requireSession, limiter }) {
 
   router.get(
     "/:id",
-    wrap(async (req) => ({ request: await service.getApproval(owner(req), req.params.id, { deviceId: typeof req.query.deviceId === "string" ? req.query.deviceId : undefined }) })),
+    wrapJson(async (req) => ({ request: await service.getApproval(owner(req), req.params.id, { deviceId: typeof req.query.deviceId === "string" ? req.query.deviceId : undefined }) })),
   );
 
-  router.post("/:id/lock", wrap(async (req) => service.lock(owner(req), req.params.id, body(req).deviceId)));
-  router.post("/:id/reprobe", wrap(async (req) => service.reprobe(owner(req), req.params.id, body(req).deviceId)));
-  router.post("/:id/prepared", wrap(async (req) => service.markPrepared(owner(req), req.params.id, body(req).deviceId, body(req))));
-  router.post("/:id/session-key", wrap(async (req) => service.issueSessionKey(owner(req), req.params.id, body(req).deviceId, body(req))));
-  router.post("/:id/deliver", wrap(async (req, res) => {
+  router.post("/:id/lock", wrapJson(async (req) => service.lock(owner(req), req.params.id, body(req).deviceId)));
+  router.post("/:id/reprobe", wrapJson(async (req) => service.reprobe(owner(req), req.params.id, body(req).deviceId)));
+  router.post("/:id/prepared", wrapJson(async (req) => service.markPrepared(owner(req), req.params.id, body(req).deviceId, body(req))));
+  router.post("/:id/session-key", wrapJson(async (req) => service.issueSessionKey(owner(req), req.params.id, body(req).deviceId, body(req))));
+  router.post("/:id/deliver", wrapJson(async (req, res) => {
     const out = await service.deliver(owner(req), req.params.id, body(req).deviceId, body(req));
     res.status(202).json(out); // 已受理：執行在背景進行，以 GET 輪詢狀態
   }));
-  router.post("/:id/exact/typed-data", wrap(async (req) => service.exactTypedData(owner(req), req.params.id, body(req).deviceId)));
-  router.post("/:id/exact/submit", wrap(async (req, res) => {
+  router.post("/:id/exact/typed-data", wrapJson(async (req) => service.exactTypedData(owner(req), req.params.id, body(req).deviceId)));
+  router.post("/:id/exact/submit", wrapJson(async (req, res) => {
     const out = await service.exactSubmit(owner(req), req.params.id, body(req).deviceId, body(req));
     res.status(202).json(out);
   }));
-  router.post("/:id/reject", wrap(async (req) => service.reject(owner(req), req.params.id)));
+  router.post("/:id/reject", wrapJson(async (req) => service.reject(owner(req), req.params.id)));
 
   return router;
 }
@@ -109,14 +116,7 @@ function createApprovalsRouter({ service, requireSession, limiter }) {
 /** 憑證與證據（不在 /approvals 之下） */
 function createCredentialsRouter({ service, requireSession, limiter }) {
   const router = express.Router();
-  const limit = (req, res, next) => {
-    if (!limiter) return next();
-    const r = limiter.check(`approvals:${req.console.ownerAddress}`);
-    if (r.allowed) return next();
-    res.set("Retry-After", String(r.retryAfterSeconds));
-    res.status(429).json({ error: "too_many_requests", error_description: "請求過於頻繁，請稍後再試" });
-  };
-  router.use(requireSession, limit);
+  router.use(requireSession, ownerLimit(limiter));
   const wrap = (fn) => async (req, res, next) => {
     try {
       res.json(await fn(req));
@@ -129,4 +129,4 @@ function createCredentialsRouter({ service, requireSession, limiter }) {
   return router;
 }
 
-module.exports = { createApprovalsRouter, createCredentialsRouter, sendError };
+module.exports = { createApprovalsRouter, createCredentialsRouter, ownerLimit, wrapJson };

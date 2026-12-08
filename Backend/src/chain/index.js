@@ -389,7 +389,6 @@ module.exports = {
   markScanFailure,
   getEndpoints,
   checkEndpointChainIds,
-  endpointLabel,
   resetProvider,
   getVault,
   getRegistry,

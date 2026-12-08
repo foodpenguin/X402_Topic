@@ -88,7 +88,7 @@ function writeCollapsed(value: boolean): void {
 }
 
 /** 目前頁面對應的導覽項目：取最長的相符路徑（/provider-dashboard/settings 優先於 /provider-dashboard）。 */
-export function activeNavItem(pathname: string): ConsoleNavItem | null {
+function activeNavItem(pathname: string): ConsoleNavItem | null {
   let best: ConsoleNavItem | null = null
   for (const group of consoleNav) {
     for (const item of group.items) {

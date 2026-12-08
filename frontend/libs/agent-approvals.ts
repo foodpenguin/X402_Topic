@@ -47,8 +47,6 @@ export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
 /** 不會再改變的狀態 */
 export const TERMINAL_STATUSES: readonly ApprovalStatus[] = ['DONE', 'FAILED', 'UNKNOWN', 'EXPIRED', 'REJECTED']
 export const isTerminalStatus = (status: ApprovalStatus): boolean => TERMINAL_STATUSES.includes(status)
-/** 還能由擁有者處理（核准或拒絕）的狀態 */
-export const isOpenStatus = (status: ApprovalStatus): boolean => !isTerminalStatus(status)
 
 /**
  * 這個請求有沒有可下載的證據包：只有 settle402（有 Vault 憑證）而且已經有憑證編號、流程已結束（完成、失敗、結果不明）。

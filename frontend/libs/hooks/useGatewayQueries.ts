@@ -24,7 +24,6 @@ import {
   fetchDispute,
   fetchDisputes,
   fetchGaslessConfig,
-  fetchRelayRequest,
   fetchSettlement,
   fetchUserRelayRequests,
   fetchUserExits,
@@ -33,7 +32,6 @@ import {
   type DisputeList,
   type ExitRow,
   type GaslessConfig,
-  type RelayRequest,
   type RelayRequestList,
   type SettlementView,
   type ZapConfig,
@@ -243,15 +241,6 @@ export function useZapConfig(scope: DeploymentScope | null, enabled = true): Gat
     queryKey: scope && enabled ? queryKeys.zapConfig(scope) : null,
     fetcher: (signal) => fetchZapConfig({ signal }),
     intervalMs: POLL_INTERVAL_MS.featureConfig,
-  })
-}
-
-/** 代送請求的進度；終態（CONFIRMED 且帳本已反映、FAILED、EXPIRED、CANCELLED）後由呼叫端傳 null 停止。 */
-export function useRelayRequest(scope: DeploymentScope | null, id: string | null): GatewayQuery<RelayRequest> {
-  return useGatewayQuery({
-    queryKey: scope && id ? queryKeys.relayRequest(scope, id) : null,
-    fetcher: (signal) => fetchRelayRequest(id as string, { signal }),
-    intervalMs: POLL_INTERVAL_MS.relayRequest,
   })
 }
 

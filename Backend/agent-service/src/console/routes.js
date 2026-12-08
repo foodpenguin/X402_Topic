@@ -210,4 +210,4 @@ function createConsoleRouter({ config, siwe, oauth, limiters, payments, mandates
   return router;
 }
 
-module.exports = { createConsoleRouter, consoleCors, bodyParseError };
+module.exports = { createConsoleRouter, bodyParseError };

@@ -19,7 +19,6 @@ const agentPolicy = require("../../../sdk/common/agentPolicy");
 const { ServiceError } = require("./service");
 const { markEligible } = require("./eligibility");
 
-const DAY = 24 * 3600;
 const MIN_REGISTER_LEAD_SECONDS = 120; // registerBy 至少在現在之後這麼久（讓擁有者來得及簽名與登記）
 const MAX_PREPARED = 3; // 每個擁有者同時最多幾份「尚未登記、也還沒過 registerBy」的委託
 const KEY_PURPOSE = "delegatekey"; // 信封加密的 purpose（只有 agentFactory.forMandate 解密；測試以掃描原始碼確認）
@@ -519,4 +518,4 @@ function createMandateManager(deps) {
   };
 }
 
-module.exports = { createMandateManager, KEY_PURPOSE, MAX_PREPARED, shortHash, utcDay };
+module.exports = { createMandateManager, KEY_PURPOSE, shortHash };

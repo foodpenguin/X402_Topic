@@ -249,7 +249,10 @@ export default function ProvidersView() {
   const filtered = useMemo<ProviderSummary[]>(() => {
     if (!list) return []
     if (needle === '') return list.data
-    if (addressMode) return list.data.filter((p) => p.address.toLowerCase().includes(typedAddress.toLowerCase()))
+    if (addressMode) {
+      const typed = typedAddress.toLowerCase()
+      return list.data.filter((p) => p.address.toLowerCase().includes(typed))
+    }
     const seen = new Set<string>()
     const out: ProviderSummary[] = []
     const add = (p: ProviderSummary) => {

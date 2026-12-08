@@ -125,8 +125,9 @@ export function reportFromSettlementInput(input: Hex, macaroonId: Hex): SignedRe
   }
   if (decoded.functionName !== 'postSettlement') return null
   const [items] = decoded.args as readonly [readonly { auth: { macaroonId: Hex }; report: SignedReport['report']; providerSig: Hex }[]]
-  const item = items.find((x) => x.auth.macaroonId.toLowerCase() === macaroonId.toLowerCase())
-  if (!item || item.report.macaroonId.toLowerCase() !== macaroonId.toLowerCase()) return null
+  const wanted = macaroonId.toLowerCase()
+  const item = items.find((x) => x.auth.macaroonId.toLowerCase() === wanted)
+  if (!item || item.report.macaroonId.toLowerCase() !== wanted) return null
   const sig = sigOf(item.providerSig)
   if (!sig) return null
   return { report: { ...item.report }, signature: sig, source: 'on-chain' }

@@ -15,7 +15,6 @@ export default function Drawer({
   subtitle,
   onClose,
   children,
-  footer,
   code,
 }: {
   open: boolean
@@ -25,7 +24,6 @@ export default function Drawer({
   subtitle?: ReactNode
   onClose: () => void
   children: ReactNode
-  footer?: ReactNode
 }) {
   const panel = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -76,7 +74,6 @@ export default function Drawer({
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
-        {footer && <div className="border-t-2 border-dashed border-line px-5 py-3">{footer}</div>}
       </div>
     </div>
   )

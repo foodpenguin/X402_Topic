@@ -137,11 +137,17 @@ test("RFC 8414 metadata：只宣告 S256、公開客戶端、授權碼與 refres
   try {
     const m = await getJson(`${app.base}/.well-known/oauth-authorization-server`);
     assert.equal(m.status, 200);
-    assert.equal(m.body.issuer, "https://agent.example.com");
-    assert.equal(m.body.authorization_endpoint, "https://agent.example.com/oauth/authorize");
-    assert.equal(m.body.token_endpoint, "https://agent.example.com/oauth/token");
-    assert.equal(m.body.registration_endpoint, "https://agent.example.com/oauth/register");
-    assert.equal(m.body.revocation_endpoint, "https://agent.example.com/oauth/revoke");
+    const { issuer, authorization_endpoint, token_endpoint, registration_endpoint, revocation_endpoint } = m.body;
+    assert.deepEqual(
+      { issuer, authorization_endpoint, token_endpoint, registration_endpoint, revocation_endpoint },
+      {
+        issuer: "https://agent.example.com",
+        authorization_endpoint: "https://agent.example.com/oauth/authorize",
+        token_endpoint: "https://agent.example.com/oauth/token",
+        registration_endpoint: "https://agent.example.com/oauth/register",
+        revocation_endpoint: "https://agent.example.com/oauth/revoke",
+      },
+    );
     assert.deepEqual(m.body.code_challenge_methods_supported, ["S256"]);
     assert.deepEqual(m.body.token_endpoint_auth_methods_supported, ["none"]);
     assert.deepEqual(m.body.response_types_supported, ["code"]);

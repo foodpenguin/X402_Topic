@@ -39,7 +39,7 @@ import { useTxFlow, useWalletSession, waitForIndexer, waitForSuccess } from '@/l
 import { envText } from '@/lang/app'
 import { featureAccess } from '@/libs/environment'
 import { FlowError, isMissingContractFunction, readClient, verifyDeployment } from '@/libs/onchain'
-import { exitClaimPlan, exitPhase, exitProgress, isChallengeReleasable, type ExitChallengeItem, type ExitClaimPlan, type ExitPhase } from '@/libs/protocol'
+import { exitClaimPlan, exitPhase, exitProgress, isChallengeReleasable, type ExitClaimPlan, type ExitPhase } from '@/libs/protocol'
 import { queryKeys } from '@/libs/query-keys'
 import { readExitSnapshot, type ExitSnapshot } from '@/libs/exit-read'
 import type { PublicClient } from 'viem'

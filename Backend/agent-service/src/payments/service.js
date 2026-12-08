@@ -167,7 +167,7 @@ function createPaymentsService(deps) {
     throw new ServiceError(409, "conflict", "請求同時被修改，請重試");
   }
 
-  const expirePatch = (r, reason) => ({
+  const expirePatch = (reason) => ({
     status: STATUS.EXPIRED,
     requestCipher: null,
     sessionKeyCipher: null,
@@ -181,7 +181,7 @@ function createPaymentsService(deps) {
   /** 逾期就結束（延遲式；維護工作也會掃）。回傳最新的列 */
   async function expireIfDue(row) {
     if (!row || !EXPIRABLE.includes(row.status) || now() < row.expiresAt) return row;
-    const upd = await mutate(row.id, (r) => (EXPIRABLE.includes(r.status) && now() >= r.expiresAt ? expirePatch(r, r.status === "CREDENTIAL_ISSUED" ? "憑證已簽發但沒有在期限內交付" : undefined) : null));
+    const upd = await mutate(row.id, (r) => (EXPIRABLE.includes(r.status) && now() >= r.expiresAt ? expirePatch(r.status === "CREDENTIAL_ISSUED" ? "憑證已簽發但沒有在期限內交付" : undefined) : null));
     // 交付到一半留下的、從沒用過的會話（見 sdk adoptSession 的補完註冊）：請求結束，它的金鑰不再留著
     if (upd.status === "EXPIRED" && upd.macaroonIdHash) await retireIfNeverSent(upd.macaroonIdHash, "request_expired");
     return upd;
@@ -1585,7 +1585,7 @@ function createPaymentsService(deps) {
     // 已退回 CREDENTIAL_ISSUED（暫時性錯誤，主控台會重試）或已結案的，不登記
     const handoff = { done: false };
     try {
-      return await executeClaimed(claimed, deviceId, { paymentPayload, grant, macaroonId, expiresAt, maxCap }, handoff);
+      return await executeClaimed(claimed, deviceId, { paymentPayload, grant, expiresAt, maxCap }, handoff);
     } catch (e) {
       if (!handoff.done) {
         let stillExecuting = true; // 讀不到時保守地當成還在執行：維護工作會再確認
@@ -1604,7 +1604,7 @@ function createPaymentsService(deps) {
     }
   }
 
-  async function executeClaimed(claimed, deviceId, { paymentPayload, grant, macaroonId, expiresAt, maxCap }, handoff) {
+  async function executeClaimed(claimed, deviceId, { paymentPayload, grant, expiresAt, maxCap }, handoff) {
     const id = claimed.id;
     // 每個核准的請求都用請求專屬的槽位（見 sessionStore.slotClientId）：憑證採用到自己的槽位、在它上面執行，
     // 不進家族的目前憑證、不取代家族對同一供應商原本的會話，也不會被同一家族並行的另一個請求取代。

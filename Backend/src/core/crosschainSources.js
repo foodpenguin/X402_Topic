@@ -269,4 +269,4 @@ function missingFor(sources, role) {
   return out;
 }
 
-module.exports = { parseSources, missingFor, dexOf, KNOWN, LEGACY_VARS };
+module.exports = { parseSources, missingFor, dexOf };

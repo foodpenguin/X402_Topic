@@ -323,4 +323,4 @@ function registerPaymentTools(server, { service, config, log, allowlist }) {
   );
 }
 
-module.exports = { registerPaymentTools, errorResult, toText };
+module.exports = { registerPaymentTools };

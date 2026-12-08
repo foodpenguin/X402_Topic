@@ -172,4 +172,4 @@ function getPackage() {
   return cached;
 }
 
-module.exports = { PACKAGE_NAME, PACKAGE_ENTRY, buildPackage, getPackage, listSdkFiles, buildPackageJson };
+module.exports = { buildPackage, getPackage };

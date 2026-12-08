@@ -23,7 +23,6 @@
 
 const fs = require("fs");
 const path = require("path");
-const { spawnSync } = require("child_process");
 const { ethers } = require("ethers");
 const { FOUNDRY, CHAINS, SOURCE_CHAINS, chainByName, loadRoleKeys, rpcUrl, provider, manifestPath } = require("./lib");
 const { deployWithForge } = require("./forge-deploy");
@@ -154,7 +153,7 @@ async function main() {
     const file = routerManifest(base.chainId, "deposit");
     const existing = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
     if (existing && !force && eq(existing.vault, core.contracts.vault) && (await hasCode("baseSepolia", existing.depositRouter))) {
-      out.depositRouter = { skipped: "manifest already exists for this Vault", ...JSON.parse(fs.readFileSync(file, "utf8")) };
+      out.depositRouter = { skipped: "manifest already exists for this Vault", ...existing };
     } else {
       const u = UNISWAP.baseSepolia;
       const r = await deploy(
@@ -177,7 +176,7 @@ async function main() {
     const file = routerManifest(src.chainId, "source");
     const existing = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
     if (existing && !force && eq(existing.destinationSolver, x.contracts.solver) && (await hasCode(sourceName, existing.sourceRouter))) {
-      out.sourceRouter = { skipped: "manifest already exists for this Solver", ...JSON.parse(fs.readFileSync(file, "utf8")) };
+      out.sourceRouter = { skipped: "manifest already exists for this Solver", ...existing };
     } else {
       const u = UNISWAP[sourceName];
       const r = await deploy(

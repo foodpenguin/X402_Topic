@@ -33,17 +33,23 @@ const sample = (over = {}) => ({
 test("解析：組出的訊息可以原樣解析回來（含與不含 statement、選填欄位）", () => {
   for (const f of [sample(), sample({ statement: null }), sample({ notBefore: "2026-12-02T11:59:00Z", requestId: "r1", resources: ["https://a.example/x", "https://b.example/y"] })]) {
     const p = parseSiweMessage(buildSiweMessage(f));
-    assert.equal(p.domain, f.domain);
-    assert.equal(p.address, f.address);
-    assert.equal(p.statement, f.statement ?? null);
-    assert.equal(p.uri, f.uri);
-    assert.equal(p.chainId, f.chainId);
-    assert.equal(p.nonce, f.nonce);
-    assert.equal(p.issuedAt, f.issuedAt);
-    assert.equal(p.expirationTime, f.expirationTime);
-    assert.equal(p.notBefore, f.notBefore ?? null);
-    assert.equal(p.requestId, f.requestId ?? null);
-    assert.deepEqual(p.resources, f.resources ?? []);
+    const { domain, address, statement, uri, chainId, nonce, issuedAt, expirationTime, notBefore, requestId, resources } = p;
+    assert.deepEqual(
+      { domain, address, statement, uri, chainId, nonce, issuedAt, expirationTime, notBefore, requestId, resources },
+      {
+        domain: f.domain,
+        address: f.address,
+        statement: f.statement ?? null,
+        uri: f.uri,
+        chainId: f.chainId,
+        nonce: f.nonce,
+        issuedAt: f.issuedAt,
+        expirationTime: f.expirationTime,
+        notBefore: f.notBefore ?? null,
+        requestId: f.requestId ?? null,
+        resources: f.resources ?? [],
+      },
+    );
   }
 });
 

@@ -90,7 +90,6 @@ export const queryKeys = {
   userRelayRequests: (scope: DeploymentScope, address: string, page: number, pageSize: number) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'relay-requests', page, pageSize] as const,
 
-  relayRequest: (scope: DeploymentScope, id: string) => [ROOT, 'public', ...scopeParts(scope), 'relay-request', id] as const,
   chainPublic: (scope: DeploymentScope, what: string) => [ROOT, 'public', ...scopeParts(scope), 'chain', what] as const,
 
   /** 錢包帳戶型別（EOA／合約）檢查；資料來自錢包自己的 RPC，不屬於 Gateway 帳戶資料。 */

@@ -85,4 +85,4 @@ function createMcpRouter({ config, verifier, registerTools = registerDefaultTool
   return router;
 }
 
-module.exports = { createMcpRouter, createMcpAuth, resourceMetadataUrl };
+module.exports = { createMcpRouter };

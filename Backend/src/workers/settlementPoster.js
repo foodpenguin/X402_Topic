@@ -607,4 +607,4 @@ async function _runOnce({ urgentOnly = false, waitMs = config.settlement.txTimeo
 
 const loop = makeLoop("settlement", () => config.settlement.intervalMs, () => runOnce());
 
-module.exports = { ...loop, runOnce, reconcileOutstanding, reconcileTx, sweepStuck, toItem, precheck, selectCandidates, PERMANENT_MANDATE_REASONS };
+module.exports = { ...loop, runOnce, reconcileTx, sweepStuck, precheck, selectCandidates, PERMANENT_MANDATE_REASONS };

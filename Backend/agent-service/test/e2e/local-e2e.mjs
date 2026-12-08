@@ -888,7 +888,7 @@ async function s6a(ctx, note) {
 // ── S6b revoke ──────────────────────────────────────────────────────────────
 
 async function s6b(ctx, note) {
-  const { fe, owner, svc, env, PRICE, providerWallet, PATH } = ctx;
+  const { fe, owner, svc, env, providerWallet, PATH } = ctx;
   const { clientId, accessToken, oauth, claude } = ctx.notes;
   assert.ok(clientId && accessToken, "需要 S1 的連線");
   const pa = providerWallet.address;

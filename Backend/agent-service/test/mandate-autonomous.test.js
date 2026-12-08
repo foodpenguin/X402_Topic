@@ -296,7 +296,7 @@ test("資格不符：委託的 Gateway 狀態（撤銷、暫停、尚未生效�
 
 test("資格不符：政策的簽名與雜湊由服務自己驗證（不信 Gateway 回傳的文件）：別人簽的、雜湊被改、綁定別的委託", async () => {
   // 別人（不是擁有者）簽的政策
-  await run({ withPolicy: false }, async ({ env, gw, m, call }) => {
+  await run({ withPolicy: false }, async ({ gw, m, call }) => {
     await gw.setPolicy({ hash: m.hash, signWith: ethers.Wallet.createRandom() });
     const r = await call();
     assert.equal(r.autonomous_skipped, "policy_signature_invalid", JSON.stringify(r));

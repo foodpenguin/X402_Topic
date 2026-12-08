@@ -167,4 +167,4 @@ function detailView(p, { address, domain, at, minProviderStake = 0n, nowSeconds 
   };
 }
 
-module.exports = { UNTRUSTED_NOTICE, listView, detailView, checkProfile, cleanProfile };
+module.exports = { listView, detailView, checkProfile };

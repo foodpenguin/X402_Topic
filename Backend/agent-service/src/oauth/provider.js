@@ -427,4 +427,4 @@ function createOAuthProvider({ config, repo, now = () => new Date(), modes = nul
   };
 }
 
-module.exports = { createOAuthProvider, ACCESS_PREFIX, REFRESH_PREFIX, CODE_PREFIX };
+module.exports = { createOAuthProvider };

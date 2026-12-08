@@ -11,7 +11,6 @@
 
 const { ethers } = require("ethers");
 const { config } = require("../../core/config");
-const clock = require("../../core/clock");
 const eip712 = require("../../core/eip712");
 const { getPrisma, audit } = require("../../core/db");
 const { rateLimiter } = require("../../redis");
@@ -307,4 +306,4 @@ async function revoke({ mandate, ownerSignature, requestId }) {
   return relayResponse(row, { replay });
 }
 
-module.exports = { listByOwner, getOne, register, revoke, view, _test: { toStr } };
+module.exports = { listByOwner, getOne, register, revoke };

@@ -72,8 +72,6 @@ export function hasUnpairedSurrogate(s: string): boolean {
   return false
 }
 
-export type ProfilePath = 'provider' | 'name' | 'description' | 'refPrice' | 'priceNote' | 'website' | 'version' | 'issuedAt'
-
 /** 機器可讀的原因，與後端的 `reason` 相同 */
 export interface ProfileProblem {
   path: string

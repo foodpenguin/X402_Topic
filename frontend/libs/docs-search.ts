@@ -41,7 +41,6 @@ export function normalizeQuery(query: string): string[] {
   return query
     .toLowerCase()
     .split(/\s+/)
-    .map((x) => x.trim())
     .filter((x) => x.length > 0)
 }
 

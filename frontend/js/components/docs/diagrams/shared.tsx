@@ -23,7 +23,7 @@ export const TONES: Record<Tone, { box: string; text: string }> = {
 }
 
 /** 估算一行文字的寬度（使用者單位）。 */
-export function textWidth(text: string, size: number): number {
+function textWidth(text: string, size: number): number {
   let width = 0
   for (const ch of text) width += (ch.codePointAt(0) ?? 0) > 0x2000 ? size : size * 0.6
   return width

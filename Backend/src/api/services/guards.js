@@ -111,4 +111,4 @@ function rethrowUnique(e, key) {
   throw e;
 }
 
-module.exports = { assertIndexerLive, assertAccountOperable, assertNoActiveExit, assertProviderExposure, assertMandateOperable, rethrowUnique, MANDATE_HOLD_KIND };
+module.exports = { assertAccountOperable, assertNoActiveExit, assertProviderExposure, assertMandateOperable, rethrowUnique };

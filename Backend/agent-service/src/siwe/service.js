@@ -108,4 +108,4 @@ function createSiweService({ config, repo, now = () => new Date() }) {
   return { issueNonce, verify, authenticate, logout, SESSION_TOKEN_PREFIX };
 }
 
-module.exports = { createSiweService, SESSION_TOKEN_PREFIX };
+module.exports = { createSiweService };

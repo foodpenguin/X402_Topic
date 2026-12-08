@@ -171,4 +171,4 @@ function buildEvidence({ chainId, vault, ticket }) {
   };
 }
 
-module.exports = { SCHEME, LEGACY_SCHEMES, isSettleScheme, buildPaymentPayload, verifyPaymentPayload, buildEvidence };
+module.exports = { SCHEME, isSettleScheme, buildPaymentPayload, verifyPaymentPayload, buildEvidence };

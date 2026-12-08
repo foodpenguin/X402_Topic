@@ -90,4 +90,4 @@ function createOAuthRouter({ config, provider, limiters }) {
   return router;
 }
 
-module.exports = { createOAuthRouter, authorizationServerMetadata, protectedResourceMetadata };
+module.exports = { createOAuthRouter };

@@ -429,4 +429,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { tick, start, stop, retryDead, processLog, handleReorg, stateId };
+module.exports = { tick, start, stop, retryDead, stateId };

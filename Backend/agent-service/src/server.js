@@ -218,7 +218,7 @@ async function main(env = process.env) {
   return { listener, repo, payRepo, payments, shutdown, close };
 }
 
-module.exports = { createApp, listen, main, hostGuard };
+module.exports = { createApp, listen, main };
 
 if (require.main === module) {
   main().catch((e) => {

@@ -143,9 +143,7 @@ module.exports = {
   generateVapidKeyPair,
   loadVapidKeyFile,
   parsePrivateKey,
-  publicKeyB64u,
   validateSubject,
   parseAuthorizationHeader,
   verifyVapidJwt,
-  JWT_LIFETIME_SECONDS,
 };

@@ -196,4 +196,4 @@ function loadConfig(env = process.env, opts = {}) {
   });
 }
 
-module.exports = { loadConfig, DEFAULT_PORT, DEFAULT_CHAIN_ID };
+module.exports = { loadConfig, DEFAULT_PORT };

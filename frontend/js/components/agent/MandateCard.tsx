@@ -42,8 +42,8 @@ export default function MandateCard({ svc }: { svc: AgentServiceState }) {
   return <MandateCardView m={useMandateConsole(svc)} />
 }
 
-/** 卡片本體：只依 `m` 繪製，不直接碰錢包與網路（版面檢查可以餵假的 m） */
-export function MandateCardView({ m }: { m: MandateConsole }) {
+/** 卡片本體：只依 `m` 繪製，不直接碰錢包與網路 */
+function MandateCardView({ m }: { m: MandateConsole }) {
   const [policyFor, setPolicyFor] = useState<string | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<MandateRow | null>(null)
 

@@ -45,4 +45,4 @@ function registerDefaultTools(server) {
   );
 }
 
-module.exports = { registerDefaultTools, contextFromAuthInfo, textResult };
+module.exports = { registerDefaultTools, contextFromAuthInfo };

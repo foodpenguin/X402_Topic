@@ -99,4 +99,4 @@ function createPayments(deps) {
   };
 }
 
-module.exports = { createPayments, hookRevocations };
+module.exports = { createPayments };

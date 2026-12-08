@@ -236,4 +236,4 @@ async function runOnce() {
 
 const loop = makeLoop("expiry", () => config.workers.expiryCronMs, runOnce);
 
-module.exports = { ...loop, runOnce, expireLocked, voidUnposted, releaseMandateZeroReport };
+module.exports = { ...loop, runOnce, voidUnposted, releaseMandateZeroReport };

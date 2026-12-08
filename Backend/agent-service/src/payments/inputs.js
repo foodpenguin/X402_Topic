@@ -162,8 +162,6 @@ function requestHashOf(parts) {
 
 module.exports = {
   InputError,
-  METHODS,
-  MAX_BODY_BYTES,
   UUID_RE,
   cleanText,
   cleanReason,
@@ -174,7 +172,6 @@ module.exports = {
   parseAmount,
   parseLimit,
   parseProviderQuery,
-  MAX_PROVIDER_QUERY,
   parseMacaroonId,
   parseRequestId,
   parseDeviceId,

@@ -234,4 +234,4 @@ async function updateHolds(prisma, out, { behindOwners, unknownOwners, anyBehind
 
 const loop = makeLoop("mandateReconciler", () => config.workers.mandateReconcilerMs || config.workers.reconciliationMs, () => runOnce());
 
-module.exports = { ...loop, runOnce, isLive, HOLD_KIND, PAUSE, PAUSE_PREFIX };
+module.exports = { ...loop, runOnce, PAUSE };

@@ -166,4 +166,4 @@ function createKeyRing({ masterKey, payRepo, now = () => new Date() }) {
   };
 }
 
-module.exports = { CryptoError, parseMasterKey, loadMasterKey, createKeyRing, keyIdOf };
+module.exports = { CryptoError, parseMasterKey, loadMasterKey, createKeyRing };

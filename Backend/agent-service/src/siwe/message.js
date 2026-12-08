@@ -166,4 +166,4 @@ function buildSiweMessage({ scheme, domain, address, statement, uri, version = "
   return lines.join("\n");
 }
 
-module.exports = { parseSiweMessage, buildSiweMessage, parseTime, SiweError, NONCE_RE, RFC3339 };
+module.exports = { parseSiweMessage, buildSiweMessage, parseTime, SiweError, NONCE_RE };

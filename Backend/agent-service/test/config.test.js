@@ -13,12 +13,18 @@ test("預設值：監聽 127.0.0.1、埠在臨時埠範圍之下、chainId 84532
   assert.equal(c.host, "127.0.0.1");
   assert.equal(c.port, DEFAULT_PORT);
   assert.ok(c.port < 49152, "埠必須在作業系統臨時埠範圍（49152–65535）之外");
-  assert.equal(c.chainId, 84532);
-  assert.equal(c.publicBaseUrl, "https://agent.example.com");
-  assert.equal(c.mcpResourceUrl, "https://agent.example.com/mcp");
-  assert.equal(c.mcpPath, "/mcp");
-  assert.equal(c.consoleOrigin, "https://console.example.com");
-  assert.equal(c.consoleHost, "console.example.com");
+  const { chainId, publicBaseUrl, mcpResourceUrl, mcpPath, consoleOrigin, consoleHost } = c;
+  assert.deepEqual(
+    { chainId, publicBaseUrl, mcpResourceUrl, mcpPath, consoleOrigin, consoleHost },
+    {
+      chainId: 84532,
+      publicBaseUrl: "https://agent.example.com",
+      mcpResourceUrl: "https://agent.example.com/mcp",
+      mcpPath: "/mcp",
+      consoleOrigin: "https://console.example.com",
+      consoleHost: "console.example.com",
+    },
+  );
 });
 
 test("PUBLIC_BASE_URL 結尾斜線會被正規化；MCP_RESOURCE_URL 原樣保存", () => {

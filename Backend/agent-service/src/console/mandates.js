@@ -12,30 +12,14 @@
 "use strict";
 
 const express = require("express");
-const { sendError } = require("./approvals");
+const { ownerLimit, wrapJson: wrap } = require("./approvals");
 
 /**
  * @param {{ mandates: object, requireSession: Function, limiter?: { check: Function } }} deps
  */
 function createMandatesRouter({ mandates, requireSession, limiter }) {
   const router = express.Router();
-  const limit = (req, res, next) => {
-    if (!limiter) return next();
-    const r = limiter.check(`approvals:${req.console.ownerAddress}`);
-    if (r.allowed) return next();
-    res.set("Retry-After", String(r.retryAfterSeconds));
-    res.status(429).json({ error: "too_many_requests", error_description: "請求過於頻繁，請稍後再試" });
-  };
-  router.use(requireSession, limit);
-
-  const wrap = (fn) => async (req, res, next) => {
-    try {
-      const out = await fn(req, res);
-      if (out !== undefined) res.json(out);
-    } catch (e) {
-      sendError(res, e, next);
-    }
-  };
+  router.use(requireSession, ownerLimit(limiter));
 
   router.post(
     "/prepare",

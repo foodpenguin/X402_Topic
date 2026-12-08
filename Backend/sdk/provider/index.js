@@ -62,6 +62,19 @@ function readBody(req, limit) {
   });
 }
 
+/** 把讀出的內容交給處理函式（中介層掛在 body parser 之前）；JSON 內容解析失敗時拋錯，這時 req._body 不設定 */
+function attachBody(req, buf) {
+  req.rawBody = buf;
+  if (buf.length > 0 && String(req.headers["content-type"] || "").includes("json")) {
+    req.body = JSON.parse(buf.toString("utf8"));
+  } else if (req.body === undefined) {
+    req.body = buf.length > 0 ? buf : {};
+  }
+  req._body = true; // 之後的 body parser 不再讀取
+}
+
+/** 待結算的會話：沒送成回報的（SELF_SETTLE）或已回報、等 Gateway 送鏈的（REPORTED），且有金額大於 0 的證據 */
+const isPendingSettle = (s) => (s.status === "SELF_SETTLE" || s.status === "REPORTED") && !!s.evidence && BigInt(s.evidence.report.actualAmount) > 0n;
 
 /**
  * 執行下游處理函式並緩衝它的回應：處理函式寫出的標頭與內容先攔下，交給 finalize 處理（簽票根、向 facilitator 結算等），
@@ -273,16 +286,16 @@ function createProvider(o) {
     }
   }
 
-  /**
-   * 自行結算的在途交易紀錄（settle.js 的 pendingTx 介面），保存在同一個 store：行程重啟或另一個共用 store 的行程
-   * 都能接續同一筆交易（查收據、以同一個 nonce 提高手續費），不會在等待時另送一筆。每個付 gas 的帳戶一筆。
-   * 以版本號比較後寫入；store 沒有刪除，結案時寫入 cleared。
-   */
   /** 付 gas 帳戶的地址（測試注入的替身可能沒有 getAddress） */
   async function _addressOf(signer) {
     return signer && typeof signer.getAddress === "function" ? signer.getAddress() : null;
   }
 
+  /**
+   * 自行結算的在途交易紀錄（settle.js 的 pendingTx 介面），保存在同一個 store：行程重啟或另一個共用 store 的行程
+   * 都能接續同一筆交易（查收據、以同一個 nonce 提高手續費），不會在等待時另送一筆。每個付 gas 的帳戶一筆。
+   * 以版本號比較後寫入；store 沒有刪除，結案時寫入 cleared。
+   */
   function _pendingTxStore(gasAddress) {
     const id = ethers.id(`x402:self-settle-tx:${ctx.chainId}:${ctx.vault.toLowerCase()}:${gasAddress.toLowerCase()}`);
     let seen = 0;
@@ -409,17 +422,11 @@ function createProvider(o) {
     } catch (e) {
       return reject(req, res, e.status || 400, e.message, price);
     }
-    req.rawBody = body;
-    if (body.length > 0 && String(req.headers["content-type"] || "").includes("json")) {
-      try {
-        req.body = JSON.parse(body.toString("utf8"));
-      } catch {
-        return reject(req, res, 400, "malformed_json", price);
-      }
-    } else if (req.body === undefined) {
-      req.body = body.length > 0 ? body : {};
+    try {
+      attachBody(req, body);
+    } catch {
+      return reject(req, res, 400, "malformed_json", price);
     }
-    req._body = true;
     let v;
     try {
       v = await facilitator("verify", payment, requirement);
@@ -492,7 +499,7 @@ function createProvider(o) {
         let oc;
         try {
           oc = await checkOnChain(o.rpc, ctx.vault, v);
-        } catch (e) {
+        } catch {
           // 讀不到鏈上狀態時不接單：無法確認附署者是否有效
           return reject(req, res, 503, "chain_unavailable", price);
         }
@@ -501,7 +508,7 @@ function createProvider(o) {
           let ex;
           try {
             ex = await checkExit(o.rpc, exitManager, v.payer);
-          } catch (e) {
+          } catch {
             return reject(req, res, 503, "chain_unavailable", price);
           }
           if (!ex.ok) return reject(req, res, 402, ex.reason, price);
@@ -602,17 +609,11 @@ function createProvider(o) {
       } else if (o.requireE2ee) {
         return reject(req, res, 400, "e2ee_required", price);
       }
-      req.rawBody = plain;
-      if (plain.length > 0 && String(req.headers["content-type"] || "").includes("json")) {
-        try {
-          req.body = JSON.parse(plain.toString("utf8"));
-        } catch {
-          return reject(req, res, 400, "malformed_json", price);
-        }
-      } else if (req.body === undefined) {
-        req.body = plain.length > 0 ? plain : {};
+      try {
+        attachBody(req, plain);
+      } catch {
+        return reject(req, res, 400, "malformed_json", price);
       }
-      req._body = true; // 之後的 body parser 不再讀取
       req.x402 = { payer: s.payer, signer: s.signer || s.payer, delegated: !!s.delegated, macaroonId: id, seq: Number(seq), cumulativeAmount: cumulative, price, e2ee: !!responseKey };
 
       // ── 執行服務：緩衝回應，成功才計費並回簽票根 ──
@@ -855,15 +856,14 @@ function createProvider(o) {
     const out = { posted: 0, applied: 0, alreadySettled: 0, lapsed: 0, tx: null };
     const { grace } = await settleWindows();
     const t0 = now();
-    const pending = (s) => (s.status === "SELF_SETTLE" || s.status === "REPORTED") && !!s.evidence && BigInt(s.evidence.report.actualAmount) > 0n;
     const idle = (s) => !(s.settleAttemptAt && t0 - s.settleAttemptAt < settleRetry);
-    const due = (await sessions()).filter((s) => pending(s) && idle(s) && t0 >= Number(s.expiresAt) + grace + settleDelay);
+    const due = (await sessions()).filter((s) => isPendingSettle(s) && idle(s) && t0 >= Number(s.expiresAt) + grace + settleDelay);
     const mine = new Set();
     for (const s of due) {
       let claimed = false;
       await withLock(s.macaroonId, () =>
         _update(s.macaroonId, (cur) => {
-          claimed = pending(cur) && idle(cur);
+          claimed = isPendingSettle(cur) && idle(cur);
           if (claimed) cur.settleAttemptAt = t0;
         })
       );
@@ -919,9 +919,7 @@ function createProvider(o) {
    * 後者也要納入：Gateway 接受回報後若一直沒有送上鏈，供應商必須在結算期限前自己送，否則這筆收入就沒了。
    */
   async function pendingEvidence() {
-    return (await sessions())
-      .filter((s) => (s.status === "SELF_SETTLE" || s.status === "REPORTED") && s.evidence && BigInt(s.evidence.report.actualAmount) > 0n)
-      .map((s) => s.evidence);
+    return (await sessions()).filter(isPendingSettle).map((s) => s.evidence);
   }
 
   /**

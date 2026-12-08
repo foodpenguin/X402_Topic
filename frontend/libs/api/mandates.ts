@@ -69,13 +69,6 @@ function bytes32(rec: Rec, key: string, requestId: string | null): string {
   return (v as string).toLowerCase()
 }
 
-function optBytes32(rec: Rec, key: string, requestId: string | null): string | null {
-  const v = rec[key]
-  if (v === null || v === undefined) return null
-  if (typeof v !== 'string' || !BYTES32_RE.test(v)) check.invalid(key, requestId)
-  return (v as string).toLowerCase()
-}
-
 /** 時間與區塊：非負的安全整數；也接受十進位字串（欄位在 OpenAPI 的型別是字串或整數）；null 或沒有是 null */
 function optUnixField(rec: Rec, key: string, requestId: string | null): number | null {
   const v = rec[key]

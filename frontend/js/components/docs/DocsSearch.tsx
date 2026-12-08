@@ -23,7 +23,7 @@ type PageModule = { default: ComponentType }
  * 建立索引時為 true：各頁是在另一棵 React 樹裡畫成靜態 HTML，不在 Next 的路由裡，
  * 頁面裡的搜尋按鈕（用到 useRouter）此時不畫。
  */
-export const DocsIndexingContext = createContext(false)
+const DocsIndexingContext = createContext(false)
 
 /** 與文件目錄（DocsLayout 的 NAV）同一個順序 */
 const PAGES: { href: string; load: () => Promise<PageModule> }[] = [

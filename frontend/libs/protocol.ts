@@ -401,9 +401,6 @@ export function exitClaimPlan(args: {
 
 // ── 供應商（Registry）───────────────────────────────────────────────────────
 
-/** 解質押冷卻 7 天，且須晚於最後一筆鏈上結算的爭議窗口（§2）。 */
-export const UNSTAKE_COOLDOWN_SEC = 7 * 24 * 3600
-
 /** X25519 公鑰：選填，填寫時必須正好 32 bytes（Registry 的檢查）。 */
 export function parsePubKeyInput(text: string): { ok: true; value: Hex } | { ok: false; reason: string } {
   const value = text.trim()

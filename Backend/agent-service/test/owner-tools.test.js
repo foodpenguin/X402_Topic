@@ -411,14 +411,19 @@ test("owner_history：所有連線的請求與憑證，新的在前，標示來�
     assert.equal(e3.price_per_call, "50000");
     assert.equal(e3.transaction, null);
 
-    assert.equal(e2.kind, "exact");
-    assert.equal(e2.status, "DONE");
-    assert.equal(e2.amount, "2500");
-    assert.equal(e2.pay_to, env.providerAddress);
-    assert.equal(e2.host, "svc.example");
-    assert.equal(e2.transaction, tx);
-    assert.equal(e2.completed_at, new Date(t0 - 2500).toISOString());
-    assert.equal(e2.created_at, new Date(t0 - 3000).toISOString());
+    assert.deepEqual(
+      { kind: e2.kind, status: e2.status, amount: e2.amount, pay_to: e2.pay_to, host: e2.host, transaction: e2.transaction, completed_at: e2.completed_at, created_at: e2.created_at },
+      {
+        kind: "exact",
+        status: "DONE",
+        amount: "2500",
+        pay_to: env.providerAddress,
+        host: "svc.example",
+        transaction: tx,
+        completed_at: new Date(t0 - 2500).toISOString(),
+        created_at: new Date(t0 - 3000).toISOString(),
+      },
+    );
 
     assert.equal(e2cred.type, "credential");
     assert.equal(e2cred.request_id, null);

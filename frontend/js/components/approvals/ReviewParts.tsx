@@ -40,7 +40,7 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 }
 
 /** 請求本身的到期倒數（以取得檢視當下的伺服器剩餘秒數推算） */
-export function ExpiryCountdown({ view, nowSec }: { view: ApprovalView; nowSec: number }) {
+function ExpiryCountdown({ view, nowSec }: { view: ApprovalView; nowSec: number }) {
   const left = secondsRemaining(view, nowSec * 1000)
   const urgent = left > 0 && left <= 60
   return (
