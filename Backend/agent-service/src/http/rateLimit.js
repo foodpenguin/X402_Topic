@@ -52,8 +52,10 @@ function expandIpv6(addr) {
   if (m) a = `${m[1]}${((Number(m[2]) << 8) | Number(m[3])).toString(16)}:${((Number(m[4]) << 8) | Number(m[5])).toString(16)}`;
   const i = a.indexOf("::");
   const split = (x) => (x ? x.split(":") : []);
-  const groups = i < 0 ? split(a) : [...split(a.slice(0, i)), ...Array(8 - split(a.slice(0, i)).length - split(a.slice(i + 2)).length).fill("0"), ...split(a.slice(i + 2))];
-  return groups.map((g) => parseInt(g, 16));
+  if (i < 0) return split(a).map((g) => parseInt(g, 16));
+  const head = split(a.slice(0, i));
+  const tail = split(a.slice(i + 2));
+  return [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail].map((g) => parseInt(g, 16));
 }
 
 /**

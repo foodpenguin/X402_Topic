@@ -8,6 +8,63 @@
 
 ## 架構
 
+### 服務與連線
+
+下圖回答「這台主機上跑哪些服務、它們彼此連到哪裡、從外部進來的路在哪」。箭頭是連線方向；圖中省略 X402-Provider 與 X402-Driver 讀鏈的連線，以及各服務的日誌。
+
+```mermaid
+flowchart TB
+    EXT["外部網路（Cloudflare）"]
+    RPC["區塊鏈 RPC（外部）"]
+    subgraph HOST["Windows 主機"]
+        TUN["X402-Tunnel"]
+        FE["X402-Frontend（3000）"]
+        AGT["X402-Agent（4040）"]
+        API["X402-API（3001）"]
+        BG["Indexer 與 Workers"]
+        PRV["X402-Provider（4021）"]
+        DRV["X402-Driver"]
+        PG[("X402-Postgres（25432）")]
+        RD[("Memurai（26379）")]
+    end
+
+    EXT -->|"請求經 Cloudflare"| TUN
+    TUN -->|"前端主機名稱"| FE
+    TUN -->|"agent 主機名稱"| AGT
+    AGT -->|"GATEWAY_URL 讀取"| API
+    AGT -->|"x402_agent 資料庫"| PG
+    API -->|"Gateway 資料庫"| PG
+    BG -->|"Gateway 資料庫"| PG
+    API -->|"限流、餘額快照"| RD
+    BG -->|"餘額快照投影"| RD
+    PRV -->|"用量回報"| API
+    DRV -->|"測試流量"| API
+    DRV -->|"測試流量"| PRV
+    API & BG & AGT -->|"讀鏈"| RPC
+```
+
+- 括號內是 port。X402-Indexer 與 X402-Workers 是兩個服務，圖中合成一塊；它們和 X402-Driver 都不監聽 port。
+- X402-Tunnel 只對 Cloudflare 發起出站連線；哪個主機名稱轉到哪個本機 port 由 `%USERPROFILE%\.cloudflared\config.yml` 的 `ingress` 決定（不在 repo，本文件只記錄代理服務那一條，見「Cloudflare Tunnel」）。
+- X402-Workers 另外連 Circle 的證明服務，並對目標鏈與來源鏈送交易、查事件；X402-Indexer 讀鏈。這些外部連線都是出站。
+- X402-Postgres 是同一個 PostgreSQL 實例上的兩個 database：Gateway 的與 `x402_agent`（代理服務專用，見「代理服務」）。
+
+### Port
+
+| 服務 | Port | 說明 |
+|---|---|---|
+| `X402-Postgres` | 25432 | 只聽 127.0.0.1 |
+| `Memurai` | 26379 | 只聽 127.0.0.1 |
+| `X402-Agent` | 4040 | 只聽 127.0.0.1（程式固定，不可設定）；對外只經 Tunnel |
+| `X402-Frontend` | 3000 | |
+| `X402-API` | 3001 | 3001 是預設值，實際由 `Backend/.env` 的 `PORT` 決定 |
+| `X402-Provider` | 4021 | 示範供應商 |
+| `X402-Indexer`、`X402-Workers`、`X402-Driver`、`X402-Tunnel` | 無 | 不監聽，只有出站連線 |
+
+- 只在本機：Postgres、Memurai、X402-Agent。代理服務的跨主機連線只有出站，外部要連它只能經 Tunnel。
+- Gateway 的營運端點（`/v1/admin/...`）需要 `X-Admin-Api-Key` 標頭；金鑰設定在 `Backend/.env`，未設定時這些端點一律不可用。
+
+### 服務清單
+
 | 服務 | 內容 | 執行身分 | 位置 |
 |---|---|---|---|
 | `X402-Postgres` | PostgreSQL（免安裝版），只聽 `127.0.0.1:25432`，`fsync` 開啟，時區 UTC | NetworkService | `D:\x402-svc\pgsql`、資料 `D:\x402-svc\pgdata` |
@@ -40,6 +97,7 @@
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\install.ps1"
    ```
+   重跑安全：已存在的服務只更新設定。加 `-SkipAccount` 會略過執行身分的設定（不跳出密碼視窗）；加 `-Only <服務>` 只處理指定的服務。
 3. 演練搬移（不需要系統管理員；舊的 soak 照常運作）：
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.ps1" -DryRun
@@ -100,7 +158,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.p
 
 | 檔案（`ops/windows/`） | 用途 | 需要系統管理員 |
 |---|---|---|
-| `setup-agent-db.ps1` | 建立資料庫與帳號、產生 `agent-db.env`、複製設定範本；`-Domain` 先填掉範本裡的 `<網域>`；`-NewMasterKey [-MasterKeyFormat hex\|base64]` 產生主金鑰檔；`-DryRun` | 否 |
+| `setup-agent-db.ps1` | 建立資料庫與帳號、產生 `agent-db.env`、複製設定範本；`-Domain` 先填掉範本裡的 `<網域>`；`-NewMasterKey [-MasterKeyFormat hex\|base64]`（預設 hex）產生主金鑰檔；`-DryRun` | 否 |
 | `install.ps1 -Only X402-Agent` | 註冊（或更新設定）X402-Agent，不碰其他服務 | 是 |
 | `update-agent.ps1` | 停止 → 備份 → `prisma migrate deploy` → 啟動 → 健康檢查；`-DryRun`、`-SkipBackup`、`-NoStart` | 是（`-DryRun` 不用） |
 | `backup-agent.ps1` | `pg_dump` 備份；`-Restore <dump> -Yes` 還原 | 否（還原前服務要先停止） |
@@ -109,7 +167,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.p
 
 ### 為什麼 migration 不在服務啟動前自動執行
 
-服務失敗時 WinSW 會在 10／30／60 秒後自動重啟。若每次啟動前都跑 `prisma migrate deploy`，schema 變更會在重啟循環裡反覆執行，沒有機會先備份，也無法在出錯時停手；舊版程式也可能在已升級的 schema 上運作。所以 migration 是獨立的一步：`update-agent.ps1` 先停服務、先備份，migration 成功才啟動。另一個結果是：設定或資料庫有問題時服務會失敗重啟，這時 `services.ps1 start`／`restart` 會先檢查設定（缺檔、`<…>` 佔位符沒填、`MASTER_KEY_FILE`／`VAPID_KEY_FILE` 指向的檔案不存在），不讓它進入重啟循環。
+服務失敗時 WinSW 會在 10／30／60 秒後自動重啟。若每次啟動前都跑 `prisma migrate deploy`，schema 變更會在重啟循環裡反覆執行，沒有機會先備份，也無法在出錯時停手；舊版程式也可能在已升級的 schema 上運作。所以 migration 是獨立的一步：`update-agent.ps1` 先停服務、先備份，migration 成功才啟動。另一個結果是：設定或資料庫有問題時服務會失敗重啟，這時 `services.ps1 start`／`restart` 會先檢查設定（缺檔、必填變數沒設定、`<…>` 佔位符沒填、`MASTER_KEY_FILE`／`VAPID_KEY_FILE` 指向的檔案不存在），不讓它進入重啟循環。
 
 ### 安裝與首次啟動
 
@@ -122,7 +180,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\migrate.p
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\ops\windows\setup-agent-db.ps1" -Domain <你的網域>
    ```
-3. 編輯 `D:\x402-svc\secrets\agent.env`，把 `<…>` 佔位符填完（`CONSOLE_ORIGIN`、`CONSOLE_AUTHORIZE_URL` 依前端的網域與授權頁路徑）。`main()` 另外一律要求下列變數（範本只以註解預留其中幾項，需要自己取消註解或補上；`VAULT_ADDRESS`、`REGISTRY_ADDRESS` 不在範本裡，取自 `foundry/deployments/84532.json`）：`MASTER_KEY_FILE`、`GATEWAY_URL`（含 `/v1`，例如 `http://127.0.0.1:3001/v1`）、`RPC_URL`、`VAULT_ADDRESS`、`REGISTRY_ADDRESS`。啟用 Web Push 另需 `VAPID_KEY_FILE` 與 `VAPID_SUBJECT`。每個變數的說明、預設值與範圍見代理服務 README 的設定表。
+3. 編輯 `D:\x402-svc\secrets\agent.env`，把 `<…>` 佔位符填完（`CONSOLE_ORIGIN`、`CONSOLE_AUTHORIZE_URL` 依前端的網域與授權頁路徑）。範本的「必填」區已列出 `main()` 一律要求的變數：`PUBLIC_BASE_URL`、`CONSOLE_ORIGIN`、`CONSOLE_AUTHORIZE_URL`、`MASTER_KEY_FILE`（範本填的是 `D:\x402-svc\secrets\agent-master.key`）、`GATEWAY_URL`（含 `/v1`，範本是 `http://127.0.0.1:3001/v1`）、`RPC_URL`、`VAULT_ADDRESS`、`REGISTRY_ADDRESS`（後兩者取自 `foundry/deployments/84532.json` 的 `contracts.vault`、`contracts.registry`）。啟用 Web Push 另需取消範本裡 `VAPID_KEY_FILE` 與 `VAPID_SUBJECT` 的註解並填值。每個變數的說明、預設值與範圍見代理服務 README 的設定表。
 4. 主金鑰與 VAPID 金鑰：主金鑰可以用 `setup-agent-db.ps1 -NewMasterKey [-MasterKeyFormat hex|base64]` 產生（32 位元組隨機值，**絕不覆蓋既有的檔案**）。VAPID 金鑰由 `Backend/agent-service` 的 `node scripts/gen-vapid.js <輸出檔>` 產生（建議路徑 `D:\x402-svc\secrets\agent-vapid.key`）；之後重跑 `setup-agent-db.ps1` 會補上 ACL。**產生後馬上依「備份」一節把它們另存**。
 5. 註冊服務（系統管理員；會跳出視窗要你的 Windows 密碼，只套用到 X402-Agent）：
    ```powershell

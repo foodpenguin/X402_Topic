@@ -4,14 +4,16 @@ import { t } from '@/libs/i18n'
 /**
  * 資料同步狀態。資料來自 `GET /meta` 的 indexer 欄位。
  *
- * 顯示的進度各有不同來源，不可混為一談：
- *   safe 區塊      鏈上已達 safe finality 的高度（RPC 不可用時未知）
- *   已套用區塊    Indexer 連續、完整套用到帳本的最高區塊（appliedBlock；不是已掃描的 scannedBlock）
- *   Indexer 回報時間  Gateway 端產生這份同步狀態的時間
- *   畫面取得時間  瀏覽器最近一次成功取得 meta 的時間
  * 只有 Gateway 回報 synced 才顯示「已同步」；其餘狀態都會提示數值可能過期或不完整。
- * 資料來源旁另揭露：合約位址是否已在建置時釘選，以及 Gateway 回報的治理是否有 timelock（`meta.timelock`）。
+ * 預設只顯示「狀態 · 時間」一行（時間不是今天時會帶日期）；展開「詳細資訊」才看到網路與 Vault、合約位址是否內建核對、
+ * Gateway 回報的治理是否有 timelock（`meta.timelock`，連到風險說明）、落後區塊數（只在落後時），
+ * 以及區塊進度。區塊進度各有不同來源，分開標示、不可混用：
+ *   已套用  Indexer 連續、完整套用到帳本的最高區塊（indexer.appliedBlock），帳本數字反映到這裡為止
+ *   已掃描  已從鏈上取回事件的最高區塊（indexer.scannedBlock），可能領先已套用
+ *   safe    鏈上已達 safe finality 的高度（indexer.safeBlock；RPC 不可用時未知）
+ * chainId 對一般使用者沒有可做的事，不顯示。
  */
+import Link from 'next/link'
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { envText, syncText } from '@/lang/app'
 import { describeApiError } from '@/libs/api/errors'
@@ -20,15 +22,25 @@ import { chainDisplayName } from '@/libs/chains'
 import { dateFromIso, formatBlock, formatCount, formatTime, shortAddress } from '@/libs/format'
 import type { EnvironmentResult } from '@/libs/hooks/useEnvironment'
 
+/** 一行狀態用的時間：今天只顯示「時:分」，其餘加上「月/日」（例如 12/06 19:24）。 */
+function clockLabel(date: Date | null): string | null {
+  const time = formatTime(date)?.slice(0, 5)
+  if (!date || !time) return null
+  const now = new Date()
+  if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) return time
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${month}/${day} ${time}`
+}
+
 function statusLabel(meta: Meta): { text: string; dot: string; detail: string | null } {
   const indexer = meta.indexer
   switch (indexer.status) {
     case 'synced':
       return { text: syncText.synced, dot: 'bg-emerald-500', detail: null }
     case 'lagging': {
-      const blocks = formatCount(indexer.lagBlocks)
       return {
-        text: blocks ? syncText.lagging(blocks) : syncText.laggingUnknown,
+        text: syncText.laggingShort,
         dot: 'bg-amber-500',
         detail: null,
       }
@@ -61,15 +73,21 @@ export default function SyncStatus({ result }: { result: EnvironmentResult }) {
   const indexer = meta.indexer
   const label = statusLabel(meta)
   const fetchedAt = metaUpdatedAt > 0 ? formatTime(new Date(metaUpdatedAt)) : null
-  const reportedAt = formatTime(dateFromIso(indexer.updatedAt))
-  const applied = formatBlock(indexer.appliedBlock)
-  const safe = formatBlock(indexer.safeBlock)
+  const reportedDate = dateFromIso(indexer.updatedAt)
 
+  // 預設只顯示一行：狀態與時間（時分，不含秒）
+  const shown = metaStale ? syncText.lastKnown(label.text) : label.text
+  const clock = clockLabel(reportedDate ?? (metaUpdatedAt > 0 ? new Date(metaUpdatedAt) : null))
+  const summary = clock ? syncText.summaryTime(shown, clock) : shown
+  const lagBlocks = indexer.status === 'lagging' ? formatCount(indexer.lagBlocks) : null
+  // 區塊進度：已套用、已掃描、safe 各自標示；沒有數值的項目不列（已套用除外，未知也要說明）
+  const applied = formatBlock(indexer.appliedBlock)
+  const scanned = formatBlock(indexer.scannedBlock)
+  const safe = formatBlock(indexer.safeBlock)
   const progress = [
-    applied ? syncText.applied(applied) : syncText.appliedUnknown,
-    safe ? syncText.safe(safe) : syncText.safeUnknown,
-    reportedAt ? syncText.gatewayUpdated(reportedAt) : null,
-    fetchedAt ? syncText.fetchedAt(fetchedAt) : null,
+    applied ? t("已套用到帳本：區塊 {0}", applied) : t("已套用到帳本：Gateway 尚未回報"),
+    scanned ? t("已掃描：區塊 {0}", scanned) : null,
+    safe ? t("鏈上已確認：區塊 {0}", safe) : null,
   ].filter((part): part is string => part !== null)
 
   return (
@@ -86,24 +104,30 @@ export default function SyncStatus({ result }: { result: EnvironmentResult }) {
           <p>{syncText.metaStale(metaError ? describeApiError(metaError) : envText.unavailableTitle, fetchedAt ?? '—')}</p>
         </Notice>
       )}
-      <div className="text-xs text-text-muted space-y-1">
-        <p>
-          {syncText.source(
-            chainDisplayName(meta.chainId),
-            meta.chainId,
-            shortAddress(meta.deployment.contracts.vault) ?? '—'
-          )}
-          {environment.pinned ? ` · ${syncText.pinned}` : ''}
-          {meta.timelock === false ? ` · ${syncText.noTimelock}` : meta.timelock === true ? ` · ${syncText.timelock}` : ''}
+      <div className="text-xs text-text-muted">
+        <p className="inline-flex items-center gap-1.5 font-medium text-text-secondary">
+          <span className={`w-1.5 h-1.5 rounded-full ${metaStale ? 'bg-gray-400' : label.dot}`} aria-hidden />
+          {summary}
         </p>
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="inline-flex items-center gap-1.5 font-medium text-text-secondary">
-            <span className={`w-1.5 h-1.5 rounded-full ${metaStale ? 'bg-gray-400' : label.dot}`} aria-hidden />
-            {metaStale ? syncText.lastKnown(label.text) : label.text}
-          </span>
-          <span>{progress.join(' · ')}</span>
-        </p>
-        {label.detail && <p>{label.detail}</p>}
+        {label.detail && <p className="mt-1">{label.detail}</p>}
+        <details className="mt-1">
+          <summary className="cursor-pointer select-none underline underline-offset-2">{syncText.detailsLabel}</summary>
+          <div className="mt-2 space-y-1.5">
+            <p>{syncText.source(chainDisplayName(meta.chainId), shortAddress(meta.deployment.contracts.vault) ?? '—')}</p>
+            <p>{environment.pinned ? syncText.pinned : envText.unpinnedDisclosure}</p>
+            {(meta.timelock === false || meta.timelock === true) && (
+              <p>
+                {syncText.governanceLabel}{t("：")}
+                {meta.timelock === false ? syncText.noTimelock : syncText.timelock}{' '}
+                <Link href="/docs/risks" className="underline underline-offset-2 hover:text-ink">
+                  {syncText.governanceLink}
+                </Link>
+              </p>
+            )}
+            <p>{progress.join(' · ')}</p>
+            {indexer.status === 'lagging' && <p>{lagBlocks ? syncText.lagging(lagBlocks) : syncText.laggingUnknown}</p>}
+          </div>
+        </details>
       </div>
     </div>
   )

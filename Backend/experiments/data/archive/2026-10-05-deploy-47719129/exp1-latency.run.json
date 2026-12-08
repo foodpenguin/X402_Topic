@@ -1,0 +1,22 @@
+{
+  "recordedAt": "2026-10-05T13:39:40.822Z",
+  "node": "v22.12.0",
+  "platform": "win32 10.0.26200",
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900H",
+  "cores": 20,
+  "memoryGb": 16,
+  "n": 200,
+  "nFirst": 40,
+  "nChain": 40,
+  "delaysMs": [
+    0,
+    20,
+    80
+  ],
+  "blockTimesS": [
+    2,
+    12
+  ],
+  "priceMicroUsdc": "1000",
+  "environment": "local anvil + PostgreSQL + Redis (docker), single machine"
+}

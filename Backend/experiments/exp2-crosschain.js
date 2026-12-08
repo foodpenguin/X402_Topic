@@ -18,6 +18,7 @@
 //   node experiments/exp2-crosschain.js --mode solver-2conf [--n 10] [--amount 200000]
 // 每種路徑各執行一次（solver-1conf 需要不同的確認數設定，由本腳本在啟動 Gateway 前覆寫）。
 // 結果寫入 experiments/data/exp2-crosschain.csv（同一種路徑重跑會取代舊的列）。
+// 以 --source 指定 Ethereum Sepolia 以外的來源鏈時，寫入 exp2-crosschain-<chainId>.csv。
 
 "use strict";
 
@@ -34,26 +35,29 @@ const COLUMNS = ["mode", "i", "amount", "source_tx", "source_block", "source_ts"
 
 async function main() {
   if (!MODES.includes(MODE)) throw new Error(`--mode must be one of ${MODES.join(", ")}`);
-  const { setup, teardown, log } = require("../test/testnet/env");
-  const env = await setup({ env: { CROSSCHAIN_SOURCE_CONFIRMATIONS: MODE === "solver-1conf" ? "1" : "2" } });
+  const { setup, teardown, log, evidenceName, requestedSource } = require("../test/testnet/env");
+  // 多來源鏈設定（CROSSCHAIN_SOURCES）下，確認數是各來源鏈自己的變數；未指定 --source 時為 Ethereum Sepolia
+  const srcChainId = require("../scripts/testnet/lib").CHAINS[requestedSource() || "ethereumSepolia"].chainId;
+  const env = await setup({ env: { [`CROSSCHAIN_SOURCE_${srcChainId}_CONFIRMATIONS`]: MODE === "solver-1conf" ? "1" : "2" } });
   const rows = [];
   let stop = false;
   try {
     const xc = env.xc;
     const cctp = require("../src/crosschain/cctp");
     const x = xc.config;
+    // 本次使用的來源鏈是 xc.source（--source 指定；省略時為第一條），不是 x.source（固定為第一條）
     const user = env.address("user");
     const w = xc.srcWallet("user");
-    const usdc = new ethers.Contract(x.source.usdc, ["function allowance(address,address) view returns (uint256)", "function approve(address,uint256) returns (bool)"], w);
-    const messenger = new ethers.Contract(x.source.tokenMessenger, cctp.TOKEN_MESSENGER_ABI, w);
+    const usdc = new ethers.Contract(xc.source.usdc, ["function allowance(address,address) view returns (uint256)", "function approve(address,uint256) returns (bool)"], w);
+    const messenger = new ethers.Contract(xc.source.tokenMessenger, cctp.TOKEN_MESSENGER_ABI, w);
     const solver32 = cctp.toBytes32(x.solver);
-    if ((await usdc.allowance(user, x.source.tokenMessenger)) < AMOUNT * BigInt(N)) await env.dependent(() => usdc.approve(x.source.tokenMessenger, ethers.MaxUint256));
+    if ((await usdc.allowance(user, xc.source.tokenMessenger)) < AMOUNT * BigInt(N)) await env.dependent(() => usdc.approve(xc.source.tokenMessenger, ethers.MaxUint256));
 
     const fast = MODE === "cctp-fast";
     const useBot = MODE.startsWith("solver");
     let maxFee = 0n;
     if (fast) {
-      const q = await env.api("GET", `/crosschain/quote?amount=${AMOUNT}&mode=fast`);
+      const q = await env.api("GET", `/crosschain/quote?amount=${AMOUNT}&mode=fast&sourceChainId=${xc.source.chainId}`);
       if (q.status !== 200) throw new Error("quote failed: " + JSON.stringify(q.body));
       maxFee = BigInt(q.body.maxFee);
     }
@@ -78,11 +82,11 @@ async function main() {
     for (let i = 0; i < N; i++) {
       const salt = ethers.hexlify(ethers.randomBytes(32));
       const receipt = await env.dependent(async () =>
-        messenger.depositForBurnWithHook(AMOUNT, x.localDomain, solver32, x.source.usdc, solver32, maxFee, fast ? x.fastFinalityThreshold : x.standardFinalityThreshold, cctp.encodeHook(user, salt))
+        messenger.depositForBurnWithHook(AMOUNT, x.localDomain, solver32, xc.source.usdc, solver32, maxFee, fast ? x.fastFinalityThreshold : x.standardFinalityThreshold, cctp.encodeHook(user, salt))
       );
       const block = await xc.sourceProvider.getBlock(receipt.blockNumber);
       const txHash = receipt.hash.toLowerCase();
-      await env.api("POST", "/crosschain/deposits", { sourceChainId: x.source.chainId, txHash });
+      await env.api("POST", "/crosschain/deposits", { sourceChainId: xc.source.chainId, txHash });
       rows.push({ mode: MODE, i, amount: AMOUNT.toString(), source_tx: txHash, source_block: receipt.blockNumber, source_ts: block.timestamp });
       log(`burn ${i + 1}/${N}`, { tx: txHash, block: receipt.blockNumber });
     }
@@ -137,19 +141,21 @@ async function main() {
 
     // 寫入（取代同一種路徑的舊資料）
     fs.mkdirSync(DATA, { recursive: true });
-    const file = path.join(DATA, "exp2-crosschain.csv");
+    // 預設來源鏈（Ethereum Sepolia）寫入 exp2-crosschain.csv；其他來源鏈（--source）的檔名加上 chainId，不取代預設來源鏈的資料
+    const base = evidenceName("exp2-crosschain", env);
+    const file = path.join(DATA, `${base}.csv`);
     let kept = [];
     if (fs.existsSync(file)) kept = fs.readFileSync(file, "utf8").trim().split("\n").slice(1).filter((l) => l && !l.startsWith(MODE + ","));
     const lines = rows.map((r) => COLUMNS.map((c) => (r[c] === undefined || r[c] === null ? "" : String(r[c]))).join(","));
     fs.writeFileSync(file, [COLUMNS.join(","), ...kept, ...lines].join("\n") + "\n");
-    saveRunInfo(`exp2-crosschain.${MODE}`, {
+    saveRunInfo(`${base}.${MODE}`, {
       mode: MODE,
       n: N,
       amount: AMOUNT.toString(),
-      sourceChainId: x.source.chainId,
+      sourceChainId: xc.source.chainId,
       destinationChainId: 84532,
       solver: x.solver,
-      confirmations: x.source.confirmations,
+      confirmations: xc.source.confirmations,
       completed: rows.filter((r) => r.vault_credit_s !== undefined).length,
     });
     const done = rows.filter((r) => r.vault_credit_s !== undefined).map((r) => r.vault_credit_s).sort((a, b) => a - b);

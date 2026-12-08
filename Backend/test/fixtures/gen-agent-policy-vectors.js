@@ -12,7 +12,6 @@
 const fs = require("fs");
 const path = require("path");
 const { ethers } = require("ethers");
-const t = require("../../sdk/common/types");
 const policy = require("../../sdk/common/agentPolicy");
 const { jcs } = require("../../sdk/common/jcs");
 

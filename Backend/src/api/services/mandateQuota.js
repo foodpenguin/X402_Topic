@@ -94,4 +94,4 @@ async function loadOpen(client, mandateHash, opts = {}) {
   return m.get(mandateHash) || { open: 0n, openZeroReport: 0n };
 }
 
-module.exports = { toBig, computeQuota, canIssue, zeroReportExceeds, loadOpen, loadOpenMany, OPEN_WHERE };
+module.exports = { toBig, computeQuota, canIssue, zeroReportExceeds, loadOpen, loadOpenMany };

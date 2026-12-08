@@ -89,4 +89,4 @@ function createNoopNotifier() {
   return { notifyPending: async () => ({ attempted: 0, delivered: 0, removed: 0, failed: 0 }) };
 }
 
-module.exports = { createNotifier, createNoopNotifier, DEFAULT_MAX_REJECTED_FAILURES };
+module.exports = { createNotifier, createNoopNotifier };

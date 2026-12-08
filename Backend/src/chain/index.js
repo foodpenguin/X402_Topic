@@ -137,6 +137,7 @@ function _contract(name, address, abi, runner) {
   return _contracts[name];
 }
 
+const getRegistry = (runner) => _contract("registry", config.chain.contracts.registry, abis.REGISTRY_ABI, runner);
 const getVault = (runner) => _contract("vault", config.chain.contracts.vault, abis.VAULT_ABI, runner);
 const getDispute = (runner) => _contract("dispute", config.chain.contracts.dispute, abis.DISPUTE_ABI, runner);
 const getExitManager = (runner) =>
@@ -179,6 +180,13 @@ function getVaultBalance(account, blockTag) {
   const vault = getVault();
   if (!vault) return Promise.resolve(null);
   return _read("getUserBalance", () => vault.getUserBalance(account, blockTag !== undefined ? { blockTag } : {}));
+}
+
+/** 供應商是否已在 Registry 註冊（鏈上目前狀態）：true／false／null（未知） */
+function isProviderRegistered(address) {
+  const registry = getRegistry();
+  if (!registry) return Promise.resolve(null);
+  return _read("isRegistered", () => registry.isRegistered(address));
 }
 
 /** Vault 可動用餘額（已扣爭議保留）；未知時為 null */
@@ -381,14 +389,15 @@ module.exports = {
   markScanFailure,
   getEndpoints,
   checkEndpointChainIds,
-  endpointLabel,
   resetProvider,
   getVault,
+  getRegistry,
   getDispute,
   getExitManager,
   getUsdc,
   getVaultBalance,
   getAvailableBalance,
+  isProviderRegistered,
   isNonceUsed,
   getSettlement,
   getCompensated,

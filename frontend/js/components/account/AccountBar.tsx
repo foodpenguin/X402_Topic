@@ -15,7 +15,8 @@ import { isAddressLike } from '@/libs/format'
 import type { ViewedAccount } from '@/libs/hooks/useViewedAccount'
 
 /**
- * walletNotice=false：頁面本身有需要簽名的操作，連線提示由操作區（ActionGate）顯示，這裡不重複。
+ * 沒連線時，頁面頂端的橫幅（WalletNotice）是唯一的連接錢包入口；操作區的 ActionGate 只說明原因。
+ * walletNotice=false：頁面已經在別處放了這個橫幅時使用，這裡不重複。
  */
 export default function AccountBar({ account, walletNotice = true }: { account: ViewedAccount; walletNotice?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -78,7 +79,7 @@ export default function AccountBar({ account, walletNotice = true }: { account: 
               </div>
             </form>
           ) : (
-            <button type="button" className="btn-ghost btn-sm !px-0 hover:!bg-transparent" onClick={() => setOpen(true)}>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setOpen(true)}>
               <Search size={14} aria-hidden />
               {t("唯讀檢視其他地址")}</button>
           )}

@@ -39,14 +39,14 @@ Vault 的 `onlyRole` 以 `_authorizedContracts[role]` 單一地址判斷，由 o
 
 | 權限者 | 可做的事 |
 |---|---|
-| 任何人 | `Vault.postSettlement`（逐筆結算；每筆仍須使用者、Gateway 附署與供應商簽名）、`Vault.depositFor`、`*WithdrawFor`（須帳戶本人的 `WithdrawRequest` 簽名，每份同意只能用一次）、`revokeMandateFor`、`Dispute.autoResolve`／`resolveByTimeout`／`slashEquivocation`／`claimEquivocationCompensation`、`ExitManager.challenge`／`releaseChallenges`、`Solver.settle` |
-| 帳戶本人 | `deposit`、`providerWithdraw`／`userWithdraw`（須 Gateway 出金簽署者的 `WithdrawProof`）、`registerMandate`／`revokeMandate`、`Dispute.openDispute`、`ExitManager.requestExit`／`cancelExit`／`finalizeExit` |
+| 任何人 | `Vault.postSettlement`（逐筆結算；每筆仍須使用者、Gateway 附署與供應商簽名）、`Vault.depositFor`、`*WithdrawFor`（須帳戶本人的 `WithdrawRequest` 簽名，每份同意只能用一次）、`registerMandate`（須擁有者簽委託與委派金鑰簽 `DelegateAcceptance`；沒有 msg.sender 限制）、`revokeMandateFor`、`Dispute.autoResolve`／`resolveByTimeout`／`slashEquivocation`／`claimEquivocationCompensation`、`ExitManager.challenge`／`releaseChallenges`、`Solver.settle` |
+| 帳戶本人 | `deposit`、`providerWithdraw`／`userWithdraw`（須 Gateway 出金簽署者的 `WithdrawProof`）、`revokeMandate`、`Registry.registerProvider`／`updateProvider`／`initiateUnstake`／`completeUnstake`、`Dispute.openDispute`（結算的使用者）／`submitEvidence`（爭議雙方）、`ExitManager.requestExit`／`cancelExit`／`finalizeExit`／`finalizeExitWithRelease` |
 | Vault owner | `pause`／`unpause`（只擋 `deposit`、出金與 `registerMandate`，不擋逐筆結算、`depositFor`、Exit、撤銷委託）、`setAuthorizedContract`、`setWithdrawSigner`、`setAttestationSigner`／`revokeAttestationSigner`、`setSettlementFeeBps`、`setDailyWithdrawLimit`、`withdrawTreasury`、UUPS 升級 |
 | Registry owner | `setMaxSlashPercentage`、`setMinStake`、`setDisputeContract`、`setVault`、UUPS 升級 |
 | Dispute owner | `resolveDispute`（仲裁）、`setEvidencePeriod`、UUPS 升級 |
 | ExitManager owner | `setChallengePeriod`、UUPS 升級 |
 | Solver owner | `addSolver`／`removeSolver`、`setSourceDomain`、`setFees`、`sweepUnaccounted`（只取走帳外餘額）、UUPS 升級 |
-| 白名單 Solver | `depositLiquidity`、`withdrawLiquidity`、`fulfillIntent`（墊付） |
+| 白名單 Solver | `depositLiquidity`、`fulfillIntent`（墊付）；`withdrawLiquidity` 只看自己的流動性餘額，移出白名單後仍可提領 |
 | Dispute 合約（Registry 視角） | `Registry.slash`、`Registry.compensate`（`onlyDispute`） |
 
 ## 2. 關鍵常數與參數
@@ -97,7 +97,7 @@ Exit 窗口為 `MAX_MACAROON_TTL + challengePeriod`（`ExitManager._exitWindow`�
 |---|---|---|
 | Registry | Vault | `depositFor`（質押補償給使用者）、`depositToTreasury`（罰沒款）、`getLastSettledAt` |
 | Registry | Dispute | `completeUnstake` 檢查進行中爭議與延後的雙簽補償、`getDisputeWindow` |
-| Dispute | Vault | `getSettlement`、`reserveDisputeBond`／`releaseDisputeBond`、`reserveDisputeAmount`／`releaseDisputeAmount`、`executeDisputeRefund` |
+| Dispute | Vault | `getSettlement`、`getReservedAmount`、`getUserBalance`、`getLastSettledAt`、`reserveDisputeBond`／`releaseDisputeBond`、`reserveDisputeAmount`／`releaseDisputeAmount`、`executeDisputeRefund` |
 | Dispute | Registry | `slash`、`compensate`、`getProvider`、`isRegistered`、`getMaxSlashPercentage` |
 | ExitManager | Vault | `getAvailableBalance`、`executeExit`、`isSettled`、`isValidAttestationSigner`、`delegatedChallengeView`、`mandateReleasable`、讀取時間窗常數 |
 | Solver | Vault | `depositFor`、`depositToTreasury` |
@@ -132,7 +132,7 @@ Vault 不主動呼叫其他協議合約，只與 USDC 互動。Registry 的質�
 | DeployDepositRouter | `VAULT` | `SWAP_ROUTER`、`WETH`（須同時設或同時省略）、`QUOTER` |
 | DeploySourceRouter | `USDC`、`TOKEN_MESSENGER`、`DESTINATION_DOMAIN`、`DESTINATION_SOLVER` | `SWAP_ROUTER`、`WETH`、`QUOTER` |
 
-`Deploy` 的預設值只在 chainId 31337、84532、11155111 使用；其他 chainId（例如主網）的 `OWNER` 與每個參數都必須明確設定，否則部署失敗。`USDC_ADDRESS` 省略時只允許在 31337 部署 MockUSDC，且 USDC 必須為 6 位小數。公開測試網的實際參數由後端腳本 `Backend/scripts/testnet/deploy.js`、`deploy-solver.js`、`deploy-routers.js` 決定並呼叫 forge（會送出鏈上交易，這些腳本內的鏈與金鑰處理見後端文件）；不要直接對公開鏈手動廣播，後端腳本會在廣播後以收據校正 `deployBlock` 並處理失敗殘留的 manifest（見 `DeployRouters.s.sol` 檔頭說明）。
+`Deploy` 的預設值只在 chainId 31337、84532、11155111 使用；其他 chainId（例如主網）的 `OWNER` 與每個參數都必須明確設定，否則部署失敗。`USDC_ADDRESS` 省略時只允許在 31337 部署 MockUSDC，且 USDC 必須為 6 位小數。公開測試網的實際參數（預設 `minStake` 10 USDC、`evidencePeriod` 1 天、`challengePeriod` 12 小時、`settlementFeeBps` 0，Solver 費率 10／20 bps）由後端腳本 `Backend/scripts/testnet/deploy.js`、`deploy-solver.js`、`deploy-routers.js` 決定並呼叫 forge（會送出鏈上交易，這些腳本內的鏈與金鑰處理見後端文件）；不要直接對公開鏈手動廣播，後端腳本會在廣播後以收據校正 `deployBlock` 並處理失敗殘留的 manifest（見 `DeployRouters.s.sol` 檔頭說明）。
 
 ### manifest 格式
 
@@ -142,16 +142,16 @@ Vault 不主動呼叫其他協議合約，只與 USDC 互動。Registry 的質�
 |---|---|---|
 | `<chainId>.json` | Deploy | `protocolVersion`、`chainId`、`deployBlock`、`deployer`、`usdcDecimals`、`abiVersion`；`contracts`（各代理與 `*Implementation` 位址、`usdc`）；`params`（`minStake`、`maxSlashBps`、`evidencePeriod`、`challengePeriod`、`settlementFeeBps` 與各時間常數）；`roles`（`owner`、兩個簽署者、四個角色的目前持有者） |
 | `<chainId>.crosschain.json` | DeploySolver | `contracts`（`solver`、`solverImplementation`、`vault`、`usdc`、`messageTransmitter`、`tokenMessenger`）、`source`（domain 與來源 TokenMessenger）、`params`（費率與上限）、`localDomain`、`mockCctp`、`solvers`、`owner`、`deployBlock` |
-| `<chainId>.deposit-router.json` | DeployDepositRouter | `depositRouter`、`vault`、`usdc`、`swapRouter`、`weth`、`quoter`、`testToken`、`mockDex`、`deployBlock` |
-| `<chainId>.source-router.json` | DeploySourceRouter | `sourceRouter`、`tokenMessenger`、`destinationDomain`、`destinationSolver`、`usdc`、DEX 欄位、`deployBlock` |
+| `<chainId>.deposit-router.json` | DeployDepositRouter | `chainId`、`depositRouter`、`vault`、`usdc`、`swapRouter`、`weth`、`quoter`、`testToken`、`mockDex`、`deployBlock` |
+| `<chainId>.source-router.json` | DeploySourceRouter | `chainId`、`sourceRouter`、`tokenMessenger`、`destinationDomain`、`destinationSolver`、`usdc`、DEX 欄位、`deployBlock` |
 | `<chainId>.cctp-source.json` | DeployMockCctpSource | 本機測試用的模擬 CCTP 來源鏈 |
 | `archive/` | 後端部署腳本 | 重新部署前搬入的舊 manifest（檔名帶部署區塊） |
 
-manifest 的參數與角色寫入的是腳本讀回的鏈上值，不是輸入值。31337、31338、31339 的 manifest 為本機測試產物，已列入 `.gitignore`。`84532.crosschain.json` 另有 `sources[]`（多條來源鏈的 `chainId`、`domain`、`tokenMessenger`），這個欄位不是 `DeploySolver.s.sol` 寫出的，而是 `Backend/scripts/testnet/deploy-solver.js` 登記額外來源鏈時補上。`broadcast/` 保存各次 `forge script` 的廣播紀錄（本機鏈與 dry-run 除外）。
+manifest 的參數與角色寫入的是腳本讀回的鏈上值，不是輸入值。31337、31338、31339 的 manifest 為本機測試產物，已列入 `.gitignore`。`84532.crosschain.json` 另有 `sources[]`（多條來源鏈的 `chainId`、`domain`、`tokenMessenger`），這個欄位不是 `DeploySolver.s.sol` 寫出的，而是 `Backend/scripts/testnet/deploy-solver.js` 登記額外來源鏈時補上。公開測試網的兩種 router manifest 另有 `deployTxHash`，同樣由後端部署腳本在確認收據後補上，連同改寫的 `deployBlock`。`broadcast/` 保存各次 `forge script` 的廣播紀錄（本機鏈與 dry-run 除外）。
 
 ### 目前測試網（Base Sepolia，chainId 84532）
 
-位址與區塊以 `deployments/84532*.json` 為準，下表僅為快照；重新部署後以 manifest 為準。
+位址與區塊以 `deployments/84532*.json` 為準，下表僅為快照；重新部署後以 manifest 為準。前幾次部署的 manifest 在 `deployments/archive/`。
 
 | 項目 | 值 |
 |---|---|
@@ -159,11 +159,14 @@ manifest 的參數與角色寫入的是腳本讀回的鏈上值，不是輸入�
 | Vault（代理） | `0xfdb03B9c5daCd88d07954d33e210043C35072111` |
 | Registry／Dispute／ExitManager（代理） | `0x9F20ad9DbD16198Ec33C75565Bf0781c2481C40a`／`0x9B33696BC936D0412b62811e40BA0Db65F388F2d`／`0xffcCE0FAc39D82a33aF73651df0Dff44F692Fd3B` |
 | USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| CCTP TokenMessengerV2／MessageTransmitterV2 | `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`／`0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` |
 | Solver（代理），部署區塊 | `0xdEaDC4898F9385dEeD43A25bbE3A7C3Aa305D957`，66977879 |
-| DepositRouter，部署區塊 | `0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E`，66978130 |
+| DepositRouter，部署區塊／Uniswap v3 QuoterV2 | `0x641b4eC386BBc4592aDA22dCE6ec88c5389A5c4E`，66978130／`0xC5290058841028F1614F3A6F0F5816cAd0df5E27` |
 | SourceRouter（Ethereum Sepolia 11155111，區塊 12264270） | `0xF6f32cB633016C903B9F480BdF369cB2ad944A42` |
 | SourceRouter（Arbitrum Sepolia 421614，區塊 334747775） | `0x4CEAeF2e338aD28472C20688e669197FAe4c7286` |
 | 部署參數 | `minStake` 10 USDC、`evidencePeriod` 1 天、`challengePeriod` 12 小時、`maxSlashBps` 5000、`settlementFeeBps` 0；Solver 費率 10／20 bps |
+| Vault 角色（manifest 的 `roles`） | `ROLE_DISPUTE` 為 Dispute 代理、`ROLE_EXIT` 為 ExitManager 代理；`ROLE_CROSS_CHAIN`、`ROLE_PAYMENT_GATEWAY` 為零地址 |
+| owner | 部署者 `0x111cF245355BDe9633C530f701B6B64D71a22BCA`（核心合約與 Solver 相同）；Gateway 的出金簽署者與附署者是另外兩個地址（見 `84532.json` 的 `roles`） |
 
 ### 治理信任假設
 
@@ -218,7 +221,7 @@ forge test --match-contract SettlementTest -vvv # 單一合約並顯示 trace
 | `test/DepositRouter.t.sol`、`SourceRouter.t.sol` | 周邊合約（使用模擬的 USDC、Uniswap、CCTP） |
 | `test/X402TypesVector.t.sol` | EIP-712 digest 向量，與後端的實作交叉比對 |
 | `test/*Invariant.t.sol` | Vault 償付、Solver 流動性、支出委託額度的 invariant 測試 |
-| `test/audit/` | 針對審計發現的回歸測試 |
+| `test/audit/` | 先前發現的缺陷（爭議、支出委託、Vault 與 Solver）的回歸測試 |
 | `test/GasBenchmark.t.sol` | 批次結算 gas 量測，輸出供 `Backend/experiments/exp3-gas.js` 解析；不是功能測試 |
 | `test/helpers/`、`test/mocks/` | 共用 fixture、MockUSDC（含 EIP-3009）、模擬 Uniswap 與 CCTP |
 
@@ -260,7 +263,7 @@ ABI 檔的雜湊會寫入部署 manifest 的 `abiVersion`，Gateway 啟動時核
 foundry/
   src/                合約、interface/、lib/
   script/             部署腳本
-  test/               測試；helpers/、mocks/、audit/、fork/
+  test/               測試；helpers/、mocks/、audit/（缺陷回歸）、fork/
   deployments/        部署 manifest；archive/ 為舊部署
   storage-layout/     UUPS 合約的 layout 快照
   scripts/            check-storage-layout.js

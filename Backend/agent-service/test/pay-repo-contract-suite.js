@@ -186,6 +186,45 @@ function defineRepoContract(label, makeRepo) {
     assert.equal((await repo.getPendingRequest(b.id)).macaroonId, null);
   });
 
+  t("列表的分頁游標與憑證篩選：before（createdAt、id 由新到舊）不重不漏，macaroonId 找得到目前與先前綁定的請求（UUID 或雜湊），別的擁有者的不會出現", async (repo) => {
+    const owner = addr();
+    const fam = "fam-" + uid();
+    const rows = [];
+    // 5 筆：其中三筆建立時間相同（用 id 當第二排序鍵），確認游標不會在同時間的列上漏掉或重複
+    for (const ms of [0, 1000, 1000, 1000, 2000]) {
+      const rec = reqRec({ ownerAddress: owner, familyId: fam, createdAt: at(ms), expiresAt: at(900_000 + ms) });
+      rows.push(rec);
+      await repo.insertPendingRequest(rec, { ...LIMITS, maxActivePerFamily: 100, maxActivePerOwner: 100, now: at(ms) });
+    }
+    const all = (await repo.listPendingRequests({ ownerAddress: owner })).map((r) => r.id);
+    assert.equal(all.length, 5);
+    const seen = [];
+    let before;
+    for (;;) {
+      const page = await repo.listPendingRequests({ ownerAddress: owner, limit: 2, before });
+      if (!page.length) break;
+      seen.push(...page.map((r) => r.id));
+      const last = page[page.length - 1];
+      before = { createdAt: last.createdAt, id: last.id };
+    }
+    assert.deepEqual(seen, all, "分頁串起來等於完整列表，不重不漏");
+
+    const other = reqRec({ createdAt: at(500) });
+    await repo.insertPendingRequest(other, { ...LIMITS, now: at(500) });
+    const uuid = crypto.randomUUID();
+    const old = crypto.randomUUID();
+    const h = hash32();
+    const target = rows[2];
+    const g = await repo.getPendingRequest(target.id);
+    await repo.casPendingRequest(target.id, g.version, { macaroonId: uuid, macaroonIdHash: h, previousMacaroonIds: [old], updatedAt: at(9) });
+    for (const key of [uuid, h, old, uuid.toUpperCase()]) {
+      assert.deepEqual((await repo.listPendingRequests({ ownerAddress: owner, macaroonId: key })).map((r) => r.id), [target.id], key);
+    }
+    assert.deepEqual(await repo.listPendingRequests({ ownerAddress: owner, macaroonId: crypto.randomUUID() }), []);
+    assert.deepEqual(await repo.listPendingRequests({ ownerAddress: addr(), macaroonId: uuid }), [], "別的擁有者查不到");
+    assert.equal((await repo.listPendingRequests({ ownerAddress: owner, macaroonId: uuid, before: { createdAt: at(1000), id: target.id } })).length, 0, "游標與憑證篩選可以並用");
+  });
+
   t("列表與維護查詢：依擁有者、家族、狀態、種類篩選，新的在前；逾期、結果過期、已結束的清理", async (repo) => {
     const owner = addr();
     const fam = "fam-" + uid();
@@ -265,6 +304,28 @@ function defineRepoContract(label, makeRepo) {
     const y = await repo.getSession(s.macaroonId);
     assert.equal(y.blobCipher, null, "金鑰沒有被寫回");
     assert.deepEqual([y.calls, y.cumulative], [5, 250000n]);
+  });
+
+  t("會話：依請求 id 批次查詢（只含該擁有者、不受 listSessions 筆數上限影響、新的在前）", async (repo) => {
+    const owner = addr();
+    const fam = "fam-" + uid();
+    const r1 = uid();
+    const r2 = uid();
+    const r3 = uid();
+    const a = sessRow({ ownerAddress: owner, familyId: fam, requestId: r1, createdAt: T0, now: at(1) });
+    const b = sessRow({ ownerAddress: owner, familyId: fam, requestId: r2, now: at(2) });
+    const noReq = sessRow({ ownerAddress: owner, familyId: fam, now: at(3) });
+    const foreign = sessRow({ ownerAddress: addr(), familyId: "fam-" + uid(), requestId: r1, now: at(4) });
+    for (const s of [a, b, noReq, foreign]) await repo.upsertSession(s);
+    // 之後再塞滿比較新的會話：listSessions 的預設上限 200 看不到 a、b，批次查詢仍要找得到
+    for (let i = 0; i < 205; i++) await repo.upsertSession(sessRow({ ownerAddress: owner, familyId: fam, createdAt: at(1000 + i), now: at(1000 + i) }));
+    assert.ok(!(await repo.listSessions({ ownerAddress: owner })).some((s) => s.macaroonId === a.macaroonId), "a 已被擠出最新 200 張");
+
+    const rows = await repo.listSessionsByRequestIds({ ownerAddress: owner, requestIds: [r1, r2, r3] });
+    assert.deepEqual(rows.map((s) => s.macaroonId), [b.macaroonId, a.macaroonId], "只含這個擁有者、有對應請求的憑證，新的在前（別人的同 id 不算）");
+    assert.equal(rows[1].requestId, r1);
+    assert.deepEqual(await repo.listSessionsByRequestIds({ ownerAddress: owner, requestIds: [] }), []);
+    assert.deepEqual(await repo.listSessionsByRequestIds({ ownerAddress: owner, requestIds: [r3] }), []);
   });
 
   t("會話：依家族停用、列表篩選、金鑰銷毀的候選、還握有金鑰的家族", async (repo) => {

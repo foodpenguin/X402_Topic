@@ -20,7 +20,7 @@ import Drawer from '@/js/components/ui/Drawer'
 import type { Ticket } from '@/libs/api/types'
 import { shortAddress } from '@/libs/format'
 import { useConsole } from '@/libs/hooks/useConsole'
-import { useUserBalance, useUserExits, useUserMacaroonCount, useUserMacaroons, useUserTransactions } from '@/libs/hooks/useGatewayQueries'
+import { useUserBalance, useUserExits, useUserMacaroons, useUserTransactions } from '@/libs/hooks/useGatewayQueries'
 
 const RECENT = 5
 const ACTIVITY = 6
@@ -40,7 +40,6 @@ export default function DashboardView() {
   }, [c.address])
 
   const balance = useUserBalance(c.scope, c.address)
-  const credentialTotal = useUserMacaroonCount(c.scope, c.address)
   const credentials = useUserMacaroons(c.scope, c.address, 1, RECENT, '')
   const activity = useUserTransactions(c.scope, c.address, activityPage, ACTIVITY)
   const exits = useUserExits(c.scope, c.address)
@@ -53,7 +52,8 @@ export default function DashboardView() {
     <>
       <PageHeader
         title={t("總覽")}
-        help="/docs#concepts"
+        description={t("你在 Vault（鏈上保管合約）的餘額、最近的支付憑證與鏈上活動。")}
+        help="/docs/overview#terms"
         actions={
           !watch && (
             <>
@@ -83,7 +83,7 @@ export default function DashboardView() {
           </div>
         )}
 
-        <BalanceOverview balance={balance} credentialTotal={credentialTotal} waiting={c.waiting} />
+        <BalanceOverview balance={balance} waiting={c.waiting} />
 
         <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_26rem]">
           <CredentialTable

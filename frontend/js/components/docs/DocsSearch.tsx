@@ -6,7 +6,7 @@ import { t, getLang } from '@/libs/i18n'
  *
  * 索引：第一次開啟時，把每一頁文件以目前的語言畫成靜態 HTML（react-dom/server），取出頁名、說明與每個段落
  * （DocSection 的 id、標題與內文）。內容只有一份（各頁的 t()），中英文都能全文搜尋，不必另外維護索引。
- * 索引依語言快取在記憶體；頁面與 react-dom/server 只在第一次開啟時才載入。
+ * 流程圖的圖內文字不進索引（只留圖說）。索引依語言快取在記憶體；頁面與 react-dom/server 只在第一次開啟時才載入。
  *
  * 操作：上下鍵選擇、Enter 前往、Esc 或點遮罩關閉；開啟時 Tab 只在對話框內循環（useFocusTrap）。
  */
@@ -23,17 +23,17 @@ type PageModule = { default: ComponentType }
  * 建立索引時為 true：各頁是在另一棵 React 樹裡畫成靜態 HTML，不在 Next 的路由裡，
  * 頁面裡的搜尋按鈕（用到 useRouter）此時不畫。
  */
-export const DocsIndexingContext = createContext(false)
+const DocsIndexingContext = createContext(false)
 
 /** 與文件目錄（DocsLayout 的 NAV）同一個順序 */
 const PAGES: { href: string; load: () => Promise<PageModule> }[] = [
   { href: '/docs', load: () => import('@/index_html/docs/page') },
+  { href: '/docs/overview', load: () => import('@/index_html/docs/overview/page') },
+  { href: '/docs/guide', load: () => import('@/index_html/docs/guide/page') },
+  { href: '/docs/provider', load: () => import('@/index_html/docs/provider/page') },
   { href: '/docs/about', load: () => import('@/index_html/docs/about/page') },
-  { href: '/docs/whitepaper', load: () => import('@/index_html/docs/whitepaper/page') },
-  { href: '/docs/api', load: () => import('@/index_html/docs/api/page') },
-  { href: '/docs/audit', load: () => import('@/index_html/docs/audit/page') },
+  { href: '/docs/risks', load: () => import('@/index_html/docs/risks/page') },
   { href: '/docs/privacy', load: () => import('@/index_html/docs/privacy/page') },
-  { href: '/docs/changelog', load: () => import('@/index_html/docs/changelog/page') },
 ]
 
 const cache = new Map<string, Promise<DocEntry[]>>()
@@ -49,6 +49,10 @@ function entriesOf(html: string, href: string, order: number): DocEntry[] {
   if (!article) return []
   const title = clean(article.querySelector('header h1')?.textContent)
   const description = clean(article.querySelector('header h1 ~ p')?.textContent)
+  // 流程圖：圖內的字（節點、箭頭說明、無障礙標題）不進索引，否則摘要會變成一串黏在一起的圖文字；
+  // figure 只留圖說（figcaption）
+  article.querySelectorAll('svg, script, style').forEach((el) => el.remove())
+  article.querySelectorAll('figure > :not(figcaption)').forEach((el) => el.remove())
   const entries: DocEntry[] = [{ href, page: title, section: null, text: description, order: order * 1000 }]
   article.querySelectorAll('section[id]').forEach((section, i) => {
     const heading = section.querySelector('h2')
@@ -249,7 +253,21 @@ function DocsSearchDialog() {
               {!index.error && !index.entries && <p className="px-3 py-6 text-center text-sm text-text-muted">{t("正在建立索引…")}</p>}
               {index.entries && query.trim() === '' && <p className="px-3 py-6 text-center text-sm text-text-muted">{t("搜尋所有文件的標題與內文。")}</p>}
               {index.entries && query.trim() !== '' && results.length === 0 && (
-                <p className="px-3 py-6 text-center text-sm text-text-muted">{t("找不到「{0}」。", query.trim())}</p>
+                <div className="px-3 py-6 text-center text-sm text-text-muted">
+                  <p>{t("找不到「{0}」。", query.trim())}</p>
+                  <p className="mt-1">{t("試試其他關鍵字，或從使用者教學開始看。")}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false)
+                      setQuery('')
+                      router.push('/docs/guide')
+                    }}
+                    className="mt-3 rounded-[10px] bg-surface-muted px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-subtle"
+                  >
+                    {t("前往使用者教學")}
+                  </button>
+                </div>
               )}
               {results.length > 0 && (
                 <ul id="docs-search-results" role="listbox" aria-label={t("搜尋結果")} className="space-y-0.5">

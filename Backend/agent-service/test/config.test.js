@@ -13,12 +13,18 @@ test("預設值：監聽 127.0.0.1、埠在臨時埠範圍之下、chainId 84532
   assert.equal(c.host, "127.0.0.1");
   assert.equal(c.port, DEFAULT_PORT);
   assert.ok(c.port < 49152, "埠必須在作業系統臨時埠範圍（49152–65535）之外");
-  assert.equal(c.chainId, 84532);
-  assert.equal(c.publicBaseUrl, "https://agent.example.com");
-  assert.equal(c.mcpResourceUrl, "https://agent.example.com/mcp");
-  assert.equal(c.mcpPath, "/mcp");
-  assert.equal(c.consoleOrigin, "https://console.example.com");
-  assert.equal(c.consoleHost, "console.example.com");
+  const { chainId, publicBaseUrl, mcpResourceUrl, mcpPath, consoleOrigin, consoleHost } = c;
+  assert.deepEqual(
+    { chainId, publicBaseUrl, mcpResourceUrl, mcpPath, consoleOrigin, consoleHost },
+    {
+      chainId: 84532,
+      publicBaseUrl: "https://agent.example.com",
+      mcpResourceUrl: "https://agent.example.com/mcp",
+      mcpPath: "/mcp",
+      consoleOrigin: "https://console.example.com",
+      consoleHost: "console.example.com",
+    },
+  );
 });
 
 test("PUBLIC_BASE_URL 結尾斜線會被正規化；MCP_RESOURCE_URL 原樣保存", () => {
@@ -119,4 +125,21 @@ test("付款層：不合理的值直接拋錯", () => {
   assert.equal(c.consoleApprovalUrl, "https://console.example.com/agents/approvals");
   assert.equal(c.payments.allowHttpProviders, true);
   assert.equal(c.payments.approvalWaitSeconds, 60);
+});
+
+test("付款層：供應商資料與錢包 USDC 的快取時間（預設 60 秒與 15 秒；上限 5 分鐘與 2 分鐘；0 表示不快取；不合理的值拋錯）", () => {
+  const p = loadConfig(payEnv()).payments;
+  assert.equal(p.providerCacheTtlMs, 60_000);
+  assert.equal(p.walletUsdcTtlMs, 15_000);
+  const z = loadConfig(payEnv({ PROVIDER_CACHE_TTL_MS: "0", WALLET_USDC_TTL_MS: "0" })).payments;
+  assert.deepEqual([z.providerCacheTtlMs, z.walletUsdcTtlMs], [0, 0]);
+  assert.throws(() => loadConfig(payEnv({ PROVIDER_CACHE_TTL_MS: "300001" })), /PROVIDER_CACHE_TTL_MS/);
+  assert.throws(() => loadConfig(payEnv({ WALLET_USDC_TTL_MS: "120001" })), /WALLET_USDC_TTL_MS/);
+  assert.throws(() => loadConfig(payEnv({ WALLET_USDC_TTL_MS: "-1" })), /WALLET_USDC_TTL_MS/);
+});
+
+test("付款層：供應商讀取的全服務上限（PROVIDER_GATEWAY_RATE_PER_MINUTE，預設 20，低於 Gateway 的 30；1–600，不合理的值拋錯）", () => {
+  assert.equal(loadConfig(payEnv()).payments.providerGatewayRatePerMinute, 20);
+  assert.equal(loadConfig(payEnv({ PROVIDER_GATEWAY_RATE_PER_MINUTE: "5" })).payments.providerGatewayRatePerMinute, 5);
+  for (const bad of ["0", "601", "-1", "abc"]) assert.throws(() => loadConfig(payEnv({ PROVIDER_GATEWAY_RATE_PER_MINUTE: bad })), /PROVIDER_GATEWAY_RATE_PER_MINUTE/);
 });

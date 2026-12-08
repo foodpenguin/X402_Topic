@@ -1,17 +1,17 @@
 'use client'
 import { t } from '@/libs/i18n'
 
-/** 官網頁首（頂部導覽）：標誌、主要導覽、網路狀態、進入主控台與錢包。捲動時固定在頂端。 */
+/** 官網頁首（頂部導覽）：標誌、主要導覽、語言與主題、進入主控台與錢包。捲動時固定在頂端；網路與同步狀態只在主控台顯示。 */
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Menu, X } from 'lucide-react'
 import { navLinks } from '@/lang/zh-TW'
 import BrandMark from '@/js/components/brand/BrandMark'
-import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 import LanguageSwitcher from '@/js/components/LanguageSwitcher'
 import ThemeToggle from '@/js/components/ThemeToggle'
+import { useConsoleHome } from '@/libs/hooks/useConsoleHome'
 import { useStuck } from '@/libs/hooks/useStuck'
 
 function isActive(pathname: string, href: string): boolean {
@@ -60,29 +60,50 @@ export default function Navbar() {
   const progress = useReadingProgress(isDocs)
 
   const toggle = useRef<HTMLButtonElement>(null)
+  const header = useRef<HTMLElement>(null)
+
+  // 錢包已連線且選過身分時，「主控台」直接連到該身分的首頁；否則連到選身分頁
+  const { home } = useConsoleHome()
+  const consoleHref = home.kind === 'go' ? home.href : '/console'
 
   // 換頁後收起行動版選單
   useEffect(() => setOpen(false), [pathname])
 
-  // 行動版選單是頁首下方展開的導覽（不是蓋住頁面的對話框），不鎖焦點；按 Esc 收起並回到選單按鈕
+  // 行動版選單是頁首下方展開的導覽（不是蓋住頁面的對話框），不鎖焦點。
+  // 按 Esc 收起並回到選單按鈕；捲動頁面或點選選單以外的地方也會收起，才不會停在內容上方蓋住文字。
   useEffect(() => {
     if (!open) return
+    const startY = window.scrollY
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setOpen(false)
       toggle.current?.focus()
     }
+    const onScroll = () => {
+      if (Math.abs(window.scrollY - startY) > 24) setOpen(false)
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (target && header.current?.contains(target)) return
+      setOpen(false)
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
   }, [open])
 
   return (
-    <header className="topbar sticky top-0 z-40" data-stuck={stuck}>
+    <header ref={header} className="topbar sticky top-0 z-40" data-stuck={stuck}>
       {/* 文件區比一般頁面寬，頁首跟著對齊 */}
       {/*
         單列、固定 56px 高、全部垂直置中（2026-11-15 依使用者確認的預覽調整）。
-        左：品牌＋主導覽；右：網路狀態、語言、主題 | 進入主控台、錢包（參考 Microsoft：工具類在右側，帳號在最右）。
-        平板寬度（768–1099px）不換行：網路狀態只留圓點、語言縮成「中／EN」、按鈕文字縮短。
+        左：品牌＋主導覽；右：語言、主題 | 進入主控台、錢包（參考 Microsoft：工具類在右側，帳號在最右）。
+        平板寬度（768–1099px）不換行：語言縮成「中／EN」、按鈕文字縮短。
       */}
       <div
         className={`topbar-in relative flex h-14 items-center gap-3 bg-surface-subtle ${
@@ -122,9 +143,6 @@ export default function Navbar() {
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <span className="hidden md:inline-flex">
-            <NetworkStatus labelClassName="sr-only min-[1100px]:not-sr-only" />
-          </span>
           <span className="hidden min-[1100px]:inline-flex">
             <LanguageSwitcher />
           </span>
@@ -133,7 +151,7 @@ export default function Navbar() {
           </span>
           <ThemeToggle />
           <span className="mx-1 hidden h-5 w-px bg-line-strong md:block" aria-hidden />
-          <Link href="/console" className="btn-primary btn-sm hidden h-9 sm:inline-flex">
+          <Link href={consoleHref} className="btn-primary btn-sm hidden h-9 sm:inline-flex">
             <span className="min-[1100px]:hidden">{t("主控台")}</span>
             <span className="hidden min-[1100px]:inline">{t("進入主控台")}</span>
             <ArrowRight size={14} aria-hidden />
@@ -177,11 +195,8 @@ export default function Navbar() {
               )
             })}
             <li className="px-2 pt-2 sm:hidden">
-              <Link href="/console" className="btn-primary btn-sm w-full">
+              <Link href={consoleHref} className="btn-primary btn-sm w-full">
                 {t("進入主控台")}</Link>
-            </li>
-            <li className="px-2 pt-3 lg:hidden">
-              <NetworkStatus />
             </li>
           </ul>
         </nav>

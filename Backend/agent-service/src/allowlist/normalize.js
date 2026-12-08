@@ -83,4 +83,4 @@ function normalizeEntry(input) {
   return { kind, value: normalized, label: normalizeLabel(label) };
 }
 
-module.exports = { KINDS, MAX_LABEL_LENGTH, MAX_URL_INPUT_LENGTH, AllowlistInputError, normalizeAddress, normalizeUrlHost, normalizeLabel, normalizeEntry };
+module.exports = { KINDS, MAX_LABEL_LENGTH, AllowlistInputError, normalizeAddress, normalizeUrlHost, normalizeLabel, normalizeEntry };

@@ -167,10 +167,11 @@ contract Registry is IRegistry, UUPSUpgradeable, OwnableUpgradeable, ReentrancyG
     }
 
     /// @notice 完成解質押，取回剩餘質押
-    /// @dev 三個條件：
+    /// @dev 四個條件，在呼叫當下同時成立（不是依序累加的等待時間）：
     ///      1. 冷卻期滿
     ///      2. 沒有進行中爭議
-    ///      3. 最後一筆鏈上結算的爭議窗口已過 —— 否則供應商可在使用者能提出爭議之前取走質押
+    ///      3. 沒有延後中的雙簽質押補償
+    ///      4. 最後一筆鏈上結算的爭議窗口已過 —— 否則供應商可在使用者能提出爭議之前取走質押
     function completeUnstake() external nonReentrant {
         ProviderInfo storage info = _providers[msg.sender];
         if (info.cooldownEnd == 0) revert Registry__CooldownNotStarted();

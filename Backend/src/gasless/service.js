@@ -316,7 +316,7 @@ async function _submitTransfer(kind, body, requestId) {
   }
   if (recovered === null) throw new ApiError("CHAIN_UNAVAILABLE");
   if (recovered !== from) throw new ApiError("INVALID_SIGNATURE");
-  await rateLimiter.assertVerified("gasless_submit", recovered); // 以簽名者本人限流（BP-5）
+  await rateLimiter.assertVerified("gasless_submit", recovered); // 以簽名者本人限流
   Object.assign(params, { v: sig.v, r: sig.r, s: sig.s });
 
   const prisma = getPrisma();

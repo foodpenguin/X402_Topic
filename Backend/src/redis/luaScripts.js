@@ -59,4 +59,4 @@ function registerScripts(client) {
   client.defineCommand("withdrawWindow", { numberOfKeys: 1, lua: WITHDRAW_WINDOW });
 }
 
-module.exports = { registerScripts, SET_SNAPSHOT_IF_NEWER, RATE_LIMIT, WITHDRAW_WINDOW };
+module.exports = { registerScripts, RATE_LIMIT };

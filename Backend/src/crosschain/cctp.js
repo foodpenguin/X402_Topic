@@ -345,7 +345,6 @@ module.exports = {
   DEPOSIT_FOR_BURN_TOPIC,
   ZERO32,
   toBytes32,
-  toAddress,
   parseHook,
   encodeHook,
   computeIntentId,

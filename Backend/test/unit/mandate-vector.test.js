@@ -111,11 +111,12 @@ test("mandateHash、DelegateAcceptance、RevokeMandate 的 digest 與 Solidity �
 });
 
 test("手算（不經 TypedDataEncoder）與寫死的常數相同", () => {
-  const m = manual();
-  assert.equal(m.domainSeparator, EXPECTED.domainSeparator);
-  assert.equal(m.mHash, EXPECTED.mandateHash);
-  assert.equal(m.acceptance, EXPECTED.delegateAcceptanceDigest);
-  assert.equal(m.revoke, EXPECTED.revokeMandateDigest);
+  assert.deepEqual(manual(), {
+    domainSeparator: EXPECTED.domainSeparator,
+    mHash: EXPECTED.mandateHash,
+    acceptance: EXPECTED.delegateAcceptanceDigest,
+    revoke: EXPECTED.revokeMandateDigest,
+  });
 });
 
 test("digest 綁定 verifyingContract 與 chainId；三個型別的 digest 彼此不同", () => {

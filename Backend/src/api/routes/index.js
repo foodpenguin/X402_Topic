@@ -36,19 +36,21 @@ const gasless = require("../../gasless");
 const x402Exact = require("../../x402/exact");
 const mandateService = require("../services/mandateService");
 const policyService = require("../services/policyService");
+const providerProfileService = require("../services/providerProfileService");
+const providerSdkPackage = require("../services/providerSdkPackage");
 const mandateChain = require("../services/mandateChain");
 
 const mw = require("../middlewares");
-const { asyncRoute, rateLimit, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
+const { asyncRoute, rateLimit, rateLimitSigner, validateAddressParam, requireAdmin, requireAuthQuery } = mw;
 
 const router = express.Router();
 const byIp = { keyExtractor: () => null };
 // 擁有者自己要用的寫入端點：憑證簽發（/auth/macaroon/prepare、/auth/macaroon）、出金（/user|provider/:address/withdraw）
-// 與 Gasless 受理（/gasless/deposit、/gasless/burn）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
+// 與 Gasless 受理（/gasless/deposit、/gasless/burn），以及供應商的證據匯出（/provider/:address/evidence）與中介層下載（/provider/:address/sdk）。驗簽之前請求裡的地址（body、路徑或 from）只是宣稱，
 // 若以它為鍵，任何人都能打滿擁有者的桶讓本人被擋，所以只以來源 IP 限流。
 // IP 桶的上限維持修正前同一個 IP 的總量上限（單一地址上限 × IP_FACTOR）：換成只看 IP 並不放寬，
 // 同一 IP 的總量沒有變；驗簽後另以簽名者本人限流（服務層的 assertVerified：issuanceService.issue、
-// withdrawService.requestWithdraw、gasless/service 的 _submitTransfer），簽名無效的請求只算在 IP 桶。
+// withdrawService.requestWithdraw、gasless/service 的 _submitTransfer；證據匯出在路由上的 rateLimitSigner），簽名無效的請求只算在 IP 桶。
 const byIpAuth = { keyExtractor: () => null, ipFactor: redis.rateLimiter.IP_FACTOR };
 const TICKET_STATUSES = ["PREPARED", "LOCKED", "SETTLED", "EXPIRED", "DISPUTED", "CANCELLED", "VOID"];
 const ISSUED_STATUSES = ["LOCKED", "SETTLED", "EXPIRED", "VOID", "DISPUTED"];
@@ -124,7 +126,8 @@ function _serializeTicket(t) {
   };
 }
 
-function _serializeProvider(p) {
+/** profileRow：現行商家資料（ProviderProfile 列），沒有為 null／省略；profileStatus 以有無資料判定 */
+function _serializeProvider(p, profileRow, opts) {
   return {
     address: p.address,
     endpointUrl: p.endpointUrl,
@@ -135,6 +138,8 @@ function _serializeProvider(p) {
     tags: p.tags,
     supportedChains: p.supportedChains,
     cooldownEnd: _unix(p.cooldownEnd),
+    profile: providerProfileService.serialize(profileRow, opts),
+    profileStatus: profileRow ? "complete" : "missing",
   };
 }
 
@@ -301,7 +306,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
     const t = await settlement.findTicket(prisma, req.params.id);
-    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("CREDENTIAL_NOT_FOUND");
     if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
     if (req.authAccount !== t.userAddress && req.authAccount !== t.providerAddress) throw new ApiError("FORBIDDEN");
     const reports = await prisma.usageReportEvidence.findMany({ where: { macaroonId: t.macaroonId }, orderBy: { createdAt: "asc" } });
@@ -346,8 +351,10 @@ function _decodeCursor(text) {
 router.get(
   "/provider/:address/evidence",
   validateAddressParam,
-  rateLimit("provider_evidence"),
+  // 驗簽前只以來源 IP 限流（路徑上的地址只是宣稱，若以它為鍵，任何人都能讓供應商下載不了證據），驗簽後以簽名者本人限流
+  rateLimit("provider_evidence", byIpAuth),
   requireAuthQuery(() => "*"),
+  rateLimitSigner("provider_evidence"),
   asyncRoute(async (req, res) => {
     if (req.authAccount !== req.params.address) throw new ApiError("FORBIDDEN");
     const { page, pageSize, skip, take } = _pagination(req, 50, 200);
@@ -391,6 +398,30 @@ router.get(
       pagination: _pageMeta(cursorMode ? 1 : page, pageSize, total),
       ...(cursorMode ? { nextCursor: rows.length === take ? _encodeCursor(rows[rows.length - 1]) : null } : {}),
     });
+  })
+);
+
+/**
+ * 付款中介層（settle402-provider，npm 的 .tgz）：只給已註冊的供應商下載（repo 是私有的，這是外部取得中介層的唯一管道）。
+ * AuthQuery.macaroonId = "sdk"；簽名者必須是路徑上的地址，且在本鏈已註冊為供應商。內容在記憶體中產生並快取，同一版程式的 bytes 固定。
+ */
+router.get(
+  "/provider/:address/sdk",
+  validateAddressParam,
+  rateLimit("provider_sdk", byIpAuth),
+  requireAuthQuery(() => "sdk"),
+  rateLimitSigner("provider_sdk"),
+  asyncRoute(async (req, res) => {
+    if (req.authAccount !== req.params.address) throw new ApiError("FORBIDDEN");
+    await providerProfileService.assertRegisteredProvider(getPrisma(), req.params.address);
+    const pkg = providerSdkPackage.getPackage();
+    res.set({
+      "Content-Type": "application/gzip",
+      "Content-Disposition": `attachment; filename="${pkg.filename}"`,
+      "Content-Length": String(pkg.data.length),
+      "Cache-Control": "no-store",
+    });
+    res.send(pkg.data);
   })
 );
 
@@ -524,20 +555,17 @@ router.get(
   rateLimit("providers_list", byIp),
   asyncRoute(async (req, res) => {
     const { page, pageSize, skip, take } = _pagination(req, 24);
-    const where = { isActive: true, chainId: config.chain.chainId };
-    const prisma = getPrisma();
-    const [rows, total] = await Promise.all([
-      prisma.provider.findMany({ where, orderBy: [{ stakeAmount: "desc" }, { address: "asc" }], skip, take }),
-      prisma.provider.count({ where }),
-    ]);
-    res.json({ data: rows.map(_serializeProvider), pagination: _pageMeta(page, pageSize, total) });
+    const q = providerProfileService.parseQuery(req.query.q);
+    // 有商家資料者在前，其餘維持質押由大到小、位址；q 依商家名稱搜尋
+    const { rows, profiles, total } = await providerProfileService.listPage({ q, skip, take });
+    res.json({ data: rows.map((p) => _serializeProvider(p, profiles.get(p.address))), pagination: _pageMeta(page, pageSize, total) });
   })
 );
 
 router.get(
   "/providers/:address",
   validateAddressParam,
-  rateLimit("provider_detail"),
+  rateLimit("provider_detail", byIp),
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
     const addr = req.params.address;
@@ -549,13 +577,43 @@ router.get(
       // 結案前資料庫一直是 EVIDENCE_PERIOD，因此它涵蓋證據期與仲裁期
       prisma.dispute.count({ where: { providerAddress: addr, status: "EVIDENCE_PERIOD" } }),
     ]);
+    // 詳細頁的 profile 附上供應商的簽名，讓第三方可以自行驗證（Gateway 不能竄改內容）
+    const profileRow = await providerProfileService.currentProfile(prisma, addr);
     res.json({
-      ..._serializeProvider(p),
+      ..._serializeProvider(p, profileRow, { includeSignature: true }),
       registeredAt: _unix(p.registeredAt),
       totalEarned: account.totalEarned.toString(),
       activeDisputeCount,
       openapiSpec: null,
     });
+  })
+);
+
+/**
+ * 供應商現行的商家資料（含簽名），不依賴 Indexer 鏡像：
+ * 商家資料在提交時已讀鏈確認並存進資料庫，而 GET /providers/:address 要等鏡像到 safe 區塊（可能落後 20 分鐘以上）才有。
+ * 沒有資料（或位址不是供應商）時回 profile: null，不回 404；公開讀取。
+ */
+router.get(
+  "/providers/:address/profile",
+  validateAddressParam,
+  rateLimit("provider_detail", byIp),
+  asyncRoute(async (req, res) => {
+    const address = req.params.address;
+    res.json({ address, profile: await providerProfileService.getCurrent(address) });
+  })
+);
+
+/**
+ * 供應商提交商家資料（簽名者必須是該供應商；欄位規則見 sdk/common/providerProfile.js）。
+ * 驗簽前只以來源 IP 限流（請求裡的位址只是宣稱），驗簽後由服務層另以簽名者本人限流。
+ */
+router.post(
+  "/providers/:address/profile",
+  validateAddressParam,
+  rateLimit("provider_profile_write", byIpAuth),
+  asyncRoute(async (req, res) => {
+    res.status(201).json(await providerProfileService.submit({ address: req.params.address, body: req.body, requestId: req.id }));
   })
 );
 
@@ -646,7 +704,7 @@ router.get(
   asyncRoute(async (req, res) => {
     const prisma = getPrisma();
     const t = await settlement.findTicket(prisma, req.params.id);
-    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("MACAROON_NOT_FOUND");
+    if (!t || t.status === "PREPARED" || t.status === "CANCELLED") throw new ApiError("CREDENTIAL_NOT_FOUND");
     if (settlement.isLegacy(t)) throw new ApiError("LEGACY_CREDENTIAL");
     let rec = await chain.getSettlement(t.macaroonIdHash);
     // 雙簽補償後，Dispute 只接受剩下的金額（record.amount − getCompensated）；讀不到補償額時整體視為鏈上狀態未知
@@ -744,7 +802,7 @@ router.get(
       : UUID_RE.test(id)
         ? await prisma.dispute.findUnique({ where: { id }, include: { evidences: true } })
         : null;
-    if (!d) throw new ApiError("MACAROON_NOT_FOUND", "Dispute not found");
+    if (!d) throw new ApiError("CREDENTIAL_NOT_FOUND", "Dispute not found");
     res.json({
       ..._serializeDispute(d),
       evidences: d.evidences.map((e) => ({

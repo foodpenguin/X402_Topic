@@ -555,5 +555,4 @@ module.exports = {
   classifyHostname,
   validateUrl,
   createPinnedLookup,
-  DEFAULTS,
 };

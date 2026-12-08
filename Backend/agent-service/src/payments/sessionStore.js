@@ -229,4 +229,4 @@ function createSessionStore({ payRepo, keyring, locks, ctx = null, now = () => n
   return store;
 }
 
-module.exports = { createSessionStore, slotClientId, serializeSession, deserializeSession, foldEvidence };
+module.exports = { createSessionStore, slotClientId, foldEvidence };

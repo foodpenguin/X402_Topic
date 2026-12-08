@@ -2,108 +2,95 @@
   {
     "label": "t01-core: registerProvider",
     "chain": "baseSepolia",
-    "tx": "0xb2a782afb7930b8c79926977d7538dc45fdc781c0117d9f332bb1de1a716d781"
-  },
-  {
-    "label": "t01-core: deposit user 20 USDC",
-    "chain": "baseSepolia",
-    "tx": "0x477c01418525a269a62bfa35ae5575212e71c6543ea6a9b0dd864336e51e024a"
+    "tx": "0x90d15dc90813a738ab5dbec18ab6cbe4087550076cf9e0eac79ef9dd1b006f05"
   },
   {
     "label": "t01-core: deposit user2 2 USDC (poisoned for E6)",
     "chain": "baseSepolia",
-    "tx": "0xb1a958e66304b150e34612763ca69b325acd260dcc096654f31c69ce963925ec"
+    "tx": "0x21ae5ad91072df75f09d6ee7307c4b62a64cd664e230da9b2fe3febe95f5e63b"
   },
   {
     "label": "t01-core: E4 broadcast response lost -> kept in flight -> resolved by receipt; charged once",
     "chain": "baseSepolia",
-    "tx": "0x20fc299a65bc670bcd191efac9d7d31c219f1a67c34f89792bfcb98edd7ce20f",
-    "items": 3
+    "tx": "0xfd19ca5b0fb5f2ca0b8dbefd68a01e1f21656ebddc934640d2da54da574d507f",
+    "items": 4
   },
   {
     "label": "t01-core: withdrawals executed on-chain [provider withdraw]",
     "chain": "baseSepolia",
-    "tx": "0xba0f8cb9706fc9bafdd8f44caeca0ed7debb0dbff025fc50d6989d10c08f5d9d"
+    "tx": "0xb19e12ca51b0eb15edf0ea6c8d8338691a1c14348a6323add22939659854f543"
   },
   {
     "label": "t01-core: withdrawals executed on-chain [user withdraw]",
     "chain": "baseSepolia",
-    "tx": "0x126b4ee164c281da7c7cb0a8de4c0972d96bf577123b031b24fc2ec75424bd7c"
-  },
-  {
-    "label": "t04-gasless: A gasless deposit confirmed on Base Sepolia",
-    "chain": "baseSepolia",
-    "tx": "0xd10ff43e5b4ad382120fd1c337f0051649c61607b82fcd4a2ece2dc7e5a6daa3"
-  },
-  {
-    "label": "t04-gasless: B gasless burn confirmed on Ethereum Sepolia",
-    "chain": "ethereumSepolia",
-    "tx": "0x2d44e356769572b5bdbf5fadc841ca2c9721670e861ee2c2e577ca014284c238"
-  },
-  {
-    "label": "t04-gasless: B credited in the Vault [credit]",
-    "chain": "baseSepolia",
-    "tx": "0x418cd7b29d2a778798c7b633d88aec97f0f86929237356106d7a8ef5c0cdebad"
-  },
-  {
-    "label": "t04-gasless: C relayed withdrawal confirmed",
-    "chain": "baseSepolia",
-    "tx": "0x272f17c4f21b6419e1ac26247adc1b71e2f0382167635ea2d5112adcad907f2e"
-  },
-  {
-    "label": "t04-gasless: B settled by CCTP [settle]",
-    "chain": "baseSepolia",
-    "tx": "0x5dcb0dafb6b4e2bae5ff789e66a5bfd744ef05237963f0461a8196243f81f145"
+    "tx": "0x8edb10fba07602f12e3d8674a53da1984aa39296db5262ca4ead5325c35fb3da"
   },
   {
     "label": "t05-zap: A zapAndBurn on Ethereum Sepolia (ETH → USDC → CCTP burn; one transaction)",
     "chain": "ethereumSepolia",
-    "tx": "0xaf855c7dec910eb5319d1e0a61291c7edbf0c7374e1efa2226a3125d76a5020b"
+    "tx": "0xd59043ae19c253c90e8b84cf16627daf3be6c5ad4b46f155c18bc664f4695406"
   },
   {
     "label": "t05-zap: A credited in the Vault [credit]",
     "chain": "baseSepolia",
-    "tx": "0x54923ff8ee23b11f82cc2f8a6d612e9701fa39df94d5afe1c8e390c6de886ef8"
+    "tx": "0xd5788885f6eda2d13c45e183bebc34faa2a3fd81baf06830217f0e493f9ed6f8"
   },
   {
     "label": "t05-zap: B zapAndDeposit on Base Sepolia (ETH → USDC → Vault; one transaction)",
     "chain": "baseSepolia",
-    "tx": "0x7c563b4f2833657b61fa017a2b9c2756755dd20811f6ae05ad1428870cfd887a"
+    "tx": "0xcd53e5638b8af369172c2ff8316d148dae3d6d47f97271e179a558b97f6bda2f"
   },
   {
     "label": "t05-zap: A settled by CCTP [settle]",
     "chain": "baseSepolia",
-    "tx": "0x7844609ecf7358ddfcd8db3c2e27cc2d96a8325315e4f9fd45b7044a34496ef4"
-  },
-  {
-    "label": "t06-agent: A provider registered on-chain with endpoint and X25519 key",
-    "chain": "baseSepolia",
-    "tx": "0x126413160d1a701f37a33b8a38361d1ee9315fbe137627a032038d7db93ea6ec"
-  },
-  {
-    "label": "ERC-20 transfer (USDC)",
-    "chain": "baseSepolia",
-    "tx": "0xd3c7aa675e7e8efb80148d2bf466b24141dd51facf80bdde50a4f915517dc44c"
-  },
-  {
-    "label": "t06-agent: D settled on-chain by the gateway's batch poster",
-    "chain": "baseSepolia",
-    "tx": "0xa46632c5e6f46ee45abc791068412bb97df98db8d7a79ddaa4bfdbd61282c978",
-    "items": 1
+    "tx": "0xefd0ed70f67c2ed79c6d1bcfcea5d320967e312c528d453a9a64e65f3995b26b"
   },
   {
     "label": "EIP-3009 transferWithAuthorization (USDC) #1",
     "chain": "baseSepolia",
-    "tx": "0x4e0fefb2a9463e63edfcd24f6a6d31e678f1717b649434e232872d8d0a0b445a"
+    "tx": "0x36661571734fb1014cbea705349c454e936360818f4f6239a749b6ad28e887db"
   },
   {
     "label": "EIP-3009 transferWithAuthorization (USDC) #2",
     "chain": "baseSepolia",
-    "tx": "0xd7a8cea87574d6326d58b26ddf1ed7c4f9633a3ac0e7e712b652e171f91a02bd"
+    "tx": "0xc9dc9c7b235a9deb83c420e2e48d15ff6c5cda9b8243fabd2981c25f52b0c23f"
   },
   {
     "label": "EIP-3009 transferWithAuthorization (USDC) #3",
     "chain": "baseSepolia",
-    "tx": "0xfb636fb891d539df4035e467ffd371a7c98888108be6f11b2ea9851c43f24dcc"
+    "tx": "0x18d3ad0525e3855d02efad7684781f6ddb3107f29100de024de169e29795d240"
+  },
+  {
+    "label": "ERC-20 transfer (USDC)",
+    "chain": "baseSepolia",
+    "tx": "0xe1ca505c09c5ab5909f2a4bdafc22359656f604164e15b620c337778e9897c0b"
+  },
+  {
+    "label": "soak: gasless deposit (DepositRouter; relayed by the gateway)",
+    "chain": "baseSepolia",
+    "tx": "0x5b3db8ce4918a85122ca0e7d90b9fb1a69e8ac2aa60a252587e65763cf0f27cb"
+  },
+  {
+    "label": "soak: relayed withdrawal (Vault userWithdrawFor)",
+    "chain": "baseSepolia",
+    "tx": "0x180b0591f23533c4b13e6f36e76828861e5539ca2760b8900cfa336547a88aa1"
+  },
+  {
+    "label": "soak: settled on-chain by the gateway's batch poster",
+    "chain": "baseSepolia",
+    "tx": "0x5c72d8bc559debbf5566152034ec2820233366d81fff5ddd8fe69f974e78efb9",
+    "items": 1
+  },
+  {
+    "label": "soak: settled on-chain by the gateway's batch poster",
+    "chain": "baseSepolia",
+    "tx": "0x06f80b848fb157a9fc0ecd88403d653f9b9a3c2248086e0d0c781618e78c91f4",
+    "items": 2
+  },
+  {
+    "label": "exp1-testnet: settled on-chain by the gateway (mode C sessions)",
+    "chain": "baseSepolia",
+    "tx": "0xccf1d737e09c5b00aaa5d2040b56500cd9c2073dba811cff7dbe087eda9d9143",
+    "items": 6
   }
 ]

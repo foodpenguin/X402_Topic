@@ -92,7 +92,7 @@ export default function ActivityTimeline({
 
       {list && list.data.length > 0 && address && (
         <ol className="relative space-y-2.5 px-5 py-4">
-          {list.data.map((tx, index) => {
+          {list.data.map((tx) => {
             const info = describeTx(tx, address)
             const status = txStatusInfo(tx.status)
             const date = dateFromIso(tx.createdAt)

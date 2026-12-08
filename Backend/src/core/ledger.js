@@ -190,12 +190,10 @@ async function enqueueProjection(tx, address) {
 
 module.exports = {
   BUCKET,
-  COLUMN,
   lockAccount,
   getAccount,
   spendable,
   applyOp,
   revertOp,
   setDisputeReserved,
-  enqueueProjection,
 };

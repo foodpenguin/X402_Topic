@@ -4,6 +4,8 @@
 //
 //   node experiments/exp3-gas.js                 以 forge 量測批次結算（foundry/test/GasBenchmark.t.sol）→ data/exp3-gas-batch.csv
 //   node experiments/exp3-gas.js --collect       由測試網驗收的證據檔整理出交易清單 → data/exp3-receipts.json
+//                                                只取 Vault 與目前部署（foundry/deployments/84532.json）相同的證據檔；
+//                                                另併入 data/exp3-receipts.extra.json（若存在：常駐服務在同一部署上送出的交易）
 //   node experiments/exp3-gas.js --receipts <f>  讀取測試網上實際交易的收據 → data/exp3-baselines.csv
 //
 // 批次量測：每個批次大小是一個獨立的測試函式（冷的儲存槽），forge 回報的是 postSettlement 呼叫本身的 gas。
@@ -74,12 +76,19 @@ async function receipts(file) {
 /** 由測試網驗收的證據檔與實驗資料整理出要查收據的交易清單 → data/exp3-receipts.json */
 function collect() {
   const dir = path.join(__dirname, '..', 'test', 'testnet', 'evidence');
+  const vault = JSON.parse(fs.readFileSync(path.join(FOUNDRY, 'deployments', '84532.json'), 'utf8')).contracts.vault.toLowerCase();
   const out = [];
   const rename = { 't06-agent: agent account funded with USDC only (no ETH)': 'ERC-20 transfer (USDC)' };
   for (const name of ['t01-core', 't04-gasless', 't05-zap', 't06-agent']) {
     const file = path.join(dir, name + '.json');
     if (!fs.existsSync(file)) continue;
-    for (const step of JSON.parse(fs.readFileSync(file, 'utf8')).steps || []) {
+    const evidence = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // 舊部署留下的證據不算：合約或程式可能已不同
+    if (String((evidence.contracts || {}).vault || '').toLowerCase() !== vault) {
+      console.log('[exp3] skip ' + name + '.json (not the current deployment)');
+      continue;
+    }
+    for (const step of evidence.steps || []) {
       const add = (key, tx, suffix, items) => {
         if (typeof tx !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(tx)) return;
         const label = name + ': ' + step.name + (suffix ? ' [' + suffix + ']' : '');
@@ -99,6 +108,8 @@ function collect() {
     const a = fs.readFileSync(csv, "utf8").trim().split(/\r?\n/).slice(1).map((l) => l.split(",")).filter((r) => r[0] === "A" && r[3]);
     a.slice(0, 3).forEach((r, i) => out.push({ label: 'EIP-3009 transferWithAuthorization (USDC) #' + (i + 1), chain: 'baseSepolia', tx: r[3] }));
   }
+  const extra = path.join(__dirname, 'data', 'exp3-receipts.extra.json');
+  if (fs.existsSync(extra)) for (const e of JSON.parse(fs.readFileSync(extra, 'utf8'))) out.push(e);
   const target = path.join(__dirname, 'data', 'exp3-receipts.json');
   fs.writeFileSync(target, JSON.stringify(out, null, 2) + "\n");
   console.log('[exp3] wrote ' + target + ' (' + out.length + ' transactions)');

@@ -2,7 +2,7 @@
 import { t, tn, lazy } from '@/libs/i18n'
 
 /**
- * 以證據檔自行送鏈結算（規格 v3 §3、§11）。Gateway 停機時不必寫程式也能收回應得的款項。
+ * 以證據檔自行送鏈結算。Gateway 停機時不必寫程式也能收回應得的款項。
  *
  * 檔案只在瀏覽器讀取，不上傳。合約位址取自部署資訊，Gateway 停機時用建置時釘選的值；證據檔裡的 Vault 必須相同才會送出。
  * 付 gas 的帳戶不必是供應商本人（任何人都能代送），款項一律入憑證上的供應商帳戶。
@@ -10,6 +10,7 @@ import { t, tn, lazy } from '@/libs/i18n'
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { FileUp, RefreshCw } from 'lucide-react'
+import Link from 'next/link'
 import { encodeFunctionData, parseEventLogs, WaitForTransactionReceiptTimeoutError, type PublicClient } from 'viem'
 import Notice from '@/js/components/status/Notice'
 import { useActionGate } from '@/js/components/tx/ActionGate'
@@ -296,12 +297,15 @@ export default function SelfSettleCard() {
         </div>
         <div className="card-body space-y-4">
           <p className="text-xs text-text-muted">
-            {t("讀入匯出的證據檔，直接送鏈結算。到期後 2 小時內需要 Gateway 的結算附署，之後的 2 小時不需要；再晚就不能結算。檔案只在瀏覽器讀取，不會上傳。")}
+            {t("讀入備份的證據檔，直接送鏈結算。到期後 2 小時內需要 Gateway 的結算附署，之後的 2 小時不需要；再晚就不能結算。檔案只在瀏覽器讀取，不會上傳。")}
           </p>
           {gate.notice}
           {c.env.status === 'unavailable' && (
             <p className="text-xs text-text-muted">
-              {tn("這個網站沒有釘選合約位址，Gateway 停機時無法確認要送到哪個合約。請改用 {0}。", <code className="font-mono">Backend/scripts/provider-settle.js</code>)}
+              {tn(
+                "這個網站沒有內建合約位址，Gateway 停機時無法確認要送到哪個合約。請改用付款中介層的自行結算功能（見{0}的步驟 7）。",
+                <Link key="guide" href="/provider-dashboard/integration" className="underline underline-offset-2 hover:text-ink">{t("整合教學")}</Link>
+              )}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
@@ -323,7 +327,7 @@ export default function SelfSettleCard() {
           {view.error && <Notice tone="warning" title={t("讀不到鏈上狀態")}><p>{view.error}</p></Notice>}
           {file?.complete === false && (
             <Notice tone="warning" title={t("這份檔案標示為不完整")}>
-              <p>{t("匯出時沒有取得全部憑證，檔案以外的憑證不會被結算。Gateway 恢復後請重新匯出。")}</p>
+              <p>{t("備份時沒有取得全部憑證，檔案以外的憑證不會被結算。Gateway 恢復後請重新備份。")}</p>
             </Notice>
           )}
           {othersProvider && <p className="text-xs text-text-muted">{t("目前的錢包不是部分憑證的供應商：仍可代送並支付 gas，款項一律入憑證上的供應商帳戶。")}</p>}

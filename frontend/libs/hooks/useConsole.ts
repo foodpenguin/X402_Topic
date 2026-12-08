@@ -2,6 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /** 主控台各頁共用的環境：部署資訊、正在檢視的帳戶、時鐘與協議參數。 */
+import { dataText } from '@/lang/app'
 import { explorerUrl } from '@/libs/chains'
 import type { TimeWindowParams } from '@/libs/credentials'
 import { chainDeployment } from '@/libs/environment'
@@ -42,7 +43,7 @@ export function useConsole() {
     waiting: env.status === 'loading' || (account.mode === 'none' && account.wallet.status === 'loading'),
     idleMessage:
       env.status === 'ready'
-        ? t("連接錢包，或唯讀檢視一個地址")
+        ? dataText.connectToShow
         : deployment?.fallback === 'unreachable'
           ? t("Gateway 停機中，無法取得這項資料")
           : deployment?.fallback === 'untrusted'

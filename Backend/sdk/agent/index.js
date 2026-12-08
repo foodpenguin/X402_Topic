@@ -537,7 +537,7 @@ class Agent {
     const first = ethers.getAddress(ethers.dataSlice(path, 0, 20));
     const last = ethers.getAddress(ethers.dataSlice(path, bytes - 20));
     if (first !== weth || last !== this.usdc) throw new AgentError("BAD_QUOTE", "the quoted path does not go from WETH to USDC");
-    let minUsdcOut = BigInt(q.minUsdcOut);
+    const minUsdcOut = BigInt(q.minUsdcOut);
     if (minUsdcOut < floor) {
       // 報價低於政策下限：不照報價的數字送出（那會讓交易可以被壓到很差的價格成交）
       throw new AgentError("TOPUP_ABOVE_POLICY", `quoted output ${minUsdcOut} is below the policy floor ${floor}`);

@@ -41,6 +41,8 @@ contract Dispute is IDispute, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGua
     error Dispute__InvalidEvidencePeriod(uint256 period);
     error Dispute__ReportsNotConflicting();
     error Dispute__SignerMismatch();
+    // 下列三個錯誤目前沒有任何 revert 會丟出。保留宣告是為了讓 ABI 與已部署的合約一致
+    // （Gateway 啟動時核對 ABI 雜湊）；下次重新部署時一併移除。
     error Dispute__ProviderNotRegistered(address provider);
     error Dispute__NotSettlementProvider(address signer, address provider);
     error Dispute__AlreadyPunished(bytes32 macaroonId);

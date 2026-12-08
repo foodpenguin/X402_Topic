@@ -109,8 +109,17 @@ function createMemoryPayRepo() {
       r.version += 1;
       return clone(r);
     },
-    async listPendingRequests({ ownerAddress, familyId, statuses, kinds, limit = 100, createdSince } = {}) {
+    /**
+     * before：分頁游標 { createdAt: Date, id }，只回「排序上在它之後」（更舊）的列；排序是 createdAt 與 id 由新到舊。
+     * macaroonId：憑證的 UUID 或 bytes32 雜湊（小寫），找綁定過這張憑證的請求（目前的或鎖定逾時前取消的）。
+     */
+    async listPendingRequests({ ownerAddress, familyId, statuses, kinds, limit = 100, createdSince, before, macaroonId } = {}) {
       let list = [...requests.values()];
+      if (before) list = list.filter((r) => r.createdAt < before.createdAt || (r.createdAt.getTime() === before.createdAt.getTime() && r.id < before.id));
+      if (macaroonId) {
+        const m = lower(macaroonId);
+        list = list.filter((r) => r.macaroonId === m || r.macaroonIdHash === m || (r.previousMacaroonIds || []).includes(m));
+      }
       if (ownerAddress) list = list.filter((r) => r.ownerAddress === ownerAddress);
       if (familyId) list = list.filter((r) => r.familyId === familyId);
       if (statuses) list = list.filter((r) => statuses.includes(r.status));
@@ -208,6 +217,15 @@ function createMemoryPayRepo() {
       if (providerAddress) list = list.filter((s) => s.providerAddress === lower(providerAddress));
       list.sort((a, b) => b.createdAt - a.createdAt || (a.macaroonId < b.macaroonId ? 1 : -1));
       return list.slice(0, limit).map(clone);
+    },
+    /** 依請求 id 批次找憑證（不受 listSessions 筆數上限影響）。同一個請求有多張時新的在前 */
+    async listSessionsByRequestIds({ ownerAddress, requestIds }) {
+      const wanted = new Set(requestIds || []);
+      if (!wanted.size) return [];
+      let list = [...sessions.values()].filter((s) => s.requestId && wanted.has(s.requestId));
+      if (ownerAddress) list = list.filter((s) => s.ownerAddress === ownerAddress);
+      list.sort((x, y) => y.createdAt - x.createdAt || (x.macaroonId < y.macaroonId ? 1 : -1));
+      return list.map(clone);
     },
     async updateSessionMeta(id, patch) {
       const s = sessions.get(lower(id));

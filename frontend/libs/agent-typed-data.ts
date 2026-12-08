@@ -19,6 +19,7 @@ import { isAddress, keccak256, stringToBytes, type Hex } from 'viem'
 import type { PinnedDeployment } from './config'
 import { AGENT_POLICY_TYPES, POLICY_DOMAIN_NAME, POLICY_DOMAIN_VERSION } from './agent-policy'
 import { REVOKE_MANDATE_TYPES, SPENDING_MANDATE_TYPES } from './mandate'
+import { PROVIDER_PROFILE_TYPES } from './provider-profile'
 import { AUTH_QUERY_TYPES, RECEIVE_WITH_AUTHORIZATION_TYPES, WITHDRAW_REQUEST_TYPES, x402Domain } from './protocol'
 
 type Address = `0x${string}`
@@ -353,6 +354,7 @@ export function checkSessionKeyGrant(
  *   ReceiveWithAuthorization   js/components/deposit/GaslessDeposit.tsx、js/components/deposit/CrossChainGaslessForm.tsx
  *   WithdrawRequest            js/components/withdraw/WithdrawView.tsx
  *   AuthQuery                  libs/hooks/useAuthQuery.ts
+ *   ProviderProfile            js/components/provider-dashboard/ProviderProfileCard.tsx、ProviderSettingsView.tsx（供應商商家資料，domain A）
  * 其餘合約交易（入金、爭議保證金的 approve 等）不是 typed data，不在此列。
  */
 export const ALLOWED_TYPED_DATA = {
@@ -364,6 +366,8 @@ export const ALLOWED_TYPED_DATA = {
   AuthQuery: { fields: AUTH_QUERY_TYPES.AuthQuery, domain: 'x402' },
   WithdrawRequest: { fields: WITHDRAW_REQUEST_TYPES.WithdrawRequest, domain: 'x402' },
   ReceiveWithAuthorization: { fields: RECEIVE_WITH_AUTHORIZATION_TYPES.ReceiveWithAuthorization, domain: 'usdc' },
+  // 供應商商家資料（鏈下，由供應商簽名；Gateway 驗證後保存，合約不驗證）
+  ProviderProfile: { fields: PROVIDER_PROFILE_TYPES.ProviderProfile, domain: 'x402' },
   // 支出委託：只在擁有者的外部錢包簽，內容一律由主控台自己組出，不採用代理服務提供的 typed data
   //   SpendingMandate、RevokeMandate  domain A（X402）；RevokeMandate 的 types 另含巢狀的 SpendingMandate（欄位必須與規格相同）
   //   AgentPolicy                     domain「Settle402 Agent」（綁定部署鏈與 Vault）

@@ -2,8 +2,8 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 跨鏈的免 gas 入金（規格 v3 §13.2）：在來源鏈只簽 USDC 的 EIP-3009 ReceiveWithAuthorization，
- * 由沒有鏈上特權的代送者經 SourceRouter 送出；手續費從金額扣除，其餘以 CCTP 燒毀，之後與一般跨鏈入金相同（§12）。
+ * 跨鏈的免 gas 入金：在來源鏈只簽 USDC 的 EIP-3009 ReceiveWithAuthorization，
+ * 由沒有鏈上特權的代送者經 SourceRouter 送出；手續費從金額扣除，其餘以 CCTP 燒毀，之後與一般跨鏈入金相同。
  *
  * 簽名內容：from＝你、to＝SourceRouter、金額、有效期間，以及由「受益人、手續費、收款人、Circle 費用上限、finality、salt」
  * 算出的 nonce。代送者更改其中任何一項，Router 算出的 nonce 就不是你簽的，USDC 會拒絕。
@@ -14,7 +14,7 @@ import { t, lazy } from '@/libs/i18n'
  * 送件後請求編號存入 localStorage（libs/pending-store.ts）：重新整理或關掉分頁後回來都接續追蹤，避免以為沒送出而再簽一次
  * （兩份授權都會生效）。本機沒有紀錄時，改用跨鏈入金頁從 Gateway 找到的進行中代送（activeRelay）接續；
  * 有還沒上鏈的代送時，再送一筆要先確認（2026-12-02 真人測試 2.5）。
- * 燒毀有 1 個確認（CONFIRMED）就交給跨鏈入金頁登記與追蹤，但請求編號保留到 finalized（§13.4）：在那之前被重組掉時，
+ * 燒毀有 1 個確認（CONFIRMED）就交給跨鏈入金頁登記與追蹤，但請求編號保留到 finalized：在那之前被重組掉時，
  * Gateway 以同一份授權重送，交易雜湊會改變，這裡改把新的雜湊交給跨鏈入金頁。
  * 代送失敗或 Gateway 停機時資金沒有變動；已簽的授權逾期失效。
  */
@@ -181,7 +181,7 @@ export default function CrossChainGaslessForm({
         txHash: watch.txHash,
         onUpdate: setRequest,
         onReplaced: async (txHash) => {
-          setWatchNotice({ tone: 'warning', text: t("代送的燒毀交易在 finality 前被重組，Gateway 已用同一份授權重送；改追蹤新的交易 {0}…", txHash.slice(0, 10)) })
+          setWatchNotice({ tone: 'warning', text: t("代送的燒毀交易在最終確認前被重組，Gateway 已用同一份授權重送；改追蹤新的交易 {0}…", txHash.slice(0, 10)) })
           const result = await handlersRef.current.onBurned(txHash, watch.chainId)
           if (!result.ok) setWatchNotice({ tone: 'warning', text: t("代送已重送為新的交易 {0}…，但 Gateway 還沒登記：{1}。款項不會遺失，可在下方重試登記或自行入帳。", txHash.slice(0, 10), result.message) })
         },
@@ -192,7 +192,7 @@ export default function CrossChainGaslessForm({
         if (watch.key) clearRelayId(watch.key, watch.id)
       } else if (outcome.kind === 'failed') {
         if (watch.key) clearRelayId(watch.key, watch.id)
-        setWatchNotice({ tone: 'error', text: t("代送的燒毀交易在 finality 前被重組，且沒有重送成功（{0}）。資金沒有變動；請先確認下方的入金紀錄，再決定是否重新入金。", outcome.request.status) })
+        setWatchNotice({ tone: 'error', text: t("代送的燒毀交易在最終確認前被重組，且沒有重送成功（{0}）。資金沒有變動；請先確認下方的入金紀錄，再決定是否重新入金。", outcome.request.status) })
       }
       // 逾時：保留請求編號，重新整理後繼續追蹤
     })()
@@ -214,7 +214,7 @@ export default function CrossChainGaslessForm({
       if (outcome.kind === 'confirmed') {
         const r = outcome.request
         if (!r.txHash) throw new FlowError(t("Gateway 回報代送已完成，卻沒有交易雜湊。請到下方最近的跨鏈入金查看。"))
-        if (!r.finalized) ctx.detail('relay', t("已上鏈，等待 finality（被重組時 Gateway 會自動重送）"))
+        if (!r.finalized) ctx.detail('relay', t("已上鏈，等待最終確認（被重組時 Gateway 會自動重送）"))
         // 請求所在的來源鏈（重新整理後接續的請求可能不是目前選的來源鏈）
         return { txHash: r.txHash, finalized: r.finalized, chainId: r.chainId ?? source.chainId }
       }
@@ -293,7 +293,7 @@ export default function CrossChainGaslessForm({
         if (termsProblems.length > 0) throw new FlowError(t("{0}，沒有簽名。", termsProblems.join(t("；"))))
         const domain = burn.usdcDomain
         const usdc = source.usdc as Address
-        if (!domain) throw new FlowError(t("USDC 的簽名 domain 與來源鏈的 USDC 不符，沒有簽名。"))
+        if (!domain) throw new FlowError(t("USDC 的簽名設定與來源鏈的 USDC 不符，沒有簽名。"))
         const salt = randomBytes32()
         const nonce = sourceRouterBurnNonce({ chainId: source.chainId, router: burn.router, beneficiary: session.account, fee, feeRecipient: burn.feeRecipient, maxFee, minFinalityThreshold, salt })
         // 彼此獨立的鏈上讀取同時進行；任何一項不符都不簽名
@@ -313,9 +313,9 @@ export default function CrossChainGaslessForm({
           session.publicClient.getBlock(),
         ])
         if (solver !== 'ok') throw new FlowError(solver === 'mismatch' ? text.solverMismatch : text.solverUnverified)
-        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名 domain 與來源鏈的 USDC 不符，沒有簽名。"))
+        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名設定與來源鏈的 USDC 不符，沒有簽名。"))
         if (balance < amount) throw new FlowError(t("{0} 的錢包中只有 {1} USDC。", chainDisplayName(source.chainId), formatUsdc(balance.toString())))
-        if (!same(onChainNonce, nonce)) throw new FlowError(t("本機計算的 nonce 與 Router 不同，沒有簽名。"))
+        if (!same(onChainNonce, nonce)) throw new FlowError(t("本機算出的簽名編號與合約不同，沒有簽名。"))
         const validity = Math.max(burn.minValiditySeconds + 600, 1800)
         const validBefore = block.timestamp + BigInt(validity)
         ctx.detail('check', t("授權有效到鏈上時間 +{0} 分鐘", Math.round(validity / 60)))

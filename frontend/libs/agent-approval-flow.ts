@@ -83,7 +83,6 @@ const ZERO = BigInt(0)
 const BYTES32_RE = /^0x[0-9a-fA-F]{64}$/
 const DECIMAL_RE = /^\d{1,78}$/
 
-type Address = `0x${string}`
 export type CheckResult<C extends string> = { ok: true } | { ok: false; code: C }
 
 // ── 型別 ────────────────────────────────────────────────────────────────────

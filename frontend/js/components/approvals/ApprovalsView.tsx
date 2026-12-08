@@ -3,9 +3,10 @@ import { t } from '@/libs/i18n'
 
 /**
  * 代簽付款：Claude 提出的付款請求，由你用自己的錢包簽名核准。
- * `/approvals` 是清單，`/approvals?id=<id>` 是單筆（推播通知的深層連結）。
+ * `/approvals` 只列進行中的請求；`/approvals?id=<id>` 是單筆，任何狀態都能開（推播通知與支付憑證會連過來）。
+ * 已結束請求的歷史在「支付憑證」頁。
  * 登入同「Claude 代理」頁（錢包簽 SIWE 換 Bearer 權杖，只在記憶體）。
- * 登入後，已結束請求的證據在背景同步到這個瀏覽器（useAgentEvidence），每筆請求上有「下載證據」。
+ * 登入後，已結束請求的證據在背景同步到這個瀏覽器（useAgentEvidence），單筆頁上有「下載證據」。
  */
 import { useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
@@ -45,7 +46,8 @@ export default function ApprovalsView() {
     <>
       <PageHeader
         title={t("待簽付款")}
-        description={t("Claude 的付款請求，由你簽名核准。")}
+        description={t("Claude 提出的付款請求在這裡逐筆核對；你用錢包簽名核准，才會付款。")}
+        help="/docs/guide#approvals"
       />
       <div className="page space-y-6">
         {!svc.enabled && <AgentDisabledNotice />}
@@ -69,7 +71,7 @@ export default function ApprovalsView() {
           </Notice>
         )}
         {showDetail && api !== null && deviceId !== null && detailOwner !== null && <ApprovalDetail id={id} api={api} owner={detailOwner} deviceId={deviceId} sessionActive={signedIn} evidence={evidence} />}
-        {svc.enabled && signedIn && ready && id === '' && svc.session && api !== null && <ApprovalList api={api} ownerKey={svc.session.address} evidence={evidence} />}
+        {svc.enabled && signedIn && ready && id === '' && svc.session && api !== null && <ApprovalList api={api} ownerKey={svc.session.address} />}
       </div>
     </>
   )

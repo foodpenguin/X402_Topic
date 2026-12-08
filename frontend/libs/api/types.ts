@@ -103,6 +103,25 @@ export interface Pagination {
   totalPages: number
 }
 
+/**
+ * 供應商簽名的商家資料（現行版本）。文字是供應商自己寫的不可信資料：只能當成純文字顯示，
+ * 官網網址要先經 libs/provider-profile.ts 的 safeWebsite 才能做成連結。
+ * `refPrice` 只供參考，實際收費以供應商的 402 回應為準。
+ */
+export interface MerchantProfile {
+  name: string
+  description: string
+  /** 每次呼叫的參考單價（USDC 最小單位） */
+  refPrice: UsdcAmount
+  priceNote: string
+  /** 空字串，或 https:// 開頭的網址 */
+  website: string
+  version: number
+  issuedAt: UnixSeconds
+  /** 供應商的 EIP-712 簽名；列表不含，`GET /providers/{address}` 才有 */
+  signature: string | null
+}
+
 export interface ProviderSummary {
   address: Address
   /** 供應商自填，可能不是合法 URL；顯示前必須經 libs/format.ts 的 hostnameFromEndpoint。 */
@@ -115,11 +134,19 @@ export interface ProviderSummary {
   tags: string[]
   supportedChains: number[]
   cooldownEnd: UnixSeconds | null
+  /** 沒有商家資料（或格式不符）為 null，畫面顯示「資料未填」 */
+  profile: MerchantProfile | null
 }
 
 export interface ProviderList {
   data: ProviderSummary[]
   pagination: Pagination
+}
+
+/** `GET /providers/{address}/profile`：沒有商家資料時 `profile` 為 null（不是 404） */
+export interface ProviderMerchantProfile {
+  address: Address
+  profile: MerchantProfile | null
 }
 
 export interface ProviderProfile extends ProviderSummary {

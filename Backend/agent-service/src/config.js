@@ -146,8 +146,11 @@ function loadConfig(env = process.env, opts = {}) {
       maxResultChars: intEnv(env, "MAX_RESULT_CHARS", 100_000, { max: 140_000 }), // 單一工具結果的字元上限（claude.ai 約 150,000）
       gatewayBalanceTtlMs: intEnv(env, "GATEWAY_BALANCE_TTL_MS", 5_000, { max: 60_000 }),
       gatewayMetaTtlMs: intEnv(env, "GATEWAY_META_TTL_MS", 60_000),
+      providerCacheTtlMs: intEnv(env, "PROVIDER_CACHE_TTL_MS", 60_000, { min: 0, max: 300_000 }), // Gateway 供應商清單與商家資料的讀取快取（list_providers、get_provider）
+      walletUsdcTtlMs: intEnv(env, "WALLET_USDC_TTL_MS", 15_000, { min: 0, max: 120_000 }), // 擁有者錢包的 USDC 餘額（鏈上 balanceOf）的快取；讀取失敗另有 5 秒的短暫記憶，RPC 異常時不會每次呼叫都重打
       lockPoolMax: intEnv(env, "LOCK_POOL_MAX", 20, { max: 100 }), // advisory lock 專用連線池：全服務同時在途的「最外層」持鎖呼叫數上限（巢狀的鎖共用外層連線，不另占；每個在途的付費呼叫占 1 條，最長 CALL_TIMEOUT_MS，宜留餘裕給 open:/adopt: 等短鎖）
       quoteRatePerMinute: intEnv(env, "QUOTE_RATE_PER_MINUTE", 30), // 每個家族每分鐘的探測次數（會對供應商端點發請求）
+      providerGatewayRatePerMinute: intEnv(env, "PROVIDER_GATEWAY_RATE_PER_MINUTE", 20, { min: 1, max: 600 }), // 全服務（所有家族加總）每分鐘對 Gateway 的供應商讀取次數，清單與詳細頁各自計數、只計快取未命中的；Gateway 對同一個來源每種各 30 次，這裡要明顯更低
       allowHttpProviders: boolEnv(env, "ALLOW_HTTP_PROVIDERS", false), // 允許連往 http（非 https）的供應商端點；正式環境應維持 false
       // 預算政策（USDC 最小單位）：由程式強制，Claude 無法調高
       maxPricePerCall: BigInt(intEnv(env, "MAX_PRICE_PER_CALL", 1_000_000)),
@@ -193,4 +196,4 @@ function loadConfig(env = process.env, opts = {}) {
   });
 }
 
-module.exports = { loadConfig, DEFAULT_PORT, DEFAULT_CHAIN_ID };
+module.exports = { loadConfig, DEFAULT_PORT };

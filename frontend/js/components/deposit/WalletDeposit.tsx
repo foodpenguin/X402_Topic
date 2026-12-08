@@ -3,7 +3,7 @@ import { t, lazy } from '@/libs/i18n'
 
 /**
  * 錢包直接入金（同鏈）：授權 Vault 動用恰好這個金額 → Vault.deposit(amount)。
- * 入帳以 Vault 的 Deposit 事件為準；Indexer 依 safe 區塊套用後才計入可用餘額（規格 §7、§10）。
+ * 入帳以 Vault 的 Deposit 事件為準；Indexer 依 safe 區塊套用後才計入可用餘額。
  */
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -94,9 +94,9 @@ export default function WalletDeposit() {
         ctx.detail('send', t("已在區塊 {0} 確認", blockNumber.toString()))
         return blockNumber
       })
-      ctx.mark('sync', 'active', t("等待區塊達到 safe finality…"))
+      ctx.mark('sync', 'active', t("等待區塊確認…"))
       const synced = await waitForIndexer(block, 300_000)
-      ctx.mark('sync', synced ? 'done' : 'pending', synced ? t("已計入可用餘額") : t("交易已生效；區塊達到 safe finality 後會自動入帳。"))
+      ctx.mark('sync', synced ? 'done' : 'pending', synced ? t("已計入可用餘額") : t("交易已生效；區塊確認後會自動入帳。"))
       if (c.scope && c.address) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, c.address) })
         void queryClient.invalidateQueries({ queryKey: queryKeys.chainAccount(c.scope, c.address, 'wallet-usdc') })

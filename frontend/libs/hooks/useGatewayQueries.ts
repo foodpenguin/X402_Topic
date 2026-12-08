@@ -17,7 +17,6 @@ import {
   fetchProviderProfile,
   fetchProviders,
   fetchUserBalance,
-  fetchUserMacaroonCount,
   fetchUserMacaroons,
   fetchUserTransactions,
 } from '@/libs/api/endpoints'
@@ -25,7 +24,6 @@ import {
   fetchDispute,
   fetchDisputes,
   fetchGaslessConfig,
-  fetchRelayRequest,
   fetchSettlement,
   fetchUserRelayRequests,
   fetchUserExits,
@@ -34,12 +32,12 @@ import {
   type DisputeList,
   type ExitRow,
   type GaslessConfig,
-  type RelayRequest,
   type RelayRequestList,
   type SettlementView,
   type ZapConfig,
 } from '@/libs/api/funds'
-import type { ChainTxList, ProviderBalance, ProviderList, ProviderProfile, TicketList, UserBalance } from '@/libs/api/types'
+import { fetchProviderMerchantProfile } from '@/libs/api/provider-profile'
+import type { ChainTxList, ProviderBalance, ProviderList, ProviderMerchantProfile, ProviderProfile, TicketList, UserBalance } from '@/libs/api/types'
 import { toDataView, type DataView } from '@/libs/data-view'
 import { DISABLED_KEY, queryKeys, type DeploymentScope } from '@/libs/query-keys'
 import { POLL_INTERVAL_MS, STALE_TIME_MS, pollIntervalMs, retryDelayMs, shouldRetry } from '@/libs/query-policy'
@@ -92,20 +90,13 @@ export function useUserBalance(scope: DeploymentScope | null, address: string | 
   })
 }
 
-export function useUserMacaroonCount(scope: DeploymentScope | null, address: string | null): GatewayQuery<number> {
-  return useGatewayQuery({
-    queryKey: scope && address ? queryKeys.userMacaroonCount(scope, address) : null,
-    fetcher: (signal) => fetchUserMacaroonCount(address as string, { signal }),
-    intervalMs: POLL_INTERVAL_MS.macaroonCount,
-  })
-}
-
 export const PROVIDER_PAGE_SIZE = 24
 
-export function useProviders(scope: DeploymentScope | null): GatewayQuery<ProviderList> {
+/** q：依商家名稱搜尋（呼叫端已 debounce 並以 normalizeSearchQuery 整理）；空字串為不搜尋 */
+export function useProviders(scope: DeploymentScope | null, q: string = ''): GatewayQuery<ProviderList> {
   return useGatewayQuery({
-    queryKey: scope ? queryKeys.providers(scope, 1, PROVIDER_PAGE_SIZE) : null,
-    fetcher: (signal) => fetchProviders(1, PROVIDER_PAGE_SIZE, { signal }),
+    queryKey: scope ? queryKeys.providers(scope, 1, PROVIDER_PAGE_SIZE, q) : null,
+    fetcher: (signal) => fetchProviders(1, PROVIDER_PAGE_SIZE, { signal }, q),
     intervalMs: POLL_INTERVAL_MS.providers,
   })
 }
@@ -115,6 +106,18 @@ export function useProviderProfile(scope: DeploymentScope | null, address: strin
   return useGatewayQuery({
     queryKey: scope && address ? queryKeys.providerProfile(scope, address) : null,
     fetcher: (signal) => fetchProviderProfile(address as string, { signal }),
+    intervalMs: POLL_INTERVAL_MS.providerProfile,
+  })
+}
+
+/**
+ * 供應商現行的商家資料（供應商自己的設定頁用）。沒有資料時 `profile` 為 null，不是錯誤；
+ * 不依賴 Indexer 鏡像，剛註冊、鏡像還沒同步時也查得到。
+ */
+export function useMerchantProfile(scope: DeploymentScope | null, address: string | null): GatewayQuery<ProviderMerchantProfile> {
+  return useGatewayQuery({
+    queryKey: scope && address ? queryKeys.merchantProfile(scope, address) : null,
+    fetcher: (signal) => fetchProviderMerchantProfile(address as string, { signal }),
     intervalMs: POLL_INTERVAL_MS.providerProfile,
   })
 }
@@ -238,15 +241,6 @@ export function useZapConfig(scope: DeploymentScope | null, enabled = true): Gat
     queryKey: scope && enabled ? queryKeys.zapConfig(scope) : null,
     fetcher: (signal) => fetchZapConfig({ signal }),
     intervalMs: POLL_INTERVAL_MS.featureConfig,
-  })
-}
-
-/** 代送請求的進度；終態（CONFIRMED 且帳本已反映、FAILED、EXPIRED、CANCELLED）後由呼叫端傳 null 停止。 */
-export function useRelayRequest(scope: DeploymentScope | null, id: string | null): GatewayQuery<RelayRequest> {
-  return useGatewayQuery({
-    queryKey: scope && id ? queryKeys.relayRequest(scope, id) : null,
-    fetcher: (signal) => fetchRelayRequest(id as string, { signal }),
-    intervalMs: POLL_INTERVAL_MS.relayRequest,
   })
 }
 

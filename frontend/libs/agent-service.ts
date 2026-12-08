@@ -82,7 +82,7 @@ export function describeAgentServiceError(error: unknown): string {
       if (error.code === 'before_consent') return t("這個授權請求要交給的轉址不在允許範圍（只允許 claude.ai 與本機的 localhost）。沒有送出同意或拒絕，請求也沒有被消耗。")
       return t("代理服務回傳的轉址不在允許範圍（只允許 claude.ai 與本機的 localhost），已停止，沒有前往。")
     case 'siwe_mismatch':
-      return t("代理服務給的登入設定與這個網站不符（網址或鏈不同），沒有簽名。請聯絡營運方檢查代理服務的 CONSOLE_ORIGIN 與 CHAIN_ID。")
+      return t("代理服務給的登入設定與這個網站不符（網址或鏈不同），沒有簽名。請聯絡營運方檢查代理服務的網址與網路設定。")
     default:
       break
   }

@@ -4,31 +4,28 @@ import { t } from '@/libs/i18n'
 /**
  * 帳戶餘額（GET /user/{addr}/balance）。
  *
- * 帳本分桶（規格 v3 §7）：鏈上餘額 = 可用 + 圈存 + 已消費待上鏈 + 待出金。
+ * 帳本分桶：鏈上餘額 = 可用 + 圈存 + 已消費待上鏈 + 待出金。
  * 可用餘額才能取得新憑證或出金；鏈上餘額要等 Indexer 依 safe 區塊同步後才會反映入金。
  * 未知（null）不顯示為 0。
  */
 import { AlertTriangle } from 'lucide-react'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { Stat } from '@/js/components/ui/primitives'
-import { formatBlock, formatCount, formatUsdc, isZeroAmount } from '@/libs/format'
+import { formatCount, formatUsdc, isZeroAmount } from '@/libs/format'
 import type { GatewayQuery } from '@/libs/hooks/useGatewayQueries'
 import type { UserBalance } from '@/libs/api/types'
 
 export default function BalanceOverview({
   balance,
-  credentialTotal,
   waiting,
 }: {
   balance: GatewayQuery<UserBalance>
-  credentialTotal: GatewayQuery<number>
   /** 查詢條件還在準備中（環境或錢包尚未就緒） */
   waiting: boolean
 }) {
   const view = balance.view
   const data = view.state === 'ready' ? view.data : null
   const loading = view.state === 'loading' || (view.state === 'idle' && waiting)
-  const total = credentialTotal.view.state === 'ready' ? credentialTotal.view.data : null
 
   const extra: { label: string; value: string }[] = []
   if (data && isZeroAmount(data.withdrawPending) === false) extra.push({ label: t("出金處理中"), value: formatUsdc(data.withdrawPending) ?? '' })
@@ -40,9 +37,6 @@ export default function BalanceOverview({
       <div className="card-header">
         <h2 id="balance-title" className="card-title">
           {t("Vault 餘額")}</h2>
-        {data?.asOf?.appliedBlock !== undefined && data?.asOf?.appliedBlock !== null && (
-          <span className="text-xs text-text-muted">{t("反映至區塊")} {formatBlock(data.asOf.appliedBlock)}</span>
-        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2 xl:grid-cols-4">
@@ -64,7 +58,12 @@ export default function BalanceOverview({
           value={data ? formatUsdc(data.lockedBalance) : null}
           unit="USDC"
           loading={loading}
-          hint={data ? t("{0} 張憑證進行中", formatCount(data.activeMacaroons) ?? '—') : undefined}
+          hint={
+            <>
+              {data && <span className="block">{t("{0} 張憑證進行中", formatCount(data.activeMacaroons) ?? '—')}</span>}
+              <span className="block">{t("為憑證先保留的上限；沒用到的會退回可用餘額")}</span>
+            </>
+          }
         />
         <Stat
           tone="panel"
@@ -73,7 +72,7 @@ export default function BalanceOverview({
           value={data ? formatUsdc(data.spentUnposted) : null}
           unit="USDC"
           loading={loading}
-          hint={t("每小時逐筆上鏈")}
+          hint={t("已花掉、還沒寫到鏈上的金額；每小時逐筆上鏈")}
         />
         <Stat
           tone="brand"
@@ -82,7 +81,7 @@ export default function BalanceOverview({
           value={data ? formatUsdc(data.onChainBalance) ?? t("暫時無法取得") : null}
           unit={data && data.onChainBalance !== null ? 'USDC' : undefined}
           loading={loading}
-          hint={total !== null ? t("累計 {0} 張憑證", formatCount(total)) : undefined}
+          hint={t("Gateway 從鏈上讀取後回報")}
         />
       </div>
 
@@ -100,7 +99,7 @@ export default function BalanceOverview({
           {data?.deficit && (
             <p className="flex items-start gap-2 text-xs text-red-700">
               <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden />
-              {t("帳本與鏈上有差額（deficit），此帳戶的簽發與出金已暫停，請勿依目前數字操作資金。")}</p>
+              {t("帳本與鏈上有差額，此帳戶的簽發與出金已暫停，請勿依目前數字操作資金。")}</p>
           )}
         </div>
       )}

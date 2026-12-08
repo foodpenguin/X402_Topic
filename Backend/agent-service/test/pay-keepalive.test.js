@@ -34,12 +34,6 @@ async function rawCall(env, access, params) {
   return { status: res.status, type: res.headers.get("content-type"), chunks, text: chunks.map((c) => c.text).join("") };
 }
 
-const events = (text) =>
-  text
-    .split("\n\n")
-    .map((b) => b.trim())
-    .filter((b) => b.startsWith("event:") || b.startsWith("data:") || b.startsWith(":"));
-
 test("等待簽名期間，回應串流持續有輸出（SSE 註解保活），客戶端沒有 progressToken 也一樣；最後回 approval_required", async () => {
   const env = await startPayEnv({ envOverrides: { APPROVAL_WAIT_SECONDS: "3", SSE_KEEPALIVE_SECONDS: "1" } });
   try {

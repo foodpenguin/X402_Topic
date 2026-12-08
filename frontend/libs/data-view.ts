@@ -81,7 +81,8 @@ export function resolveProviderSelection(requested: string | null | undefined, l
   const raw = typeof requested === 'string' ? requested.trim() : ''
   if (raw !== '') {
     if (!PROVIDER_ADDRESS_RE.test(raw)) return { kind: 'not-found', requested: raw }
-    const match = listed?.find((address) => address.toLowerCase() === raw.toLowerCase())
+    const wanted = raw.toLowerCase()
+    const match = listed?.find((address) => address.toLowerCase() === wanted)
     return { kind: 'address', address: match ?? raw, inList: match !== undefined }
   }
   return firstFiltered ? { kind: 'address', address: firstFiltered, inList: true } : { kind: 'none' }

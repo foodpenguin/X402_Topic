@@ -489,16 +489,35 @@ async function s1(ctx, note) {
   assert.ok(oauth._tokens && oauth._tokens.access_token && oauth._tokens.refresh_token);
   const wrapped = wrapClient(client);
   const tools = (await client.listTools()).tools.map((t) => t.name).sort();
-  const expectedTools = ["wallet_status", "list_providers", "quote_call", "list_sessions", "get_receipts", "spending_history", "paid_call", "pay_x402", "approval_status", "resume_payment"].sort();
+  const expectedTools = ["wallet_status", "list_providers", "get_provider", "quote_call", "list_sessions", "get_receipts", "spending_history", "payment_settings", "owner_history", "paid_call", "pay_x402", "approval_status", "resume_payment"].sort();
   assert.deepEqual(tools, expectedTools);
   note(`tools/list = ${tools.length} 個：${tools.join(", ")}`);
   const ws = await wrapped.call("wallet_status");
   assert.equal(ws.isError, false, j(ws.body));
   assert.equal(ws.body.owner_address, owner);
   note(`wallet_status：owner=${ws.body.owner_address}，帳本可用=${ws.body.balance && ws.body.balance.available}`);
-  const lp = await wrapped.call("list_providers");
-  assert.ok(Array.isArray(lp.body) && lp.body.some((p) => p.address === ctx.providerWallet.address && p.endpoint_url === ctx.providerUrl), `list_providers 應列出本機供應商：${j(lp.body)}`);
-  note(`list_providers 列出鏈上登記的供應商 ${ctx.providerWallet.address}（質押 ${lp.body[0].stake}）`);
+  // list_providers 讀 Gateway 的索引（Indexer 套用鏈上登記要一點時間）：等到本機供應商出現
+  let lp;
+  for (let i = 0; i < 60; i++) {
+    lp = await wrapped.call("list_providers");
+    if (!lp.isError && lp.body.providers.some((p) => p.address === ctx.providerWallet.address)) break;
+    await sleep(1000);
+  }
+  const listed = lp.body && lp.body.providers && lp.body.providers.find((p) => p.address === ctx.providerWallet.address);
+  assert.ok(listed && listed.untrusted.endpoint_url === ctx.providerUrl, `list_providers 應列出本機供應商：${j(lp.body)}`);
+  assert.equal(lp.body.profile_verified, false);
+  note(`list_providers（Gateway 索引）列出供應商 ${ctx.providerWallet.address}（質押 ${listed.stake}，商家資料 ${listed.profile_status}）`);
+  const gp = await wrapped.call("get_provider", { provider: ctx.providerWallet.address });
+  assert.equal(gp.isError, false, j(gp.body));
+  assert.equal(gp.body.address, ctx.providerWallet.address);
+  assert.equal(gp.body.profile_status, "missing");
+  const settings = await wrapped.call("payment_settings");
+  assert.equal(settings.isError, false, j(settings.body));
+  assert.equal(settings.body.connection.client_id, clientId);
+  const hist = await wrapped.call("owner_history");
+  assert.equal(hist.isError, false, j(hist.body));
+  assert.equal(ws.body.wallet_usdc.known, true, `wallet_usdc 應讀得到：${j(ws.body.wallet_usdc)}`);
+  note(`get_provider、payment_settings、owner_history 可用；wallet_usdc=${ws.body.wallet_usdc.amount}，vault_available=${ws.body.vault_available.amount}`);
   Object.assign(ctx.notes, { oauth, claude: wrapped, clientId, accessToken: oauth._tokens.access_token });
 }
 
@@ -869,7 +888,7 @@ async function s6a(ctx, note) {
 // ── S6b revoke ──────────────────────────────────────────────────────────────
 
 async function s6b(ctx, note) {
-  const { fe, owner, svc, env, PRICE, providerWallet, PATH } = ctx;
+  const { fe, owner, svc, env, providerWallet, PATH } = ctx;
   const { clientId, accessToken, oauth, claude } = ctx.notes;
   assert.ok(clientId && accessToken, "需要 S1 的連線");
   const pa = providerWallet.address;

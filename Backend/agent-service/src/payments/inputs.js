@@ -104,6 +104,19 @@ function parseLimit(v, { min = 1, max = 50, fallback = 20 } = {}) {
   return v;
 }
 
+const MAX_PROVIDER_QUERY = 60;
+
+/** 供應商名稱的搜尋字串：修剪前後空白；空白視為沒有（undefined）；最多 60 個字元（以 code point 計），不得含控制字元（與 Gateway 的 q 規則一致） */
+function parseProviderQuery(v) {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw bad("query must be a string");
+  if (new RegExp(CONTROL.source).test(v)) throw bad("query must not contain control characters");
+  const s = v.trim();
+  if (!s) return undefined;
+  if ([...s].length > MAX_PROVIDER_QUERY) throw bad(`query must be at most ${MAX_PROVIDER_QUERY} characters`);
+  return s;
+}
+
 /** 憑證 ID：UUID 或 bytes32 雜湊 */
 function parseMacaroonId(v) {
   if (typeof v !== "string") throw bad("macaroonId must be a credential UUID or a 0x-prefixed bytes32 hash");
@@ -149,8 +162,6 @@ function requestHashOf(parts) {
 
 module.exports = {
   InputError,
-  METHODS,
-  MAX_BODY_BYTES,
   UUID_RE,
   cleanText,
   cleanReason,
@@ -160,6 +171,7 @@ module.exports = {
   parseBody,
   parseAmount,
   parseLimit,
+  parseProviderQuery,
   parseMacaroonId,
   parseRequestId,
   parseDeviceId,

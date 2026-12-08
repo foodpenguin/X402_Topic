@@ -151,7 +151,6 @@ function _loops() {
 module.exports = {
   name: "cctpWatcher",
   runOnce,
-  runSource,
   async start(opts) {
     await Promise.all(_loops().map((l) => l.start(opts)));
   },

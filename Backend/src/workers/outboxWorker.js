@@ -94,4 +94,4 @@ async function drain(opts) {
 
 const loop = makeLoop("outbox", () => config.workers.outboxPollMs, () => runOnce());
 
-module.exports = { ...loop, runOnce, drain, claim, WORKER_ID };
+module.exports = { ...loop, runOnce, drain, claim };

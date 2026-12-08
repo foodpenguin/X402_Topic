@@ -397,4 +397,4 @@ async function metaSection() {
   };
 }
 
-module.exports = { getConfig, getQuote, registerDeposit, getDeposit, listDeposits, metaSection, solverStatus, serializeMany, resolveSource, assertSourceReady };
+module.exports = { getConfig, getQuote, registerDeposit, getDeposit, listDeposits, metaSection };

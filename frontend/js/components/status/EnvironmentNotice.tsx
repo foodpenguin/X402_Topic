@@ -5,7 +5,9 @@ import { t } from '@/libs/i18n'
  * 環境狀態提示：設定錯誤、meta 無法取得、鏈不一致、部署不符時說明原因並提供重試。
  * 環境不是 ready 時，業務資料查詢不會送出，卡片只顯示佔位符號。
  * 有釘選位址時，Gateway 停機（offline）或不可信（部署不符、鏈不一致、內容無效）都說明哪些鏈上操作仍可使用。
- * 沒有釘選位址時，ready 狀態下揭露「合約位址信任 /meta」這個前提。
+ * 沒有釘選位址時，「合約位址由 Gateway 提供」這個前提不在頁面頂端顯示（免得搶在連接錢包之前），
+ * 改由頁面底部的 ContractSourceNote（有交易操作的頁面、支付憑證頁、整合教學頁）或同步狀態的「詳細資訊」（SyncStatus）顯示；
+ * 每個使用 EnvironmentNotice 的頁面都應該放其中之一。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { envText } from '@/lang/app'
@@ -29,6 +31,13 @@ function ConfigWarnings() {
   )
 }
 
+/** 有交易操作的頁面放在底部：沒有內建合約位址時，一句小字說明位址由 Gateway 提供。 */
+export function ContractSourceNote({ result }: { result: EnvironmentResult }) {
+  const { environment } = result
+  if (environment.status !== 'ready' || environment.pinned) return null
+  return <p className="text-2xs text-text-muted">{envText.unpinnedDisclosure}</p>
+}
+
 export default function EnvironmentNotice({ result }: { result: EnvironmentResult }) {
   const { environment, retry, isFetching } = result
   const retryButton = (
@@ -42,7 +51,6 @@ export default function EnvironmentNotice({ result }: { result: EnvironmentResul
       return (
         <>
           <ConfigWarnings />
-          {!environment.pinned && <p className="text-2xs text-text-muted">{envText.unpinnedDisclosure}</p>}
         </>
       )
 

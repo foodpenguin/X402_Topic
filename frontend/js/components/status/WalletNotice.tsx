@@ -4,6 +4,7 @@ import { t } from '@/libs/i18n'
 /**
  * 需要帳戶的頁面（使用者／Provider dashboard）在卡片上方顯示的錢包狀態提示。
  * 已連線且一切正常時不顯示任何內容。
+ * 沒連線時，這是整頁唯一的「連接錢包」入口（按鈕樣式）；頁面內的卡片與操作區只說「連接後會顯示…」，不再各放一個按鈕。
  */
 import Notice, { TextButton } from '@/js/components/status/Notice'
 import { dataText, walletText } from '@/lang/app'
@@ -27,9 +28,9 @@ export default function WalletNotice({ wallet }: { wallet: ActiveWalletState }) 
         <Notice
           tone="info"
           action={
-            <TextButton onClick={() => wallet.login()} disabled={wallet.isLoginPending}>
+            <button type="button" className="btn-primary btn-sm" onClick={() => wallet.login()} disabled={wallet.isLoginPending}>
               {wallet.isLoginPending ? walletText.connecting : walletText.connect}
-            </TextButton>
+            </button>
           }
         >
           <p>{dataText.connectPrompt}</p>
@@ -42,9 +43,9 @@ export default function WalletNotice({ wallet }: { wallet: ActiveWalletState }) 
         <Notice
           tone="info"
           action={
-            <TextButton onClick={wallet.connectWallet} disabled={wallet.isLoginPending}>
+            <button type="button" className="btn-primary btn-sm" onClick={wallet.connectWallet} disabled={wallet.isLoginPending}>
               {walletText.connectAWallet}
-            </TextButton>
+            </button>
           }
         >
           <p>{walletText.needsWallet}</p>

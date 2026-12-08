@@ -11,7 +11,6 @@
 
 const { ethers } = require("ethers");
 const { config } = require("../../core/config");
-const clock = require("../../core/clock");
 const eip712 = require("../../core/eip712");
 const { getPrisma, audit } = require("../../core/db");
 const { rateLimiter } = require("../../redis");
@@ -213,7 +212,7 @@ async function register({ mandate, ownerSignature, delegateSignature, requestId 
   }
   if (ownerRecovered !== m.owner) throw mandateError("INVALID_SIGNATURE", "ownerSignature does not match mandate.owner", { error: "bad_signature" });
   if (delegateRecovered !== m.delegate) throw mandateError("INVALID_SIGNATURE", "delegateSignature does not match mandate.delegate", { error: "bad_signature" });
-  await rateLimiter.assertVerified("mandate_write", m.owner); // 以簽名者本人限流（BP-5）
+  await rateLimiter.assertVerified("mandate_write", m.owner); // 以簽名者本人限流
 
   const prisma = getPrisma();
   // 已有同一份委託的請求：不再檢查時間（冪等；registerBy 之後的重送回傳既有的列）
@@ -307,4 +306,4 @@ async function revoke({ mandate, ownerSignature, requestId }) {
   return relayResponse(row, { replay });
 }
 
-module.exports = { listByOwner, getOne, register, revoke, view, _test: { toStr } };
+module.exports = { listByOwner, getOne, register, revoke };

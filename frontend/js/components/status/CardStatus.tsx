@@ -1,64 +1,11 @@
 'use client'
+/** 卡片內查詢狀態的小字（失敗、過期、限流）。 */
 import { t } from '@/libs/i18n'
-
-/**
- * 卡片內的數值與狀態小字。
- * 沿用既有卡片的 className；這裡只決定「數字的位置要顯示什麼」。
- */
 import { TextButton } from '@/js/components/status/Notice'
 import { dataText, envText } from '@/lang/app'
 import { describeApiError } from '@/libs/api/errors'
 import type { DataView } from '@/libs/data-view'
 import { formatTime } from '@/libs/format'
-
-export type StatDisplay =
-  /** 沒有資料可顯示（未登入、環境未就緒、未註冊、請求失敗）。 */
-  | { kind: 'placeholder' }
-  | { kind: 'loading' }
-  /** 後端回報 null：值未知，不是 0。 */
-  | { kind: 'unknown' }
-  | { kind: 'value'; text: string }
-
-/**
- * 由查詢狀態與取值函式決定顯示內容；`pick` 回傳 null 代表後端回報未知。
- * `waiting`：查詢條件還在準備中（登入服務或 meta 尚未就緒），此時 idle 顯示為載入中而不是「—」。
- */
-export function statFromView<T>(
-  view: DataView<T>,
-  pick: (data: T) => string | null,
-  waiting: boolean = false
-): StatDisplay {
-  switch (view.state) {
-    case 'idle':
-      return waiting ? { kind: 'loading' } : { kind: 'placeholder' }
-    case 'error':
-      return { kind: 'placeholder' }
-    case 'loading':
-      return { kind: 'loading' }
-    case 'ready': {
-      const text = pick(view.data)
-      return text === null ? { kind: 'unknown' } : { kind: 'value', text }
-    }
-  }
-}
-
-export function StatValue({ display, className }: { display: StatDisplay; className: string }) {
-  switch (display.kind) {
-    case 'loading':
-      return (
-        <p className={className} aria-busy="true">
-          <span className="inline-block h-8 w-28 rounded bg-surface-muted animate-pulse align-middle" />
-          <span className="sr-only">{t("載入中")}</span>
-        </p>
-      )
-    case 'unknown':
-      return <p className="stat-number text-xl text-text-secondary">{dataText.unknown}</p>
-    case 'placeholder':
-      return <p className={className}>{dataText.placeholder}</p>
-    case 'value':
-      return <p className={className}>{display.text}</p>
-  }
-}
 
 /**
  * 查詢的失敗／過期／限流提示與重試按鈕。

@@ -2,7 +2,7 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 以證據檔挑戰付款人的 Exit（規格 v3 §3）。
+ * 以證據檔挑戰付款人的 Exit。
  *
  * 正常情況由 Gateway 自動挑戰。Gateway 失聯時，付款人發起 Exit 後若供應商還有沒結算的圈存，
  * 供應商在挑戰期內出示「使用者簽名 + Gateway 圈存附署」，合約就會在領取時保留這筆上限，供應商之後仍能結算。
@@ -363,7 +363,7 @@ export default function ExitChallengeCard() {
           {view.error && <Notice tone="warning" title={t("讀不到鏈上狀態")}><p>{view.error}</p></Notice>}
           {file?.complete === false && (
             <Notice tone="warning" title={t("這份檔案標示為不完整")}>
-              <p>{t("匯出時沒有取得全部憑證，檔案以外的憑證不會被拿來挑戰。Gateway 恢復後請重新匯出。")}</p>
+              <p>{t("備份時沒有取得全部憑證，檔案以外的憑證不會被拿來挑戰。Gateway 恢復後請重新備份。")}</p>
             </Notice>
           )}
 

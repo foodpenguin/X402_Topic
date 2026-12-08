@@ -2,8 +2,8 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 跨鏈 Zap（規格 v3 §14）：在來源鏈一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC，並經 SourceRouter 以 CCTP 燒毀，
- * 之後與一般跨鏈入金相同（§12）。Gateway 只提供唯讀報價；交易由你的錢包送出並付來源鏈的 gas。
+ * 跨鏈 Zap：在來源鏈一筆交易把 ETH 或其他代幣經 Uniswap v3 換成 USDC，並經 SourceRouter 以 CCTP 燒毀，
+ * 之後與一般跨鏈入金相同。Gateway 只提供唯讀報價；交易由你的錢包送出並付來源鏈的 gas。
  * 產出低於「最少收到」或超過期限時整筆失敗，資金不動。
  *
  * 燒毀金額是實際換得的 USDC，送出前無法確知；入帳下限以「最少收到」向 /crosschain/quote 試算。
@@ -93,8 +93,8 @@ export default function CrossChainZapForm({
       ...sourceRouterPinProblems(appConfig.deployment, source.chainId, { router: side.router, quoter: side.quoter }),
       ...routerMatchesSource(side.router, target),
     ]
-    if (side.chainId !== source.chainId) problems.push(t("Zap 設定的鏈與來源鏈不同"))
-    if (!same(side.usdc, source.usdc)) problems.push(t("Zap 設定的 USDC 與來源鏈的不同"))
+    if (side.chainId !== source.chainId) problems.push(t("換幣設定的網路與來源鏈不同"))
+    if (!same(side.usdc, source.usdc)) problems.push(t("換幣設定的 USDC 與來源鏈的不同"))
     return problems
   }, [side, source, target])
   const zap = useZapForm({
@@ -129,7 +129,7 @@ export default function CrossChainZapForm({
       const session = await getSession(source.chainId)
       await ctx.step('check', async () => {
         if (pinProblems.length > 0) throw new FlowError(t("{0}，沒有送出交易。", pinProblems.join(t("；"))))
-        if (!same(side.router, router)) throw new FlowError(t("Zap 設定的 Router 與應使用的 Router 不同，沒有送出交易。"))
+        if (!same(side.router, router)) throw new FlowError(t("換幣設定的合約與應使用的不同，沒有送出交易。"))
         // 彼此獨立的鏈上讀取同時進行；任何一項不符都不送出
         const [solver, , checked] = await Promise.all([
           isLocalChain(config.destination.chainId)
@@ -143,7 +143,7 @@ export default function CrossChainZapForm({
           'check',
           checked.independent !== null
             ? t("鏈上獨立估價 {0} USDC；最少收到 {1} USDC", formatUsdc(checked.independent.toString()), formatUsdc(quote.minUsdcOut))
-            : t("開發模式：沒有釘選的 QuoterV2，最少收到的金額未經獨立核對")
+            : t("開發模式：換幣報價沒有獨立核對，「最少收到」的金額未經驗證")
         )
       })
       await ctx.step('approve', async () => {
@@ -198,7 +198,7 @@ export default function CrossChainZapForm({
         }
         if (receipt.status === 'reverted') {
           handlers.onCancelled()
-          throw new FlowError(t("交易已上鏈但執行失敗（revert），資金沒有變動。可能是價格變動使產出低於「最少收到」，請重新報價。"))
+          throw new FlowError(t("交易已上鏈但執行失敗，資金沒有變動。可能是價格變動使換到的金額低於「最少收到」，請重新報價。"))
         }
         if (receipt.txHash !== hash) ctx.tx('send', receipt.txHash)
         return receipt.txHash
@@ -212,16 +212,16 @@ export default function CrossChainZapForm({
     })
 
   if (zapLocked) {
-    return <p className="text-sm text-text-muted">{t("建置時沒有釘選 {0} 的 QuoterV2（sources[].quoter），無法核對報價，已停用這條來源鏈的跨鏈 Zap；可改用錢包燒毀或免 gas。", chainDisplayName(source.chainId))}</p>
+    return <p className="text-sm text-text-muted">{t("{0} 上的其他代幣入金目前未開放：本網站無法獨立核對換幣報價。可改用錢包燒毀或免 gas。", chainDisplayName(source.chainId))}</p>
   }
-  if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("{0} 沒有啟用跨鏈 Zap。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>
+  if (c.env.status === 'ready' && !enabled) return <p className="text-sm text-text-muted">{t("{0} 上的其他代幣入金目前未開放。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>
 
   return (
     <div className="space-y-5">
       {!gate.ok && gate.notice}
       {configQuery.view.state === 'loading' && <div className="skeleton h-16 w-full" />}
       <QueryFootnote view={configQuery.view} retry={configQuery.retry} />
-      {configQuery.view.state === 'ready' && !side && <p className="text-sm text-text-muted">{t("{0} 沒有啟用跨鏈 Zap。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>}
+      {configQuery.view.state === 'ready' && !side && <p className="text-sm text-text-muted">{t("{0} 上的其他代幣入金目前未開放。可改用錢包燒毀。", chainDisplayName(source.chainId))}</p>}
       {side && (
         <>
           <ZapFields

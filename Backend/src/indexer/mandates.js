@@ -176,4 +176,4 @@ async function classifyRejection(vault, ticket, item, amount, blockTimestamp) {
   return reason;
 }
 
-module.exports = { toBig, plainMandate, getMandateRow, decodeRegisterCalldata, readSpent, readClassificationState, classifyRejection };
+module.exports = { plainMandate, getMandateRow, decodeRegisterCalldata, readSpent, classifyRejection };

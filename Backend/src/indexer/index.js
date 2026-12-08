@@ -33,7 +33,7 @@ function log(level, msg, extra = {}) {
   const line = redactUrls(JSON.stringify(serializeBigInt({ level, component: "indexer", msg, ...extra })));
   if (level === "error" || level === "alert") console.error(line);
   else console.log(line);
-  if (level === "alert") alerts.notify(`indexer:${msg}`, { level, component: "indexer", msg, ...extra }); // BP-6；不等待
+  if (level === "alert") alerts.notify(`indexer:${msg}`, { level, component: "indexer", msg, ...extra }); // 送出告警，不等待
 }
 
 async function ensureState(prisma) {
@@ -429,4 +429,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { tick, start, stop, retryDead, processLog, handleReorg, stateId };
+module.exports = { tick, start, stop, retryDead, stateId };

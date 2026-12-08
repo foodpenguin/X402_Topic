@@ -81,4 +81,4 @@ function validatePushEndpoint(endpoint, { allowedHosts = DEFAULT_ALLOWED_HOSTS, 
   return url;
 }
 
-module.exports = { DEFAULT_ALLOWED_HOSTS, MAX_ENDPOINT_LENGTH, EndpointError, hostMatches, validatePushEndpoint };
+module.exports = { DEFAULT_ALLOWED_HOSTS, EndpointError, hostMatches, validatePushEndpoint };

@@ -35,9 +35,11 @@ export default function LocaleProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = LANGS.find((item) => item.code === lang)?.htmlLang ?? 'zh-Hant'
-    // Next.js 換頁時會把 <title> 設回 metadata 的中文標題，所以持續改回目前語言
+    // Next.js 換頁時會把 <title> 設回 metadata 的中文標題，所以持續改回目前語言。
+    // 頁面可在 <html data-page-title> 指定自己的標題（文件區用），沒有時用站名。
     const applyTitle = () => {
-      if (document.title !== site.title) document.title = site.title
+      const wanted = document.documentElement.dataset.pageTitle || site.title
+      if (document.title !== wanted) document.title = wanted
     }
     applyTitle()
     const observer = new MutationObserver(applyTitle)

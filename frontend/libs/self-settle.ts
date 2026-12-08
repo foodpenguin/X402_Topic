@@ -189,7 +189,7 @@ export function parseEvidenceFile(raw: unknown): ParsedEvidenceFile {
     if (!e || typeof e !== 'object') throw fileError(t("第 {0} 筆不是物件", i + 1))
     if (e.version !== EVIDENCE_VERSION) throw fileError(t("第 {0} 筆不是 {1}", i + 1, EVIDENCE_VERSION))
     if (!e.authorization || typeof e.authorization !== 'object') throw fileError(t("第 {0} 筆沒有使用者授權", i + 1))
-    if (!isBytes32(e.macaroonId)) throw fileError(t("第 {0} 筆沒有 bytes32 的憑證編號", i + 1))
+    if (!isBytes32(e.macaroonId)) throw fileError(t("第 {0} 筆沒有有效的憑證編號", i + 1))
     if (typeof e.vault !== 'string' || !isAddress(e.vault, { strict: false })) throw fileError(t("第 {0} 筆沒有 Vault 位址", i + 1))
     return e
   })

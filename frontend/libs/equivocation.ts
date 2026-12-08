@@ -82,7 +82,7 @@ export function parseEvidenceResponse(body: unknown): EvidenceResponseInfo {
   const a = (e.authorization ?? {}) as Rec
   const ticket = (rec.ticket ?? {}) as Rec
   const macaroonId = e.macaroonId
-  if (typeof macaroonId !== 'string' || !BYTES32_RE.test(macaroonId)) throw new Error(t("證據包沒有 bytes32 的憑證編號"))
+  if (typeof macaroonId !== 'string' || !BYTES32_RE.test(macaroonId)) throw new Error(t("證據包沒有有效的憑證編號"))
   if (typeof a.provider !== 'string' || !isAddress(a.provider, { strict: false })) throw new Error(t("證據包沒有供應商位址"))
   if (typeof e.vault !== 'string' || !isAddress(e.vault, { strict: false })) throw new Error(t("證據包沒有 Vault 位址"))
   const chainId = Number(e.chainId)
@@ -125,8 +125,9 @@ export function reportFromSettlementInput(input: Hex, macaroonId: Hex): SignedRe
   }
   if (decoded.functionName !== 'postSettlement') return null
   const [items] = decoded.args as readonly [readonly { auth: { macaroonId: Hex }; report: SignedReport['report']; providerSig: Hex }[]]
-  const item = items.find((x) => x.auth.macaroonId.toLowerCase() === macaroonId.toLowerCase())
-  if (!item || item.report.macaroonId.toLowerCase() !== macaroonId.toLowerCase()) return null
+  const wanted = macaroonId.toLowerCase()
+  const item = items.find((x) => x.auth.macaroonId.toLowerCase() === wanted)
+  if (!item || item.report.macaroonId.toLowerCase() !== wanted) return null
   const sig = sigOf(item.providerSig)
   if (!sig) return null
   return { report: { ...item.report }, signature: sig, source: 'on-chain' }

@@ -1,5 +1,5 @@
 // test/unit/credential.test.js
-// 支付憑證（F17）：供應商端驗證函式是純函式，不需要 Gateway 秘密。單元測試：不需要資料庫、Redis 或鏈。
+// 支付憑證：供應商端驗證函式是純函式，不需要 Gateway 秘密。單元測試：不需要資料庫、Redis 或鏈。
 
 "use strict";
 

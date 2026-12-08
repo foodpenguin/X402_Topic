@@ -86,7 +86,7 @@ function serializeBigInt(value) {
 }
 
 /**
- * 寫入審計日誌
+ * 寫入稽核日誌
  * @param {import('@prisma/client').Prisma.TransactionClient} [tx]
  */
 async function audit(client, { action, actorAddress, actorRole, targetId, targetType, details, requestId, ipAddress }) {

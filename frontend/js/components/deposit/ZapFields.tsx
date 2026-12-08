@@ -2,7 +2,7 @@
 import { t } from '@/libs/i18n'
 
 /**
- * 同鏈與跨鏈 Zap 共用的表單狀態與欄位（規格 v3 §14）。
+ * 同鏈與跨鏈 Zap 共用的表單狀態與欄位。
  *
  * 報價在送出前於本地核對（libs/zap-validate.ts；）：只接受一筆兌換、路徑只經過允許的代幣
  * 與費率、ETH 數量與授權金額恰好等於輸入、滑價等於你選的；「最少收到」另以釘選的 QuoterV2 在瀏覽器獨立估價核對。
@@ -95,10 +95,10 @@ export function useZapForm(args: {
     if (!side) return []
     const problems = [...args.pinProblems]
     if (verified) {
-      if (same(verified.weth, ZERO_ADDRESS)) problems.push(t("Router 沒有設定 WETH，此部署不提供 Zap"))
-      if (!same(side.weth, verified.weth)) problems.push(t("Gateway 回報的 WETH 與 Router 在鏈上的不同"))
-      if (!same(side.usdc, verified.usdc)) problems.push(t("Gateway 回報的 USDC 與 Router 在鏈上的不同"))
-      if (pinnedWeth && !same(pinnedWeth, verified.weth)) problems.push(t("Router 在鏈上的 WETH 與建置時釘選的不同"))
+      if (same(verified.weth, ZERO_ADDRESS)) problems.push(t("換幣合約沒有設定 ETH 的換幣資訊，此部署不提供其他代幣入金"))
+      if (!same(side.weth, verified.weth)) problems.push(t("Gateway 回報的 ETH 換幣資訊與鏈上不同"))
+      if (!same(side.usdc, verified.usdc)) problems.push(t("Gateway 回報的 USDC 與換幣合約在鏈上的不同"))
+      if (pinnedWeth && !same(pinnedWeth, verified.weth)) problems.push(t("換幣合約在鏈上的 ETH 換幣資訊與本網站內建的值不同"))
     }
     return problems
   }, [side, verified, args.pinProblems, pinnedWeth])
@@ -174,7 +174,7 @@ export function useZapForm(args: {
       const q = await fetchZapQuote({ chainId: side.chainId, tokenIn: token.native ? 'ETH' : token.address, amountIn: amountIn.toString(), slippageBps: slippage, mode })
       if (!current()) return
       const expected = expectation(signatureTimestamp(meta, Date.now()))
-      const result = expected ? validateZapQuote(q, expected) : { ok: false as const, problems: [t("報價條件尚未就緒（Router 的 WETH／USDC 尚未讀到）")] }
+      const result = expected ? validateZapQuote(q, expected) : { ok: false as const, problems: [t("報價條件尚未就緒（還沒讀到換幣合約的設定）")] }
       const extra = checkQuote ? checkQuote(q) : []
       let next: QuoteCheck
       if (!result.ok || !expected) {
@@ -274,11 +274,11 @@ export function ZapFields({
     <>
       {!quoterPinned && (
         <Notice tone="warning" title={t("開發模式：報價未經獨立核對")}>
-          <p>{t("沒有釘選 QuoterV2，最少收到的金額只能與 Gateway 自己的試算比對；Gateway 被入侵時可被改成極低值。正式建置會停用 Zap。")}</p>
+          <p>{t("本網站沒有內建報價合約的位址，「最少收到」的金額只能與 Gateway 自己的試算比對；Gateway 被入侵時可能被改成極低值。正式版會停用其他代幣入金。")}</p>
         </Notice>
       )}
       {pinProblems.length > 0 && (
-        <Notice tone="error" title={t("Zap 設定與建置時釘選的不同，已停用")}>
+        <Notice tone="error" title={t("換幣設定與本網站內建的值不同，已停用")}>
           {pinProblems.map((problem) => (
             <p key={problem}>{problem}</p>
           ))}
@@ -314,7 +314,7 @@ export function ZapFields({
         {amountError && <p className="text-xs text-red-700">{amountError}</p>}
         {token && !token.native && tokenDecimals.view.state === 'error' && <p className="text-xs text-red-700">{t("無法在鏈上讀取代幣的小數位，暫時不能試算。")}</p>}
         {token && !token.native && decimals !== null && !zap.decimalsValid && <p className="text-xs text-red-700">{t("代幣回報的小數位不合理，不支援這個代幣。")}</p>}
-        {routerTokens.view.state === 'error' && <p className="text-xs text-red-700">{t("無法在鏈上讀取 Router 的 WETH／USDC，暫時不能試算。")}</p>}
+        {routerTokens.view.state === 'error' && <p className="text-xs text-red-700">{t("無法在鏈上讀取換幣合約的設定，暫時不能試算。")}</p>}
       </div>
       <div className="space-y-1.5">
         <p className="label">{t("滑價上限")}</p>

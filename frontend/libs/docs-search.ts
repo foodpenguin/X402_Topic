@@ -5,11 +5,12 @@
  * （js/components/docs/DocsSearch.tsx：以目前的語言把各頁畫成靜態 HTML 再取出文字），這裡只負責比對與排序。
  *
  * 比對不分大小寫，查詢以空白分成多個詞，每個詞都要出現在「頁名＋段落標題＋內文」之中（中文不斷詞，直接以子字串比對）。
- * 排序：段落標題命中 > 頁名命中 > 內文命中；整句出現時另外加分；同分時依文件目錄的順序。
+ * 排序：段落標題命中（最重）> 段落錨點 id 命中（例如 #exit）> 頁名命中 > 內文命中；整句出現在標題時另外加分；
+ * 同分時依文件目錄的順序。標題的權重大到足以勝過內文多次出現同一個詞。
  */
 
 export interface DocEntry {
-  /** 連結，例如 /docs/whitepaper#exit；頁首為 /docs/whitepaper */
+  /** 連結，例如 /docs/guide#exit；頁首為 /docs/guide */
   href: string
   /** 頁名（文件目錄上的名稱） */
   page: string
@@ -40,7 +41,6 @@ export function normalizeQuery(query: string): string[] {
   return query
     .toLowerCase()
     .split(/\s+/)
-    .map((x) => x.trim())
     .filter((x) => x.length > 0)
 }
 
@@ -72,24 +72,28 @@ export function searchDocs(entries: readonly DocEntry[], query: string, limit = 
   const results: DocResult[] = []
   for (const entry of entries) {
     const section = (entry.section ?? '').toLowerCase()
+    const anchor = (entry.href.split('#')[1] ?? '').toLowerCase()
     const page = entry.page.toLowerCase()
     const text = entry.text.toLowerCase()
     let score = 0
     let all = true
     for (const term of terms) {
       const inSection = section.includes(term)
+      const inAnchor = anchor.includes(term)
       const inPage = page.includes(term)
       const inText = text.includes(term)
-      if (!inSection && !inPage && !inText) {
+      if (!inSection && !inAnchor && !inPage && !inText) {
         all = false
         break
       }
-      if (inSection) score += 10
+      if (inSection) score += 12
+      if (inAnchor) score += 8
       if (inPage) score += 6
       if (inText) score += 1 + Math.min(3, text.split(term).length - 2)
     }
     if (!all) continue
     if (terms.length > 1 && (section.includes(phrase) || text.includes(phrase))) score += 5
+    if (section.includes(phrase)) score += 4
     // 頁首（沒有段落標題）只在頁名命中時才有意義，排在該頁的段落之後
     if (entry.section === null) score -= 1
     results.push({ entry, score, snippet: snippetOf(entry.text, terms) })

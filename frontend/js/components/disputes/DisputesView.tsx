@@ -2,7 +2,7 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * 支付爭議（規格 v3 §6；主從詳情）。
+ * 支付爭議。
  *
  * - 左側清單：「我提出的」（此地址是付款的使用者）或「針對我的」（此地址是供應商）。
  * - 右側明細：金額、保證金、證據期與仲裁期、雙方提交的證據雜湊、結案結果與賠付來源。
@@ -22,7 +22,7 @@ import AccountBar from '@/js/components/account/AccountBar'
 import { Field, when } from '@/js/components/credentials/shared'
 import PageHeader from '@/js/components/PageHeader'
 import EquivocationCard from '@/js/components/disputes/EquivocationCard'
-import EnvironmentNotice from '@/js/components/status/EnvironmentNotice'
+import EnvironmentNotice, { ContractSourceNote } from '@/js/components/status/EnvironmentNotice'
 import { QueryFootnote } from '@/js/components/status/CardStatus'
 import { useActionGate } from '@/js/components/tx/ActionGate'
 import AmountField from '@/js/components/tx/AmountField'
@@ -520,7 +520,7 @@ function DisputeDetailPanel({ id, side }: { id: string; side: Side }) {
                 </p>
                 <button type="button" className="btn-secondary btn-sm" onClick={() => send(canAutoResolve ? 'auto' : 'timeout')} disabled={!gate.ok || flow.busy}>
                   <Gavel size={14} aria-hidden />
-                  {canAutoResolve ? t("觸發全額退款（autoResolve）") : t("觸發逾時結案（resolveByTimeout）")}
+                  {canAutoResolve ? t("觸發全額退款") : t("觸發逾時結案")}
                 </button>
               </div>
             )}
@@ -571,7 +571,7 @@ function OfflineDisputePanel() {
   const lookup = async (id: string) => {
     if (!c.deployment || !disputeAddress) return
     if (!BYTES32_INPUT_RE.test(id)) {
-      setLookupError(t("請輸入 0x 開頭、64 個十六進位字元的爭議編號或憑證編號（bytes32）。"))
+      setLookupError(t("請輸入 0x 開頭、64 個十六進位字元的爭議編號或憑證編號。"))
       return
     }
     setLoading(true)
@@ -668,7 +668,7 @@ function OfflineDisputePanel() {
       </div>
       <div className="card-body space-y-4">
         <p className="text-xs text-text-muted">
-          {t("Gateway 無法使用時不列出爭議。輸入爭議編號（DisputeOpened 事件的 disputeId）或憑證的 bytes32 編號，直接向爭議合約查詢。")}</p>
+          {t("Gateway 無法使用時不列出爭議。輸入爭議編號（開啟爭議的交易紀錄裡有）或憑證的鏈上編號，直接向爭議合約查詢。")}</p>
         <div className="flex flex-wrap gap-2">
           <input
             className="input min-w-0 flex-1 font-mono text-xs"
@@ -722,7 +722,7 @@ function OfflineDisputePanel() {
                 {(canAutoResolve || canTimeout) && (
                   <button type="button" className="btn-secondary btn-sm" onClick={() => send(canAutoResolve ? 'auto' : 'timeout')} disabled={!gate.ok || flow.busy}>
                     <Gavel size={14} aria-hidden />
-                    {canAutoResolve ? t("觸發全額退款（autoResolve）") : t("觸發逾時結案（resolveByTimeout）")}
+                    {canAutoResolve ? t("觸發全額退款") : t("觸發逾時結案")}
                   </button>
                 )}
                 {!canSubmitEvidence && !canAutoResolve && !canTimeout && (
@@ -766,8 +766,8 @@ export default function DisputesView() {
     <>
       <PageHeader
         title={t("支付爭議")}
-        help="/docs/whitepaper#dispute"
-        description={t("結算上鏈後 72 小時內可提出。")}
+        help="/docs/guide#dispute"
+        description={t("對已上鏈結算的憑證提出付款爭議、補交證據、查看結果。結算上鏈後 72 小時內可提出。")}
         actions={
           <Link href="/credentials" className="btn-secondary">
             {t("從支付憑證提出爭議")}</Link>
@@ -842,12 +842,27 @@ export default function DisputesView() {
             {selected ? (
               <DisputeDetailPanel key={selected} id={selected} side={side} />
             ) : (
-              <div className="card">
-                <EmptyState icon={<Scale size={18} />} title={t("選擇一筆爭議查看明細")} />
-              </div>
+              <section className="card" aria-labelledby="dispute-howto">
+                <div className="card-header">
+                  <h2 id="dispute-howto" className="card-title">
+                    {t("怎麼提出爭議")}
+                  </h2>
+                </div>
+                <div className="card-body space-y-3 text-sm text-text-secondary">
+                  <ol className="list-decimal space-y-1.5 pl-5">
+                    <li>{t("在「支付憑證」選一筆已上鏈結算的憑證。")}</li>
+                    <li>{t("結算上鏈後 72 小時內，在憑證明細按「對這筆結算提出爭議」。")}</li>
+                    <li>{t("用錢包支付保證金：爭議金額的 10%，最少 0.1 USDC。")}</li>
+                    <li>{t("供應商在證據期內回應。沒有回應時，任何人都可以觸發全額退款，保證金退還。")}</li>
+                    <li>{t("進入仲裁後，若仲裁期限（證據期後 7 天）到了仍未裁決，爭議逾時結案：不退款，保證金退還。")}</li>
+                  </ol>
+                  <p className="text-xs text-text-muted">{t("選一筆爭議可以看明細。協議看不到服務的實際內容，證據只以雜湊上鏈，原文請自行保存。")}</p>
+                </div>
+              </section>
             )}
           </div>
         </div>
+        <ContractSourceNote result={c.envResult} />
       </div>
     </>
   )

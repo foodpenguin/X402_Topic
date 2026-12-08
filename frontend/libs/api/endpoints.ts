@@ -52,12 +52,17 @@ export async function fetchUserMacaroonCount(address: string, options: FetchOpti
   return parseMacaroonCount(body, requestId)
 }
 
+/**
+ * 供應商清單（有商家資料者在前，其餘依質押由大到小；順序以 Gateway 為準，前端不重排）。
+ * `q`：依商家名稱搜尋（子字串、不分大小寫）；空字串視為沒有。呼叫端先以 normalizeSearchQuery 整理（修剪、最多 60 字）。
+ */
 export async function fetchProviders(
   page: number,
   pageSize: number,
-  options: FetchOptions = {}
+  options: FetchOptions = {},
+  q: string = ''
 ): Promise<ProviderList> {
-  const { body, requestId } = await apiGet('/providers', { ...options, query: { page, pageSize } })
+  const { body, requestId } = await apiGet('/providers', { ...options, query: { page, pageSize, q: q === '' ? undefined : q } })
   return parseProviderList(body, requestId)
 }
 

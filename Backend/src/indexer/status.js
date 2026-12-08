@@ -15,7 +15,7 @@ function stateId() {
 }
 
 /**
- * Indexer 是否健康的唯一判斷（N-4）：/meta 的狀態與資金操作的阻擋都用這裡，兩邊不會給出相反的結論。
+ * Indexer 是否健康的唯一判斷：/meta 的狀態與資金操作的阻擋都用這裡，兩邊不會給出相反的結論。
  *   - 停滯：進度列超過 INDEXER_STALE_MS 沒有更新（行程停止或卡住）
  *   - 錯誤：最近一輪有任何錯誤（finality／RPC／重組，或 "handler retry pending" 這類事件處理的重試）
  * 兩者任一成立：/meta 不回報 synced，簽發與出金停止。

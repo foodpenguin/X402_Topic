@@ -9,6 +9,9 @@ import { t } from '@/libs/i18n'
  *
  * 外層只負責導覽與全域工具（網路狀態、錢包）；各頁的標題與操作在內容區的 PageHeader。
  * 唯讀檢視（?address=）在主控台內換頁時保留，避免切到別頁就變回錢包的資料。
+ *
+ * 側欄的「供應商」群組只給供應商：依 Gateway 的鏡像判斷目前錢包是不是供應商（libs/hooks/useProviderIdentity.ts）；
+ * 不是供應商只留一個「成為供應商」；還不知道或查詢失敗時先不顯示。這只決定導覽，供應商頁面仍可用網址進入。
  */
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
@@ -21,6 +24,7 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   BadgeCheck,
+  BookOpen,
   ClipboardCheck,
   FileCheck2,
   LayoutDashboard,
@@ -29,6 +33,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
+  Repeat,
   Scale,
   Server,
   X,
@@ -39,9 +44,14 @@ import NetworkStatus from '@/js/components/NetworkStatus'
 import WalletControl from '@/js/components/WalletControl'
 import LanguageSwitcher from '@/js/components/LanguageSwitcher'
 import { isAddressLike } from '@/libs/format'
+import { useActiveWallet } from '@/libs/hooks/useActiveWallet'
+import { useApprovalCount } from '@/libs/hooks/useApprovalCount'
+import { useConsoleRole } from '@/libs/hooks/useConsoleRole'
+import { useProviderIdentity } from '@/libs/hooks/useProviderIdentity'
 import { useStuck } from '@/libs/hooks/useStuck'
-import { readRole } from '@/libs/role'
-import { consoleNav, project, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
+import { countBadgeText, type OpenCount } from '@/libs/approval-count'
+import { PROVIDER_HOME, visibleNavGroups } from '@/libs/console-nav'
+import { becomeProviderNav, consoleNav, type ConsoleIcon, type ConsoleNavItem } from '@/lang/zh-TW'
 
 const ICONS: Record<ConsoleIcon, LucideIcon> = {
   overview: LayoutDashboard,
@@ -56,6 +66,7 @@ const ICONS: Record<ConsoleIcon, LucideIcon> = {
   provider: Server,
   settings: BadgeCheck,
   evidence: Archive,
+  integration: BookOpen,
 }
 
 const COLLAPSE_KEY = 'settle402:sidebar-collapsed'
@@ -77,7 +88,7 @@ function writeCollapsed(value: boolean): void {
 }
 
 /** 目前頁面對應的導覽項目：取最長的相符路徑（/provider-dashboard/settings 優先於 /provider-dashboard）。 */
-export function activeNavItem(pathname: string): ConsoleNavItem | null {
+function activeNavItem(pathname: string): ConsoleNavItem | null {
   let best: ConsoleNavItem | null = null
   for (const group of consoleNav) {
     for (const item of group.items) {
@@ -88,16 +99,37 @@ export function activeNavItem(pathname: string): ConsoleNavItem | null {
   return best
 }
 
+/** 目前頁面屬於供應商群組（最後一組）時回傳那一組，否則 null */
+function activeProviderGroup(pathname: string) {
+  const item = activeNavItem(pathname)
+  const group = consoleNav[consoleNav.length - 1]
+  return item && group && group.items.some((i) => i.href === item.href) ? { group, item } : null
+}
+
 function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const pathname = usePathname() ?? '/'
   const params = useSearchParams()
   const watch = params?.get('address')?.trim() ?? ''
   const suffix = isAddressLike(watch) ? `?address=${watch}` : ''
   const active = activeNavItem(pathname)
-  // 入口頁選了「供應商」時，供應商選單排在最前面（只是排序偏好）
-  const [providerFirst, setProviderFirst] = useState(false)
-  useEffect(() => setProviderFirst(readRole() === 'provider'), [])
-  const groups = providerFirst ? [...consoleNav.slice(-1), ...consoleNav.slice(0, -1)] : consoleNav
+  // 供應商群組只給供應商；入口頁選了「供應商」時排在最前面（只是排序偏好）
+  const { role } = useConsoleRole()
+  const { lookup } = useProviderIdentity()
+  // 確定沒有錢包（未登入、無法登入、登入了但沒有錢包）時不是「還不知道」：顯示「成為供應商」入口
+  const wallet = useActiveWallet()
+  const noWallet = wallet.status === 'disconnected' || wallet.status === 'unavailable' || wallet.status === 'no-wallet'
+  // 人在供應商頁面時，側欄要讓人看得到自己在哪：
+  //   身分還在判斷或查詢失敗 → 先顯示完整的供應商群組（只是導覽，不是權限），判斷出不是供應商後再收成「成為供應商」；
+  //   確定不是供應商（或沒有錢包）→ 「成為供應商」之外，把目前這一頁也列出並高亮
+  const here = activeProviderGroup(pathname)
+  const navLookup = noWallet ? 'none' : (lookup === 'loading' || lookup === 'unknown') && here ? 'provider' : lookup
+  const groups = visibleNavGroups(consoleNav, becomeProviderNav, navLookup, role).map((g) =>
+    here && g.group === here.group.group && g.items.length === 1 && g.items[0].href === becomeProviderNav.href && here.item.href !== becomeProviderNav.href
+      ? { ...g, items: [g.items[0], here.item] }
+      : g
+  )
+  // 待簽付款的進行中件數：只有已登入代理服務時才有值
+  const approvalCount = useApprovalCount()
 
   return (
     <nav aria-label={t("主控台")} className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
@@ -125,6 +157,9 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
                   >
                     <Icon size={20} className={`shrink-0 ${isActive ? 'text-ink' : 'text-text-muted group-hover:text-ink'}`} aria-hidden />
                     {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+                    {item.href === '/approvals' && approvalCount !== null && approvalCount.count > 0 && (
+                      <ApprovalBadge count={approvalCount} collapsed={collapsed} />
+                    )}
                   </Link>
                 </li>
               )
@@ -136,12 +171,34 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   )
 }
 
+/** 待簽付款旁的件數：展開時靠右的小徽章；收合時是圖示角落的小圓點加數字，並以螢幕閱讀器文字說明 */
+function ApprovalBadge({ count, collapsed }: { count: OpenCount; collapsed: boolean }) {
+  const text = countBadgeText(count)
+  const label = count.atLeast ? t("至少 {0} 件待處理", count.count) : t("{0} 件待處理", count.count)
+  return (
+    <span
+      className={`inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-ink px-1.5 text-2xs font-bold leading-5 text-surface ${
+        collapsed ? 'absolute -right-0.5 -top-0.5 min-w-[1rem] px-1 leading-4' : 'ml-auto'
+      }`}
+      title={label}
+    >
+      <span aria-hidden>{text}</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
 function SidebarFooter({ collapsed }: { collapsed: boolean }) {
   if (collapsed) return null
   return (
-    <div className="border-t-2 border-dashed border-line px-5 py-4">
-      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink" title={project.primary}>
-        {t("研究計畫原型 · 測試網")}<span className="mt-0.5 block line-clamp-2 text-text-muted">{project.primary}</span>
+    <div className="space-y-3 border-t-2 border-dashed border-line px-5 py-4">
+      {/* 回到入口頁重新選身分；switch=1 讓入口頁不自動導回來 */}
+      <Link href="/console?switch=1" className="flex items-center gap-1.5 text-2xs text-text-muted hover:text-ink">
+        <Repeat size={12} aria-hidden />
+        {t("切換身分")}
+      </Link>
+      <Link href="/docs/about" className="block text-2xs leading-relaxed text-text-muted hover:text-ink">
+        {t("研究計畫原型 · 測試網")}
       </Link>
     </div>
   )
@@ -184,6 +241,7 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
   }
 
   const current = activeNavItem(pathname)
+  const providerCrumb = activeProviderGroup(pathname)
   const stuck = useStuck()
 
   return (
@@ -254,6 +312,16 @@ export default function ConsoleShell({ children }: { children: ReactNode }) {
             {t("主控台")}{current && (
               <>
                 <span className="mx-2 text-line-strong" aria-hidden>/</span>
+                {providerCrumb && (
+                  <>
+                    {providerCrumb.item.href === PROVIDER_HOME ? (
+                      <span>{providerCrumb.group.group}</span>
+                    ) : (
+                      <Link href={PROVIDER_HOME} className="hover:text-ink hover:underline">{providerCrumb.group.group}</Link>
+                    )}
+                    <span className="mx-2 text-line-strong" aria-hidden>/</span>
+                  </>
+                )}
                 <span className="font-medium text-ink">{current.label}</span>
               </>
             )}

@@ -13,6 +13,7 @@ const LIMITS = {
   auth_macaroon: { maxRequests: 30, windowSeconds: 60 },
   provider_report: { maxRequests: 300, windowSeconds: 60 },
   provider_evidence: { maxRequests: 60, windowSeconds: 60 },
+  provider_sdk: { maxRequests: 10, windowSeconds: 60 }, // 付款中介層下載（固定內容，一次約數十 KB）
   user_balance: { maxRequests: 30, windowSeconds: 60 },
   user_withdraw: { maxRequests: 5, windowSeconds: 60 },
   user_transactions: { maxRequests: 30, windowSeconds: 60 },
@@ -39,6 +40,8 @@ const LIMITS = {
   mandate_read: { maxRequests: 120, windowSeconds: 60 },
   mandate_write: { maxRequests: 10, windowSeconds: 60 },
   policy_write: { maxRequests: 20, windowSeconds: 60 },
+  // 供應商商家資料：寫入資料庫（驗簽後另以簽名者本人限流）；公開查詢沿用 providers_list、provider_detail
+  provider_profile_write: { maxRequests: 10, windowSeconds: 60 },
 };
 const DEFAULT = { maxRequests: 30, windowSeconds: 60 };
 

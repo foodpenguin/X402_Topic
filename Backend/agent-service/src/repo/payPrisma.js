@@ -108,8 +108,17 @@ function createPrismaPayRepo({ prisma, databaseUrl } = {}) {
         throw mapUnique(e);
       }
     },
-    async listPendingRequests({ ownerAddress, familyId, statuses, kinds, limit = 100, createdSince } = {}) {
+    async listPendingRequests({ ownerAddress, familyId, statuses, kinds, limit = 100, createdSince, before, macaroonId } = {}) {
       const where = {};
+      const and = [];
+      // 分頁游標：排序是 createdAt、id 由新到舊，取排序上在游標之後（更舊）的列
+      if (before) and.push({ OR: [{ createdAt: { lt: before.createdAt } }, { createdAt: before.createdAt, id: { lt: before.id } }] });
+      // 憑證的 UUID 或 bytes32 雜湊：目前綁定的，或鎖定逾時前已取消的
+      if (macaroonId) {
+        const m = lower(macaroonId);
+        and.push({ OR: [{ macaroonId: m }, { macaroonIdHash: m }, { previousMacaroonIds: { has: m } }] });
+      }
+      if (and.length) where.AND = and;
       if (ownerAddress) where.ownerAddress = ownerAddress;
       if (familyId) where.familyId = familyId;
       if (statuses) where.status = { in: statuses };
@@ -193,6 +202,12 @@ function createPrismaPayRepo({ prisma, databaseUrl } = {}) {
       if (familyId) where.familyId = familyId;
       if (providerAddress) where.providerAddress = lower(providerAddress);
       return fixAll(await db.agentSession.findMany({ where, orderBy: [{ createdAt: "desc" }, { macaroonId: "desc" }], take: limit }));
+    },
+    async listSessionsByRequestIds({ ownerAddress, requestIds }) {
+      if (!requestIds || !requestIds.length) return [];
+      const where = { requestId: { in: requestIds } };
+      if (ownerAddress) where.ownerAddress = ownerAddress;
+      return fixAll(await db.agentSession.findMany({ where, orderBy: [{ createdAt: "desc" }, { macaroonId: "desc" }] }));
     },
     async updateSessionMeta(id, patch) {
       const data = {};

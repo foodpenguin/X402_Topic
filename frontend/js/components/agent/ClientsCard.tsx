@@ -120,9 +120,7 @@ export default function ClientsCard({ client, ownerKey }: { client: AgentService
                   <p className="text-xs text-text-secondary">
                     {t("轉址主機 {0} · 建立於 {1}", c.redirectHost, when(c.createdAtMs))}
                   </p>
-                  <p className="text-xs text-text-muted">
-                    {t("最後授權 {0} · 最後使用 {1} · 有效授權 {2} 組", when(c.lastAuthorizedAtMs), when(c.lastUsedAtMs), c.activeAuthorizations)}
-                  </p>
+                  <p className="text-xs text-text-muted">{t("最後使用 {0}", when(c.lastUsedAtMs))}</p>
                   {c.name && (
                     <p className="break-words text-xs text-text-muted">
                       {t("自報名稱（不可信）：")}

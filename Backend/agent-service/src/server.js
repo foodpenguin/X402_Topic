@@ -73,7 +73,7 @@ function createApp(deps) {
   // 推播訂閱（Bearer、CORS 由它自己的 router 處理）；要掛在 /console 之前，否則會被主控台的 404 接走
   if (deps.push) app.use("/console/push", deps.push.router);
   app.use("/console", createConsoleRouter({ config, siwe, oauth, limiters, payments: payments ? payments.service : null, mandates: payments ? payments.mandates : null, allowlist: { store: allowlistStore, maxPerOwner: deps.allowlistMaxPerOwner, now } }));
-  const tools = registerTools || (payments ? (server) => registerPaymentTools(server, { service: payments.service, config, log: payments.log }) : undefined);
+  const tools = registerTools || (payments ? (server) => registerPaymentTools(server, { service: payments.service, config, log: payments.log, allowlist: allowlistStore }) : undefined);
   app.use(config.mcpPath, createMcpRouter({ config, verifier: oauth, registerTools: tools }));
 
   app.use((_req, res) => res.status(404).json({ error: "not_found" }));
@@ -218,7 +218,7 @@ async function main(env = process.env) {
   return { listener, repo, payRepo, payments, shutdown, close };
 }
 
-module.exports = { createApp, listen, main, hostGuard };
+module.exports = { createApp, listen, main };
 
 if (require.main === module) {
   main().catch((e) => {

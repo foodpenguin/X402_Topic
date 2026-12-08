@@ -14,12 +14,11 @@
 
 "use strict";
 
-const { validate } = require("../core/config");
-const { disconnect } = require("../core/db");
+const { config, validate } = require("../core/config");
+const { getPrisma, disconnect } = require("../core/db");
 const redis = require("../redis");
 const signer = require("../signer");
 const chain = require("../chain");
-const { getPrisma } = require("../core/db");
 const { assertLedgerMatchesDeployment } = require("../core/deployment");
 
 const outboxWorker = require("./outboxWorker");
@@ -35,7 +34,6 @@ const cctpRelayer = require("./cctpRelayer");
 const gaslessRelayer = require("./gaslessRelayer");
 const crosschain = require("../crosschain");
 const gasless = require("../gasless");
-const { config } = require("../core/config");
 
 const ALL = {
   outbox: outboxWorker,

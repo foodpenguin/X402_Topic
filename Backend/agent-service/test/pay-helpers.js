@@ -79,6 +79,12 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
     handler: null, // 測試可以換掉供應商的處理函式
     delegatedSigners: false, // 供應商是否宣告接受委派簽名（支出委託；mandate-helpers.js 的測試會開啟）
     gwRoutes: null, // 測試可以接管假 Gateway 的額外路由：async (req, res, url, body) => 已處理就回 true（mandate-helpers.js）
+    gwProviders: [], // 假 Gateway 的 GET /providers 回傳的 Provider 列（下面以測試供應商初始化）
+    gwProviderDetails: new Map(), // 小寫位址 → GET /providers/{address} 的回應（沒有就 404）
+    providersFail: null, // 設成 HTTP 狀態碼（例如 503、429）：供應商相關路由回這個錯誤；"drop"：直接斷線
+    walletUsdc: 7_000_000n, // 擁有者錢包的 USDC（readUsdcBalance 的假資料）
+    walletUsdcFail: false,
+    usdcReads: 0,
   };
 
   // ---- 供應商 ----
@@ -108,6 +114,7 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
   const provPort = await listen(provServer);
   const provBase = `http://127.0.0.1:${provPort}`;
   state.registry.set(providerWallet.address, { endpointUrl: `${provBase}/api`, stakeAmount: 5000000n, isActive: true });
+  state.gwProviders.push({ address: providerWallet.address, endpointUrl: `${provBase}/api`, pubKey: null, openapiURI: null, stakeAmount: "5000000", isActive: true, tags: [], supportedChains: [CHAIN_ID], cooldownEnd: null, profile: null, profileStatus: "missing" });
 
   // ---- 假 Gateway ----
   const gwServer = http.createServer(async (req, res) => {
@@ -127,6 +134,26 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
       if (await state.gwRoutes(req, res, u, body)) return;
     }
     if (u.pathname === "/v1/meta") return res.end(JSON.stringify({ chainId: CHAIN_ID }));
+    if (u.pathname.startsWith("/v1/providers")) {
+      if (state.providersFail === "drop") return req.socket.destroy();
+      if (state.providersFail) {
+        res.statusCode = state.providersFail;
+        return res.end(JSON.stringify({ error: "forced" }));
+      }
+      if (u.pathname === "/v1/providers") {
+        const q = u.searchParams.get("q");
+        const size = Number(u.searchParams.get("pageSize") || 24);
+        const rows = state.gwProviders.filter((p) => !q || (p.profile && String(p.profile.name).toLowerCase().includes(q.toLowerCase())));
+        return res.end(JSON.stringify({ data: rows.slice(0, size), pagination: { page: 1, pageSize: size, totalItems: rows.length, totalPages: 1 } }));
+      }
+      const addr = u.pathname.slice("/v1/providers/".length).toLowerCase();
+      const detail = state.gwProviderDetails.get(addr);
+      if (!detail) {
+        res.statusCode = 404;
+        return res.end(JSON.stringify({ code: 40402, error: "provider_not_found" }));
+      }
+      return res.end(JSON.stringify(detail));
+    }
     if ((m = /^\/v1\/user\/(0x[0-9a-fA-F]{40})\/balance$/.exec(u.pathname))) return res.end(JSON.stringify({ address: m[1], ...state.balance }));
     if ((m = /^\/v1\/user\/(0x[0-9a-fA-F]{40})\/macaroons$/.exec(u.pathname))) {
       const status = u.searchParams.get("status");
@@ -172,7 +199,12 @@ async function startPayEnv({ strictFetch = false, envOverrides = {}, backend = p
       getActiveProviders: async () => ({ providers: [...state.registry.keys()], total: state.registry.size }),
     };
   };
-  const payments = createPayments({ config, repo, payRepo, keyring, locks, providerFetch, prepareAgent, notifier, now: clock.now, limiters, log: () => {} });
+  const readUsdcBalance = async () => {
+    state.usdcReads++;
+    if (state.walletUsdcFail) throw new Error("RPC unreachable");
+    return state.walletUsdc;
+  };
+  const payments = createPayments({ config, repo, payRepo, keyring, locks, providerFetch, prepareAgent, notifier, now: clock.now, limiters, log: () => {}, readUsdcBalance });
   const app = await startApp({ env, repo, clock, payments, limiters: undefined });
 
   const owner = ethers.Wallet.createRandom();

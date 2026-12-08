@@ -15,9 +15,9 @@
 //   - Redis 與 PG 不一致 → 以 PG 重寫 Redis（Redis 是投影，可安全覆寫）。
 //   - 鏈上與 PG 不一致 → 不自動調整帳本（金額差異必須由人查明來源），但「帳本高於鏈上」的帳戶寫入
 //     ReconciliationHold，在解除前停止該帳戶的簽發與出金；之後一次比對一致即解除。
-//     「帳本低於鏈上」只告警（風險在使用者自己）。無法讀取鏈上餘額時以帳戶 '*' 暫停全部（決策 D-h）。
+//     「帳本低於鏈上」只告警（風險在使用者自己）。無法讀取鏈上餘額時以帳戶 '*' 暫停全部。
 //   - 有死信的帳戶另外標示為缺口（差異是預期的），不計入不一致，也不改變它的暫停狀態。
-//   - 每一輪的結果寫入 ReconciliationRun，/admin/metrics 由此讀取（BP-2）。
+//   - 每一輪的結果寫入 ReconciliationRun，/admin/metrics 由此讀取。
 
 "use strict";
 
@@ -143,7 +143,7 @@ async function runOnce({ repairRedis = true } = {}) {
     log("info", "reconciliation", "redis projection repaired from PostgreSQL", { repaired: out.redisRepaired });
   }
 
-  // 對帳在 worker 行程執行；/admin/metrics 在 API 行程，從資料庫讀（BP-2）
+  // 對帳在 worker 行程執行；/admin/metrics 在 API 行程，從資料庫讀
   await prisma.reconciliationRun
     .upsert({
       where: { id: stateId() },
@@ -155,7 +155,7 @@ async function runOnce({ repairRedis = true } = {}) {
 }
 
 /**
- * 依這一輪的結果開啟或解除暫停（BP-1）：
+ * 依這一輪的結果開啟或解除暫停：
  *   帳本高於鏈上 → 開啟該帳戶的 LEDGER_ABOVE_CHAIN；比對一致或帳本低於鏈上 → 解除。
  *   有帳戶讀不到鏈上餘額 → 開啟 '*' 的 CHAIN_UNKNOWN；全部讀得到 → 解除。
  */

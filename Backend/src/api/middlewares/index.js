@@ -15,7 +15,7 @@ const eip712 = require("../../core/eip712");
 const redis = require("../../redis");
 const { redactUrls } = require("../../../sdk/common/redact");
 
-const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After";
+const EXPOSED_HEADERS = "X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After, Content-Disposition"; // Content-Disposition：前端存檔時用它的檔名（中介層下載）
 const ALLOWED_HEADERS = "Content-Type, X-Request-Id, X-Auth-Account, X-Auth-Timestamp, X-Auth-Signature";
 
 /**
@@ -66,7 +66,7 @@ function cors(req, res, next) {
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, _next) {
   if (err instanceof ApiError) {
-    // 服務層的限流（以已驗證的地址；BP-5）把等待秒數放在 meta：與中介層一樣帶 Retry-After
+    // 服務層的限流（以已驗證的地址）把等待秒數放在 meta：與中介層一樣帶 Retry-After
     if (err.key === "RATE_LIMITED" && err.meta && err.meta.retryAfter) res.set("Retry-After", String(err.meta.retryAfter));
     return res.status(err.status).json(err.toJSON(req.id));
   }
@@ -91,7 +91,7 @@ function errorHandler(err, req, res, _next) {
  * 這裡的地址是請求中「宣稱」的地址，尚未驗證簽名：換一個地址就換一個桶，只受來源 IP 的總量上限約束；
  * 反過來，任何人只要知道某個地址，就能用那個地址把它的桶打滿，讓本人被擋。所以「擁有者自己要用的寫入端點」
  * 不應以宣稱的地址為鍵：改用 { keyExtractor: () => null, ipFactor }，驗簽前只以來源 IP 限流，
- * 驗簽之後在服務層改以簽名者本人限流（redis.rateLimiter.assertVerified；BP-5），例如 /auth/macaroon。
+ * 驗簽之後在服務層改以簽名者本人限流（redis.rateLimiter.assertVerified），例如 /auth/macaroon。
  * 選項：
  *   keyExtractor  取得限流用的地址；回傳 null 表示不看地址、只用來源 IP。
  *   ipFactor      只用來源 IP 時，該 IP 桶的上限倍數（預設 1；地址桶已不存在時，用它維持單一 IP 的總量上限）。
@@ -122,6 +122,31 @@ function rateLimit(routeId, options = {}) {
       console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: redactUrls(e.message) }));
       if (req.method === "GET") return next();
       return next(new ApiError("REDIS_UNAVAILABLE", "Rate limiter unavailable; write operations are paused"));
+    }
+    res.set("X-RateLimit-Limit", String(result.limit));
+    res.set("X-RateLimit-Remaining", String(result.remaining));
+    if (!result.allowed) {
+      res.set("Retry-After", String(result.retryAfter));
+      return next(new ApiError("RATE_LIMITED"));
+    }
+    next();
+  };
+}
+
+/**
+ * 驗簽之後以簽名者本人限流（放在 requireAuthQuery 之後，鍵為 req.authAccount）。
+ * 給讀取受保護資料的 GET 端點用：驗簽前的 rateLimit 只看來源 IP，第三方無法用路徑上的地址把本人的桶打滿；
+ * 鍵與服務層的 assertVerified 相同（verified:{address}）。Redis 不可用時與其他讀取端點一樣放行。
+ */
+function rateLimitSigner(routeId) {
+  return async (req, res, next) => {
+    if (!req.authAccount) return next(new ApiError("UNAUTHORIZED"));
+    let result;
+    try {
+      result = await redis.rateLimiter.checkLimit(routeId, `verified:${req.authAccount.toLowerCase()}`);
+    } catch (e) {
+      console.error(JSON.stringify({ level: "error", type: "rate_limiter_unavailable", routeId, error: redactUrls(e.message) }));
+      return next();
     }
     res.set("X-RateLimit-Limit", String(result.limit));
     res.set("X-RateLimit-Remaining", String(result.remaining));
@@ -200,6 +225,7 @@ module.exports = {
   cors,
   errorHandler,
   rateLimit,
+  rateLimitSigner,
   requireAdmin,
   validateAddressParam,
   requireAuthQuery,

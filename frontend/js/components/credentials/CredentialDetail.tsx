@@ -2,12 +2,13 @@
 import { t, tn } from '@/libs/i18n'
 
 /**
- * 單張憑證的明細（放在右側抽屜）：規格 §3 的時間線、金額、上鏈結算、爭議入口與結算證據下載。
+ * 單張憑證的明細（放在右側抽屜）：協議規定的時間線、金額、上鏈結算、爭議入口與結算證據下載。
  * 上鏈與爭議資訊來自 GET /settlements/{id}（公開讀取）；證據下載需要使用者或供應商本人簽名（AuthQuery）。
  */
 import { useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Download, Scale } from 'lucide-react'
+import CredentialAgentSection from '@/js/components/credentials/CredentialAgentSection'
 import { Field, PHASE_TEXT, when, type CredentialRole } from '@/js/components/credentials/shared'
 import { AddressText, CopyButton, StatusBadge, TxHashLink, Usdc } from '@/js/components/ui/primitives'
 import { fetchMacaroonEvidence } from '@/libs/api/funds'
@@ -16,6 +17,7 @@ import { credentialPhase, onChainStatusInfo, ticketStatusInfo, type TimeWindowPa
 import type { EnvironmentState } from '@/libs/environment'
 import { dateFromIso, dateFromUnixSeconds, formatDateTime, formatUsdc } from '@/libs/format'
 import { saveJsonFile, useAuthQuery } from '@/libs/hooks/useAuthQuery'
+import type { CredentialAgent } from '@/libs/hooks/useCredentialAgent'
 import { useSettlement } from '@/libs/hooks/useGatewayQueries'
 import { flowErrorMessage } from '@/libs/onchain'
 import { isDisputeOpen } from '@/libs/protocol'
@@ -60,6 +62,7 @@ export default function CredentialDetail({
   explorer,
   env,
   canSign,
+  agent = null,
 }: {
   ticket: Ticket
   role: CredentialRole
@@ -69,6 +72,8 @@ export default function CredentialDetail({
   env: EnvironmentState
   /** 目前連線的錢包就是這張憑證的當事人（不是唯讀檢視） */
   canSign: boolean
+  /** 代理服務有啟用時才有值（沒有設定 NEXT_PUBLIC_AGENT_SERVICE_URL 就是 null，不顯示付款請求區塊） */
+  agent?: CredentialAgent | null
 }) {
   const scope = env.status === 'ready' ? env.scope : null
   const status = ticketStatusInfo(ticket.status)
@@ -128,7 +133,7 @@ export default function CredentialDetail({
         {ticket.legacy && <span className="badge-neutral">{t("舊部署")}</span>}
       </div>
 
-      {/* 時間線（規格 §3） */}
+      {/* 時間線 */}
       <section aria-label={t("時間線")}>
         <h3 className="eyebrow mb-2">{t("時間線")}</h3>
         {phase.key !== 'unknown' && (
@@ -255,6 +260,9 @@ export default function CredentialDetail({
         </section>
       )}
 
+      {/* Claude 代理的付款請求：只有付款人自己（使用者方向、錢包就是當事人）才有 */}
+      {agent && role === 'user' && canSign && !ticket.legacy && <CredentialAgentSection macaroonId={ticket.macaroonId} agent={agent} />}
+
       <section aria-label={t("識別碼")} className="border-t-2 border-dashed border-line pt-4">
         <dl className="grid grid-cols-1 gap-3">
           <Field label={t("憑證 ID")}>
@@ -266,12 +274,12 @@ export default function CredentialDetail({
             </span>
           </Field>
           {ticket.macaroonIdHash && (
-            <Field label={t("鏈上 macaroonId（bytes32）")}>
+            <Field label={t("鏈上憑證編號")}>
               <span className="inline-flex max-w-full items-center gap-1">
                 <span className="address truncate" title={ticket.macaroonIdHash}>
                   {ticket.macaroonIdHash.slice(0, 18)}…{ticket.macaroonIdHash.slice(-6)}
                 </span>
-                <CopyButton value={ticket.macaroonIdHash} label={t("複製 macaroonId")} />
+                <CopyButton value={ticket.macaroonIdHash} label={t("複製鏈上憑證編號")} />
               </span>
             </Field>
           )}

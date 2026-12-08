@@ -295,7 +295,7 @@ export function disputeActionProblem(action: DisputeAction, chain: ChainDisputeS
     if (chain.providerResponded) return t("供應商已在鏈上提交證據，不能觸發全額退款；需等仲裁，或仲裁期限過後改觸發逾時結案。")
     return null
   }
-  if (!chain.providerResponded) return t("供應商沒有在鏈上提交證據，應改為觸發全額退款（autoResolve）。")
+  if (!chain.providerResponded) return t("供應商沒有在鏈上提交證據，應改為觸發全額退款。")
   if (chainNow <= chain.evidenceDeadline + ARBITRATION_PERIOD_SEC) return t("鏈上的仲裁期限還沒到，還不能觸發逾時結案。")
   return null
 }
@@ -400,9 +400,6 @@ export function exitClaimPlan(args: {
 }
 
 // ── 供應商（Registry）───────────────────────────────────────────────────────
-
-/** 解質押冷卻 7 天，且須晚於最後一筆鏈上結算的爭議窗口（§2）。 */
-export const UNSTAKE_COOLDOWN_SEC = 7 * 24 * 3600
 
 /** X25519 公鑰：選填，填寫時必須正好 32 bytes（Registry 的檢查）。 */
 export function parsePubKeyInput(text: string): { ok: true; value: Hex } | { ok: false; reason: string } {

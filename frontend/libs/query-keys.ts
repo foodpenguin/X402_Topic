@@ -30,11 +30,16 @@ export const queryKeys = {
   userBalance: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-balance'] as const,
 
-  userMacaroonCount: (scope: DeploymentScope, address: string) =>
-    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-macaroon-count'] as const,
-
   providerProfile: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-profile'] as const,
+
+  /** 供應商現行的商家資料（GET /providers/{address}/profile）；不依賴 Indexer 鏡像，與上面的供應商詳細資料分開快取 */
+  merchantProfile: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'merchant-profile'] as const,
+
+  /** 這個位址是不是供應商（側欄與主控台入口用）；只問一次 Gateway，結果另存在 sessionStorage */
+  providerIdentity: (scope: DeploymentScope, address: string) =>
+    [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-identity'] as const,
 
   providerBalance: (scope: DeploymentScope, address: string) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'provider-balance'] as const,
@@ -49,8 +54,9 @@ export const queryKeys = {
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'user-transactions', page, pageSize] as const,
 
   /** 公開資料：不含帳戶，但仍含部署範圍。 */
-  providers: (scope: DeploymentScope, page: number, pageSize: number) =>
-    [ROOT, 'public', ...scopeParts(scope), 'providers', page, pageSize] as const,
+  /** q：依商家名稱搜尋（已整理過的字串）；沒有搜尋時不放進鍵，與原本的鍵相同 */
+  providers: (scope: DeploymentScope, page: number, pageSize: number, q: string = '') =>
+    [ROOT, 'public', ...scopeParts(scope), 'providers', page, pageSize, ...(q === '' ? [] : [q])] as const,
 
   /** 跨鏈入金（公開資料）：設定、報價、單筆進度。 */
   crossChainConfig: (scope: DeploymentScope) => [ROOT, 'public', ...scopeParts(scope), 'crosschain-config'] as const,
@@ -84,7 +90,6 @@ export const queryKeys = {
   userRelayRequests: (scope: DeploymentScope, address: string, page: number, pageSize: number) =>
     [ROOT, 'account', ...scopeParts(scope), address.toLowerCase(), 'relay-requests', page, pageSize] as const,
 
-  relayRequest: (scope: DeploymentScope, id: string) => [ROOT, 'public', ...scopeParts(scope), 'relay-request', id] as const,
   chainPublic: (scope: DeploymentScope, what: string) => [ROOT, 'public', ...scopeParts(scope), 'chain', what] as const,
 
   /** 錢包帳戶型別（EOA／合約）檢查；資料來自錢包自己的 RPC，不屬於 Gateway 帳戶資料。 */

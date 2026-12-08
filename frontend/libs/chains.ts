@@ -102,10 +102,6 @@ export function getKnownChain(chainId: number | null | undefined): Chain | null 
   return KNOWN_CHAINS[chainId]?.chain ?? null
 }
 
-export function isKnownChain(chainId: number | null | undefined): boolean {
-  return getKnownChain(chainId) !== null
-}
-
 /** 區塊瀏覽器網址（不含結尾斜線）；未知的鏈或本機鏈回傳 null。 */
 export function explorerUrl(chainId: number | null | undefined): string | null {
   const url = getKnownChain(chainId)?.blockExplorers?.default?.url

@@ -17,9 +17,11 @@ import {X402Types} from "./lib/X402Types.sol";
  *
  *   EXIT_WINDOW = MAX_MACAROON_TTL + challengePeriod，且 challengePeriod > SETTLEMENT_GRACE + SELF_SETTLE_WINDOW。
  *
- *   發起 Exit 之前簽發的憑證，其結算期限（expiresAt + 4h）必然早於 claimableAt，
+ *   Vault 不檢查一般憑證的 expiresAt 是否超過 MAX_MACAROON_TTL；這個上限由 Gateway 簽發與供應商 SDK 驗證時限制。
+ *   在這個前提下，發起 Exit 之前簽發的憑證，其結算期限（expiresAt + 4h）早於 claimableAt，
  *   因此應付款可由 Gateway 或供應商在可領取前送鏈結算。
- *   挑戰（出示使用者簽名＋Gateway 附署的 LockAuthorization）用於發起 Exit 之後仍有效的圈存：
+ *   挑戰（出示使用者簽名＋Gateway 附署的 LockAuthorization，需要有人送出）用於發起 Exit 之後仍有效的圈存，
+ *   包括前提不成立時期限過長的憑證：
  *   每一筆記下上限與結算期限，計入「仍有效的被挑戰上限總和」（outstanding）。被挑戰的圈存之後上鏈結算
  *   （餘額已扣款）或過了結算期限（債務消滅）時，任何人可呼叫 releaseChallenges 把它自 outstanding 移除。
  *   finalizeExit 付 min(申報額, 可用餘額 − outstanding)（飽和減法）：挑戰不另外扣減申報額，

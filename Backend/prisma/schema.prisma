@@ -54,7 +54,7 @@ enum TxType {
   USER_WITHDRAW      // 使用者出金
   SETTLEMENT_POSTED  // 舊值（v2 的 Vault.postSettlementBatch 批次結算）；v3 不再寫入，結算見 SETTLEMENT_ITEM
   GAS_DEDUCTED       // 舊值（v2 的 ERC-4337 Gas 代付扣款）；v3 不再寫入，Gas 代付停用
-  // EXTERNAL_PAYMENT 已移除 (F6/F7)：
+  // EXTERNAL_PAYMENT 已移除：
   //   Vault 不作為 x402 exact 的付款方（exact 要求持幣 EOA 簽 EIP-3009）；舊實作亦有「扣款但從未轉出」的缺陷。
   //   2026-11-19 起 Gateway 另提供 exact 的 facilitator，款項從付款人錢包直接轉給收款方，不經過 Vault、不寫此表。
   //   詳見設計文件 §10.4。
@@ -122,7 +122,7 @@ enum IntentStatus {
   FAILED        // 墊付失敗
 }
 
-// 審計操作類型
+// 稽核操作類型
 // v3: AuditAction enum 已移除，AuditLog.action 改為字串
 
 // v2.0: 結算入帳批次狀態
@@ -365,12 +365,12 @@ model MacaroonTicket {
 
 // v2.0: 結算入帳批次 — 對應鏈上 Vault.postSettlementBatch()
 //
-// 為何存在（修 F1）: 鏈下 Redis 熱帳本結算後，供應商在鏈上並無真實餘額，
+// 為何存在：鏈下 Redis 熱帳本結算後，供應商在鏈上並無真實餘額，
 // 出金必定失敗。Settlement Poster 每小時將 netting 後的淨額批次上鏈，
 // 使鏈上餘額追上熱帳本（帳實誤差上限 = 單小時結算量）。
 //
 // 鏈上強制不變式: Σdebits == Σcredits + treasuryFee
-// 冪等鍵: batchRoot（同時是審計錨點，任何人可用 Vault.isBatchPosted 獨立驗證）
+// 冪等鍵: batchRoot（同時是稽核錨點，任何人可用 Vault.isBatchPosted 獨立驗證）
 model SettlementBatch {
   id              String   @id @default(uuid()) @db.Uuid
   // 批內 macaroonIds 的 Merkle root，對應鏈上冪等鍵
@@ -436,7 +436,7 @@ model IndexerCursor {
   @@index([chainId])
 }
 
-// 審計日誌
+// 稽核日誌
 // ⚠️ 資料保留: 建議 90 天後歸檔至冷儲存
 model AuditLog {
   id              String      @id @default(uuid()) @db.Uuid
@@ -483,7 +483,7 @@ model Dispute {
   arbitratorAddress   String?           @db.VarChar(42)
 
   onChainDisputeId    String?   @unique          // IDispute bytes32
-  // ── v3（F18／F20）──
+  // ── v3 ──
   bondAmount          BigInt            @default(0) @db.BigInt
   paidFromBalance     BigInt?           @db.BigInt
   paidFromStake       BigInt?           @db.BigInt
@@ -706,7 +706,7 @@ model SettlementTx {
   txNonce      Int
   txHash       String                              // 在途的列唯一（部分唯一索引，見 0010 migration）；放棄後重組的同一筆交易可以再出現
   rawTx        String                              // 已簽名交易，供原樣重送
-  replacements Json     @default("[]")             // 同一個 nonce、提高手續費重簽的版本：[{txHash, rawTx, signedAt, maxFeePerGas}]（N-13；與 txState 同步，供舊版程式讀取）
+  replacements Json     @default("[]")             // 同一個 nonce、提高手續費重簽的版本：[{txHash, rawTx, signedAt, maxFeePerGas}]（與 txState 同步，供舊版程式讀取）
   txState      Json     @default("{}")             // 在途紀錄（規格 v3 §17.1）：所有已簽版本與每次廣播的結果、拒絕次數、檢查時間
   txRev        Int      @default(0)                // 比較後寫入的版本號（§17 規則 6）
   itemCount    Int
@@ -822,7 +822,7 @@ model ExitRequest {
   account       String   @db.VarChar(42)
   amount        BigInt   @db.BigInt
   claimable     BigInt   @db.BigInt                 // 顯示用：amount − outstandingChallenged（下限 0）；實際放款另受可用餘額限制
-  outstandingChallenged BigInt @default(0) @db.BigInt // 仍有效的被挑戰上限總和（ExitChallengeRecorded − ChallengeReleased；C-1／C-2）
+  outstandingChallenged BigInt @default(0) @db.BigInt // 仍有效的被挑戰上限總和（ExitChallengeRecorded − ChallengeReleased）
   requestedAt   DateTime @db.Timestamptz(3)
   claimableAt   DateTime @db.Timestamptz(3)
   status        ExitRequestStatus @default(ACTIVE)
@@ -1150,4 +1150,24 @@ model AgentPolicy {
 
   @@unique([mandateHash, version])
   @@index([ownerAddress])
+}
+
+// 供應商商家資料（協議規格 §6.5）。供應商以 domain A 簽名 ProviderProfile，Gateway 只保存與回傳，不能改寫。
+// 每個版本一列；現行資料 = 同一 (chainId, address) 下 version 最大的一列，新版本必須恰為現行版本加 1。
+// 不設外鍵到 Provider：Indexer 鏡像要等 safe 區塊，可能落後；註冊與否由提交當下檢查（鏡像或鏈上 Registry）。
+model ProviderProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  chainId     Int
+  address     String   @db.VarChar(42)    // EIP-55，供應商位址（也是簽名者）
+  version     BigInt   @db.BigInt
+  name        String                      // 簽名的原字串，不改寫
+  description String
+  refPrice    BigInt   @db.BigInt         // 參考單價（USDC 6 位小數；只供參考，不具約束）
+  priceNote   String   @default("")
+  website     String   @default("")
+  issuedAt    BigInt   @db.BigInt         // 只作稽核與顯示，不參與排序
+  signature   String                      // 供應商對 ProviderProfile typed data 的簽名（65 bytes，low-s）
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([chainId, address, version])
 }

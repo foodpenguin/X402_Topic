@@ -156,4 +156,4 @@ function createPushRoutes({ config, siwe, store, vapidPublicKey, maxPerOwner = D
   return router;
 }
 
-module.exports = { createPushRoutes, parseSubscription, DEFAULT_MAX_SUBSCRIPTIONS_PER_OWNER };
+module.exports = { createPushRoutes, DEFAULT_MAX_SUBSCRIPTIONS_PER_OWNER };

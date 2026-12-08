@@ -1,4 +1,4 @@
-import { getLang, lazy, t, tc } from '@/libs/i18n'
+import { getLang, lazy, t } from '@/libs/i18n'
 export const site = lazy(() => ({
   title: t("Settle402 — AI 微支付結算協定"),
   description:
@@ -39,8 +39,7 @@ export const project = lazy(() => {
 
 /** 官網的頂部導覽。帳戶與資金操作在主控台（側邊導覽）。 */
 export const navLinks = lazy(() => ([
-  { href: '/', label: t("產品") },
-  { href: '/providers', label: tc('nav', "供應商") },
+  { href: '/providers', label: t("供應商目錄") },
   { href: '/docs', label: t("文件") },
 ] as const))
 
@@ -57,6 +56,7 @@ export type ConsoleIcon =
   | 'provider'
   | 'settings'
   | 'evidence'
+  | 'integration'
 
 export interface ConsoleNavItem {
   href: string
@@ -81,7 +81,7 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
     items: [
       { href: '/deposit', label: t("入金"), icon: 'deposit' },
       { href: '/withdraw', label: t("出金"), icon: 'withdraw' },
-      { href: '/exit', label: t("鏈上退出"), icon: 'exit' },
+      { href: '/exit', label: t("鏈上退出（Exit）"), icon: 'exit' },
       { href: '/disputes', label: t("支付爭議"), icon: 'disputes' },
     ],
   },
@@ -90,10 +90,14 @@ export const consoleNav: { group: string; items: ConsoleNavItem[] }[] = lazy(() 
     items: [
       { href: '/provider-dashboard', label: t("收益總覽"), icon: 'provider' },
       { href: '/provider-dashboard/evidence', label: t("結算證據"), icon: 'evidence' },
+      { href: '/provider-dashboard/integration', label: t("整合教學"), icon: 'integration' },
       { href: '/provider-dashboard/settings', label: t("註冊與質押"), icon: 'settings' },
     ],
   },
 ]))
+
+/** 不是供應商時，側欄的供應商群組只留這一項（連到註冊與質押頁）。 */
+export const becomeProviderNav: ConsoleNavItem = lazy(() => ({ href: '/provider-dashboard/settings', label: t("成為供應商"), icon: 'settings' as const }))
 
 export const footerLinks: Record<string, { label: string; href: string }[]> = lazy(() => ({
   主控台: [
@@ -101,17 +105,16 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
     { label: t("入金"), href: '/deposit' },
     { label: t("出金"), href: '/withdraw' },
     { label: t("供應商後台"), href: '/provider-dashboard' },
+    { label: t("使用者教學"), href: '/docs/guide' },
   ],
   開發者: [
     { label: t("文件"), href: '/docs' },
-    { label: t("API 參考"), href: '/docs/api' },
-    { label: t("協議說明"), href: '/docs/whitepaper' },
-    { label: t("安全與審查"), href: '/docs/audit' },
+    { label: t("成為供應商"), href: '/docs/provider' },
+    { label: t("測試與已知風險"), href: '/docs/risks' },
     { label: t("隱私說明"), href: '/docs/privacy' },
   ],
   計畫: [
     { label: t("關於本計畫"), href: '/docs/about' },
-    { label: t("更新紀錄"), href: '/docs/changelog' },
     { label: t("供應商目錄"), href: '/providers' },
   ],
 }))
@@ -120,4 +123,5 @@ export const footerLinks: Record<string, { label: string; href: string }[]> = la
 export const supportedChains = lazy(() => ([
   { name: 'Base Sepolia', role: t("結算鏈（Vault 所在）") },
   { name: 'Ethereum Sepolia', role: t("跨鏈入金來源") },
+  { name: 'Arbitrum Sepolia', role: t("跨鏈入金來源") },
 ]))

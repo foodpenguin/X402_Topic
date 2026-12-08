@@ -94,7 +94,7 @@ export default function AgentLoginCard({ svc }: { svc: AgentServiceState }) {
                   onClick={() => (wallet.status === 'no-wallet' ? wallet.connectWallet() : wallet.login())}
                   disabled={wallet.status === 'unavailable' || wallet.status === 'loading' || wallet.isLoginPending}
                 >
-                  {wallet.isLoginPending ? walletText.connecting : walletText.connect}
+                  {wallet.isLoginPending ? walletText.connecting : t("連接錢包並登入")}
                 </button>
               )}
             </div>

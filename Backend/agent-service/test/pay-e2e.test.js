@@ -9,9 +9,9 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { startPayEnv, consoleApprove, waitStatus, PRICE, P } = require("./pay-helpers");
 
-const TOOLS = ["wallet_status", "list_providers", "quote_call", "list_sessions", "get_receipts", "spending_history", "paid_call", "pay_x402", "approval_status", "resume_payment"];
+const TOOLS = ["wallet_status", "list_providers", "get_provider", "quote_call", "list_sessions", "get_receipts", "spending_history", "payment_settings", "owner_history", "paid_call", "pay_x402", "approval_status", "resume_payment"];
 
-test("工具清單：十個付款工具；paid_call 與 pay_x402 不是唯讀", async () => {
+test("工具清單：十三個付款工具；paid_call 與 pay_x402 不是唯讀，其餘都是唯讀", async () => {
   const env = await startPayEnv();
   try {
     const c = await env.connect();
@@ -21,7 +21,7 @@ test("工具清單：十個付款工具；paid_call 與 pay_x402 不是唯讀", 
     const by = Object.fromEntries(tools.map((x) => [x.name, x]));
     assert.equal(by.paid_call.annotations.readOnlyHint, false);
     assert.equal(by.pay_x402.annotations.readOnlyHint, false);
-    for (const n of ["wallet_status", "list_providers", "quote_call", "list_sessions", "get_receipts", "spending_history", "approval_status", "resume_payment"]) assert.equal(by[n].annotations.readOnlyHint, true, n);
+    for (const n of ["wallet_status", "list_providers", "get_provider", "quote_call", "list_sessions", "get_receipts", "spending_history", "payment_settings", "owner_history", "approval_status", "resume_payment"]) assert.equal(by[n].annotations.readOnlyHint, true, n);
     assert.match(by.paid_call.description, /CANNOT APPROVE/);
     await m.close();
   } finally {
@@ -43,7 +43,8 @@ test("唯讀工具：wallet_status 讀餘額（快取）、list_providers、quot
     assert.equal(env.state.gwHits.filter((h) => h.includes("/balance")).length, 1, "餘額讀取有快取：三次呼叫只打一次 Gateway");
 
     const lp = await m.call("list_providers");
-    assert.deepEqual(lp.body.map((p) => p.address), [env.providerAddress]);
+    assert.deepEqual(lp.body.providers.map((p) => p.address), [env.providerAddress]);
+    assert.equal(lp.body.source, "gateway");
     const q = await m.call("quote_call", { provider: env.providerAddress, path: P });
     assert.equal(q.body.price_per_call, PRICE.toString());
     assert.equal(q.body.within_policy, true);

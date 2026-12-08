@@ -2,7 +2,7 @@
 import { t, lazy } from '@/libs/i18n'
 
 /**
- * Gasless 入金（規格 v3 §13.2）：使用者只簽 USDC 的 EIP-3009 ReceiveWithAuthorization，由沒有鏈上特權的代送者送出並付 gas。
+ * Gasless 入金：使用者只簽 USDC 的 EIP-3009 ReceiveWithAuthorization，由沒有鏈上特權的代送者送出並付 gas。
  *
  * 簽名內容：from＝你、to＝DepositRouter、金額、有效期間，以及由「受益人、手續費、手續費收款人、salt」算出的 nonce。
  * 代送者更改其中任何一項，Router 算出的 nonce 就不是你簽的，USDC 會拒絕；手續費從金額中扣除，其餘存入你的 Vault 帳戶。
@@ -125,7 +125,7 @@ export default function GaslessDeposit() {
     } finally {
       refreshRelays()
     }
-    ctx.mark('sync', 'active', t("等待區塊達到 safe finality…"))
+    ctx.mark('sync', 'active', t("等待區塊確認…"))
     const syncDeadline = Date.now() + 5 * 60_000
     while (Date.now() < syncDeadline && !(latest as RelayRequest | null)?.credit?.ledgerApplied) {
       await sleep(5_000)
@@ -133,7 +133,7 @@ export default function GaslessDeposit() {
       if (latest) setRequest(latest)
     }
     const applied = (latest as RelayRequest | null)?.credit?.ledgerApplied === true
-    ctx.mark('sync', applied ? 'done' : 'pending', applied ? t("已入帳 {0} USDC", formatUsdc((latest as RelayRequest).netAmount)) : t("交易已生效；區塊達到 safe finality 後會自動入帳。"))
+    ctx.mark('sync', applied ? 'done' : 'pending', applied ? t("已入帳 {0} USDC", formatUsdc((latest as RelayRequest).netAmount)) : t("交易已生效；區塊確認後會自動入帳。"))
     if (c.scope && c.address) void queryClient.invalidateQueries({ queryKey: queryKeys.userBalance(c.scope, c.address) })
   }
 
@@ -189,24 +189,24 @@ export default function GaslessDeposit() {
 
   const submit = () =>
     flow.run(async (ctx) => {
-      if (c.env.status !== 'ready' || !config) throw new FlowError(t("此部署未啟用 Gasless 入金，或設定尚未載入。"))
+      if (c.env.status !== 'ready' || !config) throw new FlowError(t("此部署未啟用免 gas 入金，或設定尚未載入。"))
       if (amount === null || amountError || fee === null) throw new FlowError(amountError ?? t("請輸入金額。"))
       const meta = c.env.meta
       const session = await getSession(meta.chainId)
       const prepared = await ctx.step('check', async () => {
-        if (config.chainId !== meta.chainId) throw new FlowError(t("Gasless 設定的鏈與目前的部署不同。"))
-        if (!same(config.vault, meta.deployment.contracts.vault)) throw new FlowError(t("Gasless 設定的 Vault 與目前的部署不同。"))
-        if (!same(config.nonceTag, DEPOSIT_TAG)) throw new FlowError(t("Gateway 回報的 nonce 標籤與合約不同。"))
+        if (config.chainId !== meta.chainId) throw new FlowError(t("免 gas 入金設定的網路與目前的部署不同。"))
+        if (!same(config.vault, meta.deployment.contracts.vault)) throw new FlowError(t("免 gas 入金設定的 Vault 與目前的部署不同。"))
+        if (!same(config.nonceTag, DEPOSIT_TAG)) throw new FlowError(t("Gateway 回報的簽名設定與合約不同。"))
         const pinProblems = routerPinProblems(appConfig.deployment, { router: config.router })
         if (pinProblems.length > 0) throw new FlowError(t("{0}，沒有簽名。", pinProblems.join(t("；"))))
         const { usdc } = await verifyDeployment(session.publicClient, meta.chainId, meta.deployment.contracts, { router: config.router })
-        if (!same(config.usdc, usdc)) throw new FlowError(t("Gasless 設定的 USDC 與 Vault 的不同。"))
+        if (!same(config.usdc, usdc)) throw new FlowError(t("免 gas 入金設定的 USDC 與 Vault 的不同。"))
         const domain = config.usdcDomain
         if (!domain || !same(domain.verifyingContract, usdc) || domain.chainId !== meta.chainId) {
-          throw new FlowError(t("USDC 的簽名 domain 與 Vault 的 USDC 不符，沒有簽名。"))
+          throw new FlowError(t("USDC 的簽名設定與 Vault 的 USDC 不符，沒有簽名。"))
         }
         const separator = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'DOMAIN_SEPARATOR' })
-        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名 domain 與 Vault 的 USDC 不符，沒有簽名。"))
+        if (!usdcDomainMatches(domain, separator)) throw new FlowError(t("USDC 的簽名設定與 Vault 的 USDC 不符，沒有簽名。"))
         const balance = await session.publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: 'balanceOf', args: [session.account] })
         if (balance < amount) throw new FlowError(t("錢包中只有 {0} USDC。", formatUsdc(balance.toString())))
         const salt = randomBytes32()
@@ -217,7 +217,7 @@ export default function GaslessDeposit() {
           functionName: 'depositNonce',
           args: [session.account, fee, config.feeRecipient as Address, salt],
         })
-        if (!same(onChainNonce, nonce)) throw new FlowError(t("本機計算的 nonce 與 Router 不同，沒有簽名。"))
+        if (!same(onChainNonce, nonce)) throw new FlowError(t("本機算出的簽名編號與合約不同，沒有簽名。"))
         const block = await session.publicClient.getBlock()
         const validity = Math.max(config.minValiditySeconds + 600, 1800)
         const validBefore = block.timestamp + BigInt(validity)
@@ -269,7 +269,7 @@ export default function GaslessDeposit() {
     })
 
   if (c.env.status === 'ready' && !enabledInMeta) {
-    return <div className="card card-body text-sm text-text-muted">{t("此部署未啟用 Gasless 入金（GASLESS_ENABLED）。可改用錢包入金或跨鏈入金。")}</div>
+    return <div className="card card-body text-sm text-text-muted">{t("此部署未啟用免 gas 入金。可改用錢包入金或跨鏈入金。")}</div>
   }
 
   return (
