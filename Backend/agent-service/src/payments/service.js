@@ -2209,7 +2209,7 @@ function createPaymentsService(deps) {
       await mutate(r.id, (x) => (x.resultCipher ? { resultCipher: null } : null));
       out.resultsWiped++;
     }
-    // 會話金鑰：expiresAt + 回報寬限之後銷毀；已停用或壞掉的立即銷毀（營運方之後不能再補簽 Voucher）
+    // 會話金鑰：expiresAt + 回報期限之後銷毀；已停用或壞掉的立即銷毀（營運方之後不能再補簽 Voucher）
     const graceMs = pc.sessionKeyGraceSeconds * 1000;
     for (const s of await payRepo.listSessionsDueForKeyDestroy({ expiredBefore: new Date(t0.getTime() - graceMs) })) {
       const reason = s.deactivatedAt ? s.deactivatedReason || "deactivated" : s.broken ? s.broken : "expired";

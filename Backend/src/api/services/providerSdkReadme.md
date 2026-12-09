@@ -1,6 +1,6 @@
 # settle402-provider
 
-Settle402 供應商端的付款中介層（版本 {{VERSION}}）。掛在你的 Express 服務前面，就能收 Settle402 的 USDC 付款：驗證使用者的付款憑證、計費、回報用量、保存結算證據，並在 Gateway 不可用時自行把結算送上鏈。
+Settle402 供應商端的付款中介層（版本 {{VERSION}}）。掛在你的 Express 服務前面，就能收 Settle402 的 USDC 付款：驗證使用者的支付憑證、計費、回報用量、保存結算證據，並在 Gateway 不可用時自行把結算送上鏈。
 
 只依賴 `ethers` 與 Node 內建模組。服務內容與資料傳輸完全由你自己處理，不經過 Gateway。
 
@@ -85,7 +85,7 @@ process.on("SIGTERM", shutdown);
 - store 的路徑要固定（用絕對路徑，不要用相對路徑：換工作目錄會悄悄換成空的 store），所有行程共用同一個。
 - 憑證是持有者憑證，請用 TLS 對外提供服務。
 - 要接受支出委託的憑證（委派簽名；使用者事先設定額度，讓代理在額度內自動付款）必須明確設定 `delegatedSigners: true`，402 才會宣告支援，代理才會用委託憑證付款。額度與撤銷在驗證之後仍可能改變，結算失敗的損失由供應商承擔；自己提供 `checkOnChain` 時要自己處理委派的分支。
-- `autoSettle` 的帳戶要有少量原生代幣付 gas。沒有開啟 `autoSettle` 時，Gateway 停機超過結算寬限期後必須有人在自行結算時段內手動呼叫 `provider.settleOnChain(wallet)`，否則該筆收入消滅。
+- `autoSettle` 的帳戶要有少量原生代幣付 gas。沒有開啟 `autoSettle` 時，Gateway 停機超過結算寬限期後必須有人在自行結算窗口內手動呼叫 `provider.settleOnChain(wallet)`，否則該筆收入消滅。
 - 已回報的款項若在結算期限前始終無法上鏈（例如使用者鏈上餘額不足），損失由供應商承擔。
 
 ## 保存與離線結算

@@ -1758,7 +1758,7 @@ components:
           description: 協議參數（時間為秒）。附合約名稱的項目在啟動時由鏈上讀取，其餘是 Gateway 設定；settlementFeeBps 每次請求讀鏈，RPC 不可用或逾時時為 null
           properties:
             maxMacaroonTtl: { type: integer, description: Vault.MAX_MACAROON_TTL }
-            reportGrace: { type: integer, description: 用量回報的寬限秒數（REPORT_GRACE_SECONDS，Gateway 設定） }
+            reportGrace: { type: integer, description: 用量回報期限的秒數（REPORT_GRACE_SECONDS，Gateway 設定） }
             settlementGrace: { type: integer, description: Vault.SETTLEMENT_GRACE }
             selfSettleWindow: { type: integer, description: Vault.SELF_SETTLE_WINDOW }
             disputeWindow: { type: integer, description: Dispute.getDisputeWindow() }

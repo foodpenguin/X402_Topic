@@ -67,7 +67,7 @@ export default function ProviderDocsPage() {
 
       <DocSection id="register" title={t("註冊與質押")}>
         <Note tone="warn" title={t("註冊前請先確認：你要拿得到這個錢包的私鑰")}>
-          <p>{t("付款中介層會跑在你自己的伺服器上，要用註冊地址的私鑰替每筆收據與用量回報簽名。本網站的 Email 登入錢包（內建錢包）沒有提供匯出私鑰的功能。註冊頁不會擋你用它註冊，但之後你拿不到私鑰，中介層無法簽名，就收不到款。所以不建議這樣做，請用自己掌握私鑰的外部錢包（例如 MetaMask）來註冊。")}</p>
+          <p>{t("付款中介層會跑在你自己的伺服器上，要用註冊地址的私鑰替每筆票根與用量回報簽名。本網站的 Email 登入錢包（內建錢包）沒有提供匯出私鑰的功能。註冊頁不會擋你用它註冊，但之後你拿不到私鑰，中介層無法簽名，就收不到款。所以不建議這樣做，請用自己掌握私鑰的外部錢包（例如 MetaMask）來註冊。")}</p>
         </Note>
         <ol className="list-decimal space-y-2 pl-5">
           <li>{t("用要收款的錢包登入主控台，在左側選單點「成為供應商」。")}</li>
@@ -87,7 +87,7 @@ export default function ProviderDocsPage() {
       <DocSection id="integration" title={t("註冊後：接上付款中介層")}>
         <p>
           {tn(
-            "付款中介層是裝在你的 API 前面的一小段程式：沒帶付款憑證的請求回 402 並告知價格，有憑證就驗證並計費，之後自動回報用量。註冊完成後，到主控台供應商後台的「{0}」下載，照教學一步一步接上；下載只開放給已註冊的供應商，需要用錢包簽名確認身分。",
+            "付款中介層是裝在你的 API 前面的一小段程式：沒帶支付憑證的請求回 402 並告知價格，有憑證就驗證並計費，之後自動回報用量。註冊完成後，到主控台供應商後台的「{0}」下載，照教學一步一步接上；下載只開放給已註冊的供應商，需要用錢包簽名確認身分。",
             <Link key="link" href="/provider-dashboard/integration" className="underline underline-offset-2 hover:text-ink">{t("整合教學")}</Link>
           )}
         </p>

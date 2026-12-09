@@ -43,7 +43,7 @@ export default function OverviewPage() {
           head={[t("最常用的名詞"), t("意思")]}
           rows={[
             ['Vault', t("鏈上的保管合約，只持有 USDC。入金、結算、出金與 Exit 都經過它。")],
-            ['Gateway', t("Settle402 營運的服務：簽發付款憑證、記帳、每小時把結算送上鏈、簽出金憑證。")],
+            ['Gateway', t("Settle402 營運的服務：簽發支付憑證、記帳、每小時把結算送上鏈、簽出金憑證。")],
             [t("附署"), t("Gateway 在你簽的授權上加簽，表示這筆額度已經在帳本上保留。")],
             [t("圈存"), t("Gateway 在帳本上先把授權的上限保留起來，避免同一筆錢被重複授權；鏈上的錢沒有移動。")],
           ]}
@@ -108,7 +108,7 @@ export default function OverviewPage() {
             <span className="font-medium text-ink">Exit</span>
             {t("：Gateway 停擺或不配合時的退路。你直接向合約申請退出，等候期結束後自己領回，不需要 Gateway 的簽名。測試網約需等 13 小時，領取需要少量 ETH。")}
           </li>
-          <li>{t("供應商：收入也記在 Vault。Gateway 停擺時，供應商用事先保存的結算證據（付款憑證與用量回報的簽名）自行送上鏈，再用 Exit 領回。")}</li>
+          <li>{t("供應商：收入也記在 Vault。Gateway 停擺時，供應商用事先保存的結算證據（支付憑證與用量回報的簽名）自行送上鏈，再用 Exit 領回。")}</li>
         </ul>
         <p>
           {tn(

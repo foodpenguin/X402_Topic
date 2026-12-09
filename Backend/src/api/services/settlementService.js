@@ -87,7 +87,7 @@ function _result(ticket, extra = {}) {
     feeAmount: ticket.feeAmount.toString(),
     onChainStatus: ticket.onChainStatus,
     settlementAttestation: ticket.settlementAttestation || null,
-    // 供應商應保存此證據包：寬限期後可不經 Gateway 自行送鏈（scripts/provider-settle.js）
+    // 供應商應保存此證據包：結算寬限期後可不經 Gateway 自行送鏈（scripts/provider-settle.js）
     evidence: credential.buildEvidence({
       chainId: config.chain.chainId,
       vault: config.chain.contracts.vault,

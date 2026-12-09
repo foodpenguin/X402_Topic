@@ -41,7 +41,7 @@ HTTP 端點與資料格式見 [Gateway_interface.yaml](./Gateway_interface.yaml)
 **核心機制**（細節見 §3、§5、§8、§9）：
 
 1. **預存**：使用者把 USDC 存入鏈上 Vault（入金；也可跨鏈入金、Gasless 入金或以 Zap 把其他代幣換成 USDC 後入金）。
-2. **圈存**：使用者簽一份圈存授權（上限、供應商、有效期），Gateway 在鏈下帳本保留這筆額度並附署，兩個簽名構成供應商不需要 Gateway 在線即可驗證的付款憑證（簽名在本機還原，附署者與結算狀態讀鏈確認）。
+2. **圈存**：使用者簽一份圈存授權（上限、供應商、有效期），Gateway 在鏈下帳本保留這筆額度並附署，兩個簽名構成供應商不需要 Gateway 在線即可驗證的支付憑證（簽名在本機還原，附署者與結算狀態讀鏈確認）。
 3. **回報**：供應商驗證憑證、提供服務，到期前簽用量回報；未用完的圈存釋放，回報 0 元則不上鏈。
 4. **批次逐筆上鏈**：Gateway 每小時把回報以有界批次送上 Vault；每張憑證以 `macaroonId` 在鏈上只結算一次，每筆仍需使用者、Gateway 附署與供應商三方簽名。
 5. **Exit 與自行結算**：Gateway 停機或不配合時，供應商可憑自存證據自行送鏈（持有結算附署者在階段一即可；沒有結算附署者要等階段二，也就是 `E + 2 小時` 之後），使用者可發起 Exit 取回餘額；結算後 72 小時內使用者可對該筆開爭議。
@@ -79,7 +79,7 @@ flowchart TB
 | 編號 | 說明 |
 |---|---|
 | 1 | 使用者把 USDC 存入 Vault。同鏈入金沒有協議費；跨鏈、Gasless 與 Zap 的費用見 §0.8 |
-| 2、3 | 使用者簽圈存授權；Gateway 在鏈下帳本保留額度並附署，兩個簽名構成付款憑證 |
+| 2、3 | 使用者簽圈存授權；Gateway 在鏈下帳本保留額度並附署，兩個簽名構成支付憑證 |
 | 4 | 使用者把憑證與請求交給供應商，供應商回應並附票根 |
 | 5 | 供應商到期前簽用量回報交給 Gateway |
 | 6 | Gateway 每小時把回報以 `postSettlement` 分批送上 Vault |
@@ -116,16 +116,17 @@ flowchart TB
 | `REPORT_GRACE`（回報期限） | `E` 之後 Gateway 仍接受 `UsageReport` 的時間，預設 15 分鐘；Gateway 設定 `REPORT_GRACE_SECONDS`，不是鏈上參數（§3、§8.2） |
 | `SETTLEMENT_GRACE`（結算寬限期） | `E` 之後的 2 小時，Vault 常數。這段期間是階段一：鏈上結算必須附 Gateway 的結算附署（§3、§5）。它與 `REPORT_GRACE` 是兩件事，本文件不單獨使用「寬限期」一詞 |
 | 階段一／階段二 | 階段一：`now ≤ E + SETTLEMENT_GRACE`（`E + 2 小時`），鏈上結算需要結算附署。階段二：之後到 `settleDeadline`（再 `SELF_SETTLE_WINDOW` 2 小時），供應商可不經 Gateway 自行送鏈，不需結算附署（§3、§5） |
+| `SELF_SETTLE_WINDOW`（自行結算窗口） | 階段二的 2 小時：`E + SETTLEMENT_GRACE` 之後到 `settleDeadline`，供應商可不經 Gateway、不需結算附署自行送鏈（§3、§5） |
 | 回報 | 供應商簽 `UsageReport` 把實際金額交給 Gateway（§8.2），之後由 Gateway 批次送鏈 |
 | Exit | 使用者不經 Gateway、直接向 `ExitManager` 取回餘額的退出程序；`claimableAt` 前 Gateway 可提出挑戰保留尚未結算的債務（§3） |
 | finality 區塊 | Indexer 採信的區塊高度，預設 L2 的 `safe` 區塊（§10）；鏈上事件到了這個高度才改變鏈下帳本 |
 | 鏡像 | Indexer 依鏈上事件寫入 PostgreSQL 的鏈上狀態副本（例如供應商、爭議、Exit、委託），只供讀取與判斷，不改變資金 |
 | hold、死信 | 對帳發現帳本高於鏈上時停止該帳戶簽發與出金的暫停紀錄；Indexer 無法處理的事件，存在時相關帳戶停止資金操作（§10） |
 | `opKey` | 每個鏈下資金效果的唯一鍵，同一鍵只套用一次（§7） |
-| 國庫 | Vault 內的 treasury 餘額，收結算手續費、跨鏈平台費與罰沒款，由 owner 以 `withdrawTreasury` 領取 |
+| 國庫 | Vault 內的 treasury 餘額，收結算費、跨鏈平台費與罰沒款，由 owner 以 `withdrawTreasury` 領取 |
 | Solver | 跨鏈入金時先以自己的流動性墊付給使用者、之後由 CCTP 鑄出的 USDC 報銷的參與者（§12） |
 | 支出委託、委派金鑰 | 擁有者簽一份有額度與期限的 `SpendingMandate`，授權代理持有的委派金鑰代簽憑證（§5.1） |
-| 會話金鑰、Voucher、Receipt | 會話協議中代理逐次簽的付款收據與供應商回簽的票根，只在鏈下驗證，作為爭議證據（§15） |
+| 會話金鑰、Voucher、Receipt | 會話協議中代理逐次簽的付款單與供應商回簽的票根，只在鏈下驗證，作為爭議證據（§15） |
 | 代送者 | 替使用者付 gas 送出已簽名交易的帳戶，沒有鏈上特權（§13） |
 | `MAX_MACAROON_TTL` 與 `MACAROON_MAX_TTL` | 前者是 Vault 常數（3600 秒），只用在兩處：委託憑證的期限界線（§5.1）與 ExitManager 的 Exit 窗口（`claimableAt`，§3）。**Vault 對一般憑證的 `expiresAt` 不檢查這個上限**，所以鏈上沒有「憑證期限不得超過 1 小時」的強制。後者是 Gateway 設定（預設 3600，不得大於前者，啟動時核對）：Gateway 簽發與 `/x402/verify` 以它限制憑證期限；供應商 SDK 另以 `maxCredentialTtlSeconds`（預設 3600）檢查（`ttl_too_long`）。委託憑證另有 `MACAROON_DELEGATED_MAX_TTL`（預設 900 秒） |
 
@@ -306,12 +307,12 @@ flowchart TB
 |---|---|---|---|---|---|
 | 帳戶餘額 | 總額（`getUserBalance`），沒有分桶 | 是：`GET /user/{address}/balance`、`/provider/{address}/balance`，使用者端點含 `availableBalance` 與鏈下分桶 `lockedBalance`、`spentUnposted`、`withdrawPending`、`bondHeld`、`disputeReserved`；供應商端點含 `totalEarned`、`pendingBalance`、`availableBalance`、`disputeReserved`、`withdrawableBalance`、`withdrawPending` | 否 | 取自同一個公開端點（5 秒快取）；MCP `wallet_status` | 否 |
 | 憑證列表（含尚未上鏈者） | 只有已結算的（`SettlementItemApplied`：憑證 ID、雙方、金額、手續費） | 是：`GET /user/{address}/macaroons`、`/provider/{address}/macaroons`、`GET /settlements/{id}`；內容為狀態、`onChainStatus`、雙方、上限、實際金額、期限，**不含簽名**；使用者端列表可用 `status` 篩選，包括 `PREPARED`、`CANCELLED` | 否 | 是：`GET /console/credentials`（擁有者經代理服務開的憑證）；MCP `list_sessions` 只回這個連線開的 | 否 |
-| 結算證據（含簽名的證據包） | 結算後，四份簽名在 `postSettlement` 的 calldata；合約狀態裡沒有 | 否 | 是：`GET /macaroons/{id}/evidence`（該憑證的使用者或供應商）；`GET /provider/{address}/evidence`（只有該供應商本人，整批匯出） | 否（代理服務只有付款憑證，在代理證據包的 `credential`） | 供應商的 store 與匯出檔 |
+| 結算證據（含簽名的證據包） | 結算後，四份簽名在 `postSettlement` 的 calldata；合約狀態裡沒有 | 否 | 是：`GET /macaroons/{id}/evidence`（該憑證的使用者或供應商）；`GET /provider/{address}/evidence`（只有該供應商本人，整批匯出） | 否（代理服務只有支付憑證，在代理證據包的 `credential`） | 供應商的 store 與匯出檔 |
 | 用量回報（`UsageReport` 與簽名） | 金額在 `SettlementItemApplied`，簽名在 calldata | 金額與狀態（`actualAmount`）可見，簽名不可見 | 是：簽名與被拒的衝突回報（`GET /macaroons/{id}/evidence` 的 `reports`） | 否 | 供應商 store 的 `signedReport` |
 | 供應商目錄與商家資料 | Registry 只有端點、E2EE 公鑰、質押、`openapiURI`；名稱、說明、參考單價不在鏈上 | 是：`GET /providers`、`/providers/{address}`、`/providers/{address}/profile`（含供應商簽名） | 否 | MCP `list_providers`、`get_provider` 讀 Gateway | 否 |
 | 支出委託 | `MandateRegistered`、`MandateRevoked` 的全部欄位；兩份簽名在登記交易的 calldata | 是：`GET /mandates?owner=`、`GET /mandates/{mandateHash}`（含兩份簽名、已用額度與占用額度） | 否 | 是：`GET /console/mandates`；委派金鑰的私鑰以擁有者的資料金鑰加密存放，不離開服務 | 否 |
 | 代理政策（`AgentPolicy`） | 否（合約不驗證，鏈上只有 `mandateHash`） | 是：`GET /policies/{mandateHash}` 回**整份**政策文件與簽名，包含 Gateway 不執行的 `agent` 區塊（`maxPricePerCall`、`maxCallsPerDay`、`exactHosts`、`threshold`） | 否 | 代理服務執行 `agent` 區塊；MCP `payment_settings` 回政策摘要 | 否 |
-| 代理服務的付款請求（待簽請求） | 否 | 否 | 否 | 是：`/console/approvals`（擁有者）；MCP `approval_status`、`resume_payment` 只限提出請求的那個連線；**`owner_history`、`payment_settings` 讓同一擁有者的任一連線讀到所有連線最近 50 筆的請求與憑證、白名單、委託額度與政策摘要** | 否 |
+| 代理服務的付款請求（待簽請求） | 否 | 否 | 否 | 是：`/console/approvals`（擁有者）；MCP `approval_status`、`resume_payment` 只限提出請求的那個連線；**`owner_history`、`payment_settings` 讓同一擁有者的任一連線讀到所有連線最近 50 筆的請求與憑證、允許清單、委託額度與政策摘要** | 否 |
 | 代理證據包（`Voucher`、`Receipt`、`SessionKey` 授權） | 否（只有爭議時出示的雜湊） | 否 | 否 | 是：`GET /console/credentials/{macaroonId}/evidence`（擁有者）；MCP `get_receipts` 只限開那張憑證的連線 | 前端 IndexedDB（登入並同步過）；匯出檔 |
 | 會話金鑰私鑰 | 否 | 否 | 否 | 加密存放（`AgentSession.blobCipher`），金鑰到期銷毀 | 自架的代理端在記憶體 |
 | 爭議與證據雜湊 | 事件（證據只有雜湊） | 是：`GET /disputes`、`/disputes/{id}`（含雙方提交的證據雜湊） | 否 | 否 | 證據原文只在當事人手上，鏈上只存雜湊 |
@@ -410,7 +411,7 @@ flowchart TB
 
 | 項目 | 規則 | 去向 | 測試網值 |
 |---|---|---|---|
-| 結算手續費 | Vault 的 `settlementFeeBps` | 國庫，owner 取出 | 0（預設也是 0） |
+| 結算費 | Vault 的 `settlementFeeBps` | 國庫，owner 取出 | 0（預設也是 0） |
 | Solver 平台費 | `Solver.platformFeeBps`，跨鏈入金必收 | 國庫 | 10 bps |
 | Solver 價差 | `solverSpreadBps`，只在墊付時收 | 墊付的 Solver 地址，不是國庫 | 20 bps |
 | Gasless 手續費 | 使用者簽名的 `fee` | 簽名指定的 `feeRecipient`（經 Gateway 送件時是代送者地址） | 下限 0.01／0.05 USDC |
@@ -456,7 +457,7 @@ Gateway 補貼的項目：結算批次與 Exit 挑戰的 gas、代送出金、ex
 | 被爭議，owner 裁決 | 全額、部分退款，或退款加罰沒（罰沒上限是補償後質押的 `maxSlashBps`，預設 50%）；`NO_REFUND` 時保證金歸供應商 |
 | 爭議進行中 | 爭議額保留，不可出金或 Exit；不能完成解質押 |
 | 永久無法上鏈 | `E + 4 小時` 後鏈上仍無紀錄：鏈下帳本反向沖銷，**供應商承擔損失，國庫不補貼**（§7）。原因包括使用者餘額到期仍不足、委託的永久拒絕原因（§5.1） |
-| Gateway 停機時錯過自行送鏈窗口 | 時間窗與有無結算附署的差別見 §0.10.1；超過 `E + 4 小時` 後債務消滅（§3）。示範供應商的 `autoSettle` 會自動處理，但長時間運轉中的一次中斷是人工補送的（[評估實驗](../experiments/README.md)） |
+| Gateway 停機時錯過自行結算窗口 | 時間窗與有無結算附署的差別見 §0.10.1；超過 `E + 4 小時` 後債務消滅（§3）。示範供應商的 `autoSettle` 會自動處理，但長時間運轉中的一次中斷是人工補送的（[評估實驗](../experiments/README.md)） |
 | Gateway 被入侵 | 見 §0.6 |
 
 ### 0.10 使用者保障一覽
@@ -624,7 +625,7 @@ Gateway 恢復後不需要人工對帳：Indexer 從上次進度補掃，供應�
 | 爭議窗口 72 小時（自上鏈起） | 使用者須在三天內發現多收 | 窗口與解質押綁定：最後一筆結算超過窗口才能取回質押，否則供應商可在使用者能爭議前取走質押（§6.5）。72 小時這個值，規格未記載理由 |
 | 仲裁逾時不退款、保證金退還 | 供應商提交證據後，owner 逾期未裁決，使用者拿不到退款 | 每筆爭議必在證據期加 7 天內結案（§6.2）。為何逾時不是退款，規格未記載理由 |
 | 質押的動用條件不對稱：爭議退款動用質押不設條件；雙簽補償動用質押要等 72 小時、且無進行中爭議 | 雙簽的真正受害者要等條件成立才拿到質押支付的部分 | 有記載：雙簽補償若不設條件，供應商可用分身自報雙簽把質押轉走；爭議退款若設同類條件，兩筆互相沉默的爭議會彼此鎖死（§6.3、§6.4） |
-| 結算自行送鏈窗口 2 小時（階段二），Exit 的 `challengePeriod` 必須大於 `SETTLEMENT_GRACE` 加 `SELF_SETTLE_WINDOW`（4 小時） | 階段二不需結算附署，Gateway 已釋放餘額後供應商可送另一金額（雙簽風險，§3）；圈存最久保留到 `E + 4 小時`；Exit 最短等 1 小時 + 12 小時 | 約束不等式有記載：`challengePeriod > SETTLEMENT_GRACE + SELF_SETTLE_WINDOW`，使發起 Exit 前簽發、期限不超過 `MAX_MACAROON_TTL` 的憑證在可領取前必已結算或消滅，不需要挑戰（§3；`challengePeriod` 的範圍 12 小時～7 天由合約強制，憑證期限的上限由 Gateway 與供應商 SDK 把關）。2 小時這個值，規格未記載理由 |
+| 自行結算窗口 2 小時（階段二），Exit 的 `challengePeriod` 必須大於 `SETTLEMENT_GRACE` 加 `SELF_SETTLE_WINDOW`（4 小時） | 階段二不需結算附署，Gateway 已釋放餘額後供應商可送另一金額（雙簽風險，§3）；圈存最久保留到 `E + 4 小時`；Exit 最短等 1 小時 + 12 小時 | 約束不等式有記載：`challengePeriod > SETTLEMENT_GRACE + SELF_SETTLE_WINDOW`，使發起 Exit 前簽發、期限不超過 `MAX_MACAROON_TTL` 的憑證在可領取前必已結算或消滅，不需要挑戰（§3；`challengePeriod` 的範圍 12 小時～7 天由合約強制，憑證期限的上限由 Gateway 與供應商 SDK 把關）。2 小時這個值，規格未記載理由 |
 | 曝險倍數 10，且只在 Gateway 檢查 | 質押只覆蓋曝險上限的 1/10；Gateway 不誠實或失常時沒有鏈上保證；鏈上收入延遲提領尚未實作（§6.3） | 倍數 10 的選擇，規格未記載理由 |
 
 ### 0.14 外部依賴
@@ -660,10 +661,10 @@ Gateway 恢復後不需要人工對帳：Indexer 從上次進度補掃，供應�
 | UUPS 原地升級時，進行中 Exit 的舊挑戰與已結案爭議的退款記帳不會自動帶過去 | 營運 | 進行中的 Exit 與爭議 | 測試網以重新部署處理；原地升級須先遷移或確認沒有進行中者 | §6.4 |
 | 暫停期間入帳的款項要等恢復後才能出金（或走 Exit）；`depositFor` 無須許可，任何人可替任一帳戶入金 | 可用性 | 使用者 | Exit 不受 pause 影響 | §3 |
 | 使用者要 Exit、撤銷委託或開爭議都是自己送的交易：需要少量 ETH 或第三方代送；爭議另需錢包裡的 USDC 作保證金 | 可用性 | 使用者 | Gasless 代送涵蓋入金與出金；撤銷可由任何人憑簽名代送 | §5.1 |
-| 委派簽名憑證的 Exit 挑戰保留全額 `maxCap`（只暫時不可領）；附署與委派金鑰同時被入侵時，凍結上限為整筆 Exit 金額，直到各憑證結算期限或撤銷後約 5 小時 10 分 | 可用性 | 進行 Exit 的擁有者 | 只造成延遲不造成損失；前提是擁有者能在 Gateway 停機時撤銷 | §3 |
+| 委託憑證的 Exit 挑戰保留全額 `maxCap`（只暫時不可領）；附署與委派金鑰同時被入侵時，凍結上限為整筆 Exit 金額，直到各憑證結算期限或撤銷後約 5 小時 10 分 | 可用性 | 進行 Exit 的擁有者 | 只造成延遲不造成損失；前提是擁有者能在 Gateway 停機時撤銷 | §3 |
 | 委派金鑰由代理服務以信封加密保管，可被主機入侵者取走；單機部署下 Gateway 與代理服務同時被入侵等於一台主機被入侵；委託有效期最長 30 天 | 資金安全 | 擁有者 | 合約強制的 `totalCap`、單張上限與期限；最壞損失為所有有效委託的 `totalCap` 加總 | §5.1 |
 | 委託撤銷後，界線內的憑證仍可結算（最晚 `revokedAt` 加 5 小時加 `REVOKE_GRACE`）；自然到期後有同樣窗口；已用額度不回沖 | 資金安全 | 擁有者 | 先清空政策的允許清單（不需 gas、立即生效），再鏈上撤銷 | §5.1 |
-| 委派簽名憑證可能因委託已撤銷、已到期或額度被用完而無法結算（原因碼 11～16），損失由供應商承擔；SDK 的 `checkOnChain` 只是輔助判斷 | 資金安全 | 供應商 | 誠實的 Gateway 以額度占用避免；真正的保證是 Gateway 附署 | §5.1、§18.3 |
+| 委託憑證可能因委託已撤銷、已到期或額度被用完而無法結算（原因碼 11～16），損失由供應商承擔；SDK 的 `checkOnChain` 只是輔助判斷 | 資金安全 | 供應商 | 誠實的 Gateway 以額度占用避免；真正的保證是 Gateway 附署 | §5.1、§18.3 |
 | 代理政策只在 Gateway 與代理服務執行，合約不驗證；`exactHosts` 目前沒有任何元件執行；`exact` 款項不受委託 `totalCap` 限制；一份委託只由一個 Gateway 帳本簽發，沒有跨帳本協調；主控台只允許外部錢包簽委託與政策（前端限制） | 資金安全 | 擁有者 | 擁有者逐張簽 `exact`；單一帳本簽發 | §5.1 |
 | 永久無法上鏈的項目由供應商承擔損失，反向沖銷鏈下帳本，國庫不補貼；`AVAILABLE` 可為負，帳戶標記 `deficit` 並停止簽發與出金 | 資金安全 | 供應商、出現差額的帳戶 | 只在確認永久失敗時沖銷（RPC 錯誤或結果未知不算） | §7 |
 | 一個資料庫的帳本只對應一個 Vault 部署，重新部署必須使用新資料庫 | 營運 | 營運者 | Gateway 啟動時檢查，不符即拒絕啟動 | §7 |
@@ -686,7 +687,7 @@ Gateway 恢復後不需要人工對帳：Indexer 從上次進度補掃，供應�
 | E2EE 只保護內容、不隱藏後設資料（大小、時間、端點、付款人與收款人、金額）；不取代 TLS；供應商長期私鑰外洩時，錄下的請求與回應都能被解開；Registry 公鑰更換需重新註冊 | 隱私 | 使用 E2EE 的使用者與供應商 | 公鑰須從鏈上取得；E2EE 不屬於核心支付協議 | §16 |
 | `exact`：沒有 Exit 與爭議保障；一份授權只換一次交付，`settle` 逾時時客戶端拿不到內容，要取得內容須簽新授權，而交易稍後確認時該筆款項已付出；只支援 `eip3009` | 資金安全 | 使用 `exact` 的付款人 | Gateway 的金額上下限、限流與每日預算只限制濫用，不補償 | §18.2 |
 | `exact` 的 `settle` 在 1 個確認後就回報 `success`，不等 finality；之後若該交易被重組掉，Gateway 會以同一份授權重送，但付款人可能已轉走資金或取消授權而使重送失敗，資源伺服器卻可能已依 `success` 交付服務 | 資金安全 | 供應商（資源伺服器） | 無；`exact` 沒有 Vault 與爭議保障 | §18.2、§17.6 |
-| 委派簽名憑證對沒有更新的第三方驗證者是破壞性變更：舊驗證者會拒絕（安全失敗，不會誤收） | 可用性 | 第三方資源伺服器與 facilitator | 供應商須在 402 宣告 `extra.delegatedSigners` 才會收到委託憑證 | §18.3 |
+| 委託憑證對沒有更新的第三方驗證者是破壞性變更：舊驗證者會拒絕（安全失敗，不會誤收） | 可用性 | 第三方資源伺服器與 facilitator | 供應商須在 402 宣告 `extra.delegatedSigners` 才會收到委託憑證 | §18.3 |
 
 ## 1. 角色、權限與失效後果
 
@@ -711,7 +712,7 @@ Gateway 恢復後不需要人工對帳：Indexer 從上次進度補掃，供應�
 
 ```mermaid
 flowchart TB
-    MCP["MCP 用戶端"]
+    MCP["MCP 客戶端"]
     HL["無頭代理（SDK）"]
     FE["前端主控台"]
     AS["代理服務"]
@@ -727,8 +728,8 @@ flowchart TB
     FE -->|"簽發憑證"| API
     HL -->|"簽發憑證"| API
     AS -->|"委託模式簽發憑證"| API
-    AS -->|"請求與付款憑證"| PV
-    HL -->|"請求與付款憑證"| PV
+    AS -->|"請求與支付憑證"| PV
+    HL -->|"請求與支付憑證"| PV
     PV -->|"會話與證據"| ST
     PV -->|"用量回報"| API
     PV -->|"讀鏈、自行結算"| CH
@@ -741,7 +742,7 @@ flowchart TB
 
 | 連線 | 呼叫的介面 | 說明 |
 |---|---|---|
-| MCP 用戶端 → 代理服務 | `POST /mcp`（Bearer）；OAuth 端點 `/oauth/register`、`/oauth/authorize`、`/oauth/token`、`/oauth/revoke` 與 `/.well-known/*` | Claude 等用戶端經 OAuth 2.1 連線後呼叫付款工具 |
+| MCP 客戶端 → 代理服務 | `POST /mcp`（Bearer）；OAuth 端點 `/oauth/register`、`/oauth/authorize`、`/oauth/token`、`/oauth/revoke` 與 `/.well-known/*` | Claude 等客戶端經 OAuth 2.1 連線後呼叫付款工具 |
 | 前端主控台 → 代理服務 | `/console/siwe/*`、`/console/approvals`、`/console/credentials`、`/console/mandates`、`/console/allowlist`、`/console/clients`、`/console/oauth/*`、`/console/push/*` | 擁有者以 SIWE 登入；Bearer 權杖，不用 cookie |
 | 前端主控台 → Gateway API | `POST /auth/macaroon/prepare`、`POST /auth/macaroon` | 手動核准：擁有者的錢包簽 `LockAuthorization`，由瀏覽器直接送 Gateway；代理服務沒有擁有者的金鑰（§5.1 的委託模式除外） |
 | 無頭代理 → Gateway API | 同上 | `Backend/sdk/agent`，代理持有自己的金鑰 |
@@ -768,7 +769,7 @@ flowchart TB
     SRC["來源鏈"]
     CIR["Circle 證明服務"]
 
-    FE -->|"登入、委託、白名單"| AS
+    FE -->|"登入、委託、允許清單"| AS
     FE -->|"查詢、出金、爭議"| API
     AS -->|"唯讀查詢"| API
     AS -->|"會話、委託、訂閱"| AD
@@ -909,7 +910,7 @@ flowchart TB
 | `Vault.userWithdraw`、`providerWithdraw` | 帳戶本人（`msg.sender` 就是帳戶） | 出金簽署金鑰對 `WithdrawProof{account, amount, token, deadline, nonce}` 的簽名；nonce 未用、`deadline` 未過 | 受 | 受（以帳戶計） | `msg.sender` | 可用餘額（餘額減爭議保留額） |
 | `Vault.userWithdrawFor`、`providerWithdrawFor` | 任何人（Gateway 代送） | 同上，另需帳戶本人對 `WithdrawRequest` 的簽名：2 小時內、不晚於區塊時間 300 秒以上、每份只能用一次 | 受 | 受（以帳戶計） | 參數指定的帳戶本人 | 可用餘額 |
 | `ExitManager.finalizeExit`、`finalizeExitWithRelease` → `Vault.executeExit` | 帳戶本人（ExitManager 以 `msg.sender` 為帳戶）；`executeExit` 只認 `ROLE_EXIT` 持有者 | 不需要 proof；先 `requestExit`，且 `now ≥ claimableAt` | 不受 | 不受 | 帳戶本人 | `min(申報額, 可用餘額 − 仍有效的挑戰額)`；為 0 時 revert |
-| `Vault.withdrawTreasury(amount, to)` | owner | `onlyOwner` | 不受 | 不受 | owner 指定的 `to` | 國庫餘額（結算手續費與罰沒款） |
+| `Vault.withdrawTreasury(amount, to)` | owner | `onlyOwner` | 不受 | 不受 | owner 指定的 `to` | 國庫餘額（結算費與罰沒款） |
 | `Registry.completeUnstake` | 供應商本人 | 質押存放在 Registry，不在 Vault 內。冷卻 7 天期滿、沒有進行中的爭議、沒有延後中的雙簽補償、最後一筆結算已超過 72 小時 | Registry 不讀 pause | 不適用 | `msg.sender` | 當下的質押額 |
 
 - 一般出金兩條共用同一個內部函式，Vault 不檢查帳戶是否為已註冊供應商；`user`／`provider` 只是事件名稱不同。
@@ -1053,7 +1054,7 @@ flowchart TB
 | `MAX_MACAROON_TTL` | 3600 秒 | Vault 常數：用於委託憑證的期限界線與 Exit 窗口；Vault 不用它限制一般憑證的 `expiresAt`（該限制在 Gateway 的 `MACAROON_MAX_TTL` 與供應商 SDK，見 §0.4） |
 | `REPORT_GRACE` | 900 秒 | Gateway 設定 `REPORT_GRACE_SECONDS`；啟動時核對必須小於 `SETTLEMENT_GRACE`，且 `MACAROON_MAX_TTL` 不得大於鏈上 `MAX_MACAROON_TTL` |
 | `SETTLEMENT_GRACE` | 2 小時 | Vault 常數 |
-| `SELF_SETTLE_WINDOW` | 2 小時 | Vault 常數（階段二：`SETTLEMENT_GRACE` 結束後，供應商可不經 Gateway 自行送鏈的期間） |
+| `SELF_SETTLE_WINDOW` | 2 小時 | Vault 常數（階段二：`SETTLEMENT_GRACE` 結束後，供應商可不經 Gateway 自行送鏈的期間，稱自行結算窗口） |
 | `REVOKE_GRACE` | 10 分鐘 | Vault 常數（支出委託，§5.1）：涵蓋 Gateway 讀到撤銷的延遲與時鐘誤差 |
 | `MAX_MANDATE_DURATION` | 30 天 | Vault 常數（支出委託）：登記時 `expiresAt ≤ now + 30 天` |
 | `RELAY_CONSENT_WINDOW`、`RELAY_CONSENT_MAX_SKEW` | 2 小時、300 秒 | Vault 常數（代送出金的同意，§13.3） |
@@ -1118,7 +1119,7 @@ flowchart TB
     T5["不可再結算"]
 
     T0 -->|"憑證有效"| T1
-    T1 -->|"回報寬限 15 分鐘"| T2
+    T1 -->|"回報期限 15 分鐘"| T2
     T2 -->|"結算要結算附署"| T3
     T3 -->|"供應商可自行送鏈"| T4
     T4 --> T5
@@ -1159,7 +1160,7 @@ Gateway 正常運作時在階段一內（每小時批次）就會把 `X` 上鏈�
 `challenge(account, auths, userSigs, gatewaySigs)` 任何人可呼叫，每筆必須：`auth.user` 是該帳戶、`chainId` 相符、使用者本人簽名（或登記的委派金鑰，見下）、有效的圈存附署；任一筆不符就 revert（挑戰者需先逐筆模擬）。
 已在鏈上結算的項目直接略過（債務已扣款，避免模擬後才被結算的單筆讓整批失敗）；同一 `macaroonId` 在同一筆 Exit 只計一次。
 
-**委派簽名憑證的挑戰（支出委託，§5.1）**：委派金鑰簽的憑證同樣可以挑戰，規則與擁有者簽的相同，另受委託約束。
+**委託憑證的挑戰（支出委託，§5.1）**：委派金鑰簽的憑證同樣可以挑戰，規則與擁有者簽的相同，另受委託約束。
 依本節前面所述，Exit 前簽發的憑證本來就會在可領取前結算或消滅；這條路徑只處理 Exit 之後仍被簽發的情況（例如 Indexer 落後），不是主要的防線。
 
 - 資料來源：ExitManager 以 Vault 的單一 view `delegatedChallengeView(auth, userSig)` 一次取得委託的全部資料（不必分別讀委託、撤銷時間與已用額度）。
@@ -1250,7 +1251,7 @@ sequenceDiagram
 4. `payout = min(amount, 可用餘額 − 仍有效的挑戰額)`，為 0 時 revert（`Exit__NothingToClaim`）。
 5. `FINALIZED` 之後可再發起新的 Exit。
 
-**pause 的範圍**：結算與 Exit 都不受 pause 影響。Vault 的 `pause()` 只擋 `deposit()`、四個出金函式（`userWithdraw`／`providerWithdraw` 及其 `*For` 代送版本）與 `registerMandate`（登記是新增一項支出授權，不是資金進出）；
+**pause 的範圍**：結算與 Exit 都不受 pause 影響。Vault 的 `pause()` 只擋 `deposit()`、四個出金函式（`userWithdraw`／`providerWithdraw` 及其 `*For` 代送版本）與 `registerMandate`（登記是新增一項支出委託，不是資金進出）；
 委託的撤銷（`revokeMandate`、`revokeMandateFor`）與逐筆結算照常。
 `depositFor` 刻意不受 pause 影響（爭議結案時 Registry 經它把質押補償記給使用者，不能被暫停阻擋），而它是無須許可的：
 任何人都能在暫停期間經 `depositFor` 替任一帳戶入金，`DepositRouter`（Gasless 入金、同鏈 Zap，§13、§14）與跨鏈的 `Solver`（§12）也都經由它入帳，
@@ -1439,7 +1440,7 @@ sequenceDiagram
 
 圖中省略：供應商須在 402 宣告 `extra.delegatedSigners` 才會收到委託憑證；額度對帳、`MANDATE_LEDGER_BEHIND` hold、撤銷界線與空窗（見下文）；委託憑證的結算證據與一般憑證相同。
 
-**登記** `registerMandate(m, ownerSig, delegateSig)`：任何人可代送。受 `whenNotPaused` 限制（登記是新增一項支出授權，不是資金進出；撤銷與結算不受 pause 影響）。依序檢查：
+**登記** `registerMandate(m, ownerSig, delegateSig)`：任何人可代送。受 `whenNotPaused` 限制（登記是新增一項支出委託，不是資金進出；撤銷與結算不受 pause 影響）。依序檢查：
 
 1. 已登記（`mandates[h].owner ≠ 0`）：直接成功返回，不寫狀態、不驗簽（`h` 相同即內容完全相同）。必須在「已撤銷」之前，冪等才成立：已登記又已撤銷的重送也成功，實際狀態看 `MandateRegistered` 與 `MandateRevoked`。
 2. 已撤銷（`revokedAt[h] ≠ 0`）：revert。
@@ -1525,7 +1526,7 @@ Gateway 停機時代送不可用；擁有者仍可自己送 `registerMandate`、
 ### 6.1 開啟
 
 `openDispute(macaroonId, reason, disputedAmount, evidenceHash)`：`evidenceHash` 非零；紀錄必須存在；`msg.sender == record.user`；
-`0 < disputedAmount ≤ record.amount − 已補償額`；`now ≤ record.postedAt + 72h`；每個 `macaroonId` 只能開一次。`reason` 為 `OVERCHARGE`（收費超過回執或預期）或 `SERVICE_NOT_DELIVERED`（已結算但主張未交付）。
+`0 < disputedAmount ≤ record.amount − 已補償額`；`now ≤ record.postedAt + 72h`；每個 `macaroonId` 只能開一次。`reason` 為 `OVERCHARGE`（收費超過票根或預期）或 `SERVICE_NOT_DELIVERED`（已結算但主張未交付）。
 開啟時自使用者的**錢包**收取保證金（需先對 Vault `approve`；不動用其 Vault 餘額，因為 Vault 餘額可能已被鏈下圈存），
 並對供應商保留 `disputedAmount`（保留額不可出金或 Exit；Gateway 不以保留額內的資金簽發新憑證。
 保留之前已附署的圈存仍可結算扣款）。保證金退還或沒收時記入對象的 Vault 餘額。雙方可在證據期內以 `submitEvidence` 提交證據雜湊（鏈上只存雜湊，原文由當事人保存並在仲裁時出示）。
@@ -1625,7 +1626,7 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TB
-    A["任何人出示兩份報告與簽名"] --> B{"衝突且同簽署者？"}
+    A["任何人出示兩份用量回報與簽名"] --> B{"衝突且同簽署者？"}
     B -->|"否"| X["revert"]
     B -->|"是"| C["記錄較低金額"]
     C --> D["嘗試補償使用者（見下圖）"]
@@ -2067,13 +2068,13 @@ sequenceDiagram
 ### 8.1 簽發（`POST /auth/macaroon/prepare`、`POST /auth/macaroon`）
 
 - **prepare**：產生 UUID 與待簽的 `LockAuthorization`（`ttlSeconds` 為 60～3600 的整數，預設 600；供應商必須是有效供應商），寫入 `PREPARED` 紀錄（無資金效果）。
-  ID 由伺服器配發並與使用者、供應商、金額、期限綁定：用戶端不能指定他人的 ID；逾時（預設 120 秒）未簽發的 `PREPARED` 轉為 `CANCELLED`。
+  ID 由伺服器配發並與使用者、供應商、金額、期限綁定：客戶端不能指定他人的 ID；逾時（預設 120 秒）未簽發的 `PREPARED` 轉為 `CANCELLED`。
 - **issue**：驗證簽名者（使用者，或登記的委派金鑰，§5.1）與 `PREPARED` 紀錄逐欄相符，在同一個 PG 交易內鎖定帳戶、檢查：Indexer 運作中且帳戶可操作（沒有負的可用餘額、涉及該地址的死信缺口、未解除的對帳 hold）、
   沒有進行中的 Exit、`AVAILABLE − disputeReserved ≥ maxCap`、供應商曝險（`LOCKED` 加「已回報、尚未上鏈」的金額，加上這張不得超過 `質押 × PROVIDER_EXPOSURE_MULTIPLIER`），
   然後簽圈存附署、寫入圈存分錄、把憑證改為 `LOCKED`、保存簽名。PG 提交成功才回傳憑證；帳本狀態不寫 Redis（只有路由的限流計數，Redis 不可用時簽發回 500，§7）。
   同一份簽名的重送回傳既有的憑證，不重複扣款；其餘重複的 ID 一律拒絕。授權的 `expiresAt` 距現在不得超過 `MACAROON_MAX_TTL`。
 - 曝險檢查在供應商的交易層級 advisory lock 下加總，不同使用者並行簽發給同一個供應商時不會一起通過上限。
-- `POST /x402/settle`（`settle402-batch`，§18.1）走同一個簽發函式，但 `macaroonId` 由用戶端自選、未經 prepare；仍受唯一鍵保護，不會覆寫：ID 已存在時，只有「`LOCKED` 憑證的同一份簽名重送」（回傳既有結果）或「與 `PREPARED` 紀錄逐欄相符」（照常簽發）會成功，其餘一律拒絕。
+- `POST /x402/settle`（`settle402-batch`，§18.1）走同一個簽發函式，但 `macaroonId` 由客戶端自選、未經 prepare；仍受唯一鍵保護，不會覆寫：ID 已存在時，只有「`LOCKED` 憑證的同一份簽名重送」（回傳既有結果）或「與 `PREPARED` 紀錄逐欄相符」（照常簽發）會成功，其餘一律拒絕。
 
 ### 8.2 回報（`POST /provider/report`）
 
@@ -2121,7 +2122,7 @@ sequenceDiagram
 flowchart TB
     subgraph CL["使用者端"]
         LA["LockAuthorization 與簽名"]
-        PP["付款憑證 PaymentPayload"]
+        PP["支付憑證 PaymentPayload"]
     end
     subgraph GW["Gateway"]
         LAT["圈存附署"]
@@ -2142,15 +2143,15 @@ flowchart TB
     UR -->|"4 回報金額 X"| SAT
     SAT -->|"5 X 大於 0 才簽"| EV
     PP -->|"授權與兩個簽名"| EV
-    UR -->|"報告與簽名"| EV
+    UR -->|"用量回報與簽名"| EV
     EV -->|"6 轉成 SettlementItem"| IT
     IT -->|"7 postSettlement"| RC
 ```
 
-**這張圖回答：** 一筆結算上鏈需要的五份簽名（使用者、圈存附署、供應商、結算附署，加上供應商對報告的簽名）是誰在哪個時間點產生的。補充：
+**這張圖回答：** 一筆結算上鏈需要的五份簽名（使用者、圈存附署、供應商、結算附署，加上供應商對用量回報的簽名）是誰在哪個時間點產生的。補充：
 
 - 使用者端的簽名者是使用者本人，或擁有者登記的委派金鑰（§5.1）；`LockAuthorization.user` 仍是擁有者。
-- 步驟 2：Gateway 驗證使用者簽名、在同一個 PG 交易內保留額度後，才對**同一個 digest** 簽圈存附署；`PaymentPayload` 是由 Gateway 在回應裡以票據欄位組出，Gateway 不另存整包。
+- 步驟 2：Gateway 驗證使用者簽名、在同一個 PG 交易內保留額度後，才對**同一個 digest** 簽圈存附署；`PaymentPayload` 是由 Gateway 在回應裡以 `MacaroonTicket` 欄位組出，Gateway 不另存整包。
 - 步驟 5：結算附署只在 `X > 0` 時簽；`X = 0` 的證據包沒有結算附署，也不上鏈（§3）。同一把 Gateway 金鑰簽兩種附署（§0.6）。
 - 證據包有兩個產生者：Gateway（回報回應與兩個取回證據的端點）與供應商 SDK（以收到的憑證加自己簽的回報在本地組出）。兩者格式相同（A.3）；供應商 SDK 只從 Gateway 回應取結算附署，其餘欄位用自己手上的資料，不讓外部回應改寫收款依據（附錄 B.2）。
 - 步驟 6、7：Gateway 的 `settlementPoster` 與供應商自行結算都用同一個轉換（A.3 的「證據包到 `SettlementItem` 的對應」）。鏈上只存 `SettlementRecord{user, amount, provider, postedAt}`；四份簽名只留在交易的 calldata，不存在合約狀態裡。
@@ -2190,16 +2191,16 @@ flowchart TB
 |---|---|---|---|---|---|
 | `LockAuthorization` 與使用者簽名 | `MacaroonTicket`：`userLockSignature`、`lockNonce`，授權欄位分散在 `userAddress`、`providerAddress`、`maxCapAmount`、`chainId`、`expiresAt` | 在會話紀錄的 `payment.payload` 內 | `AgentEvidence`（`kind = credential`，內含 `paymentPayload`） | 在證據包的 `credential` 欄位內（需同步過） | 結算後在 `postSettlement` 的 calldata；合約狀態沒有 |
 | 圈存附署 | `MacaroonTicket.gatewayAttestation` | 在 `payment.payload.gatewayAttestation` | 同上，在 `paymentPayload` 內 | 同上 | 同上（calldata） |
-| `PaymentPayload` 整包 | 無（每次由票據欄位組出） | 會話紀錄的 `payment` | `AgentEvidence`（`credential`） | 證據包的 `credential` | 無 |
+| `PaymentPayload` 整包 | 無（每次由 `MacaroonTicket` 欄位組出） | 會話紀錄的 `payment` | `AgentEvidence`（`credential`） | 證據包的 `credential` | 無 |
 | `SessionKey` 授權 | 無（Gateway 不驗證） | 會話紀錄的 `sessionGrant` | `AgentEvidence`（`kind = session`） | 證據包的 `sessionKeyGrant` | 無 |
 | `Voucher` | 無 | 只保存**最後一張**（`lastVoucher`，每次呼叫覆寫） | `AgentEvidence`（`kind = voucher`，每次呼叫一筆，只增不減） | 證據包的 `vouchers` | 無 |
 | `Receipt` | 無 | 只保存**最後一張**（`lastReceipt`，每次成功呼叫覆寫） | `AgentEvidence`（`kind = receipt`、`receipt_invalid`） | 證據包的 `receipts`、`invalidReceipts` | 無 |
 | 會話金鑰私鑰 | 無 | 無 | `AgentSession.blobCipher`（信封加密；金鑰到期銷毀即設為 `NULL`） | 無 | 無 |
 | `UsageReport` 與供應商簽名 | `MacaroonTicket.usageReportSignature`、`reportedAt`、`actualAmount`（最終那一份）；`UsageReportEvidence`（收過的**每一份**簽名，含被拒的衝突回報） | 會話紀錄的 `signedReport`，另有獨立檔 `<id>.report.json`（`signOnce` 保證只有一份） | 無 | 無 | 結算後在 calldata；金額在 `SettlementItemApplied` 事件 |
 | 結算附署 | `MacaroonTicket.settlementAttestation` | 只有在回報成功後才補進 `evidence.settlementAttestation` | 無 | 無 | 階段一的結算在 calldata；階段二不需要 |
-| 證據包 `x402-evidence-v3` | 無（每次由票據欄位組出：回報回應、`GET /macaroons/{id}/evidence`、`GET /provider/{address}/evidence`） | 會話紀錄的 `evidence` | 無 | 無（供應商的整批匯出檔是使用者下載到檔案系統，不是 IndexedDB） | 無 |
+| 證據包 `x402-evidence-v3` | 無（每次由 `MacaroonTicket` 欄位組出：回報回應、`GET /macaroons/{id}/evidence`、`GET /provider/{address}/evidence`） | 會話紀錄的 `evidence` | 無 | 無（供應商的整批匯出檔是使用者下載到檔案系統，不是 IndexedDB） | 無 |
 | 代理證據包 `settle402-agent-evidence-v1／v2` | 無（v2 的委託登記與簽名取自 Gateway 的 `SpendingMandate`） | 無 | 無（每次由 `AgentSession` 與 `AgentEvidence` 組出，`credentialEvidence`） | `evidence` 物件庫（鍵為 `macaroonId`，只增不刪，逐筆聯集合併） | 無 |
-| `SettlementItem` | 無（每次由票據組出）；簽好的結算交易存在 `SettlementTx.rawTx`，項目對應在 `SettlementTxItem` | 組出後交給自行結算；在途交易紀錄與會話紀錄放在同一個 store | 無 | 無 | calldata |
+| `SettlementItem` | 無（每次由 `MacaroonTicket` 組出）；簽好的結算交易存在 `SettlementTx.rawTx`，項目對應在 `SettlementTxItem` | 組出後交給自行結算；在途交易紀錄與會話紀錄放在同一個 store | 無 | 無 | calldata |
 | `SettlementRecord` | 鏡像到 `MacaroonTicket.onChainStatus`、`onChainAmount`、`onChainTxHash`、`onChainPostedAt`（由 Indexer 依事件寫入） | 無 | 無 | 無 | `Vault` 的 `_settlements`（`user`、`amount`、`provider`、`postedAt`） |
 
 表中的限制：
@@ -2212,7 +2213,7 @@ flowchart TB
 
 | 誰 | 手上有 | 可以做 | 手上沒有 |
 |---|---|---|---|
-| 供應商 | 完整的付款憑證、自己簽的 `UsageReport`、本地組出的證據包；若 Gateway 在停機前回應過回報，另有結算附署 | 有結算附署：階段一即可自行送鏈；沒有：等到 `E + 2 小時` 後、`E + 4 小時` 前自行送鏈（§3、附錄 A.3） | 尚未回報的憑證不是證據包（`report` 為 `null`，不可結算）；Gateway 的帳本狀態 |
+| 供應商 | 完整的支付憑證、自己簽的 `UsageReport`、本地組出的證據包；若 Gateway 在停機前回應過回報，另有結算附署 | 有結算附署：階段一即可自行送鏈；沒有：等到 `E + 2 小時` 後、`E + 4 小時` 前自行送鏈（§3、附錄 A.3） | 尚未回報的憑證不是證據包（`report` 為 `null`，不可結算）；Gateway 的帳本狀態 |
 | 使用者或代理 | `PaymentPayload`、`SessionKey` 授權、全部 `Voucher` 與 `Receipt`（代理服務或瀏覽器本機） | 鏈上 Exit（§3）；以 `Voucher`／`Receipt` 在爭議中出示 | 供應商的 `UsageReport` 與結算附署（只在 Gateway 與供應商手上；使用者向 Gateway 以 `AuthQuery` 取得，Gateway 停機時取不到） |
 | 鏈上 | 餘額、`SettlementRecord`、事件 | 任何人可呼叫 `postSettlement`；帳戶本人可呼叫 `requestExit`、`finalizeExit` | 圈存（`LOCKED`）與 `SPENT_UNPOSTED` 這類鏈下分桶；只存在 Gateway 的 PostgreSQL |
 | 只在 Gateway | 圈存分桶、供應商曝險、衝突回報（`UsageReportEvidence` 的被拒簽名）、對帳 hold | 無（停機時這些資料不可用） | 其他邊界沒有副本；Gateway 的資料庫遺失時，已簽發憑證的證據只剩供應商與使用者端的副本 |
@@ -2876,7 +2877,7 @@ Router 沒有 owner，也沒有取回誤轉資金的函式。
 | `Voucher{macaroonId, seq, cumulativeAmount, requestHash}` | 會話金鑰，每次呼叫 | 序號必須恰為下一個；累計金額必須恰好增加這次的價格；綁定這次請求的方法、路徑與內容 |
 | `Receipt{macaroonId, seq, cumulativeAmount, responseHash}` | 供應商，每次成功的呼叫 | 確認到這個序號為止的累計金額，並綁定回應的狀態碼與內容 |
 
-HTTP 標頭：`PAYMENT-REQUIRED`（402 回應的付款條件）、`PAYMENT-SIGNATURE`（請求的付款憑證）、`PAYMENT-RESPONSE`（回應的付款處理結果）依 x402 v2（base64 的 JSON）；
+HTTP 標頭：`PAYMENT-REQUIRED`（402 回應的付款條件）、`PAYMENT-SIGNATURE`（請求的支付憑證）、`PAYMENT-RESPONSE`（回應的付款處理結果）依 x402 v2（base64 的 JSON）；
 `X402-SESSION`（請求：`SessionKey` 授權）、`X402-VOUCHER`（請求：`Voucher`）、`X402-RECEIPT`（回應：`Receipt`）是本專案的擴充。
 SDK 解碼時，標頭值超過 16384 字元一律視為格式錯誤。
 
@@ -3175,7 +3176,7 @@ flowchart TB
     C1{"有收據？"}
     C2{"nonce 已用？"}
     C2a{"收據都查得到？"}
-    C2b{"寬限期已滿？"}
+    C2b{"等待期已滿？"}
     C3{"放棄條件成立？"}
     C3a{"全不在池且複查？"}
     CLOSE["close：結案"]
@@ -3223,7 +3224,7 @@ flowchart TB
 | 圖中的判斷或動作 | 完整條件 |
 |---|---|
 | 收據都查得到 | 所有版本的收據查詢都沒有錯誤。有錯誤時 nonce 可能讀自落後的節點，這一輪不判定（`wait`，原因 receipt-unknown） |
-| 寬限期已滿 | 第一次觀察到 nonce 已用時只記下 `nonceUsedSince` 並 `wait`；經過至少 `replacedGraceMs` 才判定 `replaced` |
+| 等待期已滿 | 第一次觀察到 nonce 已用時只記下 `nonceUsedSince` 並 `wait`；經過至少 `replacedGraceMs` 才判定 `replaced` |
 | 放棄條件成立 | nonce 已確定未用、收據都查得到、本輪還沒有廣播結果，且：從未被接受者連續被拒達 `maxRejections` 次，或最早期限只剩 `abandonMarginSeconds` 以內；曾被接受者須最早期限已過（需要時先要求 `chainNow`） |
 | 全不在池且複查 | 需要 `pool` 觀察：任何版本在池中則清除 `absentSince`、不放棄；全部不在則第一次只記下 `absentSince`，已相隔 `absentRecheckMs` 才 `abandon`；有版本查不到（RPC 錯誤）則不判定。不放棄時一律繼續圖二 |
 | 該重送了 | 本輪尚未廣播也尚未建立新版本，且最高版本距上次廣播已滿 `rebroadcastMs` |
@@ -3259,7 +3260,7 @@ flowchart TB
     A["廣播後結果不明"] --> B{"有收據？"}
     B -->|"有"| C["結案，依收據與事件"]
     B -->|"沒有"| D{"nonce 已用？"}
-    D -->|"已用"| E["等寬限期再查收據"]
+    D -->|"已用"| E["等待期滿再查收據"]
     E --> F["仍無收據才算被取代"]
     D -->|"未用"| G["重送（結算與 SDK 可加價）"]
     G --> H["符合放棄規則才放棄"]
@@ -3299,7 +3300,7 @@ flowchart TB
 
 scheme 名稱不在任何簽名內（合約與 EIP-712 都沒有它），改名不影響簽名與鏈上狀態；新簽發的憑證一律用新名。
 
-**付款握手一覽。** 兩個 scheme 的 HTTP 外形相同（先拿 402、再帶 `PAYMENT-SIGNATURE` 重送），差別在代理端怎麼取得付款憑證、供應商怎麼驗證、款項何時移轉。下面兩張圖各畫一個 scheme，圖後的表比較兩者。細節見 §18.1、§18.2；會話協議的標頭見 §15。
+**付款握手一覽。** 兩個 scheme 的 HTTP 外形相同（先拿 402、再帶 `PAYMENT-SIGNATURE` 重送），差別在代理端怎麼取得支付憑證、供應商怎麼驗證、款項何時移轉。下面兩張圖各畫一個 scheme，圖後的表比較兩者。細節見 §18.1、§18.2；會話協議的標頭見 §15。
 
 **圖：`settle402-batch` 的付款握手。** 回答「代理端第一次付款要經過哪些步驟、供應商要不要問 Gateway」。代理端是 `sdk/agent` 或代理服務；供應商中介層是 `sdk/provider`。
 
@@ -3331,7 +3332,7 @@ sequenceDiagram
 - 7：重送帶三個標頭：`PAYMENT-SIGNATURE`（`PaymentPayload`，x402 標準）、`X402-SESSION`、`X402-VOUCHER`（本專案的會話協議，不屬於 x402 標準）。`PaymentPayload.accepted` 已換成供應商 402 的那一項。
 - 8～9：供應商離線驗兩個簽名與期限，再自己讀鏈確認附署者有效、憑證尚未結算；這一段不問 Gateway。同一張憑證的後續呼叫不再重跑 3～9 的驗證，只驗 `Voucher`。
 - 10：回應帶 `X402-RECEIPT` 與 `PAYMENT-RESPONSE`；此時 `transaction` 是空字串，款項要等結算上鏈才移轉。
-- 11～13：憑證到期前 60 秒、額度用盡，或（有設定時）閒置過久，供應商關閉會話並回報；Gateway 在 `E + 15 分鐘` 前接受回報（§3）。批次結算失敗或 Gateway 不配合時，供應商以保存的證據在寬限期後自行送鏈（§9）。
+- 11～13：憑證到期前 60 秒、額度用盡，或（有設定時）閒置過久，供應商關閉會話並回報；Gateway 在 `E + 15 分鐘` 前接受回報（§3）。批次結算失敗或 Gateway 不配合時，供應商以保存的證據在結算寬限期後自行送鏈（§9）。
 
 **圖：`exact` 的付款握手。** 回答「付款人不經 Gateway、款項直接轉給收款方時，供應商何時才交付內容」。圖中的 Gateway 是 facilitator，供應商中介層的 `exact.facilitatorUrl` 也可以指向第三方的 facilitator。
 
@@ -3605,7 +3606,7 @@ SDK 的作法：證據包的 `settlementAttestation` 為 `null` 時填 `0x`（`s
 | `SettlementItemRejected` | `SettlementItemRejected(bytes32 indexed macaroonId, address indexed user, uint8 reason)`；`reason` 見 §5 的原因碼表 | `0xd686925a1afc998dd8ed23f8e49f6107e0fa024e96709363f9fba92565b0cad7` |
 | `DelegatedSettlementApplied` | `DelegatedSettlementApplied(bytes32 indexed macaroonId, bytes32 indexed mandateHash, address indexed owner, uint256 amount, uint256 spentAfter)`；只在委派簽名的項目發出，先於同一筆的 `SettlementItemApplied` | `0x3dcebab583feeb998b7a4bc68205c5e547c7820ec304872242587d2b2c4a4181` |
 
-`SettlementItemApplied.amount` 是毛額（含手續費），`fee` 是這筆的結算手續費；供應商實收 `amount − fee`（§5）。
+`SettlementItemApplied.amount` 是毛額（含手續費），`fee` 是這筆的結算費；供應商實收 `amount − fee`（§5）。
 同一批內同一個 `macaroonId` 出現兩次時，第二筆得到 `ALREADY_SETTLED`（原因碼 1）。
 
 批次大小沒有合約層級的上限，限制來自區塊的 gas 與交易大小。SDK 預設每批估計 gas 不超過 14,000,000、calldata 不超過 100,000 位元組（`sdk/provider/settle.js` 的 `DEFAULTS`；這是 SDK 預設值，不是合約規則）。
@@ -3950,7 +3951,7 @@ struct Intent {
 | 必須 | 協議 | 會話金鑰綁定後，每次呼叫都須有 `Voucher`（即使設定為也接受單純的持有者憑證）；`SessionKey` 的簽名者必須等於憑證的簽名者 | `requireSession`；`session_not_signed_by_payer` |
 | 必須 | 協議 | 取得並持久保存結算證據包（§9）：回報成功時採用 Gateway 回傳的結算附署，其餘欄位以本地依收到的憑證與自己簽的回報組出，不讓外部回應改寫收款依據 | `close()`／`_report`；`credential.buildEvidence` |
 | 必須 | 協議 | 憑證到期前（預設 60 秒）停止接單並回報；回報要在 `E + 15 分鐘` 內，Gateway 才會接受並簽結算附署；之後只能自行送鏈 | `closeBeforeExpirySeconds`；`REPORT_GRACE_SECONDS` |
-| 必須 | 協議 | Gateway 不可達或拒絕回報時保留本地證據，並在自行結算窗口內送鏈：有結算附署時取得後即可（階段一，合約沒有下限），沒有時只能在 `E + 2 小時` 之後（嚴格晚於）、`E + 4 小時` 之前（階段二，窗口只有 2 小時，錯過即失去該筆款項） | `settle.js` 的 `selfSettle`；`scripts/provider-settle.js` |
+| 必須 | 協議 | Gateway 不可達或拒絕回報時保留本地證據，並在 `settleDeadline`（`E + 4 小時`）前自行送鏈：有結算附署時取得後即可（階段一，合約沒有下限），沒有時只能在 `E + 2 小時` 之後（嚴格晚於）、`E + 4 小時` 之前（階段二，窗口只有 2 小時，錯過即失去該筆款項） | `settle.js` 的 `selfSettle`；`scripts/provider-settle.js` |
 | 必須 | 預設 | 自行結算需要**常駐行程**：設定 `autoSettle`（付 gas 的帳戶、重試間隔）並定期呼叫 `tick()`；SDK 預設不會自動送鏈，未設定時必須自己呼叫 `settleOnChain`。預設在 `SETTLEMENT_GRACE`（階段一）結束後 60 秒才開始送、每 300 秒重試，且重試間隔必須長於等待收據的逾時 | `autoSettle`；`_autoSettle` |
 | 應 | 協議 | 接受委託憑證時（`delegatedSigners`）讀鏈確認簽名者是已登記的委派金鑰，且靜態檢查（擁有者、單張上限、期限）、撤銷界線與剩餘額度通過；這只是輔助判斷，額度與撤銷在驗證之後仍可能改變，結算失敗的損失由供應商承擔（§5.1、§18.3）。自訂 `checkOnChain` 時必須自己處理 `delegated`，否則任何人簽的憑證都會被接受 | `checkDelegation`；`delegatedSigners` |
 | 應 | 協議 | 接受前讀 `Vault.getUserBalance(payer)`，要求不小於 `maxCap`（時點檢查，不能排除其他憑證同時動用）；限制單張 `maxCap` 與同一付款人同時未結清的憑證數 | 無（SDK 只有 `minCap`，未封裝餘額讀取與上限） |
@@ -4383,7 +4384,7 @@ OpenZeppelin 繼承來的事件與錯誤（`Initialized`、`Upgraded`、`Ownersh
 | `ExitChallengeRecorded` | `account*`、`exitId*`、`macaroonId*`、`cap`、`settleDeadline` | `challenge` 每記下一筆被挑戰的圈存發出一次，先於同一筆交易的 `ExitChallenged` | 鏡像：仍有效的被挑戰上限加 `cap` |
 | `ExitChallenged` | `account*`、`exitId*`、`challengedAmount`、`remainingClaimable`、`challenger*` | `challenge` 交易結束時發出一次 | 鏡像：`claimable = remainingClaimable`（僅供顯示） |
 | `ChallengeReleased` | `account*`、`exitId*`、`macaroonId*`、`amount` | `releaseChallenges`、`finalizeExitWithRelease` 釋放已結算或過期的挑戰 | 鏡像：仍有效的被挑戰上限減 `amount`；超過鏡像值記為死信 |
-| `MandateChallengeSkipped` | `account*`、`exitId*`、`macaroonId*`、`mandateHash`、`why` | `challenge` 略過委派憑證：`why` 1 撤銷超出界線、3 額度已用完（2 已停用，§3） | 稽核並告警 |
+| `MandateChallengeSkipped` | `account*`、`exitId*`、`macaroonId*`、`mandateHash`、`why` | `challenge` 略過委託憑證：`why` 1 撤銷超出界線、3 額度已用完（2 已停用，§3） | 稽核並告警 |
 | `ExitFinalized` | `account*`、`exitId*`、`payout` | `finalizeExit`、`finalizeExitWithRelease` 放款完成 | 鏡像：Exit 狀態完成、記放款額；餘額扣款由 Vault 的 `ExitExecuted` 記 |
 | `ExitCancelled` | `account*`、`exitId*` | `cancelExit`（本人取消） | 鏡像：Exit 狀態取消 |
 | `ChallengePeriodUpdated` | `oldPeriod`、`newPeriod` | owner 呼叫 `setChallengePeriod`（只影響之後發起的 Exit） | 治理 |
@@ -4518,9 +4519,9 @@ Indexer 只在啟用跨鏈入金時監看。Solver 的事件只寫入鏡像（`S
 | `Exit__DebtResolvesBeforeClaim(macaroonId, settleDeadline, claimableAt)` | `challenge` | 這張圈存的結算期限早於可領取時間，不構成需要保留的債務（§3） |
 | `Exit__InvalidUserSignature(macaroonId)` | `challenge` | 簽名不是本人，也不是其登記的委派金鑰 |
 | `Exit__InvalidGatewaySignature(macaroonId)` | `challenge` | 圈存附署不是有效的 Gateway 附署者所簽 |
-| `Exit__MandateRejected(macaroonId, reason)` | `challenge` | 委派憑證未通過委託的靜態檢查（`reason` 11、12、16，§3） |
+| `Exit__MandateRejected(macaroonId, reason)` | `challenge` | 委託憑證未通過委託的靜態檢查（`reason` 11、12、16，§3） |
 | `Exit__TooManyItems(count)` | `releaseChallenges`、`finalizeExitWithRelease` | 一次釋放超過 500 筆 |
-| `Exit__InvalidChallengePeriod(period)` | `initialize`、`setChallengePeriod` | 挑戰期不在 12 小時到 7 天，或不大於結算寬限期加自行結算期 |
+| `Exit__InvalidChallengePeriod(period)` | `initialize`、`setChallengePeriod` | 挑戰期不在 12 小時到 7 天，或不大於結算寬限期加自行結算窗口 |
 
 #### C.6.5 Solver（跨鏈入金，§12）
 

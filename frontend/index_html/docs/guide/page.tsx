@@ -11,7 +11,7 @@ import ClaudeApprovalDiagram from '@/js/components/docs/diagrams/ClaudeApprovalD
  * 步驟與按鈕名稱對照主控台的實際畫面（js/components 下的各個 View）；
  * 時間與金額規則對照 Backend/docs/Protocol_Spec_v3.md。主控台各頁的說明圖示會連到本頁的段落 id。
  * 寫法：每段先一句話說目的；步驟只寫看什麼、按什麼、會發生什麼；機制與例外放在步驟下的補充或常見問題。
- * 結算期限等時間規則只在「付款憑證」段完整說明，其他段落連過去。
+ * 結算期限等時間規則只在「支付憑證」段完整說明，其他段落連過去。
  */
 
 /** 編號步驟 */
@@ -122,7 +122,7 @@ export default function GuidePage() {
         { id: 'claude', label: t("接上 Claude") },
         { id: 'approvals', label: t("核准付款") },
         { id: 'mandate', label: t("自主付款限額") },
-        { id: 'credentials', label: t("付款憑證") },
+        { id: 'credentials', label: t("支付憑證") },
         { id: 'activity', label: t("活動與餘額") },
         { id: 'withdraw', label: t("出金") },
         { id: 'dispute', label: t("爭議") },
@@ -198,7 +198,7 @@ export default function GuidePage() {
       </DocSection>
 
       <DocSection id="deposit" title={t("入金")}>
-        <p>{t("入金是把 USDC 存進你在 Vault 的帳戶。付費呼叫、取得憑證（見「付款憑證」）與出金，都用這個帳戶裡的「可用餘額」。")}</p>
+        <p>{t("入金是把 USDC 存進你在 Vault 的帳戶。付費呼叫、取得憑證（見「支付憑證」）與出金，都用這個帳戶裡的「可用餘額」。")}</p>
 
         <Steps>
           <li>{t("在左側選單的「資金」群組按「入金」。")}</li>
@@ -306,7 +306,7 @@ export default function GuidePage() {
           head={toolHead}
           rows={[
             [<Code key="t5">list_sessions</Code>, t("列出這個連線開過的憑證：供應商、狀態、單價、圈存額、已花多少、到期時間。"), t("不花錢")],
-            [<Code key="t6">get_receipts</Code>, t("看某一張憑證上供應商簽的用量票根與事件。需要憑證編號，Claude 會從上一項取得。"), t("不花錢")],
+            [<Code key="t6">get_receipts</Code>, t("看某一張憑證上供應商簽的票根與事件。需要憑證編號，Claude 會從上一項取得。"), t("不花錢")],
             [<Code key="t7">spending_history</Code>, t("看這個連線花了多少、進行中的憑證最壞會損失多少（供應商最多可能收走各憑證的圈存上限），以及最近的憑證與 exact 付款。"), t("不花錢")],
             [<Code key="t8">owner_history</Code>, t("看你這個錢包所有連線最近最多 50 筆的付款請求與憑證。"), t("不花錢")],
             [<Code key="t9">payment_settings</Code>, t("看付款相關設定：收款對象白名單、這個連線有沒有開自主付款、委託的限額與已用、待簽請求的摘要。只能看，不能改。"), t("不花錢")],
@@ -571,7 +571,7 @@ export default function GuidePage() {
             <li>
               {tn(
                 "每張憑證到結算期限前都占用委託額度；撤銷之前已簽發的憑證，之後仍可能結算。時間見{0}。",
-                <Go key="time" href="#credentials">{t("付款憑證的「時間規則」")}</Go>
+                <Go key="time" href="#credentials">{t("支付憑證的「時間規則」")}</Go>
               )}
             </li>
             <li>{t("事後有疑問，只能走爭議（見「爭議」）。")}</li>
@@ -579,8 +579,8 @@ export default function GuidePage() {
         </Note>
       </DocSection>
 
-      <DocSection id="credentials" title={t("付款憑證")}>
-        <p>{t("每次付費呼叫都會產生一張付款憑證。它是你給供應商的「消費上限授權」，不是已經付掉的錢。")}</p>
+      <DocSection id="credentials" title={t("支付憑證")}>
+        <p>{t("每次付費呼叫都會產生一張支付憑證。它是你給供應商的「消費上限授權」，不是已經付掉的錢。")}</p>
 
         <Sub>{t("一張憑證怎麼走完")}</Sub>
         <Steps>

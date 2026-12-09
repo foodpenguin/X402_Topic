@@ -28,7 +28,7 @@ const EVIDENCE_VERSION = "x402-evidence-v3";
 // x402 v2 的 HTTP 標頭（base64 編碼的 JSON；對照 coinbase/x402 specs/transports-v2/http.md，2026-10 查閱）
 const HEADERS = {
   PAYMENT_REQUIRED: "PAYMENT-REQUIRED", // 402 回應：付款條件
-  PAYMENT_SIGNATURE: "PAYMENT-SIGNATURE", // 請求：付款憑證（PaymentPayload）
+  PAYMENT_SIGNATURE: "PAYMENT-SIGNATURE", // 請求：支付憑證（PaymentPayload）
   PAYMENT_RESPONSE: "PAYMENT-RESPONSE", // 回應：付款處理結果
   // 以下為本專案的會話協議（規格 v3 §15），不屬於 x402 標準
   SESSION: "X402-SESSION", // 請求：使用者對會話金鑰的授權

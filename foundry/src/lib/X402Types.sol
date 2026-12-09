@@ -40,7 +40,7 @@ library X402Types {
     }
 
     /**
-     * @dev 用量回報 — 供應商回報結算 / 回傳客戶端回執時簽署。
+     * @dev 用量回報 — 供應商向 Gateway 回報實際金額（結算）時簽署。
      *      取代原本 keccak256(macaroonId + actualAmount) 裸簽，使其可作為鏈上爭議證據。
      */
     struct UsageReport {

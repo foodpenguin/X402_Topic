@@ -71,7 +71,7 @@ export default function SdkDownloadCard() {
       </div>
       <div className="card-body space-y-4">
         <p className="text-sm text-text-secondary">
-          {t("付款中介層是掛在你的服務前面的程式套件：驗證使用者的付款憑證、計費、回報用量、保存結算證據。只有已註冊的供應商可以下載，需要用供應商錢包簽名確認身分。")}</p>
+          {t("付款中介層是掛在你的服務前面的程式套件：驗證使用者的支付憑證、計費、回報用量、保存結算證據。只有已註冊的供應商可以下載，需要用供應商錢包簽名確認身分。")}</p>
         <p className="text-xs text-text-muted">
           {t("簽名只用來證明你是這個供應商，不會轉出任何資金。下載後用 npm install ./下載的檔案 安裝；需要 Node.js 22 以上。")}</p>
         {gate.notice}
