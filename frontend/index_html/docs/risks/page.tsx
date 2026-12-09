@@ -45,7 +45,7 @@ export default function RisksPage() {
         <p>{t("這個專案的設計目標是降低對營運方的信任依賴，並且在營運的 Gateway 不配合時，讓使用者與供應商仍有取回資金的路徑。這是目標，不是已經達成的保證：下面列出目前實際的前提與限制。")}</p>
         <p>
           {tn(
-            "付款與資金的整體流程，以及附署（Gateway 在付款憑證上的加簽）、Exit（不經 Gateway、直接向合約取回餘額的退路）等名詞，見 {0}。",
+            "付款與資金的整體流程，以及附署（Gateway 在支付憑證上的加簽）、Exit（不經 Gateway、直接向合約取回餘額的退路）等名詞，見 {0}。",
             <Link href="/docs/overview" className="font-medium text-ink underline underline-offset-2">{t("認識 Settle402")}</Link>
           )}
         </p>
@@ -71,7 +71,7 @@ export default function RisksPage() {
         <p>{t("測試網的合約由同一個錢包（單一管理者）控制，沒有延遲機制，也沒有多簽。這代表管理者可以：")}</p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>{t("升級合約，或把合約的特殊權限交給任何地址；在測試網，這足以即時動用合約裡的全部資金。")}</li>
-          <li>{t("更換 Gateway 的簽名金鑰（附署付款憑證、簽出金憑證都靠它），以及調整部分參數（例如 Exit 的等候期，只影響之後才發起的 Exit）。")}</li>
+          <li>{t("更換 Gateway 的簽名金鑰（附署支付憑證、簽出金憑證都靠它），以及調整部分參數（例如 Exit 的等候期，只影響之後才發起的 Exit）。")}</li>
           <li>{t("暫停合約。暫停不會擋下付款結算與 Exit，但會擋一般出金與直接入金；管理者也可以透過升級擋下結算與 Exit。")}</li>
         </ul>
         <p>{t("爭議的最終判定者也是這位管理者；爭議中被罰沒的款項會進入國庫（Vault 裡存放手續費與罰沒款項的帳戶），而國庫同樣由管理者領取。供應商沒有回應，或仲裁者逾期不處理時，合約有不需要管理者的結案路徑。")}</p>
@@ -156,7 +156,7 @@ export default function RisksPage() {
         <p className="font-medium text-ink">{t("使用者")}</p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>{t("發起 Exit，等候約 13 小時後自己領回餘額。領到的金額不會超過你申報的金額；Gateway 為了保留已簽出但尚未結算的款項，可以在等候期內提出挑戰，被挑戰的部分會暫時扣下。")}</li>
-          <li>{t("入金在鏈上照常可用，但帳本要等 Gateway 恢復才會反映；停擺期間也無法取得新的出金憑證（Gateway 簽給你、讓 Vault 放行出金的簽名），也無法簽發新的付款憑證。")}</li>
+          <li>{t("入金在鏈上照常可用，但帳本要等 Gateway 恢復才會反映；停擺期間也無法取得新的出金憑證（Gateway 簽給你、讓 Vault 放行出金的簽名），也無法簽發新的支付憑證。")}</li>
           <li>{t("已取得、還沒過期的出金憑證，可以在一小時的有效期內自己送出。")}</li>
         </ul>
         <p className="font-medium text-ink">{t("供應商")}</p>

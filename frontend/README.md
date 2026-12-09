@@ -48,7 +48,7 @@ TypeScript 為 `strict`；路徑別名 `@/*` 指向 `frontend/` 根目錄。`nex
 | `/console` | `console-entry/page.tsx` | 主控台入口：選使用者或供應商身分（只是偏好，不是權限；第三張營運卡片是停用的）。錢包已連線且選過身分時直接導向該身分的首頁（使用者 `/dashboard`；供應商依 Gateway 鏡像，已註冊 `/provider-dashboard`，否則 `/provider-dashboard/settings`；查詢失敗時不猜，停在選身分頁），頁首的「主控台」連結也指向同一處；`?switch=1`（側欄的「切換身分」）不自動導向 |
 | `/docs` | `docs/page.tsx` | 文件區總覽 |
 | `/docs/overview` | `docs/overview/page.tsx` | 認識 Settle402：一次付款怎麼完成、錢放在哪裡、費用與名詞 |
-| `/docs/guide` | `docs/guide/page.tsx` | 使用者教學：登入、入金、接上 Claude、核准與自主付款、付款憑證、出金、爭議、Exit（主控台各頁的說明圖示連到這裡的段落） |
+| `/docs/guide` | `docs/guide/page.tsx` | 使用者教學：登入、入金、接上 Claude、核准與自主付款、支付憑證、出金、爭議、Exit（主控台各頁的說明圖示連到這裡的段落） |
 | `/docs/provider` | `docs/provider/page.tsx` | 成為供應商：準備、註冊與質押、接上付款中介層、收款與風險 |
 | `/docs/about` | `docs/about/page.tsx` | 關於本計畫 |
 | `/docs/risks` | `docs/risks/page.tsx` | 測試與已知風險：目前狀態、管理者權限、使用者與供應商的風險、Gateway 停擺時、外部依賴、測試 |

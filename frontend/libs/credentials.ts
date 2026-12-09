@@ -76,9 +76,9 @@ export function usagePercent(ticket: Pick<Ticket, 'actualAmount' | 'maxCapAmount
 }
 
 export interface TimeWindowParams {
-  /** 回報寬限（秒），GET /meta params.reportGrace */
+  /** 回報期限（秒），GET /meta params.reportGrace */
   reportGrace: number | null
-  /** 結算寬限（秒），params.settlementGrace */
+  /** 結算寬限期（秒），params.settlementGrace */
   settlementGrace: number | null
 }
 
@@ -92,8 +92,8 @@ export type CredentialPhase =
 /**
  * 憑證目前在時間線上的哪一段（規格 §3）。只依時間判斷，不代表結算是否完成。
  *   active        到期前：可以使用
- *   report-grace  到期後的回報寬限：供應商仍可向 Gateway 回報
- *   settling      回報寬限後到結算期限：只能上鏈結算，不能再回報
+ *   report-grace  到期後的回報期限：供應商仍可向 Gateway 回報
+ *   settling      回報期限後到結算期限：只能上鏈結算，不能再回報
  *   closed        超過結算期限：不能再結算
  */
 export function credentialPhase(

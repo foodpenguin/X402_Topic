@@ -38,7 +38,7 @@ export default function AboutPage() {
           </li>
           <li>
             <span className="font-medium text-ink">{t("自由加入")}</span>
-            {t("：供應商質押就能上架，使用者入金就能使用，不需要人工審核或白名單。不過簽發付款憑證仍需要 Gateway 簽名背書（附署），跨鏈入金的墊付則由白名單內的 Solver（先墊錢給你的業者）負責。")}
+            {t("：供應商質押就能上架，使用者入金就能使用，不需要人工審核或白名單。不過簽發支付憑證仍需要 Gateway 簽名背書（附署），跨鏈入金的墊付則由白名單內的 Solver（先墊錢給你的業者）負責。")}
           </li>
           <li>
             <span className="font-medium text-ink">{t("降低對營運方的依賴")}</span>
@@ -61,7 +61,7 @@ export default function AboutPage() {
           head={[t("元件"), t("做什麼")]}
           rows={[
             [t("鏈上合約"), t("Base Sepolia 上的 Vault 保管 USDC，並處理結算、出金、Exit、爭議與供應商質押。入金與跨鏈用的輔助合約，對 Vault 沒有任何特殊權限。")],
-            ['Gateway', t("簽發與附署付款憑證、記帳、每小時把結算送上鏈、簽出金憑證，並為使用者代送免 gas 的交易。")],
+            ['Gateway', t("簽發與附署支付憑證、記帳、每小時把結算送上鏈、簽出金憑證，並為使用者代送免 gas 的交易。")],
             ['Indexer', t("讀取鏈上事件並更新帳本的程式。資料有缺口時，會停止受影響帳戶的資金操作。")],
             [t("跨鏈入金"), t("從 Ethereum Sepolia 或 Arbitrum Sepolia 的 USDC 存入 Base Sepolia，使用 Circle 的跨鏈服務，並可由白名單內的 Solver（先墊錢給你的業者）先墊付。")],
             [t("參考實作"), t("給 AI 代理與 API 供應商使用的程式範例（付款中介層、無頭代理），以及點對點加密會話的最小示範。")],

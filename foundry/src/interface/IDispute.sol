@@ -30,9 +30,9 @@ interface IDispute {
         TIMED_OUT          // 仲裁逾時，不退款、保證金退還
     }
 
-    // 純支付定位下，協議看不到資料流量，僅保留可用簽名回執客觀裁決的理由。
+    // 純支付定位下，協議看不到資料流量，僅保留可用簽名（供應商簽的票根）客觀裁決的理由。
     enum DisputeReason {
-        OVERCHARGE,             // 收費超過回執／預期
+        OVERCHARGE,             // 收費超過票根／預期
         SERVICE_NOT_DELIVERED   // 已結算但主張未交付
     }
 

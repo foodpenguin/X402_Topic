@@ -2,11 +2,11 @@
 // 供應商端的付款中介層（Express 相容）與結算回報。參考實作：只依賴 ethers 與 Node 內建模組。
 //
 // 一個請求的處理：
-//   沒有付款憑證 → 402，附上付款條件（x402 v2 的 PAYMENT-REQUIRED）。
+//   沒有支付憑證 → 402，附上付款條件（x402 v2 的 PAYMENT-REQUIRED）。
 //   有憑證       → 離線驗證使用者簽名與 Gateway 的圈存附署（附署者是否有效直接讀鏈上的 Vault，不問 Gateway），
 //                  驗證會話金鑰的授權與這次呼叫的 Voucher，累計用量，執行服務，回簽票根（Receipt）。
 // 憑證快到期（或額度用盡、閒置）時：簽一份 UsageReport 回報給 Gateway，並把回傳的結算證據包保存下來。
-// Gateway 無法連線時，證據留在本地，寬限期過後可自行送鏈（settle.js／scripts/provider-settle.js）。
+// Gateway 無法連線時，證據留在本地，結算寬限期過後可自行送鏈（settle.js／scripts/provider-settle.js）。
 //
 // 資料傳輸不經 Gateway：請求直接到供應商，Gateway 只在憑證簽發與結算回報時出現（直連模式）。
 //
@@ -225,10 +225,10 @@ function runBuffered(req, res, next, { finalize, onError, timeoutMs }) {
  * @param {number} [o.idleCloseSeconds=0]         閒置多久後回報（0 = 不因閒置而回報）
  * @param {object} [o.autoSettle]                 期限前自動自行結算（由 reporter 的巡檢執行）。省略時不會自動送鏈，必須自己呼叫 settleOnChain
  * @param {import('ethers').Signer} o.autoSettle.wallet        付 gas 的帳戶（已連上 RPC）；不必是供應商本人
- * @param {number} [o.autoSettle.delaySeconds=60]              寬限期結束後多久開始送（寬限期內留給 Gateway）
+ * @param {number} [o.autoSettle.delaySeconds=60]              結算寬限期結束後多久開始送（結算寬限期內留給 Gateway）
  * @param {number} [o.autoSettle.retrySeconds=300]             沒送成或結果未知時，多久後再試（必須大於等待收據的逾時）
  * @param {object} [o.autoSettle.limits]                       覆寫 settle.js 的 DEFAULTS（每批 gas／位元組上限、等待逾時、提高手續費的時機與上限）
- * @param {{grace:number, selfSettleWindow:number}} [o.autoSettle.windows]  結算寬限期與自行結算時段（秒）；省略時讀鏈上的 Vault
+ * @param {{grace:number, selfSettleWindow:number}} [o.autoSettle.windows]  結算寬限期與自行結算窗口（秒）；省略時讀鏈上的 Vault
  * @param {()=>number} [o.now]                    Unix 秒；測試用
  */
 function createProvider(o) {
@@ -547,7 +547,7 @@ function createProvider(o) {
         return reject(req, res, 402, "payment_mismatch", price);
       }
       if (s.status !== "OPEN") return reject(req, res, 402, "session_closed", price);
-      // 到期前保留時間給用量回報（Gateway 在到期後只多等一段寬限期）
+      // 到期前保留時間給用量回報（Gateway 在到期後只多等一段回報期限）
       if (now() >= s.expiresAt - closeBefore) return reject(req, res, 402, "credential_expiring", price);
 
       // ── 會話金鑰與 Voucher ──
@@ -705,7 +705,7 @@ function createProvider(o) {
       /* 非 JSON 回應 */
     }
     if (res.ok && body && body.success) {
-      // Gateway 回傳的證據包含結算附署：寬限期內就能自行送鏈。
+      // Gateway 回傳的證據包含結算附署：結算寬限期內就能自行送鏈。
       // 只採用附署本身，其餘沿用本地依收到的憑證與自己簽的回報組出的證據（不讓外部回應改寫收款依據）
       const ge = body.evidence;
       if (
@@ -846,9 +846,9 @@ function createProvider(o) {
   }
 
   /**
-   * 自行結算時段開始後，把鏈上還沒結算的憑證自己送上鏈。
-   * 寬限期內不送：那段時間由 Gateway 的批次結算處理（沒有回報成功的憑證此時也還不能送）。寬限期一過仍未上鏈，
-   * 代表 Gateway 沒有送（停機、積壓或拒絕回報）；自行結算時段只有固定的長度，錯過就收不到這筆款項。
+   * 自行結算窗口開始後，把鏈上還沒結算的憑證自己送上鏈。
+   * 結算寬限期內不送：那段時間由 Gateway 的批次結算處理（沒有回報成功的憑證此時也還不能送）。結算寬限期一過仍未上鏈，
+   * 代表 Gateway 沒有送（停機、積壓或拒絕回報）；自行結算窗口只有固定的長度，錯過就收不到這筆款項。
    * 多個行程共用 store 時，以寫入 store 的時間戳佔用，同一張憑證在 retrySeconds 內只有一個行程送。
    */
   let lastIoAlertAt = null;

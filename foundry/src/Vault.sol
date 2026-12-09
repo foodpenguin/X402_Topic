@@ -73,7 +73,7 @@ contract Vault is IVault, UUPSUpgradeable, OwnableUpgradeable, PausableUpgradeab
     uint256 public constant MAX_MACAROON_TTL = 3600;
     /// @notice 階段一：expiresAt 之後仍需 Gateway 結算附署才能上鏈的期間
     uint256 public constant SETTLEMENT_GRACE = 2 hours;
-    /// @notice 階段二：寬限期後供應商可不經 Gateway 自行送鏈的期間
+    /// @notice 階段二（自行結算窗口）：結算寬限期後供應商可不經 Gateway 自行送鏈的期間
     uint256 public constant SELF_SETTLE_WINDOW = 2 hours;
     /// @dev 代送出金時，帳戶的出金請求簽名在這段時間內有效（涵蓋 proof 的有效期）
     uint256 public constant RELAY_CONSENT_WINDOW = 2 hours;

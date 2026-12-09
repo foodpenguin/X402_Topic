@@ -66,7 +66,7 @@ test('使用比例：用量未知不是 0%，以 BigInt 計算', () => {
   assert.equal(usagePercent({ actualAmount: '123456789012345678901', maxCapAmount: '246913578024691357802' }), 50)
 })
 
-test('時間線（規格 §3）：到期前、回報寬限、結算期、超過期限', () => {
+test('時間線（規格 §3）：到期前、回報期限、結算期、超過期限', () => {
   const params = { reportGrace: 900, settlementGrace: 7200 }
   const t = { expiresAt: 1000, settleDeadline: 1000 + 14400 }
   assert.deepEqual(credentialPhase(t, params, 900), { key: 'active', until: 1000 })

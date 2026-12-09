@@ -344,7 +344,7 @@ test("Gateway 不在場：供應商以既有格式的證據包自行結算委託
   // 供應商側證據的格式與非委託憑證相同：沒有任何委託專用欄位
   assert.deepEqual(Object.keys(e1.evidence).sort(), ["authorization", "chainId", "lockAttestation", "macaroonId", "providerSignature", "report", "settlementAttestation", "userSignature", "vault", "version"]);
 
-  // 時間走到所有憑證的結算寬限期之後、自行送鏈窗口之內（不需要 Gateway 的結算附署）
+  // 時間走到所有憑證的結算寬限期之後、自行結算窗口之內（不需要 Gateway 的結算附署）
   const e4Expiry = revokedAt + 3600 + 600 + 60;
   await provider.send("evm_setNextBlockTimestamp", [e4Expiry + 7200 + 120]);
   await provider.send("evm_mine", []);

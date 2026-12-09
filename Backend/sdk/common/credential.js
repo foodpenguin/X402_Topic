@@ -1,5 +1,5 @@
 // sdk/common/credential.js
-// 付款憑證的離線驗證、用量回報的簽名與結算證據包（規格 v3 §3、§4）。
+// 支付憑證的離線驗證、用量回報的簽名與結算證據包（規格 v3 §3、§4）。
 //
 // 憑證 = 使用者簽名的 LockAuthorization ＋ Gateway 對同一 digest 的圈存附署。
 // 供應商不需要 Gateway 在線即可驗證：簽名在本機還原，附署者是否有效直接讀鏈上的 Vault。
@@ -202,7 +202,7 @@ async function signUsageReport(wallet, { chainId, vault }, { macaroonId, actualA
 
 /**
  * 由收到的 PaymentPayload 與已簽的用量回報組出結算證據包。
- * 沒有 Gateway 的結算附署時（settlementAttestation = null），要等寬限期過後才能自行送鏈（規格 v3 §3 階段二）。
+ * 沒有 Gateway 的結算附署時（settlementAttestation = null），要等結算寬限期過後才能自行送鏈（規格 v3 §3 階段二）。
  */
 function buildEvidence(payment, { chainId, vault }, signedReport, settlementAttestation = null) {
   const p = payment.payload;

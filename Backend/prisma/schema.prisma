@@ -94,12 +94,12 @@ enum DisputeStatus {
 }
 
 // 爭議原因
-// v2.0 收窄：純支付定位下協議看不到服務流量，僅保留可用簽名回執客觀裁決的理由。
+// v2.0 收窄：純支付定位下協議看不到服務流量，僅保留可用簽名（供應商簽的票根）客觀裁決的理由。
 // 服務品質等主觀申訴降級為鏈下信譽機制，不觸發鏈上退款。
 // ⚠️ 必須與 foundry/src/interface/IDispute.sol 的 enum 順序完全一致。
 enum DisputeReason {
-  OVERCHARGE             // 收費超過回執 — 比對雙方簽名的 UsageReport
-  SERVICE_NOT_DELIVERED  // 已扣款但無供應商簽名回執（未交付）
+  OVERCHARGE             // 收費超過票根或預期 — 出示供應商簽的票根與自己簽的付款單（規格 v3 §15）
+  SERVICE_NOT_DELIVERED  // 已結算但主張未交付
   // 已移除: SERVICE_OFFLINE / SERVICE_TIMEOUT / QUALITY_MISMATCH / DATA_BREACH / OTHER
   // 既有資料遷移: SERVICE_OFFLINE, SERVICE_TIMEOUT → SERVICE_NOT_DELIVERED
   //               QUALITY_MISMATCH, DATA_BREACH, OTHER → 標記 legacy，不可再開新爭議

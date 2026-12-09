@@ -573,7 +573,7 @@ test("Gateway 停機：供應商照常服務並把證據留在本地，寬限期
   await env.assertReconciled(assert);
 });
 
-test("Gateway 接受回報後停機、沒有把結算送上鏈：供應商的巡檢在自行結算時段開始後自動送鏈；Gateway 恢復後帳本對齊且不重送", async () => {
+test("Gateway 接受回報後停機、沒有把結算送上鏈：供應商的巡檢在自行結算窗口開始後自動送鏈；Gateway 恢復後帳本對齊且不重送", async () => {
   await env.sync();
   const r = await agent.call(p, PATH, { body: { prompt: "reported, then the gateway goes away" } });
   assert.equal(r.status, 200);

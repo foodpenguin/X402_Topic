@@ -468,11 +468,11 @@ function _legacyBroadcasts(v) {
  * 沒有 settleBy 的在途紀錄只會是舊格式（新紀錄建立時一定帶 settleBy）：較早版本寫入的，或被中間版本的 SDK 存回過的
  *（後者的廣播紀錄已沒有 legacy 標記，不能靠標記辨認）。沒有期限時，曾被接受的紀錄永遠不放棄，這個帳戶不再送任何批次。
  *
- * 期限 = 紀錄所含**每一張**憑證的 expiresAt + 寬限期 + 自行結算時段，取最早的。expiresAt 先看這次的 evidences，找不到再問 expiresAtOf。
+ * 期限 = 紀錄所含**每一張**憑證的 expiresAt + 結算寬限期 + 自行結算窗口，取最早的。expiresAt 先看這次的 evidences，找不到再問 expiresAtOf。
  * 只要有一張找不到，就不能確定最早的期限（用找得到的算出來可能偏晚，而且一經保存就不再重算，帳戶會被擋得更久）：
  * 這時不補期限，改為把所有「被接受」的廣播紀錄移除、視為從未被接受，讓「連續被拒」的規則可以生效，並告警。
  * 放棄仍要先確認沒有任何版本在池中（§17 規則 4）；就算判斷錯誤，新批次中已結算的項目也只會被合約以 ALREADY_SETTLED 拒絕，不會重複付款。
- * 讀不到寬限期（RPC 錯誤）時這一輪不改，下一次呼叫再算。
+ * 讀不到結算寬限期（RPC 錯誤）時這一輪不改，下一次呼叫再算。
  */
 async function _withLegacyDeadline({ rec, vault, evidences, expiresAtOf, out }) {
   const fromEvidence = new Map();

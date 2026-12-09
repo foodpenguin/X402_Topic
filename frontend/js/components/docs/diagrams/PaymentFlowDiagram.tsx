@@ -42,7 +42,7 @@ export default function PaymentFlowDiagram({ className }: { className?: string }
             <Lines x={170} y={66} lines={split(t("服務內容\n不經過 Gateway"))} size={13.5} className="fill-text-secondary" />
             <Tag x={56} y={118} n={1} lines={split(t("先存入\nUSDC"))} size={14} mask />
             <Tag x={284} y={118} n={4} lines={split(t("回報\n實際用量"))} size={14} mask />
-            <Tag x={185} y={186} n={2} lines={split(t("保留一筆額度\n發付款憑證"))} size={14} mask />
+            <Tag x={185} y={186} n={2} lines={split(t("保留一筆額度\n發支付憑證"))} size={14} mask />
             <Tag x={170} y={324} n={5} lines={split(t("定期結算\n上鏈"))} size={14} />
           </>
         ),
@@ -66,7 +66,7 @@ export default function PaymentFlowDiagram({ className }: { className?: string }
             <Lines x={360} y={86} lines={split(t("服務內容只在雙方之間，不經過 Gateway"))} size={14} className="fill-text-secondary" />
             <Tag x={95} y={163} n={1} lines={split(t("先存入\nUSDC"))} size={15} mask />
             <Tag x={625} y={163} n={4} lines={split(t("回報\n實際用量"))} size={15} mask />
-            <Tag x={372} y={158} n={2} lines={split(t("保留一筆額度\n發付款憑證給你"))} size={15} mask />
+            <Tag x={372} y={158} n={2} lines={split(t("保留一筆額度\n發支付憑證給你"))} size={15} mask />
             <Tag x={360} y={256} n={5} lines={split(t("定期把結算送上鏈"))} size={15} />
             <Lines x={360} y={298} lines={split(t("鏈上餘額從你移到供應商"))} size={14} className="fill-text-secondary" />
           </>

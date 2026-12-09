@@ -631,7 +631,7 @@ function fakeChain(outcome = () => "applied") {
   return { calls, selfSettle };
 }
 
-test("供應商：寬限期內不自行送鏈；自行結算時段開始後巡檢自動送出一次，之後不再送", async () => {
+test("供應商：寬限期內不自行送鏈；自行結算窗口開始後巡檢自動送出一次，之後不再送", async () => {
   const store = new FileStore(tmpStore());
   const clock = { t: NOW };
   const chain = fakeChain();
@@ -717,7 +717,7 @@ test("供應商：鏈上已由別人結算的標為已結算；期限過後仍�
     assert.deepEqual([r1.posted, r1.alreadySettled, r1.lapsed], [0, 1, 0]);
     assert.equal((await store.get(a.id)).status, "SETTLED_ONCHAIN");
 
-    // 第二張：供應商的行程在整個自行結算時段都沒有執行
+    // 第二張：供應商的行程在整個自行結算窗口都沒有執行
     clock.t = NOW;
     const b = await client("auto-settle-3b");
     assert.equal((await b.call(p1.url)).status, 200);

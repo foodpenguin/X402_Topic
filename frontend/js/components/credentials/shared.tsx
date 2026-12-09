@@ -66,7 +66,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 
 export const PHASE_TEXT: Record<string, string> = lazy(() => ({
   active: t("使用中"),
-  'report-grace': t("回報寬限"),
+  'report-grace': t("回報期限"),
   settling: t("結算期（只能上鏈結算）"),
   closed: t("已過結算期限"),
 }))
