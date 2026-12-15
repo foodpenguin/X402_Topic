@@ -37,6 +37,7 @@ const x402Exact = require("../../x402/exact");
 const mandateService = require("../services/mandateService");
 const policyService = require("../services/policyService");
 const providerProfileService = require("../services/providerProfileService");
+const providerPaymentInfo = require("../services/providerPaymentInfo");
 const providerSdkPackage = require("../services/providerSdkPackage");
 const mandateChain = require("../services/mandateChain");
 
@@ -127,7 +128,8 @@ function _serializeTicket(t) {
 }
 
 /** profileRow：現行商家資料（ProviderProfile 列），沒有為 null／省略；profileStatus 以有無資料判定 */
-function _serializeProvider(p, profileRow, opts) {
+/** delegation：是否接受委託憑證（只作顯示；見 services/providerPaymentInfo.js）；沒有資料時為 unknown */
+function _serializeProvider(p, profileRow, opts, delegation) {
   return {
     address: p.address,
     endpointUrl: p.endpointUrl,
@@ -140,6 +142,7 @@ function _serializeProvider(p, profileRow, opts) {
     cooldownEnd: _unix(p.cooldownEnd),
     profile: providerProfileService.serialize(profileRow, opts),
     profileStatus: profileRow ? "complete" : "missing",
+    delegation: delegation || providerPaymentInfo.view(undefined),
   };
 }
 
@@ -558,7 +561,11 @@ router.get(
     const q = providerProfileService.parseQuery(req.query.q);
     // 有商家資料者在前，其餘維持質押由大到小、位址；q 依商家名稱搜尋
     const { rows, profiles, total } = await providerProfileService.listPage({ q, skip, take });
-    res.json({ data: rows.map((p) => _serializeProvider(p, profiles.get(p.address))), pagination: _pageMeta(page, pageSize, total) });
+    const delegation = await providerPaymentInfo.delegationFor(rows.map((p) => p.address));
+    res.json({
+      data: rows.map((p) => _serializeProvider(p, profiles.get(p.address), undefined, delegation.get(p.address.toLowerCase()))),
+      pagination: _pageMeta(page, pageSize, total),
+    });
   })
 );
 
@@ -578,9 +585,9 @@ router.get(
       prisma.dispute.count({ where: { providerAddress: addr, status: "EVIDENCE_PERIOD" } }),
     ]);
     // 詳細頁的 profile 附上供應商的簽名，讓第三方可以自行驗證（Gateway 不能竄改內容）
-    const profileRow = await providerProfileService.currentProfile(prisma, addr);
+    const [profileRow, delegation] = await Promise.all([providerProfileService.currentProfile(prisma, addr), providerPaymentInfo.delegationFor([p.address])]);
     res.json({
-      ..._serializeProvider(p, profileRow, { includeSignature: true }),
+      ..._serializeProvider(p, profileRow, { includeSignature: true }, delegation.get(p.address.toLowerCase())),
       registeredAt: _unix(p.registeredAt),
       totalEarned: account.totalEarned.toString(),
       activeDisputeCount,

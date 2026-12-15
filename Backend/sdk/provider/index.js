@@ -363,7 +363,7 @@ function createProvider(o) {
           pricePerCall: price.toString(),
           suggestedCommitment: (price * BigInt(o.suggestedCalls ?? 10)).toString(),
           session: { required: requireSession },
-          // 支出委託：宣告接受委派金鑰簽的憑證。沒有宣告的供應商，代理不會對它使用委託憑證（規格 v3 §5.1）
+          // 支出委託：宣告接受委託憑證。沒有宣告的供應商，代理不會對它使用委託憑證（規格 v3 §5.1）
           ...(delegatedSigners ? { delegatedSigners: true } : {}),
           // 公鑰僅供參考：使用者必須以鏈上 Registry 登記的公鑰為準
           e2ee: e2eePublicKey ? { alg: "X25519-HKDF-SHA256-AES-256-GCM", publicKey: e2eePublicKey, required: !!o.requireE2ee } : null,
@@ -389,6 +389,33 @@ function createProvider(o) {
       res.setHeader(H.PAYMENT_REQUIRED, t.encodeHeader(body));
     }
     res.end(JSON.stringify(body));
+  }
+
+  /**
+   * 公開的付款設定（掛在網域根目錄的 PAYMENT_INFO_PATH；端點帶路徑時也可以掛在端點路徑底下）：不必付款就能讀，
+   * 讓 Gateway 與代理在呼叫付費端點之前，知道這個供應商接受哪些付款方式、是否接受委託憑證。
+   * 內容與 402 的宣告來自同一份設定；不含價格（價格依路徑而定，以 402 為準）。
+   */
+  function paymentInfo(req, res) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.statusCode = 405;
+      res.setHeader("Allow", "GET, HEAD");
+      return res.end();
+    }
+    const body = {
+      x402Version: t.X402_VERSION,
+      provider: wallet.address,
+      network,
+      vault: ctx.vault,
+      asset: usdc,
+      schemes: exact ? [t.SCHEME, t.EXACT_SCHEME] : [t.SCHEME],
+      delegatedSigners,
+      session: { required: requireSession },
+    };
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.end(req.method === "HEAD" ? undefined : JSON.stringify(body));
   }
 
   const header = (req, name) => req.headers[name.toLowerCase()];
@@ -975,6 +1002,7 @@ function createProvider(o) {
 
   return {
     middleware,
+    paymentInfo,
     requirements,
     close,
     reporter,
@@ -986,4 +1014,7 @@ function createProvider(o) {
   };
 }
 
-module.exports = { createProvider, MemoryStore, FileStore, StoreConflict, selfSettle };
+/** paymentInfo 的掛載位置。Gateway 先讀 {endpointUrl}/.well-known/settle402（端點帶路徑時），讀不到再讀網域根目錄的這個路徑 */
+const PAYMENT_INFO_PATH = "/.well-known/settle402";
+
+module.exports = { createProvider, MemoryStore, FileStore, StoreConflict, selfSettle, PAYMENT_INFO_PATH };

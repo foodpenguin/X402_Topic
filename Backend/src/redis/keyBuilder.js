@@ -33,6 +33,10 @@ const keys = {
   withdrawAlertWindow() {
     return `${prefix()}:alert:withdraw-window`;
   },
+  /** 供應商公開付款設定的讀取結果（String，JSON；providerProbe 寫入、供應商目錄讀取；可隨時重讀，不由 PG 重建） */
+  providerPaymentInfo(address) {
+    return `${prefix()}:payinfo:${validateAddress(address)}`;
+  },
   /** 本命名空間的全部 key（重建時清除用；只作用於本部署） */
   allPattern() {
     return `${prefix()}:*`;

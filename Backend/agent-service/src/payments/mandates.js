@@ -328,9 +328,10 @@ function createMandateManager(deps) {
   /**
    * 自主付款的資格檢查（呼叫端已確認客戶端是自主的、供應商宣告了 delegatedSigners）。
    * 這個擁有者所有 ACTIVE 的委託逐一檢查，通過的挑剩餘額度最多的；都不行就回傳原因（最多剩餘額度那份的原因）。
-   * @returns {Promise<{ ok: true, key: object, token: object, cap: bigint, remaining: bigint, view: object, policy: object } | { ok: false, reason: string }>}
+   * dryRun：只回報結果、不發資格憑據（token 為 null），給 quote_call 預覽用；不寫入任何狀態。
+   * @returns {Promise<{ ok: true, key: object, token: object|null, cap: bigint, remaining: bigint, view: object, policy: object } | { ok: false, reason: string }>}
    */
-  async function evaluate(ctx, { provider, price, callsPerSession }) {
+  async function evaluate(ctx, { provider, price, callsPerSession, dryRun = false }) {
     const owner = lower(ctx.ownerAddress);
     const keys = await payRepo.listDelegateKeys({ ownerAddress: owner, statuses: ["ACTIVE"], limit: 50 });
     if (!keys.length) return { ok: false, reason: "no_active_mandate" };
@@ -346,6 +347,8 @@ function createMandateManager(deps) {
     const good = results.filter((r) => r.ok).sort((a, b) => (a.remaining === b.remaining ? 0 : a.remaining > b.remaining ? -1 : 1));
     if (good.length) {
       const best = good[0];
+      // 只預覽：不發資格憑據，預覽的結果不能拿去解密委派金鑰
+      if (dryRun) return { ok: true, key: best.key, token: null, cap: best.cap, remaining: best.remaining, view: best.view, policy: best.policy };
       const maxPrice = BigInt(best.policy.agent.maxPricePerCall);
       const token = markEligible({
         mandateHash: best.key.mandateHash,

@@ -136,6 +136,21 @@ export interface ProviderSummary {
   cooldownEnd: UnixSeconds | null
   /** 沒有商家資料（或格式不符）為 null，畫面顯示「資料未填」 */
   profile: MerchantProfile | null
+  /** 是否接受委託憑證（自主付款的前提）；只作顯示，實際以供應商的 402 回應為準 */
+  delegation: ProviderDelegation
+}
+
+/**
+ * Gateway 的判定：付款設定（{endpointUrl}/.well-known/settle402）有宣告為 supported、明確沒有宣告為 unsupported；
+ * 讀不到付款設定時，曾以委託憑證收過款為 supported，否則 unknown。舊版 Gateway 沒有這個欄位時一律 unknown。
+ */
+export interface ProviderDelegation {
+  status: 'supported' | 'unsupported' | 'unknown'
+  /** 最近一次讀到的付款設定是否宣告；讀不到或沒讀過為 null */
+  declared: boolean | null
+  checkedAt: UnixSeconds | null
+  /** 最近一次以委託憑證結算的時間 */
+  lastDelegatedPaymentAt: UnixSeconds | null
 }
 
 export interface ProviderList {

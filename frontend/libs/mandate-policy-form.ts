@@ -1,10 +1,9 @@
 /**
  * 政策表單：輸入 → 送出內容的純函式。
- * 表單只有三組欄位：允許的供應商（地址）、每小時簽發張數、代理區塊（單次價格上限、每日呼叫次數、單張憑證的圈存上限）。
+ * 表單只有三組欄位：允許的供應商（地址；選取清單見 libs/mandate-providers.ts）、每小時簽發張數、代理區塊（單次價格上限、每日呼叫次數、單張憑證的圈存上限）。
  * 代理區塊的 exactHosts 不在表單內：沿用現行政策的值（沒有政策時為空 = 不允許 exact）。
  */
 import { getAddress, isAddress } from 'viem'
-import type { AllowlistEntry } from '@/libs/agent-allowlist'
 import { POLICY_DEFAULTS, POLICY_LIMITS, type PolicyDocument } from '@/libs/agent-policy'
 import type { PolicyInput } from '@/libs/mandate-flow'
 import { parseMandateAmount } from '@/libs/mandate'
@@ -109,18 +108,4 @@ export function buildPolicyInput(values: PolicyFormValues, args: { exactHosts?: 
       agent: { maxPricePerCall: price.toString(), exactHosts: args.exactHosts ?? [], maxCallsPerDay: calls, threshold: { maxCapPerCredential: cap.toString() } },
     },
   }
-}
-
-/** 白名單裡的「地址」項目（供應商快速選取）；網址項目不是供應商地址，略過 */
-export function providerQuickPicks(entries: readonly AllowlistEntry[]): { address: string; label: string }[] {
-  const out: { address: string; label: string }[] = []
-  const seen = new Set<string>()
-  for (const e of entries) {
-    if (e.kind !== 'address' || !isAddress(e.value, { strict: false })) continue
-    const key = e.value.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push({ address: getAddress(e.value), label: e.label })
-  }
-  return out
 }

@@ -137,6 +137,24 @@ export function policyIsEmpty(policy: PolicyDocument | null): boolean | null {
   return policy === null ? null : policy.allowedProviders.length === 0
 }
 
+/**
+ * 額度條的比例（0～100，已用與占用各一段，剩下的是剩餘）：以 totalCap 為分母，兩段合計不超過 100
+ * （超用時已用先占滿，占用只畫剩下的部分）。額度未知或總額不是正數為 null。
+ */
+export function quotaShares(totalCap: string, used: string | null, held: string | null): { used: number; held: number } | null {
+  if (used === null || held === null) return null
+  try {
+    const total = BigInt(totalCap)
+    if (total <= BigInt(0)) return null
+    const pct = (v: bigint) => Math.max(0, Math.min(100, Number((v * BigInt(10000)) / total) / 100))
+    const u = pct(BigInt(used))
+    const h = Math.min(pct(BigInt(held)), 100 - u)
+    return { used: u, held: Math.max(0, h) }
+  } catch {
+    return null
+  }
+}
+
 /** 占用裡回報 0 的比例達到這個百分比就用警示色（暫定 50%，實測後調整） */
 export const ZERO_REPORT_WARN_PERCENT = 50
 
