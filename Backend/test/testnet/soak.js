@@ -8,7 +8,9 @@
 //   node test/testnet/soak.js start --no-driver   只啟動 Gateway 與供應商、不產生流量：stop 之後用來把還沒結清的憑證處理完
 //   node test/testnet/soak.js status    各行程是否存活、最近的監測紀錄與動作統計
 //   node test/testnet/soak.js stop      依記錄的 PID 逐一結束（只結束自己啟動的行程）
-//   node test/testnet/soak.js report [--from <目錄>]   由紀錄檔整理出摘要（JSON）；--from 指向保存的紀錄副本（例如 test/testnet/evidence/soak）
+//   node test/testnet/soak.js report [--from <目錄>] [--since <ISO 時間>] [--until <ISO 時間>]
+//                                       由紀錄檔整理出摘要（JSON）；--from 指向保存的紀錄副本（例如 test/testnet/evidence/soak），
+//                                       --since／--until 只統計這段時間內的紀錄（含起點、不含終點）
 //   node test/testnet/soak.js drive     驅動程式本體（由 start 啟動，不需手動執行）
 //   node test/testnet/soak.js serve <indexer|api|workers|provider|driver>   前景執行一個行程，給 Windows 服務用（ops/windows/README.md）；
 //                                       服務在執行時 start 會拒絕，避免兩組 indexer／workers 同時處理
@@ -286,9 +288,16 @@ function stop() {
 }
 
 /** @param {string} [dir] 紀錄檔所在的目錄；省略時為 Backend/.soak（--from 可指向保存在 evidence/ 的副本，用來重現摘要） */
-function summarize(dir = DIR) {
-  const actions = readJsonl(path.join(dir, "soak-actions.jsonl"));
-  const monitor = readJsonl(path.join(dir, "soak-monitor.jsonl"));
+function summarize(dir = DIR, window = {}) {
+  // 時間範圍（毫秒，含起點、不含終點）；省略為全部
+  const since = window.since ?? -Infinity;
+  const until = window.until ?? Infinity;
+  const inWindow = (r) => {
+    const t = new Date(r.at).getTime();
+    return t >= since && t < until;
+  };
+  const actions = readJsonl(path.join(dir, "soak-actions.jsonl")).filter(inWindow);
+  const monitor = readJsonl(path.join(dir, "soak-monitor.jsonl")).filter(inWindow);
   const started = actions.find((a) => a.action === "soak_started");
   const byAction = {};
   for (const a of actions) {
@@ -342,6 +351,7 @@ function summarize(dir = DIR) {
   };
   const eth = monitor.filter((m) => m.relayerEth);
   return {
+    window: { since: Number.isFinite(since) ? new Date(since).toISOString() : null, until: Number.isFinite(until) ? new Date(until).toISOString() : null },
     startedAt: started ? started.at : null,
     runningHours: hrs(segments.reduce((n, s) => n + (s.toMs - s.fromMs), 0)),
     segments: segments.map((s) => ({ from: new Date(s.fromMs).toISOString(), to: new Date(s.toMs).toISOString(), hours: hrs(s.toMs - s.fromMs), samples: s.samples })),
@@ -627,8 +637,19 @@ async function drive() {
 
 const cmd = process.argv[2];
 const report = async () => {
-  const i = process.argv.indexOf("--from");
-  console.log(JSON.stringify(summarize(i > 0 ? path.resolve(process.argv[i + 1]) : DIR), null, 2));
+  const arg = (name) => {
+    const i = process.argv.indexOf(name);
+    return i > 0 ? process.argv[i + 1] : undefined;
+  };
+  const time = (name) => {
+    const v = arg(name);
+    if (v === undefined) return undefined;
+    const t = new Date(v).getTime();
+    if (!Number.isFinite(t)) throw new Error(`${name} 不是有效的時間：${v}`);
+    return t;
+  };
+  const from = arg("--from");
+  console.log(JSON.stringify(summarize(from ? path.resolve(from) : DIR, { since: time("--since"), until: time("--until") }), null, 2));
 };
 const run = { start, stop: async () => stop(), status: async () => status(), report, drive, serve }[cmd];
 if (!run) {
