@@ -26,6 +26,7 @@ import type {
   ProviderList,
   ProviderMerchantProfile,
   ProviderProfile,
+  ProviderDelegation,
   ProviderSummary,
   UserBalance,
 } from './types'
@@ -385,6 +386,25 @@ export function parseProviderMerchantProfile(body: unknown, requestId: string | 
   return { address: rec.address as string, profile }
 }
 
+const UNKNOWN_DELEGATION: ProviderDelegation = { status: 'unknown', declared: null, checkedAt: null, lastDelegatedPaymentAt: null }
+
+/**
+ * 是否接受支出委託：只作顯示的選用欄位。缺漏（舊版 Gateway）或格式不符一律當成 unknown，不讓整份清單失效。
+ */
+export function parseProviderDelegation(value: unknown): ProviderDelegation {
+  if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) return UNKNOWN_DELEGATION
+  const rec = value as Rec
+  const status = rec.status
+  if (status !== 'supported' && status !== 'unsupported' && status !== 'unknown') return UNKNOWN_DELEGATION
+  const time = (v: unknown) => (isCount(v) ? v : null)
+  return {
+    status,
+    declared: typeof rec.declared === 'boolean' ? rec.declared : null,
+    checkedAt: time(rec.checkedAt),
+    lastDelegatedPaymentAt: time(rec.lastDelegatedPaymentAt),
+  }
+}
+
 function parseProviderSummary(value: unknown, requestId: string | null): ProviderSummary {
   const rec = asRecord(value, 'provider', requestId)
   if (!isAddress(rec.address)) invalid('provider.address', requestId)
@@ -407,6 +427,7 @@ function parseProviderSummary(value: unknown, requestId: string | null): Provide
     supportedChains,
     cooldownEnd: optCount(rec, 'cooldownEnd', requestId),
     profile: parseMerchantProfile(rec.profile),
+    delegation: parseProviderDelegation(rec.delegation),
   }
 }
 

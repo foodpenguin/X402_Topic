@@ -32,7 +32,7 @@ const INSTALL = `npm install ./settle402-provider-*.tgz ethers express`
 
 const MIDDLEWARE_CODE = `const express = require("express");
 const { ethers } = require("ethers");
-const { createProvider, FileStore } = require("settle402-provider");
+const { createProvider, FileStore, PAYMENT_INFO_PATH } = require("settle402-provider");
 
 const rpc = new ethers.JsonRpcProvider(process.env.RPC_URL);
 
@@ -53,6 +53,7 @@ const app = express();
 app.post("/v1/my-api", provider.middleware, (req, res) => {
   res.json({ answer: "hello", payer: req.x402.payer });
 });
+app.get(PAYMENT_INFO_PATH, provider.paymentInfo);
 
 provider.reporter.start();
 const server = app.listen(4021);`
@@ -226,6 +227,7 @@ function Guide() {
             ['delegatedSigners', t("預設 false。開啟後，402 會宣告你接受支出委託（使用者事先設定額度，讓代理在額度內自動付款），Claude 等代理才會用委託憑證自動付款。風險：額度與撤銷在驗證之後仍可能改變，撤銷後已簽出的憑證最久約 5 小時 10 分鐘內仍可能結算，結算失敗的損失由你承擔。自己提供 checkOnChain 時，要自己處理委派的分支。")],
           ]}
         />
+        <p>{t("app.get(PAYMENT_INFO_PATH, provider.paymentInfo) 公開你的付款設定（不收費、不含價格）：Gateway 定期讀取，供應商目錄據此標示你是否接受自主付款。沒有掛的話，目錄只能依實際的委託收款紀錄標示。")}</p>
         <p>{t("請求內容會由中介層解析後放在 req.body，付款人的資訊在 req.x402。回應 4xx 或 5xx 時不會計費。")}</p>
       </Step>
 

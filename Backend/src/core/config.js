@@ -198,7 +198,7 @@ const config = {
     reportGraceSeconds: int("REPORT_GRACE_SECONDS", 900), // 規格 v3 §2
     // 供應商曝險上限 = 質押 × 倍數（Gateway 風控，不是鏈上保證）
     providerExposureMultiplier: int("PROVIDER_EXPOSURE_MULTIPLIER", 10),
-    // 委派金鑰簽的憑證（支出委託；規格 v3 §5.1）：預設 TTL 沿用 defaultTtlSeconds（600 秒），上限 900 秒。
+    // 委託憑證（支出委託；規格 v3 §5.1）：預設 TTL 沿用 defaultTtlSeconds（600 秒），上限 900 秒。
     // 自主路徑沒有人工簽名的延遲，較短的 TTL 只降低「簽了沒用到」的圈存與額度占用（對雙重入侵幾乎沒有效果，見該節）。
     delegatedMaxTtlSeconds: int("MACAROON_DELEGATED_MAX_TTL", 900),
   },
@@ -297,6 +297,13 @@ const config = {
     // 委託已用額度與鏈上 mandateSpent 的對帳（mandateReconciler；規格 v3 §5.1）
     mandateReconcilerMs: int("MANDATE_RECONCILER_MS", 5 * 60 * 1000),
     exitChallengerMs: int("EXIT_CHALLENGER_MS", 30 * 1000),
+    // 讀取各供應商公開的付款設定（providerProbe：端點網域根目錄或端點路徑底下的 /.well-known/settle402，是否接受支出委託）。
+    // allowPrivate 只給測試：允許端點解析到本機或內網位址（預設拒絕，避免 Gateway 被當成打內網的跳板）
+    providerProbe: {
+      intervalMs: int("PROVIDER_PROBE_MS", 30 * 60 * 1000),
+      timeoutMs: int("PROVIDER_PROBE_TIMEOUT_MS", 5000),
+      allowPrivate: optional("PROVIDER_PROBE_ALLOW_PRIVATE", "false") === "true",
+    },
     // 行程啟動後多久跑各個 worker 的第一輪（之後依各自的間隔）。不等滿一個間隔：每小時的結算在重啟後要先處理累積的項目
     firstRunDelayMs: int("WORKER_FIRST_RUN_DELAY_MS", 5000),
   },

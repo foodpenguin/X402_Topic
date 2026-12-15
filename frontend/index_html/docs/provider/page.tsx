@@ -114,6 +114,7 @@ export default function ProviderDocsPage() {
         </ul>
         <h3 className="text-lg font-bold text-ink">{t("接受 Claude 等代理的自主付款")}</h3>
         <p>{t("使用者可以事先設定額度，讓代理（例如 Claude）在額度內自動付款，這叫支出委託。要接受這種付款，需要在付款中介層開啟支援委託付款（設定見整合教學）。額度與撤銷在驗證之後仍可能改變，結算失敗的損失由供應商承擔。")}</p>
+        <p>{t("另外把付款中介層的 paymentInfo 掛在服務網域根目錄的 /.well-known/settle402（服務端點帶路徑時，也可以掛在端點路徑底下）：Gateway 會定期讀取這份公開的付款設定，供應商目錄才會標示你接受自主付款。沒有掛的話，目錄只能依實際的委託收款紀錄標示。")}</p>
         <h3 className="text-lg font-bold text-ink">{t("可能發生的風險")}</h3>
         <ul className="list-disc space-y-2 pl-5">
           <li>{t("爭議退款：使用者可以在結算上鏈後的 72 小時內對該筆提出爭議。你要在期限內提交證據，沒有回應就可能被全額退款。")}</li>

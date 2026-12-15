@@ -127,6 +127,92 @@ test("自主付款：MCP 的 paid_call 與 wallet_status／list_sessions（auton
   });
 });
 
+test("quote_call 預覽自主付款：供應商接受委派、資格通過 → eligible，approval_required 為 false；不建立請求、不簽發、不計次、不發資格憑據", async () => {
+  await run({}, async ({ env, gw, m, ctx, c, api }) => {
+    let used = 0;
+    const orig = env.payments.agentFactory.forMandate;
+    env.payments.agentFactory.forMandate = (...a) => {
+      used++;
+      return orig(...a);
+    };
+    // 預覽走 evaluate 的 dryRun：不發資格憑據（token 為 null），所以預覽的結果拿不到委派金鑰
+    const evals = [];
+    const origEval = env.payments.mandates.evaluate;
+    env.payments.mandates.evaluate = async (c2, args) => {
+      const r = await origEval(c2, args);
+      evals.push({ dryRun: args.dryRun, ok: r.ok, token: r.token });
+      return r;
+    };
+    const q = await env.service.quoteCall(ctx, { provider: env.providerAddress, path: P, method: "POST" });
+    assert.deepEqual(evals, [{ dryRun: true, ok: true, token: null }]);
+    env.payments.mandates.evaluate = origEval;
+    assert.equal(q.accepts_delegation, true);
+    assert.deepEqual(q.autonomous, { eligible: true, reason: null, mandate: `${m.hash.slice(0, 8)}…${m.hash.slice(-4)}`, mandate_remaining: "5000000" });
+    assert.equal(q.has_credential, false);
+    assert.equal(q.approval_required, false, "會自主付款，不需要擁有者簽名");
+    assert.deepEqual([used, gw.issued.length, issuePosts(env), paidHits(env).length], [0, 0, 0, 0]);
+    assert.deepEqual(await env.payRepo.listPendingRequests({ ownerAddress: ctx.ownerAddress.toLowerCase() }), []);
+    assert.equal((await api.get("/mandates")).body.mandates[0].todayCalls, 0, "預覽不占今日名額");
+
+    // MCP：同樣的欄位；工具說明提到 accepts_delegation 與 autonomous
+    const mcp = await env.mcp(c.access);
+    try {
+      const r = await mcp.call("quote_call", { provider: env.providerAddress, path: P, expected_calls: 3 });
+      assert.equal(r.isError, false, JSON.stringify(r.body));
+      assert.equal(r.body.accepts_delegation, true);
+      assert.equal(r.body.autonomous.eligible, true);
+      assert.equal(r.body.approval_required, false);
+      const desc = (await mcp.client.listTools()).tools.find((x) => x.name === "quote_call").description;
+      assert.match(desc, /accepts_delegation/);
+      assert.match(desc, /autonomous\.reason/);
+    } finally {
+      await mcp.close();
+    }
+  });
+});
+
+test("quote_call 預覽：單價超過服務的上限（MAX_PRICE_PER_CALL）→ price_above_service_limit，即使政策允許；paid_call 也確實直接拒絕", async () => {
+  await run({ envOverrides: { MAX_PRICE_PER_CALL: String(PRICE - 1n) } }, async ({ env, gw, ctx, call }) => {
+    const q = await env.service.quoteCall(ctx, { provider: env.providerAddress, path: P, method: "POST" });
+    assert.equal(q.within_policy, false);
+    assert.deepEqual(q.autonomous, { eligible: false, reason: "price_above_service_limit" });
+    await assert.rejects(call(), (e) => e.code === "PRICE_ABOVE_POLICY");
+    assert.equal(gw.issued.length, 0);
+  });
+});
+
+test("quote_call 預覽本身失敗（資料庫錯誤）→ autonomous_check_failed，價格照常回傳", async () => {
+  await run({}, async ({ env, ctx }) => {
+    const orig = env.payments.mandates.isAutonomousClient;
+    env.payments.mandates.isAutonomousClient = async () => {
+      throw new Error("db down");
+    };
+    try {
+      const q = await env.service.quoteCall(ctx, { provider: env.providerAddress, path: P, method: "POST" });
+      assert.equal(q.price_per_call, PRICE.toString());
+      assert.deepEqual(q.autonomous, { eligible: false, reason: "autonomous_check_failed" });
+      assert.equal(q.approval_required, true);
+    } finally {
+      env.payments.mandates.isAutonomousClient = orig;
+    }
+  });
+});
+
+test("quote_call 預覽：沒有開自主的連線 → client_not_autonomous（仍回報供應商接受委派）；供應商不接受 → provider_no_delegation", async () => {
+  await run({ autonomous: false }, async ({ env, ctx }) => {
+    const q = await env.service.quoteCall(ctx, { provider: env.providerAddress, path: P, method: "POST" });
+    assert.equal(q.accepts_delegation, true);
+    assert.deepEqual(q.autonomous, { eligible: false, reason: "client_not_autonomous" });
+    assert.equal(q.approval_required, true);
+  });
+  await run({ delegated: false }, async ({ env, ctx }) => {
+    const q = await env.service.quoteCall(ctx, { provider: env.providerAddress, path: P, method: "POST" });
+    assert.equal(q.accepts_delegation, false);
+    assert.deepEqual(q.autonomous, { eligible: false, reason: "provider_no_delegation" });
+    assert.equal(q.approval_required, true);
+  });
+});
+
 test("自主付款：expected_calls 決定圈存上限；threshold 與 maxPerLock 把圈存上限夾住（仍能自主，只是少一點）", async () => {
   await run({ policy: { agent: { threshold: { maxCapPerCredential: "200000" } } } }, async ({ gw, call }) => {
     const r = await call();
@@ -260,6 +346,12 @@ for (const [name, { prep, ...opts }, reason] of SKIPS) {
     await run(opts, async (s) => {
       const { env, gw, ctx, call } = s;
       if (prep) prep(s);
+      // quote_call 預先說出同一個原因，而且不建立請求
+      const q = await env.service.quoteCall(ctx, { provider: env.providerAddress, path: P, method: "POST" });
+      assert.deepEqual(q.autonomous, { eligible: false, reason }, JSON.stringify(q));
+      assert.equal(q.approval_required, true);
+      assert.equal(q.accepts_delegation, opts.delegated !== false);
+      assert.deepEqual(await env.payRepo.listPendingRequests({ ownerAddress: ctx.ownerAddress.toLowerCase() }), []);
       const r = await call();
       assert.equal(r.status, "approval_required", JSON.stringify(r));
       assert.equal(r.autonomous_skipped, reason);
@@ -950,7 +1042,7 @@ test("每張確認的交付路徑不接受委派簽名的憑證：即使簽名�
     const r = await call();
     assert.equal(r.status, "approval_required");
     const token = (await siweLogin(env.app, env.owner)).token;
-    // 走到簽發憑證與取得會話金鑰地址為止，再自己造一張由委派金鑰簽的憑證交付
+    // 走到簽發憑證與取得會話金鑰地址為止，再自己造一張由委託憑證交付
     const out = await consoleApprove(env, token, r.request_id, { stopAfter: "session-key" });
     assert.equal(out.sessionKey.status, 200, JSON.stringify(out.sessionKey.body));
     const delegate = new ethers.Wallet((await env.keyring.open(ctx.ownerAddress, "delegatekey", m.hash, (await env.payRepo.getDelegateKey(m.hash)).keyCipher)).toString("utf8"));

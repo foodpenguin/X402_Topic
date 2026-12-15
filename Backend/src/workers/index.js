@@ -5,6 +5,7 @@
 //   WORKERS=outbox,expiry node src/workers
 //
 // outbox、expiry、reclaim、reconciliation、mandateReconciler 可多行程並行（PG 列鎖與唯一 opKey 保護）。
+// providerProbe 也可以多行程並行：它只讀供應商的公開端點、寫 Redis 快取，多跑只是重複讀取。
 // settlement、exitChallenger 與 cctpRelayer 共用送出者金鑰：同一把金鑰只應由一個行程使用
 // （多行程不會造成重複扣款，但會互搶 nonce 而降低效率）。
 // solverBot 使用 SOLVER_KEY（參考 Solver 自己的流動性）；未設定時不墊付，入金走標準路徑。
@@ -26,6 +27,7 @@ const settlementPoster = require("./settlementPoster");
 const expiryCron = require("./expiryCron");
 const reconciliation = require("./reconciliation");
 const mandateReconciler = require("./mandateReconciler");
+const providerProbe = require("./providerProbe");
 const reclaimCron = require("./reclaimCron");
 const exitChallenger = require("./exitChallenger");
 const cctpWatcher = require("./cctpWatcher");
@@ -42,6 +44,8 @@ const ALL = {
   reconciliation,
   // 支出委託的已用額度對帳（規格 v3 §5.1）：只讀鏈、只動委託列，可多行程並行
   mandateReconciler,
+  // 讀取供應商公開的付款設定（是否接受支出委託），只給供應商目錄顯示；不碰資金與鏈
+  providerProbe,
   reclaim: reclaimCron,
   exitChallenger,
   // 跨鏈入金（規格 v3 §12）；未設定 CROSSCHAIN_MANIFEST 時不啟動

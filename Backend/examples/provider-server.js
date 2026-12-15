@@ -28,7 +28,7 @@
 const crypto = require("crypto");
 const express = require("express");
 const { ethers } = require("ethers");
-const { createProvider, FileStore } = require("../sdk/provider");
+const { createProvider, FileStore, PAYMENT_INFO_PATH } = require("../sdk/provider");
 
 /** 由 prompt 產生固定的圖樣（同一個 prompt 得到同一張圖） */
 function renderImage(prompt, size = 256) {
@@ -55,6 +55,8 @@ function createApp(o) {
   app.disable("x-powered-by");
 
   app.get("/health", (req, res) => res.json({ status: "ok", provider: provider.address }));
+  // 公開的付款設定（是否接受支出委託等）：Gateway 定期讀取，供應商目錄據此標示
+  app.get(PAYMENT_INFO_PATH, provider.paymentInfo);
 
   // 付款中介層必須在 body parser 之前：它要對線上傳送的原始內容驗證 Voucher（並在需要時解密）
   app.post("/v1/images/generate", provider.middleware, (req, res) => {
@@ -103,6 +105,8 @@ async function main() {
     store: new FileStore(process.env.STORE_DIR || ".provider-store"),
     e2eePrivateKey: process.env.E2EE_PRIVATE_KEY || undefined,
     exact: process.env.EXACT_FACILITATOR_URL ? { facilitatorUrl: process.env.EXACT_FACILITATOR_URL } : undefined,
+    // DELEGATED_SIGNERS=1：接受支出委託的委託憑證（402 宣告 delegatedSigners，鏈上驗證走委派分支）；預設不接受
+    delegatedSigners: process.env.DELEGATED_SIGNERS === "1",
     // 自行結算窗口只有固定的長度（結算寬限期後 2 小時），錯過就收不到款項：由巡檢自動處理，不依賴人工
     autoSettle: process.env.AUTO_SETTLE === "0" ? undefined : { wallet: new ethers.Wallet(process.env.SETTLE_KEY || process.env.PROVIDER_KEY, rpc) },
     logger: (level, msg, extra) => console.error(JSON.stringify({ level, msg, ...extra })),

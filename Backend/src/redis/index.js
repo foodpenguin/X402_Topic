@@ -1,5 +1,6 @@
 // src/redis/index.js
 // Redis 模組（v3）— 只保存可由 PostgreSQL 重建的資料：帳戶餘額投影與限流計數。
+// 例外：供應商公開付款設定的讀取結果（providerPaymentInfo）是外部資料的快取，遺失時由 providerProbe 下一輪重讀，只作顯示。
 // 任何資金判斷都不得讀取 Redis。
 
 "use strict";

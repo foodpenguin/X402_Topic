@@ -477,6 +477,7 @@ paths:
         每列帶 `profile`（供應商簽名的商家資料，詳見 `POST /providers/{address}/profile`）與 `profileStatus`：
         有商家資料為 `complete`，沒有為 `missing`（`profile` 為 `null`）。排序：有商家資料者在前；同一組內依質押由大到小、再依位址。
         列表的 `profile` 不含簽名（要驗證請讀 `GET /providers/{address}`）。
+        每列另帶 `delegation`（是否接受委託憑證，只作顯示；見 ProviderDelegation）。
         商家資料是供應商自己填寫的不可信文字，只可當成純文字顯示；`refPrice` 只是參考，實際收費以供應商的 402 回應為準。
         `q`：依商家名稱做不分大小寫的子字串搜尋（沒有商家資料的供應商不會被搜到；大小寫折疊依資料庫的 `lower()`，非 ASCII 的大小寫可能不折疊）。
         前後空白會被修剪；空白視為沒有 `q`；超過 60 個字元、含控制字元或重複給多個 `q` 回 400（40001）。
@@ -1653,6 +1654,20 @@ components:
           description: 現行商家資料；沒有為 null。列表不含 `signature`，`GET /providers/{address}` 含
           allOf: [{ $ref: "#/components/schemas/ProviderProfile" }]
         profileStatus: { type: string, enum: [complete, missing], description: 有商家資料為 complete }
+        delegation: { $ref: "#/components/schemas/ProviderDelegation" }
+    ProviderDelegation:
+      type: object
+      description: |
+        是否接受委託憑證（代理自主付款的前提），只作顯示，不參與任何資金判斷；實際以供應商的 402 回應（extra.delegatedSigners）為準。
+        依據兩種資料：Gateway 定期讀取的公開付款設定（sdk/provider 的 paymentInfo；先讀 {endpointUrl}/.well-known/settle402，讀不到再讀端點網域根目錄的 /.well-known/settle402），
+        以及實際紀錄（曾以委託憑證結算、金額大於 0）。付款設定有宣告為 supported、明確沒有宣告為 unsupported；
+        讀不到付款設定時，有實際紀錄為 supported，否則 unknown。
+        兩者都由 Gateway 的背景工作定期計算（預設每 30 分鐘一輪），所以變更最多延遲一輪才反映。
+      properties:
+        status: { type: string, enum: [supported, unsupported, unknown] }
+        declared: { type: boolean, nullable: true, description: 最近一次讀到的付款設定是否宣告 delegatedSigners；讀不到或沒有讀過為 null }
+        checkedAt: { type: integer, nullable: true, description: 最近一次讀取付款設定的時間（Unix 秒）；沒有為 null }
+        lastDelegatedPaymentAt: { type: integer, nullable: true, description: 最近一次以委託憑證結算的時間（Unix 秒）；沒有為 null }
     WithdrawRequest:
       type: object
       required: [amount, timestamp, signature]

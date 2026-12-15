@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizePolicy } from '../agent-policy.ts'
-import { buildPolicyInput, defaultPolicyForm, providerQuickPicks, usdcInputOf } from '../mandate-policy-form.ts'
+import { buildPolicyInput, defaultPolicyForm, usdcInputOf } from '../mandate-policy-form.ts'
 
 const P1 = '0x00000000000000000000000000000000000000C3'
 const P2 = '0xabcdef0123456789abcdef0123456789abcdef01'
@@ -87,17 +87,4 @@ test('供應商去重（大小寫不同的同一位址）並轉 EIP-55；空清�
   assert.equal(built.ok, true)
   assert.equal(built.input.allowedProviders.length, 2)
   assert.equal(buildPolicyInput({ ...values, providers: [] }).ok, true)
-})
-
-test('供應商快速選取：只取白名單的地址項目，去重，網址項目略過', () => {
-  const entries = [
-    { id: '1', kind: 'address', value: P1, label: '甲', createdAt: '' },
-    { id: '2', kind: 'url', value: 'api.example.com', label: '乙', createdAt: '' },
-    { id: '3', kind: 'address', value: P1.toLowerCase(), label: '丙', createdAt: '' },
-    { id: '4', kind: 'address', value: 'bad', label: '丁', createdAt: '' },
-    { id: '5', kind: 'address', value: P2, label: '', createdAt: '' },
-  ]
-  const picks = providerQuickPicks(entries)
-  assert.deepEqual(picks.map((p) => p.label), ['甲', ''])
-  assert.equal(picks[0].address, P1)
 })

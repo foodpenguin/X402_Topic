@@ -457,7 +457,31 @@ function createPaymentsService(deps) {
     return view;
   }
 
-  async function quoteCall(ctx, { provider, path, method }) {
+  /**
+   * quote_call 的自主付款預覽：與 paid_call 的 tryAutonomous 同一組檢查（客戶端、供應商宣告、拒絕紀錄、委託與政策），
+   * 但不保留今日名額、不發資格憑據、不碰委派金鑰。只是「現在」的判斷，付款當下會重新檢查。
+   * @returns {Promise<{ eligible: boolean, reason: string|null, mandate?: string, mandate_remaining?: string }>}
+   */
+  async function autonomousPreview(ctx, provider, q, acceptsDelegation, expectedCalls) {
+    const no = (reason) => ({ eligible: false, reason });
+    if (!mandates) return no("autonomous_unavailable");
+    // 預覽失敗不影響詢價：價格照常回傳，只是不知道會不會自主付款
+    try {
+      if (!(await mandates.isAutonomousClient(ctx.ownerAddress, ctx.clientId))) return no("client_not_autonomous");
+      // paid_call 在進入自主路徑之前就以服務的單價上限拒絕（PRICE_ABOVE_POLICY），政策允許的更高價格也一樣
+      if (!q.withinPolicy) return no("price_above_service_limit");
+      if (!acceptsDelegation) return no("provider_no_delegation");
+      if (refusedDelegation(ctx.ownerAddress, provider.address)) return no("provider_refused_delegation");
+      const ev = await mandates.evaluate(ctx, { provider: provider.address, price: q.price, callsPerSession: expectedCalls || pc.callsPerSession, dryRun: true });
+      if (!ev.ok) return no(ev.reason);
+      return { eligible: true, reason: null, mandate: mandates.shortHash(ev.key.mandateHash), mandate_remaining: ev.remaining.toString() };
+    } catch (e) {
+      log("error", "quote_call 的自主付款預覽失敗（價格照常回傳）", { error: shortError(e) });
+      return no("autonomous_check_failed");
+    }
+  }
+
+  async function quoteCall(ctx, { provider, path, method, expectedCalls }) {
     checkQuoteRate(ctx);
     const agent = await agentFactory.forContext(ctx);
     const p = await resolveActiveProvider(agent, provider);
@@ -466,6 +490,9 @@ function createPaymentsService(deps) {
     const hasCredential = !!ownRow && !ownRow.strict && !!ownRow.blobCipher && !ownRow.deactivatedAt && !ownRow.broken && ownRow.expiresAt > now();
     try {
       const q = await agent.quote(p, path, { method });
+      // 供應商在 402 宣告 delegatedSigners：接受委託憑證（自主付款的前提）
+      const acceptsDelegation = !!(q.accepted && q.accepted.extra && q.accepted.extra.delegatedSigners === true);
+      const autonomous = await autonomousPreview(ctx, p, q, acceptsDelegation, expectedCalls);
       return {
         provider: p.address,
         method,
@@ -474,7 +501,9 @@ function createPaymentsService(deps) {
         within_policy: q.withinPolicy,
         max_price_per_call_policy: str(pc.maxPricePerCall),
         has_credential: hasCredential,
-        approval_required: !hasCredential,
+        accepts_delegation: acceptsDelegation,
+        autonomous,
+        approval_required: !hasCredential && !autonomous.eligible,
         strict_lock_if_approved: str(q.price),
       };
     } catch (e) {
@@ -510,7 +539,7 @@ function createPaymentsService(deps) {
       calls: s.calls,
       expires_at: iso(s.expiresAt),
       request_id: s.requestId || undefined,
-      ...(s.delegated ? { delegated: true } : {}), // 委派金鑰簽的憑證（自主付款）
+      ...(s.delegated ? { delegated: true } : {}), // 委託憑證（自主付款）
     };
   }
 
@@ -952,7 +981,7 @@ function createPaymentsService(deps) {
       if (input.maxPrice !== undefined && curRow.price > input.maxPrice) {
         throw new ServiceError(422, "PRICE_ABOVE_LIMIT", `既有憑證的單次價格 ${curRow.price} 超過這次呼叫的上限 ${input.maxPrice}，沒有送出`);
       }
-      // 委派金鑰簽的憑證（自主付款）：每次呼叫前重新確認委託與政策（緊急停用要在下一次呼叫就生效），並保留今日名額
+      // 委託憑證（自主付款）：每次呼叫前重新確認委託與政策（緊急停用要在下一次呼叫就生效），並保留今日名額
       // （只有真的送出的呼叫才算一次：沒有送出就退還，見下面的 catch）
       let gate = { ok: true };
       if (curRow.delegated) {
@@ -2054,7 +2083,7 @@ function createPaymentsService(deps) {
       key_destroyed_at: iso(s.keyDestroyedAt),
       deactivated_at: iso(s.deactivatedAt),
       client_id_hash: undefined,
-      // 委託模式：委派金鑰簽的憑證才有 mandateHash 與 signer
+      // 委託模式：委託憑證才有 mandateHash 與 signer
       delegated: !!s.delegated,
       mandateHash: s.delegated && s.mandateHash ? s.mandateHash : null,
       signer: s.delegated && s.signerAddress ? ethers.getAddress(s.signerAddress) : null,
